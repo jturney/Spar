@@ -1,0 +1,10 @@
+{
+  "description": "An HStack with explicit spacing aligns its children's bottom edges.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-hstack", "x": 0, "y": 0, "width": 124, "height": 40 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 30, "height": 40 },
+    { "element": "spar-frame", "x": 42, "y": 20, "width": 50, "height": 20 },
+    { "element": "spar-frame", "x": 104, "y": 30, "width": 20, "height": 10 }
+  ]
+}

@@ -1,0 +1,91 @@
+# Rendering
+
+How the runtime turns views into elements.
+The renderer's CSS styles these classes, so a change here is a change to the renderer's contract.
+`docs/layout.md` gives the layout rules and `docs/theme.md` how each class looks.
+
+## Primitives
+
+| View | Element | Classes | Attributes and styles | Events |
+| --- | --- | --- | --- | --- |
+| `Text` | `span` with one text node | `spar-text` | none | none |
+| `VStack` | `div` | `spar-vstack spar-align-<leading, center or trailing>` | `gap` only when the app passes a spacing | none |
+| `HStack` | `div` | `spar-hstack spar-align-<top, center or bottom>` | `gap` only when the app passes a spacing | none |
+| `Spacer` | `div` | `spar-spacer` | `--spar-min-length` when a minimum is given; the CSS applies it along the parent stack's axis | none |
+| `Button` | `button`, holding its label | `spar-button` | `type="button"` | `click` runs the action |
+| `Toggle` | `button` with one text node | `spar-toggle` | `type="button"`, `role="switch"`, `aria-checked` | `click` flips the binding |
+| `TextField` | `input` | `spar-textfield` | `type="text"`, `placeholder`; the value is sent with `setInputValue` | `input` writes the binding |
+| `.padding` | `div`, holding the content | `spar-padding` | `padding-block-start`, `padding-inline-end`, `padding-block-end`, `padding-inline-start` for the chosen edges, as a length or `var(--spar-space-4)` | none |
+| `.frame` | `div`, holding the content | `spar-frame spar-frame-<alignment>`, plus `spar-capped-h` or `spar-capped-v` for a finite maximum | `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height` as given; an infinite maximum sends none | none |
+
+The frame alignment classes are `top-leading`, `top`, `top-trailing`, `leading`, `center`, `trailing`, `bottom-leading`, `bottom` and `bottom-trailing`.
+Every element that is flexible also has `spar-fill-h`, `spar-fill-v` or both, after its other classes; `docs/layout.md` gives the rules.
+An element's first `setClass` comes after its children are created, so it already holds the flexibility classes.
+
+Lengths are CSS pixels, written without a trailing `.0`.
+A `nil` spacing sends no `gap`, so the stack's class supplies the design system's default.
+
+## Fragments
+
+Tuples, conditionals, optionals, `ForEach`, `EmptyView`, composite views and modifiers other than `.padding` and `.frame` own no element.
+Their elements are the elements of their descendants, inserted into the nearest element above them in order.
+
+## Modifiers
+
+A built-in modifier adds classes to the first elements below it, through any fragments, and CSS inheritance carries the style further down.
+
+| Modifier | Classes |
+| --- | --- |
+| `.font(.largeTitle)` and the other styles | `spar-font-large-title`, `spar-font-title`, `spar-font-headline`, `spar-font-body`, `spar-font-caption` |
+| `.monospacedDigit()` on a font | adds `spar-tabular-nums` |
+
+A custom `ViewModifier` is rendered like a composite view; its `content` renders the modified view in place.
+
+### Conditional modifiers
+
+`.modifier(_:when:)` applies a modifier only while a condition holds, and the modified view keeps its identity, and so its state, either way.
+There is no `.if { }` helper: its two branches would be different views, so switching between them would remount the view.
+
+- **Built-in modifiers** add their classes while active and none while not; turning one on or off sends only `setClass` ops.
+- **Environment overrides** apply while active; turning one on or off re-renders the views below it that read the key and see no closer override.
+- **Layout modifiers** (`.padding`, `.frame`) keep their element while inactive, with no sizes and centered alignment, so it has no effect on layout.
+- **Custom modifiers** render their body while active and the content directly while not.
+  When one turns on, the content's existing node moves into the body, where the first `content` placeholder is, and its elements are moved with `insert` rather than created again.
+  When it turns off, the content's elements are moved out before the body is removed.
+  A body without a placeholder unmounts the content, and a second placeholder mounts a new copy.
+  The modifier's own `@State` is kept while it is off; views inside the body, other than the content, start fresh each time it turns on.
+
+## Updates
+
+The runtime keeps a graph of mounted views and reconciles each new value against it by structural identity: the path of tuple positions, conditional branches and `ForEach` ids, together with each view's type.
+
+- The same identity updates in place: the old and new element descriptions are diffed, and only changed classes, attributes, styles, text and input values are sent.
+- A different branch or type unmounts the old subtree with one `remove` per top-level element, and mounts the new one, assembled off-screen and inserted before the next sibling's first element.
+- Event handlers keep their handler ids across updates; a new closure costs no ops.
+- `ForEach` children are matched by id. Removed ids are unmounted, new ids mounted, and only children outside the longest run already in order are moved, one `insert` per top-level element. If two elements share an id, the first is shown and the runtime warns.
+- A composite view whose type is `Equatable` and whose value is unchanged is not re-evaluated.
+
+## State and dependencies
+
+While the runtime evaluates a view, it records what the view reads: `@State` values (directly or through a `Binding`), `@Environment` values, and properties of `@Observable` models.
+Primitives' own reads count too; a `Toggle` bound to a parent's state depends on that state.
+
+- **Keeping state.** On a view's first render, the runtime keeps the boxes of its `@State` properties, found with `Mirror` in declaration order, as the view's storage. Later values of the view are linked to that storage before `body` runs. `@State` must be a stored property of the view or custom modifier itself; state inside a nested struct is not found.
+- **Invalidation.** A write marks the readers dirty. Writing a value equal to the current one, for an `Equatable` type, marks nothing. A write during a `body` is applied in the next pass, with a warning.
+- **Environment.** A view's environment is the defaults with every `.environment` override above it applied. When an override's value changes, only views below it that read that key, and see no closer override of the same key, are marked dirty. Values whose type isn't `Equatable` always count as changed.
+- **Observation.** Each evaluation runs inside `withObservationTracking`. Its change callback may arrive on any thread, so it hops to the main actor before marking the view dirty.
+- **Update passes.** The runtime asks its `FrameScheduler` for a frame when something becomes dirty, and at most once until that frame runs. The pass re-renders dirty views parents first and sends one frame, so several changes in one turn cost one pass. A parent's re-render reaches its child views as in "Updates" above; a child that is `Equatable` and unchanged is skipped unless it is dirty itself.
+- **Unmounted views.** References to views carry a generation, so a change that arrives after a view was unmounted, or after its slot was reused, is ignored.
+
+## Diagnostics
+
+`Runtime` and `HeadlessHost` take a `RuntimeDiagnostics`.
+`.development`, the default in debug builds, runs checks for mistakes that compile and run but quietly lose state; `.off`, the default in release builds, skips them.
+Warnings about errors that did happen, such as duplicate `ForEach` ids or a write during `body`, are reported either way.
+
+The development checks look for unstable identity, and report each `ForEach` once:
+
+- **Ids that change on every read.** The runtime reads a `ForEach`'s ids a second time from the same data; if they differ, an id is computed fresh on each access, such as `var id: UUID { UUID() }`.
+- **Ids created in `body`.** When a `ForEach` replaces every item, with the same number of items, on 3 updates in a row, its ids are probably made while building the data, such as `names.map { Row(id: UUID(), name: $0) }`.
+  An update that keeps any id, or changes the count, resets the streak.
+  Paging through pages of equal size can trigger it too, which is why the warning says "probably".

@@ -1,0 +1,10 @@
+{
+  "description": "A VStack is as large as its content, with the default spacing between children aligned to the leading edge.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 80, "height": 76 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 40, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 28, "width": 80, "height": 10 },
+    { "element": "spar-frame", "x": 0, "y": 46, "width": 60, "height": 30 }
+  ]
+}

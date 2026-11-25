@@ -1,0 +1,7 @@
+{
+  "description": "A create op missing its kind.",
+  "error": {
+    "code": "truncated",
+    "offset": 10
+  }
+}

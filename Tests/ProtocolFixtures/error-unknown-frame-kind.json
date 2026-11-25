@@ -1,0 +1,7 @@
+{
+  "description": "Frame kind 0x02.",
+  "error": {
+    "code": "unknownFrameKind",
+    "offset": 3
+  }
+}

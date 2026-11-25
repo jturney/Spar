@@ -1,0 +1,7 @@
+{
+  "description": "The header declares five payload bytes; three follow.",
+  "error": {
+    "code": "truncated",
+    "offset": 11
+  }
+}

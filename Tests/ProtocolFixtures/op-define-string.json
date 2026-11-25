@@ -1,0 +1,6 @@
+{
+  "description": "defineString adds a string to the session table.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "div" }
+  ]
+}

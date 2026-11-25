@@ -1,0 +1,55 @@
+// swift-tools-version: 6.4
+
+import PackageDescription
+
+let package = Package(
+    name: "Spar",
+    platforms: [.macOS(.v14)],
+    products: [
+        .library(name: "SparUI", targets: ["SparUI"]),
+        .library(name: "SparHeadless", targets: ["SparHeadless"]),
+        .library(name: "SparWasm", targets: ["SparWasm"]),
+        .executable(name: "Counter", targets: ["Counter"]),
+        .executable(name: "FormDemo", targets: ["FormDemo"]),
+    ],
+    dependencies: [
+        // The Wasm bridge's only dependency: the browser event loop and JS interop.
+        .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", exact: "0.63.0")
+    ],
+    targets: [
+        // Framework modules. Dependencies only point downward.
+        .target(name: "SparProtocol"),
+        .target(name: "SparCore"),
+        .target(name: "SparRuntime", dependencies: ["SparCore", "SparProtocol"]),
+        .target(
+            name: "SparUI",
+            dependencies: [
+                "SparCore", "SparRuntime",
+                .target(name: "SparWasm", condition: .when(platforms: [.wasi])),
+            ]),
+        .target(name: "SparHeadless", dependencies: ["SparRuntime", "SparProtocol"]),
+        .target(
+            name: "SparWasm",
+            dependencies: [
+                "SparRuntime", "SparProtocol",
+                .product(
+                    name: "JavaScriptKit", package: "JavaScriptKit",
+                    condition: .when(platforms: [.wasi])),
+                .product(
+                    name: "JavaScriptEventLoop", package: "JavaScriptKit",
+                    condition: .when(platforms: [.wasi])),
+            ]),
+
+        // Examples.
+        .executableTarget(name: "Counter", dependencies: ["SparUI"], path: "Examples/Counter"),
+        .executableTarget(name: "FormDemo", dependencies: ["SparUI"], path: "Examples/FormDemo"),
+
+        // Tests.
+        .testTarget(name: "SparCoreTests", dependencies: ["SparCore"]),
+        .testTarget(
+            name: "SparRuntimeTests",
+            dependencies: ["SparCore", "SparProtocol", "SparRuntime", "SparHeadless"]),
+        .testTarget(name: "SparProtocolTests", dependencies: ["SparProtocol"]),
+    ],
+    swiftLanguageModes: [.v6]
+)

@@ -1,0 +1,13 @@
+{
+  "description": "Empty, escaped, multi-byte and multi-scalar strings.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "" },
+    { "op": "defineString", "sid": 2, "value": "quote \" backslash \\ newline \n tab \t nul \u0000" },
+    { "op": "defineString", "sid": 3, "value": "héllo" },
+    { "op": "defineString", "sid": 4, "value": "€ 12,500.00" },
+    { "op": "defineString", "sid": 5, "value": "日本語" },
+    { "op": "defineString", "sid": 6, "value": "𝄞" },
+    { "op": "defineString", "sid": 7, "value": "👩‍💻" },
+    { "op": "defineString", "sid": 8, "value": "é" }
+  ]
+}

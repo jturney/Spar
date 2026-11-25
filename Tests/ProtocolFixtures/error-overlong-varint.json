@@ -1,0 +1,7 @@
+{
+  "description": "Node id 2 written in two bytes.",
+  "error": {
+    "code": "overlongVarint",
+    "offset": 9
+  }
+}

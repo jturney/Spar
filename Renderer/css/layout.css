@@ -1,0 +1,121 @@
+/*
+ * Layout: the CSS half of the rules in docs/layout.md. Structure only; sizes come from tokens.
+ *
+ * The runtime marks each element that takes all the space it is offered with spar-fill-h
+ * (horizontally) or spar-fill-v (vertically). These rules only read those classes on direct
+ * children, so flexibility never depends on anything CSS would have to infer.
+ */
+
+/* Containers. The root, padding and frames stack their children vertically. */
+.spar-root,
+.spar-vstack,
+.spar-hstack,
+.spar-padding,
+.spar-frame {
+  display: flex;
+  box-sizing: border-box;
+  gap: var(--spar-space-2);
+}
+
+.spar-root,
+.spar-vstack,
+.spar-padding,
+.spar-frame {
+  flex-direction: column;
+}
+
+.spar-hstack {
+  flex-direction: row;
+}
+
+/* Children keep their size; content that doesn't fit overflows. */
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-frame) > * {
+  flex-shrink: 0;
+}
+
+.spar-fill-h,
+.spar-fill-v {
+  box-sizing: border-box;
+}
+
+/* The root and padding place content at the top leading corner. */
+.spar-root,
+.spar-padding {
+  justify-content: flex-start;
+  align-items: flex-start;
+}
+
+/* Stacks: alignment across the axis, content centered along it. */
+.spar-vstack,
+.spar-hstack {
+  justify-content: center;
+}
+
+.spar-vstack.spar-align-leading,
+.spar-hstack.spar-align-top {
+  align-items: flex-start;
+}
+
+.spar-vstack.spar-align-center,
+.spar-hstack.spar-align-center {
+  align-items: center;
+}
+
+.spar-vstack.spar-align-trailing,
+.spar-hstack.spar-align-bottom {
+  align-items: flex-end;
+}
+
+/* Frames place their content with their alignment. */
+.spar-frame {
+  justify-content: center;
+  align-items: center;
+}
+
+:is(.spar-frame-top-leading, .spar-frame-top, .spar-frame-top-trailing) {
+  justify-content: flex-start;
+}
+
+:is(.spar-frame-bottom-leading, .spar-frame-bottom, .spar-frame-bottom-trailing) {
+  justify-content: flex-end;
+}
+
+:is(.spar-frame-top-leading, .spar-frame-leading, .spar-frame-bottom-leading) {
+  align-items: flex-start;
+}
+
+:is(.spar-frame-top-trailing, .spar-frame-trailing, .spar-frame-bottom-trailing) {
+  align-items: flex-end;
+}
+
+/* Flexible children: grow along a row or column, fill across it. */
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame) > .spar-fill-v,
+.spar-hstack > .spar-fill-h {
+  flex-grow: 1;
+}
+
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame) > .spar-fill-h,
+.spar-hstack > .spar-fill-v {
+  align-self: stretch;
+}
+
+/* A frame with a finite maximum fills up to it, then the parent's alignment places it. */
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame) > .spar-capped-h {
+  align-self: auto;
+  width: 100%;
+}
+
+.spar-hstack > .spar-capped-v {
+  align-self: auto;
+  height: 100%;
+}
+
+/* Spacers: no size outside a stack; inside one, at least their minimum length along it. */
+.spar-spacer {
+  flex: 0 0 0;
+}
+
+.spar-vstack > .spar-spacer,
+.spar-hstack > .spar-spacer {
+  flex: 1 0 var(--spar-min-length, var(--spar-space-2));
+}

@@ -1,0 +1,7 @@
+{
+  "description": "A string holding an encoded UTF-16 surrogate.",
+  "error": {
+    "code": "invalidUTF8",
+    "offset": 11
+  }
+}

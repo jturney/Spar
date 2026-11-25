@@ -1,0 +1,11 @@
+{
+  "description": "A Spacer in a VStack makes it fill a fixed height; the frame is as wide as the stack.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 60, "height": 120 },
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 60, "height": 120 },
+    { "element": "spar-frame", "x": 10, "y": 0, "width": 40, "height": 20 },
+    { "element": "spar-spacer", "x": 30, "y": 28, "width": 0, "height": 64 },
+    { "element": "spar-frame", "x": 0, "y": 100, "width": 60, "height": 20 }
+  ]
+}

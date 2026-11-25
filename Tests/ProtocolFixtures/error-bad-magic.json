@@ -1,0 +1,7 @@
+{
+  "description": "The frame does not start with \"UI\".",
+  "error": {
+    "code": "badMagic",
+    "offset": 0
+  }
+}

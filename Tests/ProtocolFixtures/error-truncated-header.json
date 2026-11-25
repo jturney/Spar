@@ -1,0 +1,7 @@
+{
+  "description": "Fewer than eight bytes.",
+  "error": {
+    "code": "truncated",
+    "offset": 3
+  }
+}

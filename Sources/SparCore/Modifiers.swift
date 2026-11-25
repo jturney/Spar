@@ -1,0 +1,148 @@
+/// Changes how a view looks or behaves, applied with ``View/modifier(_:)``.
+///
+/// A modifier written in an app describes its result in ``body(content:)``, where `content`
+/// stands for the view being modified:
+///
+/// ```swift
+/// struct Card: ViewModifier {
+///     func body(content: Content) -> some View {
+///         VStack { content }
+///     }
+/// }
+/// ```
+///
+/// Built-in modifiers such as ``FontModifier`` have a body of type `Never`; the runtime turns
+/// them into styles on the modified view rather than extra nodes.
+@MainActor
+public protocol ViewModifier {
+    /// The type of view the modifier produces.
+    associatedtype Body: View
+
+    /// The placeholder for the view being modified.
+    typealias Content = ViewModifierContent<Self>
+
+    /// Describes the modified view in terms of `content`.
+    @ViewBuilder func body(content: Content) -> Body
+}
+
+/// The view being modified, as seen from inside ``ViewModifier/body(content:)``.
+public struct ViewModifierContent<Modifier: ViewModifier>: View {
+    package init() {}
+
+    /// Primitive views have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+/// A view with a modifier applied.
+public struct ModifiedContent<Content: View, Modifier: ViewModifier>: View {
+    /// The view being modified.
+    package let content: Content
+    /// The modifier.
+    package let modifier: Modifier
+
+    /// Creates a view with a modifier applied.
+    public init(content: Content, modifier: Modifier) {
+        self.content = content
+        self.modifier = modifier
+    }
+
+    /// Primitive views have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+extension View {
+    /// Applies a modifier to this view.
+    public func modifier<Modifier: ViewModifier>(
+        _ modifier: Modifier
+    ) -> ModifiedContent<Self, Modifier> {
+        ModifiedContent(content: self, modifier: modifier)
+    }
+
+    /// Applies a modifier to this view only while `isActive` is true, keeping the view's
+    /// identity either way.
+    ///
+    /// ```swift
+    /// Text(row.name)
+    ///     .modifier(Highlight(), when: row.isSelected)
+    /// ```
+    ///
+    /// Turning the modifier on or off never remounts the view, so its state, and the state of
+    /// everything inside it, survives. The modifier's own `@State` is kept while it is off.
+    ///
+    /// There is deliberately no `.if { }` that transforms the view with a closure: the two
+    /// branches of such a closure are different views, so switching between them would remount
+    /// the view and lose its state.
+    public func modifier<Modifier: ViewModifier>(
+        _ modifier: Modifier, when isActive: Bool
+    ) -> ModifiedContent<Self, ConditionalModifier<Modifier>> {
+        self.modifier(ConditionalModifier(modifier: modifier, isActive: isActive))
+    }
+
+    /// Sets the font of text in this view.
+    public func font(_ font: Font) -> ModifiedContent<Self, FontModifier> {
+        modifier(FontModifier(font: font))
+    }
+}
+
+/// Sets the font of text in the modified view. Apply it with ``View/font(_:)``.
+public struct FontModifier: ViewModifier, Equatable {
+    /// The font to apply.
+    package let font: Font
+
+    package init(font: Font) {
+        self.font = font
+    }
+
+    /// Built-in modifiers have no body.
+    public func body(content: Content) -> Never { primitiveBody(of: Self.self) }
+}
+
+/// A modifier applied only while it is active. Apply it with ``View/modifier(_:when:)``.
+public struct ConditionalModifier<Wrapped: ViewModifier>: ViewModifier {
+    /// The modifier applied while active.
+    package let modifier: Wrapped
+    /// Whether the modifier is applied.
+    package let isActive: Bool
+
+    package init(modifier: Wrapped, isActive: Bool) {
+        self.modifier = modifier
+        self.isActive = isActive
+    }
+
+    /// Built-in modifiers have no body.
+    public func body(content: Content) -> Never { primitiveBody(of: Self.self) }
+}
+
+/// A font from the design system's type scale.
+///
+/// Fonts name design tokens rather than sizes, so the whole type scale can be tuned in one place.
+public struct Font: Hashable, Sendable {
+    package enum Style: String, Sendable {
+        case largeTitle, title, headline, body, caption
+    }
+
+    package var style: Style
+    package var monospacedDigits = false
+
+    package init(style: Style) {
+        self.style = style
+    }
+
+    /// The largest style, for the main title of a screen.
+    public static let largeTitle = Font(style: .largeTitle)
+    /// The style for section and card titles.
+    public static let title = Font(style: .title)
+    /// The style for emphasized labels and row titles.
+    public static let headline = Font(style: .headline)
+    /// The default style for running text and controls.
+    public static let body = Font(style: .body)
+    /// The style for secondary information and annotations.
+    public static let caption = Font(style: .caption)
+
+    /// This font with tabular figures, so digits line up in columns.
+    public func monospacedDigit() -> Font {
+        var font = self
+        font.monospacedDigits = true
+        return font
+    }
+}

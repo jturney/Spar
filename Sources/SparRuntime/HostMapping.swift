@@ -1,0 +1,248 @@
+import SparCore
+import SparProtocol
+
+/// How each primitive maps to an element. The CSS for these classes lives with the renderer.
+///
+/// `extraClasses` are the classes built-in modifiers above the element pass down.
+@MainActor
+func elementRendering(for view: any View, extraClasses: [String]) -> ElementRendering? {
+    if let text = view as? Text {
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "span", classes: ["spar-text"] + extraClasses, text: text.content))
+    }
+    if let stack = view as? any StackProtocol {
+        var description = ElementDescription(
+            kind: "div",
+            classes: [
+                stack.axis == .vertical ? "spar-vstack" : "spar-hstack",
+                "spar-align-\(stack.crossAlignment)",
+            ] + extraClasses)
+        if let spacing = stack.stackSpacing {
+            description.styles["gap"] = .string(cssLength(spacing))
+        }
+        return ElementRendering(
+            description: description, content: stack.stackContent, layout: .stack(stack.axis))
+    }
+    if let spacer = view as? Spacer {
+        var description = ElementDescription(kind: "div", classes: ["spar-spacer"] + extraClasses)
+        if let minLength = spacer.minLength {
+            description.styles["--spar-min-length"] = .string(cssLength(minLength))
+        }
+        return ElementRendering(description: description, layout: .spacer)
+    }
+    if let button = view as? any ButtonProtocol {
+        let action = button.buttonAction
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "button", classes: ["spar-button"] + extraClasses,
+                attributes: ["type": .string("button")]),
+            actions: ["click": { _ in action() }],
+            content: button.labelView,
+            layout: .wrapper(forces: [], blocks: []))
+    }
+    if let toggle = view as? Toggle {
+        let isOn = toggle.isOn
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "button", classes: ["spar-toggle"] + extraClasses,
+                attributes: [
+                    "type": .string("button"),
+                    "role": .string("switch"),
+                    "aria-checked": .string(isOn.wrappedValue ? "true" : "false"),
+                ],
+                text: toggle.title),
+            actions: ["click": { _ in isOn.wrappedValue.toggle() }])
+    }
+    if let field = view as? TextField {
+        let text = field.text
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "input", classes: ["spar-textfield"] + extraClasses,
+                attributes: ["type": .string("text"), "placeholder": .string(field.prompt)],
+                inputValue: text.wrappedValue),
+            actions: [
+                "input": { event in
+                    if let value = event.value {
+                        text.wrappedValue = value
+                    }
+                }
+            ],
+            layout: .fixed(.horizontal))
+    }
+    return nil
+}
+
+/// The wrapping element of a layout modifier, or `nil` for any other modifier.
+///
+/// An inactive conditional layout modifier keeps its element, with no sizes, so its content
+/// keeps its place; such an element has no effect on layout.
+@MainActor
+func layoutRendering(
+    for modifier: any ViewModifier, isActive: Bool, content: any View, extraClasses: [String],
+    warn: (String) -> Void
+) -> ElementRendering? {
+    if let padding = modifier as? PaddingModifier {
+        var description = ElementDescription(kind: "div", classes: ["spar-padding"] + extraClasses)
+        var length: PatchBatchBuilder.Value = .string("var(--spar-space-4)")
+        var isValid = true
+        if let points = padding.length {
+            if points.isFinite, points >= 0 {
+                length = .string(cssLength(points))
+            } else {
+                warn("padding of \(points) is not a finite, non-negative length; ignoring it")
+                isValid = false
+            }
+        }
+        if isActive, isValid {
+            for (edge, property) in paddingProperties where padding.edges.contains(edge) {
+                description.styles[property] = length
+            }
+        }
+        return ElementRendering(
+            description: description, content: content, layout: .wrapper(forces: [], blocks: []))
+    }
+    if let frame = modifier as? FrameModifier {
+        let alignment = isActive ? frame.alignment : .center
+        var description = ElementDescription(
+            kind: "div",
+            classes: ["spar-frame", "spar-frame-\(alignmentName(alignment))"] + extraClasses)
+        var forces: Fill = []
+        var blocks: Fill = []
+        if isActive {
+            for axis in [FrameAxis.horizontal, .vertical] {
+                let constraint = axis.constraint(of: frame)
+                guard let valid = validated(constraint, axis: axis, warn: warn) else { continue }
+                if let size = valid.size {
+                    description.styles[axis.property("")] = .string(cssLength(size))
+                    blocks.insert(axis.fill)
+                }
+                if let minimum = valid.minimum {
+                    description.styles[axis.property("min-")] = .string(cssLength(minimum))
+                }
+                if let maximum = valid.maximum {
+                    forces.insert(axis.fill)
+                    if maximum.isFinite {
+                        description.styles[axis.property("max-")] = .string(cssLength(maximum))
+                        description.classes.append(
+                            axis == .horizontal ? "spar-capped-h" : "spar-capped-v")
+                    }
+                }
+            }
+        }
+        return ElementRendering(
+            description: description, content: content,
+            layout: .wrapper(forces: forces, blocks: blocks))
+    }
+    return nil
+}
+
+private let paddingProperties: [(Edge, String)] = [
+    (.top, "padding-block-start"), (.leading, "padding-inline-start"),
+    (.bottom, "padding-block-end"), (.trailing, "padding-inline-end"),
+]
+
+/// The name of an alignment as a class suffix: `top-leading`, `center`, `bottom`, ....
+private func alignmentName(_ alignment: Alignment) -> String {
+    let vertical =
+        switch alignment.vertical {
+        case .top: "top"
+        case .center: ""
+        case .bottom: "bottom"
+        }
+    let horizontal =
+        switch alignment.horizontal {
+        case .leading: "leading"
+        case .center: ""
+        case .trailing: "trailing"
+        }
+    let parts = [vertical, horizontal].filter { !$0.isEmpty }
+    return parts.isEmpty ? "center" : parts.joined(separator: "-")
+}
+
+@MainActor
+private enum FrameAxis {
+    case horizontal, vertical
+
+    var fill: Fill { self == .horizontal ? .horizontal : .vertical }
+
+    func property(_ prefix: String) -> String {
+        prefix + (self == .horizontal ? "width" : "height")
+    }
+
+    func constraint(of frame: FrameModifier) -> FrameConstraint {
+        switch self {
+        case .horizontal:
+            FrameConstraint(size: frame.width, minimum: frame.minWidth, maximum: frame.maxWidth)
+        case .vertical:
+            FrameConstraint(size: frame.height, minimum: frame.minHeight, maximum: frame.maxHeight)
+        }
+    }
+}
+
+private struct FrameConstraint {
+    var size: Double?
+    var minimum: Double?
+    var maximum: Double?
+}
+
+/// The constraint for one axis, or `nil`, with a warning, when it can't be met: a size or
+/// minimum that isn't finite and non-negative, a maximum that is negative or NaN, or a
+/// minimum above the maximum.
+private func validated(
+    _ constraint: FrameConstraint, axis: FrameAxis, warn: (String) -> Void
+) -> FrameConstraint? {
+    let name = axis == .horizontal ? "width" : "height"
+    for (label, value) in [(name, constraint.size), ("minimum \(name)", constraint.minimum)] {
+        if let value, !(value.isFinite && value >= 0) {
+            warn(
+                "frame \(label) of \(value) is not a finite, non-negative length; ignoring the \(name)"
+            )
+            return nil
+        }
+    }
+    if let maximum = constraint.maximum, !(maximum >= 0) {
+        warn(
+            "frame maximum \(name) of \(maximum) is negative or not a number; ignoring the \(name)")
+        return nil
+    }
+    if let minimum = constraint.minimum, let maximum = constraint.maximum, minimum > maximum {
+        warn(
+            "frame minimum \(name) \(minimum) is above its maximum \(maximum); ignoring the \(name)"
+        )
+        return nil
+    }
+    return constraint
+}
+
+/// The classes a built-in modifier adds to the elements below it, or `nil` if it is not one the
+/// runtime knows.
+@MainActor
+func classes(for modifier: any ViewModifier) -> [String]? {
+    if let font = modifier as? FontModifier {
+        let style = kebabCase(font.font.style.rawValue)
+        return ["spar-font-\(style)"] + (font.font.monospacedDigits ? ["spar-tabular-nums"] : [])
+    }
+    return nil
+}
+
+/// A length in CSS pixels, without a trailing `.0` for whole numbers.
+func cssLength(_ points: Double) -> String {
+    if points.rounded() == points, abs(points) < 1e15 {
+        return "\(Int64(points))px"
+    }
+    return "\(points)px"
+}
+
+/// `largeTitle` to `large-title`.
+func kebabCase(_ name: String) -> String {
+    var result = ""
+    for character in name {
+        if character.isUppercase {
+            result += "-" + character.lowercased()
+        } else {
+            result.append(character)
+        }
+    }
+    return result
+}

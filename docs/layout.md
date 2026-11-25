@@ -1,0 +1,83 @@
+# Layout
+
+The layout rules every backend must follow.
+They are Spar's own rules, not "whatever CSS does": the DOM backend implements them with the CSS in `Renderer/css/layout.css`, and the browser tests check them against hand-worked geometry.
+
+Lengths are CSS pixels.
+Leading and trailing follow the reading direction: in left-to-right text, leading is left.
+
+## Flexibility
+
+A view is either as large as its content along an axis, or **flexible** along it: it takes all the space its parent offers there.
+Flexibility comes from a few views and spreads outward through every container, up to the root or to a frame that fixes that axis.
+
+| View | Horizontally flexible | Vertically flexible |
+| --- | --- | --- |
+| `Spacer` | in an `HStack` | in a `VStack` |
+| `HStack` | if a child is; a `Spacer` child counts | if a child other than a `Spacer` is |
+| `VStack` | if a child other than a `Spacer` is | if a child is; a `Spacer` child counts |
+| `.padding` | if its content is | if its content is |
+| `Button` | if its label is | if its label is |
+| `.frame(width:height:)` | no, when it gives a width; otherwise if its content is | the same, for the height |
+| `.frame(minWidth:maxWidth:...)` | yes, when it gives a maximum width; otherwise if its content is | the same, for the height |
+| `TextField` | yes | no |
+| `Text`, `Toggle` | no | no |
+
+The runtime works flexibility out and sends it to the renderer as the classes `spar-fill-h` and `spar-fill-v`, so the CSS only ever looks at an element's direct children.
+When a change makes an element gain or lose flexibility, the runtime updates that element and each container around it whose flexibility changes as a result, in the same frame.
+
+## Stacks
+
+- A stack places its children in a line, with its spacing between each pair: the `spacing` argument, or 8 px (`--spar-space-2`) when it's `nil`.
+- Across the line, the stack's alignment places each child: `leading`, `center` or `trailing` for a `VStack`, and `top`, `center` or `bottom` for an `HStack`.
+  A child that is flexible across the line fills it instead.
+- A stack that isn't flexible along its line is exactly as long as its children and spacing.
+- When a flexible stack is longer than that, the leftover space is shared equally among its children that are flexible along the line, on top of each child's own size.
+  A stack that has leftover space and no flexible child to give it to centers its children.
+- Children never shrink. Children that don't fit overflow the stack.
+
+## Spacer
+
+- In a stack, a `Spacer` is at least its minimum length along the stack's line: `minLength`, or 8 px (`--spar-space-2`) when it's `nil`.
+  It has no size across the line.
+- Leftover space makes it longer, as for any flexible child.
+- Outside a stack, a `Spacer` has no size.
+
+## Padding
+
+- `.padding` adds space inside a wrapping element, on the chosen edges: the given length, or 16 px (`--spar-space-4`) when none is given.
+- The padded view is as large as its content plus the padding, unless the content is flexible.
+- A length that is negative, infinite or NaN is reported as a warning and ignored: the modifier adds no space.
+
+## Frame
+
+- `.frame(width:height:alignment:)` gives the view exactly the width, the height or both.
+  An axis left `nil` is as large as the content.
+- `.frame(minWidth:maxWidth:minHeight:maxHeight:alignment:)` limits the size:
+  - with a maximum, the frame is flexible along that axis, up to the maximum (`.infinity` for no limit), and its parent's alignment places it;
+  - with only a minimum, the frame is as large as its content but no smaller than the minimum.
+- The frame places its content with `alignment`, centered by default.
+- Content larger than the frame overflows it equally on both sides around the alignment point, and doesn't change the frame's size.
+  It isn't clipped.
+- A size or minimum that is negative, infinite or NaN, a maximum that is negative or NaN, or a minimum above the maximum, is reported as a warning, and that axis is left unconstrained.
+
+## Content with several views
+
+The root, a padding and a frame each lay out content made of several views in a column with the default spacing, like a `VStack`.
+The root and a padding align that column to the leading edge, and a frame uses its own alignment.
+
+## Root
+
+The renderer's container, `spar-root`, is as large as the page makes it.
+It places its content at the top leading corner; flexible content fills it.
+To center content, give it `.frame(maxWidth: .infinity, maxHeight: .infinity)`.
+
+## Not yet specified
+
+Text wrapping and truncation, and stack priorities beyond equal sharing, come with the text styles.
+
+## Tests
+
+The cases in `Tests/LayoutFixtures/` are frames rendered by the Swift runtime, with every layout element's rectangle worked out by hand from these rules.
+`LayoutFixtureTests` keeps the frames and the rectangles in step with the runtime, and `Renderer/browser/layout.spec.ts` applies each frame in Chromium and WebKit and compares the geometry.
+After an intended change, regenerate the files with `SPAR_REGENERATE_FIXTURES=1 swift test --filter LayoutFixtureTests` and review the diff.

@@ -1,0 +1,8 @@
+.DS_Store
+/.build/
+/.swiftpm/
+*.xcodeproj
+/Renderer/node_modules/
+/Renderer/dist/
+/Renderer/test-results/
+/Renderer/playwright-report/

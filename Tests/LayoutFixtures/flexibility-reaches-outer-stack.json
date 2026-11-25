@@ -1,0 +1,13 @@
+{
+  "description": "An HStack made flexible by its Spacer makes the VStack around it flexible too, so both fill the frame.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 300, "height": 58 },
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 300, "height": 58 },
+    { "element": "spar-hstack", "x": 0, "y": 0, "width": 300, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 40, "height": 20 },
+    { "element": "spar-spacer", "x": 48, "y": 10, "width": 204, "height": 0 },
+    { "element": "spar-frame", "x": 260, "y": 0, "width": 40, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 28, "width": 100, "height": 30 }
+  ]
+}

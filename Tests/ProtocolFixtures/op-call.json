@@ -1,0 +1,12 @@
+{
+  "description": "call with no arguments and with one of each value type.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "input" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "defineString", "sid": 2, "value": "focus" },
+    { "op": "call", "node": 2, "method": 2, "args": [] },
+    { "op": "defineString", "sid": 3, "value": "scrollIntoView" },
+    { "op": "defineString", "sid": 4, "value": "center" },
+    { "op": "call", "node": 2, "method": 3, "args": [{ "type": "null" }, { "type": "bool", "value": false }, { "type": "bool", "value": true }, { "type": "int", "value": -7 }, { "type": "float", "bits": "3fe0000000000000" }, { "type": "string", "sid": 4 }] }
+  ]
+}

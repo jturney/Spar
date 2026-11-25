@@ -1,0 +1,13 @@
+{
+  "description": "insert appends, inserts before a sibling, and moves.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "li" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "create", "node": 3, "kind": 1 },
+    { "op": "create", "node": 4, "kind": 1 },
+    { "op": "insert", "parent": 1, "child": 2, "before": 0 },
+    { "op": "insert", "parent": 1, "child": 3, "before": 2 },
+    { "op": "insert", "parent": 1, "child": 4, "before": 0 },
+    { "op": "insert", "parent": 1, "child": 2, "before": 3 }
+  ]
+}

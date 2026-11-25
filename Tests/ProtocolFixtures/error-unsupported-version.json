@@ -1,0 +1,7 @@
+{
+  "description": "Protocol version 2.",
+  "error": {
+    "code": "unsupportedVersion",
+    "offset": 2
+  }
+}

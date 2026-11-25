@@ -1,0 +1,9 @@
+{
+  "description": "setInputValue carries a value and a sequence number.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "input" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "defineString", "sid": 2, "value": "12,500" },
+    { "op": "setInputValue", "node": 2, "value": 2, "seq": 7 }
+  ]
+}

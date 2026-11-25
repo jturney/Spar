@@ -1,0 +1,54 @@
+import SparCore
+import SparProtocol
+
+/// Everything the renderer needs to know about one primitive's element, as plain data.
+///
+/// The runtime emits a new element from a description, and diffs two descriptions of the same
+/// element to emit only the ops for what changed.
+struct ElementDescription: Equatable {
+    var kind: String
+    var classes: [String] = []
+    var attributes: [String: PatchBatchBuilder.Value] = [:]
+    var styles: [String: PatchBatchBuilder.Value] = [:]
+    /// The content of the one text node the element owns, if any.
+    var text: String?
+    /// The value of a text input.
+    var inputValue: String?
+}
+
+/// What a handler does with an event.
+typealias EventAction = @MainActor (EventPayload) -> Void
+
+/// The axes along which a view takes all the space it is offered.
+struct Fill: OptionSet, Hashable {
+    let rawValue: UInt8
+
+    static let horizontal = Fill(rawValue: 1 << 0)
+    static let vertical = Fill(rawValue: 1 << 1)
+
+    /// The classes that tell the layout CSS.
+    var classes: [String] {
+        (contains(.horizontal) ? ["spar-fill-h"] : [])
+            + (contains(.vertical) ? ["spar-fill-v"] : [])
+    }
+}
+
+/// How an element's flexibility follows from the elements inside it. See `docs/layout.md`.
+enum LayoutRule: Equatable {
+    /// Flexible along exactly these axes, whatever it holds.
+    case fixed(Fill)
+    /// Flexible along its parent stack's axis; the stack accounts for that.
+    case spacer
+    /// Flexible where a child is; a `Spacer` child counts along the stack's axis only.
+    case stack(StackAxis)
+    /// Flexible where its content is, except along `blocks`, and always along `forces`.
+    case wrapper(forces: Fill, blocks: Fill)
+}
+
+/// A primitive rendered as one element, with its handlers and the view inside it, if any.
+struct ElementRendering {
+    var description: ElementDescription
+    var actions: [String: EventAction] = [:]
+    var content: (any View)?
+    var layout: LayoutRule = .fixed([])
+}

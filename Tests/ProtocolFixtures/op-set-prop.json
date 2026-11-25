@@ -1,0 +1,10 @@
+{
+  "description": "setProp sets and then removes an attribute.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "input" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "defineString", "sid": 2, "value": "disabled" },
+    { "op": "setProp", "node": 2, "key": 2, "value": { "type": "bool", "value": true } },
+    { "op": "setProp", "node": 2, "key": 2, "value": { "type": "null" } }
+  ]
+}

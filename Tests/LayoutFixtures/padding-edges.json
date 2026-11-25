@@ -1,0 +1,13 @@
+{
+  "description": "Padding adds the default 16 px on every edge, or a given length on the chosen edges.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 72, "height": 96 },
+    { "element": "spar-padding", "x": 0, "y": 0, "width": 72, "height": 52 },
+    { "element": "spar-frame", "x": 16, "y": 16, "width": 40, "height": 20 },
+    { "element": "spar-padding", "x": 0, "y": 52, "width": 60, "height": 20 },
+    { "element": "spar-frame", "x": 10, "y": 52, "width": 40, "height": 20 },
+    { "element": "spar-padding", "x": 0, "y": 72, "width": 44, "height": 24 },
+    { "element": "spar-frame", "x": 4, "y": 76, "width": 40, "height": 20 }
+  ]
+}

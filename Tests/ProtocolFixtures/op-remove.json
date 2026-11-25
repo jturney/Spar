@@ -1,0 +1,9 @@
+{
+  "description": "remove drops a node and its subtree.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "div" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "insert", "parent": 1, "child": 2, "before": 0 },
+    { "op": "remove", "node": 2 }
+  ]
+}

@@ -1,0 +1,108 @@
+import { existsSync, readFileSync } from "node:fs";
+import { extname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, type Page, test } from "@playwright/test";
+
+/**
+ * Runs the Wasm examples, built by `npm run example -- <Product>` into
+ * `.build/examples/<Product>/web/`, and drives them like a user.
+ */
+
+const examples = new URL("../../.build/examples/", import.meta.url);
+
+const types: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".woff2": "font/woff2",
+  ".map": "application/json",
+};
+
+/** Opens an example, serving its files from disk, and waits for its first render. */
+async function open(page: Page, product: string, firstText: string): Promise<string[]> {
+  const web = new URL(`${product}/web/`, examples);
+  if (!existsSync(fileURLToPath(web))) {
+    throw new Error(`${product} isn't built; run: npm run example -- ${product}`);
+  }
+  const problems: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" || message.type() === "warning") {
+      problems.push(`${message.type()}: ${message.text()}`);
+    }
+  });
+  page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
+  await page.route("http://spar.test/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const file = new URL(`.${path === "/" ? "/index.html" : path}`, web);
+    const type = types[extname(file.pathname)];
+    if (type === undefined || !existsSync(fileURLToPath(file))) {
+      await route.fulfill({ status: 404 });
+      return;
+    }
+    await route.fulfill({ contentType: type, body: readFileSync(fileURLToPath(file)) });
+  });
+  await page.goto("http://spar.test/");
+  await expect(page.getByText(firstText)).toBeVisible();
+  return problems;
+}
+
+test("Counter: each click increments the count", async ({ page }) => {
+  const problems = await open(page, "Counter", "Count: 0");
+  const button = page.getByRole("button", { name: "Increment" });
+  for (let count = 1; count <= 5; count++) {
+    await button.click();
+    await expect(page.getByText(`Count: ${count}`)).toBeVisible();
+  }
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: the toggle shows and hides its content", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const toggle = page.getByRole("switch", { name: "Subscribe to updates" });
+  const detail = page.getByText("You'll get a summary every month.");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(detail).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(detail).toBeVisible();
+  await toggle.click();
+  await expect(detail).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: items are added and removed in order", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const add = page.getByRole("button", { name: "Add item" });
+  await add.click();
+  await add.click();
+  await add.click();
+  await expect(page.getByText(/^Item \d$/)).toHaveText(["Item 1", "Item 2", "Item 3"]);
+  await page.getByRole("button", { name: "Remove first" }).click();
+  await expect(page.getByText(/^Item \d$/)).toHaveText(["Item 2", "Item 3"]);
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: fast typing keeps every character and the cursor", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const field = page.getByPlaceholder("Name");
+  const text = "Ada Lovelace, 1815-1852: the first program!";
+  // No delay between keys, so edits arrive faster than Swift answers them.
+  await field.pressSequentially(text, { delay: 0 });
+  await expect(page.getByText(`Hello, ${text}!`)).toBeVisible();
+  await expect(field).toHaveValue(text);
+  const selection = await field.evaluate((input: HTMLInputElement) => [
+    input.selectionStart,
+    input.selectionEnd,
+  ]);
+  expect(selection).toEqual([text.length, text.length]);
+
+  // Editing in the middle keeps the cursor where the edit was.
+  await field.evaluate((input: HTMLInputElement) => input.setSelectionRange(3, 3));
+  await field.pressSequentially(" King", { delay: 0 });
+  const edited = `Ada King${text.slice(3)}`;
+  await expect(page.getByText(`Hello, ${edited}!`)).toBeVisible();
+  await expect(field).toHaveValue(edited);
+  expect(await field.evaluate((input: HTMLInputElement) => input.selectionStart)).toBe(8);
+  expect(problems).toEqual([]);
+});

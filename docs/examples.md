@@ -1,0 +1,64 @@
+# Examples and the Wasm backend
+
+`Examples/` holds two apps that run in the browser from Swift compiled to WebAssembly:
+
+- **Counter**: one `@State` value, a `Button` and a `Text`.
+- **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, and a `ForEach` list.
+
+## Running one
+
+```
+cd Renderer
+npm ci
+npm run example -- Counter --serve
+```
+
+Then open http://localhost:8080.
+Add `--release` for an optimized build, and `--port <n>` for another port.
+The page is served on localhost only.
+
+The script needs:
+
+- the swift.org Swift toolchain at the version in `.swift-version`. Xcode's toolchain can't link Wasm because it has no `swift-autolink-extract`, so on macOS the script runs `swiftly run swift … +<version>`. Set `SPAR_SWIFT` to use another `swift` command;
+- the Swift SDK for WebAssembly of the same version (`swift sdk install`; see `docs/toolchain.md`). Set `SPAR_WASM_SDK` to use another SDK id.
+
+It builds into `.build/wasm`, apart from native builds, and writes the page to `.build/examples/<Product>/web/`.
+
+## How it fits together
+
+An app is a type that conforms to `App`, marked `@main`:
+
+```swift
+@main
+struct CounterApp: App {
+    var body: some View { Counter() }
+}
+```
+
+1. JavaScriptKit's `PackageToJS` plugin compiles the product to Wasm and generates a loader. The script bundles that loader, the renderer and the `uwasi` WASI shim into one `app.js` with esbuild, so the page loads nothing from other servers.
+2. The page calls `startSpar({ root, load })`. It puts a host object at `globalThis.__sparHost`, then loads the module.
+3. The module's `main` (`App.main()`) installs JavaScriptKit's event loop, which runs Swift tasks on the browser's microtasks, and registers a message handler with the host.
+4. When loading is done, the renderer sends `hello`. Swift checks the protocol version and mounts the app.
+5. Each frame is handed to the host as an address and a length in Wasm memory. The renderer reads it in place, without a copy, and applies it before the call returns, so no view of the memory outlives a call.
+6. Events go back as the JSON messages in `docs/protocol.md`, parsed in Swift by `RendererMessage`, without Foundation.
+
+In a native build, `App.main()` prints that the app needs the Wasm SDK; the native backend comes later.
+
+## Size
+
+Release builds run Binaryen's `wasm-opt` (`-Os`, and stripping debug info).
+The script downloads the pinned version into `.build/tools/` and checks its SHA-256 before using it.
+
+`Examples/wasm-size-budget.json` records each example's measured size and its budget, the measured size plus 10%.
+A release build over its budget fails, locally and in CI.
+Most of each binary is fixed cost (the Swift standard library, the runtime and JavaScriptKit): the two examples differ by about 9 KB.
+Raising a budget is a deliberate edit to that file.
+
+## Tests
+
+`Renderer/browser/examples.spec.ts` drives both examples in Chromium and WebKit: clicks, the toggle, adding and removing list items, and fast typing, checking the field's value and cursor.
+Build the examples first, then run `npm run test:browser`.
+In CI, the Wasm job builds them in release and checks their budgets, and the Browser job tests those builds.
+
+In the Wasm build, an input event reaches Swift synchronously and frames follow on a microtask, so Swift never echoes stale text to a field and the typing test can't exercise the `seq` rule.
+The headless test with simulated latency covers that rule.

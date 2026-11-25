@@ -1,0 +1,215 @@
+/**
+ * Builds a Spar example for the browser, and optionally serves it.
+ *
+ *   node scripts/example.ts <Product> [--release] [--serve] [--port <n>]
+ *
+ * It compiles the product to Wasm with JavaScriptKit's PackageToJS plugin, bundles the
+ * generated loader with the renderer and its WASI shim, and writes a page to
+ * `.build/examples/<Product>/web/`.
+ */
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { homedir } from "node:os";
+import { extname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+const renderer = fileURLToPath(new URL("..", import.meta.url));
+const repository = resolve(renderer, "..");
+
+function fail(message: string): never {
+  console.error(`example: ${message}`);
+  process.exit(1);
+}
+
+const args = process.argv.slice(2);
+const product = args.find((arg) => !arg.startsWith("--") && !/^\d+$/.test(arg));
+if (product === undefined || !/^[A-Za-z][A-Za-z0-9]*$/.test(product)) {
+  fail("usage: node scripts/example.ts <Product> [--release] [--serve] [--port <n>]");
+}
+const release = args.includes("--release");
+const portIndex = args.indexOf("--port");
+const port = portIndex >= 0 ? Number(args[portIndex + 1]) : 8080;
+const swiftVersion = readFileSync(join(repository, ".swift-version"), "utf8").trim();
+const sdk = process.env["SPAR_WASM_SDK"] ?? `swift-${swiftVersion}-RELEASE_wasm`;
+
+/**
+ * The command that runs swift.org's toolchain. Xcode's toolchain can't link Wasm (it has no
+ * swift-autolink-extract), so on macOS this goes through swiftly; set SPAR_SWIFT to override.
+ */
+function swiftCommand(args: string[]): [string, string[]] {
+  const override = process.env["SPAR_SWIFT"];
+  if (override !== undefined) {
+    return [override, args];
+  }
+  const swiftly = join(homedir(), ".swiftly", "bin", "swiftly");
+  if (existsSync(swiftly)) {
+    return [swiftly, ["run", "swift", ...args, `+${swiftVersion}`]];
+  }
+  return ["swift", args];
+}
+
+const output = join(repository, ".build", "examples", product);
+const packaged = join(output, "package");
+const web = join(output, "web");
+
+/** Binaryen's wasm-opt, pinned: PackageToJS uses it to strip debug info and optimize. */
+const binaryen = {
+  version: "version_133",
+  sha256: {
+    "darwin-arm64": "ad66da82ac13f163e424b1643f16c6dfcccc98b5966296b43e52d3cab04f84a8",
+    "linux-x64": "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489",
+  } as Record<string, string>,
+  assets: { "darwin-arm64": "arm64-macos", "linux-x64": "x86_64-linux" } as Record<string, string>,
+};
+
+/** Downloads and checks the pinned wasm-opt once; returns the directory holding it. */
+async function wasmOptDirectory(): Promise<string> {
+  const platform = `${process.platform}-${process.arch}`;
+  const asset = binaryen.assets[platform];
+  const expected = binaryen.sha256[platform];
+  if (asset === undefined || expected === undefined) {
+    fail(`no pinned wasm-opt for ${platform}`);
+  }
+  const tools = join(repository, ".build", "tools");
+  const bin = join(tools, `binaryen-${binaryen.version}`, "bin");
+  if (existsSync(join(bin, "wasm-opt"))) {
+    return bin;
+  }
+  const name = `binaryen-${binaryen.version}-${asset}.tar.gz`;
+  const url = `https://github.com/WebAssembly/binaryen/releases/download/${binaryen.version}/${name}`;
+  console.log(`example: downloading ${name}`);
+  const response = await fetch(url);
+  if (!response.ok) {
+    fail(`couldn't download ${url}: ${response.status}`);
+  }
+  const archive = Buffer.from(await response.arrayBuffer());
+  const actual = createHash("sha256").update(archive).digest("hex");
+  if (actual !== expected) {
+    fail(`${name} has SHA-256 ${actual}, expected ${expected}; not using it`);
+  }
+  mkdirSync(tools, { recursive: true });
+  const archivePath = join(tools, name);
+  writeFileSync(archivePath, archive);
+  const tar = spawnSync("tar", ["-xzf", archivePath, "-C", tools], { stdio: "inherit" });
+  rmSync(archivePath);
+  if (tar.status !== 0 || !existsSync(join(bin, "wasm-opt"))) {
+    fail(`couldn't unpack ${name}`);
+  }
+  return bin;
+}
+
+/** Compiles the product to Wasm and generates its JavaScript loader. */
+function compile(wasmOpt: string): void {
+  // A scratch path of its own, so these builds never mix with native builds from Xcode.
+  const [command, commandArgs] = swiftCommand([
+    "package", "--scratch-path", join(repository, ".build", "wasm"), "--swift-sdk", sdk,
+    "--allow-writing-to-directory", output, "js", "--product", product, "--wasi-runtime", "uwasi", "-c", release ? "release" : "debug",
+    "--output", packaged,
+  ]);
+  const swift = spawnSync(command, commandArgs, {
+    cwd: repository,
+    stdio: "inherit",
+    env: { ...process.env, PATH: `${wasmOpt}:${process.env["PATH"] ?? ""}` },
+  });
+  if (swift.status !== 0) {
+    fail(`swift package js failed for ${product}`);
+  }
+}
+
+/** Bundles the loader, the renderer and the WASI shim, and writes the page. */
+async function assemble(): Promise<void> {
+  rmSync(web, { recursive: true, force: true });
+  mkdirSync(web, { recursive: true });
+  await build({
+    stdin: {
+      contents: [
+        `import { init } from ${JSON.stringify(join(packaged, "index.js"))};`,
+        `import { startSpar } from ${JSON.stringify(join(renderer, "src", "index.ts"))};`,
+        `startSpar({ root: document.getElementById("app"), load: () => init() })`,
+        `  .catch((error) => console.error("[Spar]", error));`,
+      ].join("\n"),
+      resolveDir: renderer,
+      loader: "js",
+    },
+    bundle: true,
+    format: "esm",
+    target: "es2022",
+    sourcemap: true,
+    // The generated loader imports the shim by name; resolve it from the renderer's packages.
+    nodePaths: [join(renderer, "node_modules")],
+    outfile: join(web, "app.js"),
+    logLevel: "warning",
+  });
+  await build({
+    entryPoints: [join(renderer, "css", "spar.css")],
+    bundle: true,
+    loader: { ".woff2": "file" },
+    assetNames: "[name]",
+    outfile: join(web, "spar.css"),
+    logLevel: "warning",
+  });
+  // The loader fetches the module next to itself.
+  copyFileSync(join(packaged, `${product}.wasm`), join(web, `${product}.wasm`));
+  writeFileSync(
+    join(web, "index.html"),
+    readFileSync(join(repository, "Examples", "index.html"), "utf8").replaceAll("{{title}}", product),
+  );
+  const size = statSync(join(web, `${product}.wasm`)).size;
+  console.log(`example: ${product} built in ${web} (${(size / 1024).toFixed(0)} KiB of Wasm)`);
+  if (release) {
+    checkBudget(size);
+  }
+}
+
+/** Fails when a release build is larger than its recorded budget. */
+function checkBudget(size: number): void {
+  const file = join(repository, "Examples", "wasm-size-budget.json");
+  const budgets = (JSON.parse(readFileSync(file, "utf8")) as { budget: Record<string, number> })
+    .budget;
+  const budget = budgets[product];
+  if (budget === undefined) {
+    fail(`${product} has no size budget in Examples/wasm-size-budget.json`);
+  }
+  if (size > budget) {
+    fail(`${product}.wasm is ${size} bytes, over its budget of ${budget}`);
+  }
+  console.log(`example: ${product}.wasm is ${size} bytes, within its budget of ${budget}`);
+}
+
+const types: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".map": "application/json",
+};
+
+/** Serves the page on localhost only. */
+function serve(): void {
+  createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    const file = normalize(join(web, path === "/" ? "index.html" : path));
+    const type = types[extname(file)];
+    if (!file.startsWith(web) || type === undefined) {
+      response.writeHead(404).end();
+      return;
+    }
+    try {
+      const body = readFileSync(file);
+      response.writeHead(200, { "content-type": type, "cache-control": "no-store" }).end(body);
+    } catch {
+      response.writeHead(404).end();
+    }
+  }).listen(port, "127.0.0.1", () => {
+    console.log(`example: serving ${product} at http://localhost:${port}`);
+  });
+}
+
+compile(await wasmOptDirectory());
+await assemble();
+if (args.includes("--serve")) {
+  serve();
+}

@@ -1,0 +1,11 @@
+{
+  "description": "A Spacer makes its HStack fill a fixed frame, and pushes the last box to the trailing edge.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 200, "height": 20 },
+    { "element": "spar-hstack", "x": 0, "y": 0, "width": 200, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 40, "height": 20 },
+    { "element": "spar-spacer", "x": 48, "y": 10, "width": 114, "height": 0 },
+    { "element": "spar-frame", "x": 170, "y": 0, "width": 30, "height": 20 }
+  ]
+}

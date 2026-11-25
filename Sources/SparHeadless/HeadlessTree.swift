@@ -1,0 +1,363 @@
+import SparProtocol
+
+/// A node in a ``HeadlessTree``.
+public struct HeadlessNode: Hashable, Sendable {
+    /// The node's id in the session.
+    public let id: NodeID
+    /// The element kind (`div`, `span`), or `#text` for a text node, or `#root`.
+    public let kind: String
+    /// The text of a text node.
+    public internal(set) var text: String?
+    /// The element's attributes, by name.
+    public internal(set) var attributes: [String: PatchValueText] = [:]
+    /// The element's inline styles, by property.
+    public internal(set) var styles: [String: PatchValueText] = [:]
+    /// The element's class list.
+    public internal(set) var classes: [String] = []
+    /// The events forwarded to Swift, with their handler ids.
+    public internal(set) var listeners: [String: HandlerID] = [:]
+    /// The value of a text input.
+    public internal(set) var inputValue = ""
+    /// The number of `input` events reported for this text input: the `seq` of the latest.
+    public internal(set) var reportedInputSeq: UInt64 = 0
+    /// The child nodes, in order.
+    public internal(set) var children: [NodeID] = []
+    /// The parent node, or ``NodeID/null`` when detached.
+    public internal(set) var parent: NodeID = .null
+
+    /// Whether this is a text node.
+    public var isText: Bool { kind == "#text" }
+}
+
+/// A value from `setProp` or `setStyle`, with its string resolved.
+public enum PatchValueText: Hashable, Sendable, CustomStringConvertible {
+    /// A boolean.
+    case bool(Bool)
+    /// An integer.
+    case int(Int64)
+    /// A float.
+    case float(Double)
+    /// A string.
+    case string(String)
+
+    /// The value as the DOM would show it.
+    public var description: String {
+        switch self {
+        case .bool(let value): "\(value)"
+        case .int(let value): "\(value)"
+        case .float(let value): "\(value)"
+        case .string(let value): value
+        }
+    }
+}
+
+/// Why a frame could not be applied to a ``HeadlessTree``.
+///
+/// The cases mirror the renderer's apply errors in `docs/protocol.md`, so a runtime bug that the
+/// renderer would reject fails a headless test too.
+public enum HeadlessError: Error, Hashable, Sendable {
+    /// The frame did not decode.
+    case malformed(ProtocolError)
+    /// The runtime sent ops that could not be encoded.
+    case unencodable(PatchEncodingError)
+    /// An op named a node that doesn't exist.
+    case unknownNode(NodeID, op: Int)
+    /// A create used an id used before.
+    case duplicateNode(NodeID, op: Int)
+    /// An op used a string id that isn't defined.
+    case unknownString(StringID, op: Int)
+    /// A `defineString` was out of order.
+    case stringOutOfOrder(StringID, op: Int)
+    /// An op was applied to the wrong kind of node.
+    case wrongNodeType(NodeID, op: Int)
+    /// An insert or remove broke the tree's rules.
+    case invalidInsert(NodeID, op: Int)
+}
+
+/// An in-memory stand-in for the renderer's DOM, for tests.
+///
+/// It applies frames with the renderer's rules and rejects anything the renderer would reject.
+/// Unlike the renderer it applies ops one at a time, so a rejected frame may be partly applied;
+/// tests treat any rejection as a failure.
+public struct HeadlessTree: Sendable {
+    /// Every node that exists, by id.
+    public private(set) var nodes: [NodeID: HeadlessNode] = [
+        .root: HeadlessNode(id: .root, kind: "#root")
+    ]
+    /// The session string table.
+    public private(set) var strings = StringTable()
+    private var usedIDs: Set<NodeID> = [.null, .root]
+
+    /// Creates a tree holding only the root.
+    public init() {}
+
+    /// The root node.
+    public var root: HeadlessNode { nodes[.root] ?? HeadlessNode(id: .root, kind: "#root") }
+
+    /// Decodes and applies a frame.
+    public mutating func apply(_ bytes: [UInt8]) throws(HeadlessError) {
+        let frame: PatchFrame
+        do {
+            frame = try PatchFrame(decoding: bytes)
+        } catch {
+            throw .malformed(error)
+        }
+        try apply(frame)
+    }
+
+    /// Applies a frame's ops in order.
+    public mutating func apply(_ frame: PatchFrame) throws(HeadlessError) {
+        for (index, op) in frame.ops.enumerated() {
+            try apply(op, at: index)
+        }
+    }
+
+    // swift-format-ignore: FunctionLength
+    private mutating func apply(_ op: PatchOp, at index: Int) throws(HeadlessError) {
+        switch op {
+        case .defineString(let id, let value):
+            do {
+                try strings.define(id, value)
+            } catch {
+                throw .stringOutOfOrder(id, op: index)
+            }
+        case .create(let node, let kind):
+            try create(HeadlessNode(id: node, kind: string(kind, index)), at: index)
+        case .createText(let node, let text):
+            var textNode = HeadlessNode(id: node, kind: "#text")
+            textNode.text = try string(text, index)
+            try create(textNode, at: index)
+        case .setText(let node, let text):
+            var target = try existing(node, index)
+            guard target.isText else { throw .wrongNodeType(node, op: index) }
+            target.text = try string(text, index)
+            nodes[node] = target
+        case .setProp(let node, let key, let value):
+            var target = try element(node, index)
+            target.attributes[try string(key, index)] = try resolve(value, index)
+            nodes[node] = target
+        case .setStyle(let node, let key, let value):
+            var target = try element(node, index)
+            target.styles[try string(key, index)] = try resolve(value, index)
+            nodes[node] = target
+        case .setClass(let node, let classes):
+            var target = try element(node, index)
+            target.classes = try string(classes, index).split(separator: " ").map(String.init)
+            nodes[node] = target
+        case .insert(let parent, let child, let before):
+            try insert(child, into: parent, before: before, at: index)
+        case .remove(let node):
+            let target = try existing(node, index)
+            guard node != .root else { throw .invalidInsert(node, op: index) }
+            detach(target)
+            forget(node)
+        case .listen(let node, let event, let handler):
+            var target = try element(node, index)
+            target.listeners[try string(event, index)] = handler
+            nodes[node] = target
+        case .unlisten(let node, let event):
+            var target = try element(node, index)
+            target.listeners[try string(event, index)] = nil
+            nodes[node] = target
+        case .call(let node, let method, let args):
+            _ = try element(node, index)
+            _ = try string(method, index)
+            for arg in args {
+                _ = try resolve(arg, index)
+            }
+        case .setInputValue(let node, let value, let seq):
+            var target = try element(node, index)
+            guard target.kind == "input" || target.kind == "textarea" else {
+                throw .wrongNodeType(node, op: index)
+            }
+            let text = try string(value, index)
+            // As the renderer does: only Swift's answer to the latest reported edit applies, and
+            // only when it changes the value, so a late answer to an earlier edit is dropped.
+            if seq >= target.reportedInputSeq, target.inputValue != text {
+                target.inputValue = text
+            }
+            nodes[node] = target
+        }
+    }
+
+    /// Records a user edit of a text input, as the DOM and the renderer would before
+    /// forwarding `input`, and returns the edit's `seq`.
+    mutating func recordInput(_ value: String, of node: NodeID) -> UInt64 {
+        guard var target = nodes[node] else { return 0 }
+        target.inputValue = value
+        target.reportedInputSeq += 1
+        nodes[node] = target
+        return target.reportedInputSeq
+    }
+
+    private mutating func create(_ node: HeadlessNode, at index: Int) throws(HeadlessError) {
+        guard !usedIDs.contains(node.id) else { throw .duplicateNode(node.id, op: index) }
+        usedIDs.insert(node.id)
+        nodes[node.id] = node
+    }
+
+    private mutating func insert(
+        _ child: NodeID, into parent: NodeID, before: NodeID, at index: Int
+    ) throws(HeadlessError) {
+        let parentNode = try existing(parent, index)
+        let childNode = try existing(child, index)
+        guard !parentNode.isText else { throw .wrongNodeType(parent, op: index) }
+        guard child != .root else { throw .invalidInsert(child, op: index) }
+        if before != .null {
+            let beforeNode = try existing(before, index)
+            guard before != child, beforeNode.parent == parent else {
+                throw .invalidInsert(before, op: index)
+            }
+        }
+        var ancestor = parent
+        while ancestor != .null {
+            guard ancestor != child else { throw .invalidInsert(child, op: index) }
+            ancestor = nodes[ancestor]?.parent ?? .null
+        }
+        detach(childNode)
+        var siblings = nodes[parent]?.children ?? []
+        let position =
+            before == .null ? siblings.count : siblings.firstIndex(of: before) ?? siblings.count
+        siblings.insert(child, at: position)
+        nodes[parent]?.children = siblings
+        nodes[child]?.parent = parent
+    }
+
+    private mutating func detach(_ node: HeadlessNode) {
+        guard node.parent != .null else { return }
+        nodes[node.parent]?.children.removeAll { $0 == node.id }
+        nodes[node.id]?.parent = .null
+    }
+
+    private mutating func forget(_ id: NodeID) {
+        guard let node = nodes.removeValue(forKey: id) else { return }
+        for child in node.children {
+            forget(child)
+        }
+    }
+
+    private func existing(_ id: NodeID, _ index: Int) throws(HeadlessError) -> HeadlessNode {
+        guard let node = nodes[id] else { throw .unknownNode(id, op: index) }
+        return node
+    }
+
+    private func element(_ id: NodeID, _ index: Int) throws(HeadlessError) -> HeadlessNode {
+        let node = try existing(id, index)
+        guard !node.isText else { throw .wrongNodeType(id, op: index) }
+        return node
+    }
+
+    private func string(_ id: StringID, _ index: Int) throws(HeadlessError) -> String {
+        guard let value = strings.string(for: id) else { throw .unknownString(id, op: index) }
+        return value
+    }
+
+    private func resolve(_ value: PatchValue, _ index: Int) throws(HeadlessError) -> PatchValueText?
+    {
+        switch value {
+        case .null: nil
+        case .bool(let flag): .bool(flag)
+        case .int(let integer): .int(integer)
+        case .float(let float): .float(float)
+        case .string(let id): .string(try string(id, index))
+        }
+    }
+
+    // MARK: Reading the tree
+
+    /// The text of a node and all its descendants, concatenated.
+    public func textContent(of id: NodeID) -> String {
+        guard let node = nodes[id] else { return "" }
+        return node.text ?? node.children.map { textContent(of: $0) }.joined()
+    }
+
+    /// Every node below `root`, in document order.
+    public func descendants(of id: NodeID = .root) -> [HeadlessNode] {
+        guard let node = nodes[id] else { return [] }
+        return node.children.flatMap { child in
+            (nodes[child].map { [$0] } ?? []) + descendants(of: child)
+        }
+    }
+
+    /// The tree below the root as markup, for exact comparisons in tests.
+    ///
+    /// Elements show their classes first, then attributes and inline styles sorted by name.
+    /// Listeners and input values are not shown.
+    public var markup: String {
+        root.children.map { markup(of: $0) }.joined()
+    }
+
+    /// One node and its subtree as markup.
+    public func markup(of id: NodeID) -> String {
+        guard let node = nodes[id] else { return "" }
+        if node.isText {
+            return escape(node.text ?? "")
+        }
+        var result = "<\(node.kind)"
+        if !node.classes.isEmpty {
+            result += " class=\"\(escape(node.classes.joined(separator: " ")))\""
+        }
+        for name in node.attributes.keys.sorted() {
+            result += " \(name)=\"\(escape(node.attributes[name]?.description ?? ""))\""
+        }
+        if !node.styles.isEmpty {
+            let styles = node.styles.keys.sorted().map {
+                "\($0):\(node.styles[$0]?.description ?? "")"
+            }
+            result += " style=\"\(escape(styles.joined(separator: ";")))\""
+        }
+        result += ">"
+        result += node.children.map { markup(of: $0) }.joined()
+        return result + "</\(node.kind)>"
+    }
+
+    private func escape(_ text: String) -> String {
+        var result = ""
+        for character in text {
+            switch character {
+            case "&": result += "&amp;"
+            case "<": result += "&lt;"
+            case ">": result += "&gt;"
+            case "\"": result += "&quot;"
+            default: result.append(character)
+            }
+        }
+        return result
+    }
+
+    /// Describes a frame's ops with strings resolved, leaving out `defineString`, for asserting
+    /// exactly which ops an update sent.
+    public func describe(_ frame: PatchFrame) -> [String] {
+        func text(_ id: StringID) -> String { strings.string(for: id).map { "\"\($0)\"" } ?? "?" }
+        func value(_ value: PatchValue) -> String {
+            switch value {
+            case .null: "null"
+            case .bool(let flag): "\(flag)"
+            case .int(let integer): "\(integer)"
+            case .float(let float): "\(float)"
+            case .string(let id): text(id)
+            }
+        }
+        return frame.ops.compactMap { op in
+            switch op {
+            case .defineString: nil
+            case .create(let node, let kind): "create \(node.rawValue) \(text(kind))"
+            case .createText(let node, let content): "createText \(node.rawValue) \(text(content))"
+            case .setText(let node, let content): "setText \(node.rawValue) \(text(content))"
+            case .setProp(let node, let key, let v):
+                "setProp \(node.rawValue) \(text(key))=\(value(v))"
+            case .setStyle(let node, let key, let v):
+                "setStyle \(node.rawValue) \(text(key))=\(value(v))"
+            case .setClass(let node, let classes): "setClass \(node.rawValue) \(text(classes))"
+            case .insert(let parent, let child, let before):
+                "insert \(child.rawValue) into \(parent.rawValue) before \(before.rawValue)"
+            case .remove(let node): "remove \(node.rawValue)"
+            case .listen(let node, let event, _): "listen \(node.rawValue) \(text(event))"
+            case .unlisten(let node, let event): "unlisten \(node.rawValue) \(text(event))"
+            case .call(let node, let method, _): "call \(node.rawValue) \(text(method))"
+            case .setInputValue(let node, let v, let seq):
+                "setInputValue \(node.rawValue) \(text(v)) seq \(seq)"
+            }
+        }
+    }
+}

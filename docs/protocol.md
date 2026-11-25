@@ -1,0 +1,177 @@
+# Patch protocol v1
+
+This is the source of truth for the wire format between the Spar runtime and a renderer.
+Any new op or field means a protocol version bump and Jet's approval.
+
+Patches from Swift to the renderer are binary, because they're high-volume.
+Events from the renderer to Swift are small UTF-8 JSON messages, because they're low-volume and easy to debug.
+The same format is used in Wasm (shared memory) and on desktop (IPC).
+
+## Frame (Swift → renderer)
+
+```text
+bytes 0-1   magic 0x55 0x49 ("UI")
+byte  2     protocol version = 1
+byte  3     frame kind: 0x01 patch batch
+bytes 4-7   payload length, u32 little-endian
+payload     sequence of ops, applied in order
+```
+
+## Encoding rules
+
+- Integers are unsigned LEB128 varints; signed integers are zigzag-encoded first.
+- Every unsigned varint (ids, lengths, counts, sequence numbers) is at most 2^53 − 1, and every integer value is within ±(2^53 − 1), so a JavaScript `Number` holds each one exactly.
+  A decoder rejects larger values with `varintOverflow`.
+  The zigzag form of an integer value can need 54 bits, so a JavaScript decoder must not accumulate that varint in a plain `Number`.
+- A varint must use the fewest bytes its value needs; a longer form is rejected with `overlongVarint`.
+  With exact float bits and strict UTF-8 as well, every frame has exactly one encoding: decoding a frame and encoding the result gives back the same bytes.
+- Node ids are varints assigned by Swift, unique for the session, never reused.
+  Id 1 is the root mount point the renderer creates; 0 means "none".
+- Strings are sent once with `defineString` and then referenced by string id (sid) for the rest of the session.
+  Sids start at 1 and are assigned in order; 0 is reserved.
+  A `defineString` whose sid is not the next one in order, including a redefinition, is an error.
+- A **value** is a tag byte then data: `0` null (removes), `1` false, `2` true, `3` integer (zigzag varint), `4` float64 little-endian, `5` string (sid).
+  Floats are carried bit-exact, including NaN payloads and the sign of zero.
+- String bytes must be valid UTF-8.
+- The renderer applies a whole frame synchronously before the browser paints.
+  Patches for a subtree whose plugin is still loading are queued and applied, in order, once it loads.
+
+## Ops
+
+| Code | Op | Fields | Meaning |
+| --- | --- | --- | --- |
+| `0x01` | defineString | sid, byte length, UTF-8 bytes | Add to the session string table |
+| `0x02` | create | node, kind (sid) | Create an element; namespaced kinds (`charts/line`) go to a plugin renderer |
+| `0x03` | createText | node, text (sid) | Create a text node |
+| `0x04` | setText | node, text (sid) | Replace a text node's content |
+| `0x05` | setProp | node, key (sid), value | Attribute, DOM property or ARIA; null removes |
+| `0x06` | setStyle | node, key (sid), value | One CSS property; null removes |
+| `0x07` | setClass | node, classes (sid) | Replace the class list |
+| `0x08` | insert | parent, child, before | Insert or move `child`; `before` 0 appends |
+| `0x09` | remove | node | Remove and forget a node and its subtree |
+| `0x0A` | listen | node, event (sid), handler | Forward this DOM event to Swift with this handler id |
+| `0x0B` | unlisten | node, event (sid) | Stop forwarding |
+| `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select` |
+| `0x0D` | setInputValue | node, value (sid), seq | Set a text input's value only if `seq` is newer than the last user edit the renderer reported |
+
+## Messages (renderer → Swift), UTF-8 JSON
+
+```text
+{"t":"hello","protocol":[1,1],"plugins":["charts"]}          sent once at start
+{"t":"event","h":42,"kind":"click"}
+{"t":"event","h":43,"kind":"input","value":"12,500","seq":7}
+{"t":"event","h":44,"kind":"keydown","key":"Enter","mods":["meta"]}
+{"t":"error","code":"unknownOp","offset":312,"detail":"unknown op 0x1F at offset 312"}
+```
+
+`offset` is the frame-relative byte offset of the error: the offending field for decoding errors, or the first byte of the op for the errors in "Renderer semantics".
+`detail` is for people and may change; code that reacts to errors uses `code` and `offset`.
+
+### Event messages
+
+Every event message has `t` (`"event"`), `h` (the handler id from `listen`) and `kind` (the DOM event name).
+Some kinds carry more fields:
+
+| Kind | Extra fields |
+| --- | --- |
+| `input` | `value`: the element's value after the edit. `seq`: the count of `input` events reported for this node, starting at 1. |
+| `change` | `value`, and `seq`: the latest count reported, not incremented. |
+| `keydown`, `keyup` | `key`: the DOM `key` value. `mods`: the held modifiers, a subset of `["alt","ctrl","meta","shift"]` in that order. |
+| any other | none |
+
+The renderer never calls `preventDefault`.
+
+## Decoding errors
+
+A frame that fails to decode is rejected whole, and the renderer reports it in an `error` message.
+`code` is one of the codes below, and `offset` is the byte offset from the start of the frame.
+For `truncated`, the offset is where more bytes were expected, which is the end of the available bytes.
+For every other code, it is the first byte of the offending field.
+
+| Code | Meaning |
+| --- | --- |
+| `badMagic` | The frame does not start with `0x55 0x49` |
+| `unsupportedVersion` | The version byte is not one the renderer speaks (offset 2) |
+| `unknownFrameKind` | The frame kind byte is not `0x01` (offset 3) |
+| `lengthMismatch` | Bytes follow the payload the header declares |
+| `truncated` | The bytes end before the header, the declared payload, or an op is complete |
+| `unknownOp` | An op code is not one of the ops above |
+| `unknownValueTag` | A value's tag byte is not `0` to `5` |
+| `varintOverflow` | A varint exceeds the limits above, or runs past eight bytes |
+| `overlongVarint` | A varint uses more bytes than its value needs |
+| `invalidUTF8` | A string's bytes are not valid UTF-8 |
+
+The checks run in a fixed order, so every decoder reports the same error for the same bytes.
+The frame must hold at least the eight header bytes (`truncated` otherwise), then the header is checked byte by byte, then the declared payload length against the bytes available, then each op in order.
+
+## Renderer semantics
+
+How the renderer applies ops that decode correctly.
+
+**Frames are atomic.** The renderer checks every op in a frame against a staged copy of its node model before it changes anything.
+If any op fails a check, nothing in the frame is applied: not the DOM, not the string table, not the listeners.
+The renderer reports the first failure in one `error` message and keeps accepting frames; recovering is up to Swift.
+The one exception is a DOM property assignment (a `.` key, below) that throws: it is skipped, reported as `invalidValue` after the frame, and the rest of the frame still applies.
+
+**Nodes.** Node 1 is the container element the renderer is given.
+`create` and `createText` must use an id never used before in the session, so a removed node's id is never valid again, and 0 and 1 can't be created.
+`remove` forgets the node and its whole subtree; later ops that name any of them fail with `unknownNode`.
+The root can't be inserted or removed.
+
+**Kinds.** An HTML kind matches `[a-z][a-z0-9-]*`.
+`svg` and kinds written `svg:<name>`, where the name matches `[a-zA-Z][a-zA-Z0-9-]*` (`svg:path`, `svg:linearGradient`), are created in the SVG namespace.
+A kind containing `/` is a plugin kind; its namespace is the part before the `/`.
+The kinds `script`, `iframe`, `object`, `embed`, `base`, `link`, `meta` and `style`, with or without `svg:`, are forbidden.
+
+**`setProp`.** A key is an attribute name unless it starts with `.`, in which case the rest is a DOM property name (`.checked`, `.indeterminate`).
+For an attribute: `true` sets it to the empty string, `false` and `null` remove it, numbers and strings set it as text.
+For a property: the value is assigned as is, with strings resolved and `null` as JS `null`.
+Attribute names match `[A-Za-z_:][-A-Za-z0-9_:.]*` and property names `[A-Za-z_$][A-Za-z0-9_$]*`.
+Forbidden, in any letter case: names starting with `on`, `innerHTML`, `outerHTML` and `srcdoc`.
+Also forbidden: a string value starting with `javascript:` for `href`, `xlink:href`, `src`, `action` or `formaction`, checked after removing ASCII whitespace and control characters, as browsers do.
+
+**`setStyle`.** The key is a CSS property name, custom properties included.
+Strings and numbers are set as text, `null` removes, and a bool is `invalidValue`.
+
+**`setClass`** sets the `class` attribute.
+
+**`insert`.** `parent` must be an element, and `before`, when not 0, must be a current child of `parent` other than `child`.
+Inserting a node into itself or into one of its descendants is `invalidInsert`.
+
+**`listen` and `unlisten`.** Each node has at most one handler per event name: `listen` again replaces it, and `unlisten` with no handler does nothing.
+Events are forwarded as described in "Event messages".
+
+**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select`; `select` only on `input` and `textarea`.
+Arguments are passed as plain JS values.
+
+**`setInputValue`** applies only to `input` and `textarea`.
+The renderer counts the `input` events it reports for each node; that count is the `seq` in the event.
+`setInputValue` sets the value only if its `seq` is at least the latest count reported for that node, so Swift's answer to the latest edit applies and a late answer to an earlier edit does not.
+It assigns the value only when it differs from the current one, so the cursor doesn't move when nothing changed.
+
+**Apply error codes**
+
+| Code | Meaning |
+| --- | --- |
+| `unknownNode` | The op names a node that doesn't exist: never created, or removed |
+| `duplicateNode` | `create` or `createText` uses an id used before, or 0 or 1 |
+| `unknownString` | A sid that hasn't been defined |
+| `stringOutOfOrder` | `defineString` with a sid that isn't the next one |
+| `wrongNodeType` | An op on the wrong kind of node: `setText` on an element, an element op on a text node, inserting into a text node, `select` or `setInputValue` on something other than `input` or `textarea` |
+| `invalidInsert` | Inserting or removing the root, a cycle, or a `before` that isn't another child of `parent` |
+| `forbiddenKind` | A forbidden kind, or one that matches no kind pattern |
+| `forbiddenProp` | A forbidden attribute or property, or a script URL |
+| `unknownMethod` | A `call` method outside the allowed four |
+| `invalidValue` | A malformed key or event name, a bool style, or a property assignment that threw |
+| `unknownPlugin` | A plugin kind whose namespace has no renderer |
+
+## Fixtures
+
+`Tests/ProtocolFixtures/` holds frames with their expected decoded form or error, shared by the Swift and TypeScript tests.
+Its `README.md` describes the file format.
+
+## Versioning
+
+The renderer rejects frames with a version it doesn't support and sends an `error` message.
+New ops or fields mean a version bump.
+Swift doesn't send patches until it has the `hello` message.

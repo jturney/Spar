@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  native-macos:
+    name: Native (macOS)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Swift with swiftly
+        run: |
+          curl -fsSLO https://download.swift.org/swiftly/darwin/swiftly.pkg
+          installer -pkg swiftly.pkg -target CurrentUserHomeFolder
+          ~/.swiftly/bin/swiftly init --assume-yes --quiet-shell-followup --skip-install
+          ~/.swiftly/bin/swiftly install --assume-yes --use "$(cat .swift-version)"
+          echo "$HOME/.swiftly/bin" >> "$GITHUB_PATH"
+
+      - name: Check toolchain matches .swift-version
+        run: swift --version 2>&1 | tee /dev/stderr | grep -qF "version $(cat .swift-version) ("
+
+      - name: Build
+        run: swift build --build-tests -Xswiftc -warnings-as-errors
+
+      - name: Test
+        run: swift test --skip-build
+
+      - name: Test release-build diagnostics
+        run: swift test -c release --filter IdentityWarningTests
+
+      - name: Check formatting
+        run: swift format lint --strict --recursive --parallel Package.swift Sources Tests Examples
+
+  native-linux:
+    name: Native (Ubuntu)
+    runs-on: ubuntu-24.04
+    container: swift:6.4.2-noble
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check toolchain matches .swift-version
+        run: swift --version 2>&1 | tee /dev/stderr | grep -qF "version $(cat .swift-version) ("
+
+      - name: Build
+        run: swift build --build-tests -Xswiftc -warnings-as-errors
+
+      - name: Test
+        run: swift test --skip-build
+
+      - name: Test release-build diagnostics
+        run: swift test -c release --filter IdentityWarningTests
+
+      - name: Check formatting
+        run: swift format lint --strict --recursive --parallel Package.swift Sources Tests Examples
+
+  renderer:
+    name: Renderer
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: Renderer
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: Renderer/.nvmrc
+          cache: npm
+          cache-dependency-path: Renderer/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+  wasm:
+    name: Wasm
+    runs-on: ubuntu-24.04
+    container: swift:6.4.2-noble
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check toolchain matches .swift-version
+        run: swift --version 2>&1 | tee /dev/stderr | grep -qF "version $(cat .swift-version) ("
+
+      # The checksum is of the bundle whose swift.org signature was verified when it was pinned.
+      - name: Install the Swift SDK for WebAssembly
+        run: >-
+          swift sdk install
+          https://download.swift.org/swift-6.4.2-release/wasm-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_wasm.artifactbundle.tar.gz
+          --checksum 83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: Renderer/.nvmrc
+          cache: npm
+          cache-dependency-path: Renderer/package-lock.json
+
+      - name: Install
+        working-directory: Renderer
+        run: npm ci
+
+      # Release builds with the pinned wasm-opt; each fails if it is over its size budget.
+      - name: Build the examples and check their size budgets
+        working-directory: Renderer
+        run: |
+          npm run example -- Counter --release
+          npm run example -- FormDemo --release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: examples
+          path: .build/examples/*/web/
+          if-no-files-found: error
+
+  browser:
+    name: Browser
+    runs-on: ubuntu-24.04
+    needs: wasm
+    defaults:
+      run:
+        working-directory: Renderer
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: Renderer/.nvmrc
+          cache: npm
+          cache-dependency-path: Renderer/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Install browsers
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Build
+        run: npm run build
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: examples
+          path: .build/examples/
+
+      - name: Test in Chromium and WebKit
+        run: npm run test:browser
+
+      # On a screenshot failure, the actual and diff images, so a reviewed change can be
+      # committed as the new baseline under browser/__screenshots__/linux/.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-test-results
+          path: Renderer/test-results/

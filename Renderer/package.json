@@ -1,0 +1,27 @@
+{
+  "name": "@spar/renderer",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Applies Spar patch frames to the DOM and forwards DOM events back to Swift.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --project tsconfig.json",
+    "bundle": "esbuild src/index.ts --bundle --format=esm --target=es2022 --sourcemap --outfile=dist/spar-renderer.js && esbuild css/spar.css --bundle --loader:.woff2=file --asset-names=[name] --outfile=dist/spar.css",
+    "build": "npm run typecheck && npm run bundle",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "test:browser": "playwright test",
+    "example": "node scripts/example.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "uwasi": "1.5.2"
+  },
+  "allowScripts": {
+    "esbuild": false
+  }
+}

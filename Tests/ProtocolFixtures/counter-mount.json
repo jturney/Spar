@@ -1,0 +1,26 @@
+{
+  "description": "Mounting a counter: a label, a button and a click listener.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "div" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "defineString", "sid": 2, "value": "counter" },
+    { "op": "setClass", "node": 2, "classes": 2 },
+    { "op": "defineString", "sid": 3, "value": "span" },
+    { "op": "create", "node": 3, "kind": 3 },
+    { "op": "defineString", "sid": 4, "value": "Count: 0" },
+    { "op": "createText", "node": 4, "text": 4 },
+    { "op": "insert", "parent": 3, "child": 4, "before": 0 },
+    { "op": "defineString", "sid": 5, "value": "button" },
+    { "op": "create", "node": 5, "kind": 5 },
+    { "op": "defineString", "sid": 6, "value": "type" },
+    { "op": "setProp", "node": 5, "key": 6, "value": { "type": "string", "sid": 5 } },
+    { "op": "defineString", "sid": 7, "value": "Increment" },
+    { "op": "createText", "node": 6, "text": 7 },
+    { "op": "insert", "parent": 5, "child": 6, "before": 0 },
+    { "op": "defineString", "sid": 8, "value": "click" },
+    { "op": "listen", "node": 5, "event": 8, "handler": 1 },
+    { "op": "insert", "parent": 2, "child": 3, "before": 0 },
+    { "op": "insert", "parent": 2, "child": 5, "before": 0 },
+    { "op": "insert", "parent": 1, "child": 2, "before": 0 }
+  ]
+}

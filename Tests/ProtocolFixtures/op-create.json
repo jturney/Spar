@@ -1,0 +1,7 @@
+{
+  "description": "create makes an element of a kind.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "div" },
+    { "op": "create", "node": 2, "kind": 1 }
+  ]
+}

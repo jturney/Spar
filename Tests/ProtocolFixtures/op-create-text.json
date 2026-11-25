@@ -1,0 +1,7 @@
+{
+  "description": "createText makes a text node.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "Hello" },
+    { "op": "createText", "node": 2, "text": 1 }
+  ]
+}

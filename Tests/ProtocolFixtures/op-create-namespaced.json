@@ -1,0 +1,7 @@
+{
+  "description": "A namespaced kind goes to a plugin renderer.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "charts/line" },
+    { "op": "create", "node": 2, "kind": 1 }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Content larger than its frame overflows equally on both sides, and doesn't change the frame's size.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-padding", "x": 0, "y": 0, "width": 140, "height": 110 },
+    { "element": "spar-frame", "x": 40, "y": 40, "width": 60, "height": 30 },
+    { "element": "spar-frame", "x": 20, "y": 30, "width": 100, "height": 50 }
+  ]
+}

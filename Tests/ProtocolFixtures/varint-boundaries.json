@@ -1,0 +1,13 @@
+{
+  "description": "Ids at each varint length boundary, up to the maximum.",
+  "ops": [
+    { "op": "remove", "node": 127 },
+    { "op": "remove", "node": 128 },
+    { "op": "remove", "node": 16383 },
+    { "op": "remove", "node": 16384 },
+    { "op": "remove", "node": 2097151 },
+    { "op": "remove", "node": 2097152 },
+    { "op": "remove", "node": 9007199254740990 },
+    { "op": "remove", "node": 9007199254740991 }
+  ]
+}

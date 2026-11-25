@@ -1,0 +1,123 @@
+/*
+ * Design tokens: the only place colors, sizes, fonts and timings are written. Every other
+ * stylesheet reads these, and a test fails on any literal outside this file.
+ *
+ * Colors come in a light and a dark set. Every text color meets WCAG AA (4.5:1) against each
+ * background it is used on, and control boundaries, focus rings and the switch meet 3:1; a test
+ * checks each pair.
+ */
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../fonts/InterVariable.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Color, light. */
+  --spar-color-bg: #ffffff;
+  --spar-color-surface: #f6f7f9;
+  --spar-color-field: #ffffff;
+  --spar-color-text: #111827;
+  --spar-color-text-secondary: #4b5563;
+  --spar-color-text-placeholder: #6b7280;
+  --spar-color-control: #eceef2;
+  --spar-color-control-hover: #e2e5ea;
+  --spar-color-accent: #2563eb;
+  --spar-color-accent-hover: #1d4ed8;
+  --spar-color-accent-pressed: #1e40af;
+  --spar-color-text-on-accent: #ffffff;
+  --spar-color-border-field: #8a93a2;
+  --spar-color-focus-ring: #2563eb;
+  --spar-color-switch-off: #8a93a2;
+  --spar-color-switch-on: #2563eb;
+  --spar-color-switch-thumb: #ffffff;
+  --spar-color-shadow: rgb(16 24 40 / 0.1);
+
+  /* Typography. Sizes and line heights sit on the 4 px grid. */
+  --spar-font-family: "Inter Variable", system-ui, sans-serif;
+  --spar-font-feature-settings: "cv11", "ss01";
+  --spar-font-weight-regular: 400;
+  --spar-font-weight-medium: 500;
+  --spar-font-weight-semibold: 600;
+  --spar-font-weight-bold: 700;
+  --spar-font-size-large-title: 28px;
+  --spar-line-height-large-title: 36px;
+  --spar-letter-spacing-large-title: -0.02em;
+  --spar-font-size-title: 20px;
+  --spar-line-height-title: 28px;
+  --spar-letter-spacing-title: -0.01em;
+  --spar-font-size-headline: 14px;
+  --spar-line-height-headline: 20px;
+  --spar-font-size-body: 14px;
+  --spar-line-height-body: 20px;
+  --spar-font-size-caption: 12px;
+  --spar-line-height-caption: 16px;
+
+  /* Spacing, on a 4 px grid. */
+  --spar-space-1: 4px;
+  --spar-space-2: 8px;
+  --spar-space-3: 12px;
+  --spar-space-4: 16px;
+  --spar-space-6: 24px;
+  --spar-space-8: 32px;
+
+  /* Shape. */
+  --spar-radius-sm: 4px;
+  --spar-radius-md: 6px;
+  --spar-radius-lg: 10px;
+  --spar-radius-full: 9999px;
+  --spar-border-width: 1px;
+
+  /* Elevation. */
+  --spar-shadow-1: 0 1px 2px var(--spar-color-shadow);
+  --spar-shadow-2: 0 2px 8px var(--spar-color-shadow);
+
+  /* Controls. */
+  --spar-control-height: 32px;
+  --spar-control-padding: var(--spar-space-3);
+  --spar-field-min-width: 200px;
+  --spar-switch-width: 36px;
+  --spar-switch-height: 20px;
+  --spar-switch-thumb-radius: 8px;
+  --spar-focus-ring-width: 2px;
+  --spar-focus-ring-offset: 2px;
+
+  /* Motion. */
+  --spar-duration-fast: 120ms;
+  --spar-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* Color, dark. */
+    --spar-color-bg: #0e1116;
+    --spar-color-surface: #161a21;
+    --spar-color-field: #161a21;
+    --spar-color-text: #e8eaef;
+    --spar-color-text-secondary: #a7adb9;
+    --spar-color-text-placeholder: #8d94a1;
+    --spar-color-control: #262b34;
+    --spar-color-control-hover: #2f3540;
+    --spar-color-accent: #2563eb;
+    --spar-color-accent-hover: #1d4ed8;
+    --spar-color-accent-pressed: #1e40af;
+    --spar-color-text-on-accent: #ffffff;
+    --spar-color-border-field: #6b7383;
+    --spar-color-focus-ring: #6aa1ff;
+    --spar-color-switch-off: #6b7383;
+    --spar-color-switch-on: #3b7bf0;
+    --spar-color-switch-thumb: #ffffff;
+    --spar-color-shadow: rgb(0 0 0 / 0.4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --spar-duration-fast: 0ms;
+  }
+}

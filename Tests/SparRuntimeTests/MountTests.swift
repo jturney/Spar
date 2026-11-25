@@ -1,0 +1,135 @@
+import SparCore
+import SparHeadless
+import Testing
+
+@MainActor
+@Suite struct MountTests {
+    struct Form: View {
+        @State var enabled = true
+        @State var name = "Ada"
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Profile").font(.title)
+                Toggle("Enabled", isOn: $enabled)
+                TextField("Name", text: $name)
+                HStack {
+                    Spacer(minLength: 8)
+                    Button("Save") {}
+                }
+            }
+        }
+    }
+
+    @Test func initialMountBuildsTheExpectedTree() throws {
+        let host = HeadlessHost()
+        try host.mount(Form())
+        #expect(
+            host.markup
+                == #"<div class="spar-vstack spar-align-leading spar-fill-h" style="gap:12px">"#
+                + #"<span class="spar-text spar-font-title">Profile</span>"#
+                + #"<button class="spar-toggle" aria-checked="true" role="switch" type="button">Enabled</button>"#
+                + #"<input class="spar-textfield spar-fill-h" placeholder="Name" type="text"></input>"#
+                + #"<div class="spar-hstack spar-align-center spar-fill-h">"#
+                + #"<div class="spar-spacer" style="--spar-min-length:8px"></div>"#
+                + #"<button class="spar-button" type="button"><span class="spar-text">Save</span></button>"#
+                + "</div></div>")
+        #expect(host.find(kind: "input")?.inputValue == "Ada")
+        #expect(host.frames.count == 1)
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func aSubtreeIsAssembledBeforeItIsAttached() throws {
+        let host = HeadlessHost()
+        try host.mount(VStack { Text("a") })
+        #expect(
+            host.lastOps == [
+                "create 2 \"div\"",
+                "create 3 \"span\"",
+                "createText 4 \"a\"",
+                "insert 4 into 3 before 0",
+                "setClass 3 \"spar-text\"",
+                "insert 3 into 2 before 0",
+                "setClass 2 \"spar-vstack spar-align-center\"",
+                "insert 2 into 1 before 0",
+            ])
+    }
+
+    @Test func fragmentsContributeTheirElementsInOrder() throws {
+        struct Row: View {
+            var body: some View {
+                Text("a")
+                Text("b")
+            }
+        }
+        let host = HeadlessHost()
+        try host.mount(
+            HStack {
+                Row()
+                EmptyView()
+                Text?.none
+                Row()
+            })
+        #expect(host.find(kind: "div").map { host.text(of: $0) } == "abab")
+    }
+
+    @Test func buttonsAndTogglesRunTheirActions() throws {
+        let host = HeadlessHost()
+        let taps = State(wrappedValue: 0)
+        try host.mount(Button("Tap") { taps.wrappedValue += 1 })
+        try host.click(host.find(kind: "button"))
+        try host.click(host.find(kind: "button"))
+        #expect(taps.wrappedValue == 2)
+
+        let isOn = State(wrappedValue: false)
+        try host.mount(Toggle("Dark mode", isOn: isOn.projectedValue))
+        try host.click(host.find(role: "switch"))
+        #expect(isOn.wrappedValue)
+    }
+
+    @Test func typingWritesTheBindingWithoutEchoingTheValue() throws {
+        let name = State(wrappedValue: "")
+        let host = HeadlessHost()
+        try host.mount(TextField("Name", text: name.projectedValue))
+        try host.type("Grace", into: host.find(kind: "input"))
+        #expect(name.wrappedValue == "Grace")
+        let framesBefore = host.frames.count
+        try host.update(TextField("Name", text: name.projectedValue))
+        #expect(host.frames.count == framesBefore, "the renderer already shows the typed value")
+    }
+
+    @Test func customModifiersRenderTheirContentInPlace() throws {
+        struct Card: ViewModifier {
+            func body(content: Content) -> some View {
+                VStack(spacing: 4) {
+                    Text("Card")
+                    content
+                }
+            }
+        }
+        let host = HeadlessHost()
+        try host.mount(Text("inside").modifier(Card()))
+        #expect(
+            host.markup
+                == #"<div class="spar-vstack spar-align-center" style="gap:4px">"#
+                + #"<span class="spar-text">Card</span><span class="spar-text">inside</span></div>"#
+        )
+    }
+
+    @Test func builtInModifiersApplyToEveryTopLevelElement() throws {
+        struct Pair: View {
+            var body: some View {
+                Text("a")
+                Spacer()
+            }
+        }
+        let host = HeadlessHost()
+        try host.mount(VStack { Pair().font(.caption.monospacedDigit()) })
+        #expect(
+            host.findAll { $0.classes.contains("spar-font-caption") }.map(\.kind) == [
+                "span", "div",
+            ])
+        #expect(host.findAll { $0.classes.contains("spar-tabular-nums") }.count == 2)
+        #expect(host.find(kind: "div")?.classes.contains("spar-font-caption") == false)
+    }
+}

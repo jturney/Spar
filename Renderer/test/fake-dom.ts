@@ -1,0 +1,188 @@
+/**
+ * A minimal DOM for Node tests: just the surface the renderer touches, with real-DOM semantics
+ * for tree moves. Real browsers are covered by the Playwright checks.
+ */
+
+type Listener = (event: FakeEvent) => void;
+
+export class FakeEvent {
+  readonly type: string;
+  constructor(type: string, init: Record<string, unknown> = {}) {
+    this.type = type;
+    Object.assign(this, init);
+  }
+}
+
+export class FakeNode {
+  parentNode: FakeElement | null = null;
+  readonly ownerDocument: FakeDocument;
+  private readonly listeners = new Map<string, Set<Listener>>();
+
+  constructor(ownerDocument: FakeDocument) {
+    this.ownerDocument = ownerDocument;
+  }
+
+  remove(): void {
+    if (this.parentNode) {
+      const siblings = this.parentNode.childNodes;
+      siblings.splice(siblings.indexOf(this), 1);
+      this.parentNode = null;
+    }
+  }
+
+  addEventListener(type: string, listener: Listener): void {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(listener);
+  }
+
+  removeEventListener(type: string, listener: Listener): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  dispatchEvent(event: FakeEvent): void {
+    for (const listener of this.listeners.get(event.type) ?? []) {
+      listener(event);
+    }
+  }
+
+  listenerCount(): number {
+    let count = 0;
+    for (const set of this.listeners.values()) {
+      count += set.size;
+    }
+    return count;
+  }
+}
+
+export class FakeText extends FakeNode {
+  data: string;
+  constructor(ownerDocument: FakeDocument, data: string) {
+    super(ownerDocument);
+    this.data = data;
+  }
+}
+
+class FakeStyle {
+  readonly properties = new Map<string, string>();
+  setProperty(name: string, value: string): void {
+    this.properties.set(name, value);
+  }
+  removeProperty(name: string): void {
+    this.properties.delete(name);
+  }
+  getPropertyValue(name: string): string {
+    return this.properties.get(name) ?? "";
+  }
+}
+
+export class FakeElement extends FakeNode {
+  readonly localName: string;
+  readonly namespaceURI: string;
+  readonly childNodes: FakeNode[] = [];
+  readonly attributes = new Map<string, string>();
+  readonly style = new FakeStyle();
+  readonly calls: string[] = [];
+  value = "";
+
+  constructor(ownerDocument: FakeDocument, localName: string, namespaceURI: string) {
+    super(ownerDocument);
+    this.localName = localName;
+    this.namespaceURI = namespaceURI;
+  }
+
+  /** Read-only, like the real DOM's, so assigning it throws in strict mode. */
+  get tagName(): string {
+    return this.localName.toUpperCase();
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
+  }
+  removeAttribute(name: string): void {
+    this.attributes.delete(name);
+  }
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+
+  /** The part of `classList` the renderer uses. */
+  readonly classList = {
+    add: (name: string): void => {
+      const names = (this.attributes.get("class") ?? "").split(" ").filter((each) => each !== "");
+      if (!names.includes(name)) {
+        names.push(name);
+      }
+      this.attributes.set("class", names.join(" "));
+    },
+  };
+
+  insertBefore(node: FakeNode, before: FakeNode | null): void {
+    for (let ancestor: FakeElement | null = this; ancestor; ancestor = ancestor.parentNode) {
+      if (ancestor === node) {
+        throw new Error("HierarchyRequestError");
+      }
+    }
+    node.remove();
+    const index = before ? this.childNodes.indexOf(before) : this.childNodes.length;
+    if (index < 0) {
+      throw new Error("NotFoundError");
+    }
+    this.childNodes.splice(index, 0, node);
+    node.parentNode = this;
+  }
+
+  focus(): void {
+    this.calls.push("focus");
+  }
+  blur(): void {
+    this.calls.push("blur");
+  }
+  scrollIntoView(...args: unknown[]): void {
+    this.calls.push(`scrollIntoView(${args.map((arg) => JSON.stringify(arg)).join(",")})`);
+  }
+  select(): void {
+    this.calls.push("select");
+  }
+}
+
+export const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
+
+export class FakeDocument {
+  createElement(name: string): FakeElement {
+    return new FakeElement(this, name, HTML_NAMESPACE);
+  }
+  createElementNS(namespace: string, name: string): FakeElement {
+    return new FakeElement(this, name, namespace);
+  }
+  createTextNode(data: string): FakeText {
+    return new FakeText(this, data);
+  }
+}
+
+/** Serializes a subtree, attributes and styles sorted, so tests can compare whole trees. */
+export function serialize(node: FakeNode): string {
+  if (node instanceof FakeText) {
+    return JSON.stringify(node.data);
+  }
+  const element = node as FakeElement;
+  const prefix = element.namespaceURI === HTML_NAMESPACE ? "" : "svg:";
+  const attributes = [...element.attributes].sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, value]) => ` ${name}=${JSON.stringify(value)}`).join("");
+  const styles = [...element.style.properties].sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, value]) => `${name}:${value}`).join(";");
+  const style = styles ? ` style=${JSON.stringify(styles)}` : "";
+  const children = element.childNodes.map(serialize).join("");
+  return `<${prefix}${element.localName}${attributes}${style}>${children}</>`;
+}
+
+/** A fresh document with a root container, and a renderer-ready `send` that records messages. */
+export function setup(): { document: FakeDocument; root: FakeElement; messages: unknown[]; send: (message: string) => void } {
+  const document = new FakeDocument();
+  const root = document.createElement("main");
+  const messages: unknown[] = [];
+  return { document, root, messages, send: (message: string) => messages.push(JSON.parse(message)) };
+}

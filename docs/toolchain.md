@@ -1,0 +1,61 @@
+# Toolchain
+
+Spar builds with one pinned toolchain on every platform.
+CI fails if the Swift compiler it runs does not match `.swift-version`.
+
+| Tool | Version | Where it is pinned |
+| --- | --- | --- |
+| Swift | 6.4.2 | `.swift-version`; the `swift:6.4.2-noble` image in CI |
+| Swift package tools | 6.4 | `Package.swift` |
+| Swift language mode | 6, complete strict concurrency | `Package.swift` |
+| macOS deployment target | 14 | `Package.swift` |
+| swift-format | ships with the Swift toolchain | `.swift-format` holds the configuration |
+| Node | 24 (LTS) | `Renderer/.nvmrc` and `engines` in `Renderer/package.json` |
+| TypeScript | 7.0.2 | `Renderer/package.json` |
+| esbuild | 0.28.2 | `Renderer/package.json` |
+| Playwright | 1.65.1, with its Chromium and WebKit builds | `Renderer/package.json` |
+| JavaScriptKit | 0.63.0 (Wasm bridge and event loop; only on WASI) | `Package.swift` |
+| uwasi | 1.5.2 (WASI shim bundled into the example pages) | `Renderer/package.json` |
+| Inter | 4.1, the variable `woff2` (SIL Open Font License) | `Renderer/fonts/` |
+| Swift SDK for WebAssembly | 6.4.2, SHA-256 `83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5` | `.github/workflows/ci.yml` |
+| Binaryen `wasm-opt` | version_133, SHA-256 pinned per platform | `Renderer/scripts/example.ts` |
+
+## Installing Swift
+
+Install Swift with [swiftly](https://www.swift.org/install/).
+Run `swiftly install` in the repo root and it picks up `.swift-version`.
+On macOS, the Swift that ships with Xcode also works when its version matches `.swift-version`.
+
+The Swift SDK for WebAssembly must match the compiler version exactly.
+Install it from swift.org when you need the Wasm build; `swift sdk list` shows its id.
+The SDK's checksum above is of the bundle whose swift.org signature (the "Swift 6.x Release Signing Key", `EF80A866B47A981F`) was verified when it was pinned:
+
+```
+swift sdk install https://download.swift.org/swift-6.4.2-release/wasm-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_wasm.artifactbundle.tar.gz \
+  --checksum 83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5
+```
+
+Linking Wasm needs swift.org's toolchain: Xcode's has no `swift-autolink-extract`.
+On macOS, install swiftly and the pinned version (`swiftly install 6.4.2`) without changing the default `swift` (`swiftly init --no-modify-profile`); the example script runs it through `swiftly run`.
+Native builds keep using whichever `swift` is first on the path.
+
+## Changing a version
+
+Bump `.swift-version` and the container tag in `.github/workflows/ci.yml` together.
+For the renderer, pin exact versions (no `^` or `~`) and commit the updated `package-lock.json`.
+
+## Install scripts
+
+The renderer's `package.json` denies install scripts for every dependency (`allowScripts`).
+esbuild's postinstall only validates the platform binary, which npm already installs as an optional dependency, so the build does not need it.
+
+## Renderer tests
+
+`npm test` runs `test/**/*.test.ts` with Node's built-in test runner, which strips the TypeScript types.
+`npm run build` type-checks `src/` only: the test files import `node:test`, whose types would need `@types/node` as another dev dependency.
+
+## Browser tests
+
+`npm run test:browser` runs `browser/*.spec.ts` with Playwright in Chromium and WebKit, against the built `dist/` files, so run `npm run build` first.
+Install the browsers once with `npx playwright install chromium webkit`; they go to Playwright's cache outside the repo (`~/Library/Caches/ms-playwright` on macOS), about 900 MB for both.
+CI installs them with `--with-deps`, which also installs the system libraries they need on Ubuntu.

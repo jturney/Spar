@@ -1,0 +1,1195 @@
+import Observation
+import SparCore
+import SparProtocol
+
+/// The persistent graph of mounted views, and the reconciler that keeps it and the renderer's
+/// tree in step with new view values.
+///
+/// Nodes live in an arena and refer to each other by index. Every view value in the tree has a
+/// node; only primitives own an element. The others are fragments: their elements are the
+/// elements of their descendants, inserted into the nearest element above them.
+///
+/// While a node is evaluated, the graph records what it reads: state, environment values and
+/// observable properties. A change marks the readers dirty, and the next update pass re-renders
+/// only those, parents first.
+@MainActor
+final class ViewGraph: DependencyReader {
+    struct NodeIndex: Hashable {
+        let raw: Int
+    }
+
+    /// A reference to a node that outlives it safely: a slot reused for another node has a new
+    /// generation, so the reference no longer matches.
+    struct NodeRef: Hashable, Sendable {
+        let index: Int
+        let generation: UInt32
+    }
+
+    struct Element {
+        var host: NodeID
+        var description: ElementDescription
+        var textNode: NodeID?
+        var handlers: [String: HandlerID] = [:]
+        var actions: [String: EventAction] = [:]
+        /// The last `seq` the renderer reported for this input.
+        var inputSeq: UInt64 = 0
+        var layout: LayoutRule
+        /// The axes along which the element is flexible, as last sent.
+        var fill: Fill = []
+
+        /// The classes as sent: the description's, then the flexibility classes.
+        var wireClasses: String {
+            (description.classes + fill.classes).joined(separator: " ")
+        }
+    }
+
+    enum Kind {
+        case element(Element)
+        case composite
+        case tuple
+        case conditional(isTrue: Bool)
+        case optional
+        case forEach(ids: [AnyHashable])
+        case modifier
+        /// An environment override; `nil` while a conditional override is off.
+        case environment((any EnvironmentWriting)?)
+        /// A conditional custom modifier. Its child is the modifier's body while active and the
+        /// content while not; `content` is the content's node, wherever it is.
+        case conditionalModifier(isActive: Bool, content: NodeRef?)
+        case modifierContent
+        case empty
+    }
+
+    /// The content of a custom modifier, for the placeholder in its body.
+    struct ModifierContent {
+        var view: any View
+        /// The conditional modifier the content belongs to, whose existing content node the
+        /// placeholder takes over when the modifier turns on.
+        var owner: NodeRef?
+    }
+
+    /// What a subtree is rendered into.
+    struct Context {
+        /// The element the subtree's top-level elements belong to.
+        var hostParent: NodeID
+        /// Classes from built-in modifiers, for the next elements down.
+        var classes: [String] = []
+        /// The content of each custom modifier being rendered, innermost last.
+        var modifierContents: [ModifierContent] = []
+    }
+
+    struct Node {
+        var view: any View
+        var kind: Kind
+        var children: [NodeIndex] = []
+        var parent: NodeIndex?
+        var depth: Int
+        /// The context of the last render, for re-rendering this node on its own.
+        var context: Context
+        /// The long-lived boxes of the view's (or custom modifier's) `@State` properties.
+        var stateBoxes: [AnyObject] = []
+        /// What the last render read, so it can be forgotten before the next.
+        var readStates: Set<ObjectIdentifier> = []
+        var readKeys: Set<AnyKeyPath> = []
+        /// Consecutive updates in which a `ForEach` replaced every item.
+        var churnStreak = 0
+        /// Whether this node was already reported for unstable identity.
+        var warnedUnstableIdentity = false
+    }
+
+    /// How the runtime classifies one view value.
+    private enum Shape {
+        case element(ElementRendering)
+        case composite
+        case tuple([any View])
+        case conditional(isTrue: Bool, any View)
+        case optional((any View)?)
+        case forEach([(id: AnyHashable, view: any View)])
+        case builtinModifier(content: any View, classes: [String])
+        case environmentModifier(content: any View, writer: (any EnvironmentWriting)?)
+        case customModifier(content: any View, modifier: any ViewModifier)
+        case conditionalModifier(content: any View, modifier: any ViewModifier, isActive: Bool)
+        case modifierContent
+        case empty
+    }
+
+    private(set) var nodes: [Node?] = []
+    private var generations: [UInt32] = []
+    private var freeSlots: [Int] = []
+    private(set) var root: NodeIndex?
+    private var nextNodeID: UInt64 = 2
+    private var nextHandlerID: UInt64 = 1
+    private var handlers: [HandlerID: (node: NodeIndex, event: String)] = [:]
+    /// The node of each element.
+    private var hostIndex: [NodeID: NodeIndex] = [:]
+    /// Elements whose flexibility may have changed since the last frame.
+    private var layoutDirty: Set<NodeID> = []
+
+    private var stateReaders: [ObjectIdentifier: Set<NodeRef>] = [:]
+    private var keyReaders: [AnyKeyPath: Set<NodeRef>] = [:]
+    /// Nodes to re-render in the current or next pass.
+    private var dirty: Set<NodeRef> = []
+    /// Nodes invalidated while a body was running, for the pass after this one.
+    private var deferred: Set<NodeRef> = []
+    /// The node being evaluated, which reads are recorded against.
+    private var current: NodeIndex?
+    private var isRunningPass = false
+    /// Content nodes taken out of the tree while their conditional modifier turns on, waiting
+    /// for the placeholder in its body.
+    private var detached: [NodeRef: NodeIndex] = [:]
+    /// Content nodes a placeholder took over, to update once the body is in place.
+    private var adoptions: [NodeRef: (node: NodeIndex, view: any View, context: Context)] = [:]
+
+    var builder = PatchBatchBuilder()
+    let warn: @MainActor (String) -> Void
+    let diagnostics: RuntimeDiagnostics
+    /// Asks for an update pass; set by the runtime.
+    var requestPass: @MainActor () -> Void = {}
+
+    init(diagnostics: RuntimeDiagnostics, warn: @escaping @MainActor (String) -> Void) {
+        self.diagnostics = diagnostics
+        self.warn = warn
+    }
+
+    var hasPendingUpdates: Bool { !dirty.isEmpty || !deferred.isEmpty }
+
+    // MARK: Entry points
+
+    func setRoot(_ view: any View) {
+        let context = Context(hostParent: .root)
+        if let root, let node = nodes[root.raw] {
+            if type(of: node.view) == type(of: view) {
+                update(root, with: view, in: context)
+                return
+            }
+            unmount(root, removingHosts: true)
+        }
+        root = mount(view, parent: nil, in: context, before: .null)
+    }
+
+    func dispatch(handler: HandlerID, event: EventPayload) {
+        guard let target = handlers[handler], var node = nodes[target.node.raw],
+            case .element(var element) = node.kind, let action = element.actions[target.event]
+        else {
+            warn("event \(event.kind) for handler \(handler.rawValue), which no longer exists")
+            return
+        }
+        if event.kind == "input" {
+            // The renderer already shows this value; record it so the next render doesn't echo
+            // it back.
+            element.inputSeq = event.seq ?? element.inputSeq
+            element.description.inputValue = event.value ?? element.description.inputValue
+            node.kind = .element(element)
+            nodes[target.node.raw] = node
+        }
+        action(event)
+    }
+
+    /// Re-renders every dirty node, parents first. Nodes invalidated by a body during the pass
+    /// wait for the next one, so a body that writes state can't loop forever.
+    func runPass() {
+        isRunningPass = true
+        dirty.formUnion(deferred)
+        deferred = []
+        while let next = dirty.min(by: { depth(of: $0) < depth(of: $1) }) {
+            dirty.remove(next)
+            guard let index = resolve(next), let node = nodes[index.raw] else { continue }
+            update(index, with: node.view, in: node.context, forced: true)
+        }
+        isRunningPass = false
+        if !deferred.isEmpty {
+            requestPass()
+        }
+    }
+
+    // MARK: Dependencies
+
+    func didRead(_ source: AnyObject) {
+        guard let current, let ref = ref(to: current) else { return }
+        let id = ObjectIdentifier(source)
+        stateReaders[id, default: []].insert(ref)
+        nodes[current.raw]?.readStates.insert(id)
+    }
+
+    func didReadEnvironment(_ keyPath: AnyKeyPath) {
+        guard let current, let ref = ref(to: current) else { return }
+        keyReaders[keyPath, default: []].insert(ref)
+        nodes[current.raw]?.readKeys.insert(keyPath)
+    }
+
+    private func stateDidChange(_ source: ObjectIdentifier) {
+        if current != nil {
+            warn("state changed while a body was being evaluated; updating again next frame")
+        }
+        for reader in stateReaders[source] ?? [] {
+            invalidate(reader)
+        }
+    }
+
+    /// Marks a node dirty and asks for a pass if one isn't coming.
+    func invalidate(_ ref: NodeRef) {
+        guard resolve(ref) != nil else { return }
+        let needsPass = !hasPendingUpdates && !isRunningPass
+        if current != nil {
+            deferred.insert(ref)
+        } else {
+            dirty.insert(ref)
+        }
+        if needsPass {
+            requestPass()
+        }
+    }
+
+    private func forgetDependencies(of index: NodeIndex) {
+        guard let node = nodes[index.raw], let ref = ref(to: index) else { return }
+        for id in node.readStates {
+            stateReaders[id]?.remove(ref)
+            if stateReaders[id]?.isEmpty == true {
+                stateReaders[id] = nil
+            }
+        }
+        for keyPath in node.readKeys {
+            keyReaders[keyPath]?.remove(ref)
+            if keyReaders[keyPath]?.isEmpty == true {
+                keyReaders[keyPath] = nil
+            }
+        }
+        nodes[index.raw]?.readStates = []
+        nodes[index.raw]?.readKeys = []
+    }
+
+    /// Runs `work` with reads recorded against `index`, including observable properties.
+    private func tracking<Result>(_ index: NodeIndex, _ work: () -> Result) -> Result {
+        guard let ref = ref(to: index) else { return work() }
+        let previousNode = current
+        let previousReader = Tracking.reader
+        current = index
+        Tracking.reader = self
+        defer {
+            current = previousNode
+            Tracking.reader = previousReader
+        }
+        return withObservationTracking(work) { [weak self] in
+            // Observation may call this on any thread; the graph lives on the main actor.
+            Task { @MainActor in self?.invalidate(ref) }
+        }
+    }
+
+    /// Links a view's (or custom modifier's) `@State` to the node's long-lived boxes, adopting
+    /// the boxes on the first render, and gives its `@Environment` properties their values.
+    private func prepare(_ subject: Any, for index: NodeIndex) {
+        var position = 0
+        var environment: EnvironmentValues?
+        for child in Mirror(reflecting: subject).children {
+            if let state = child.value as? any StateProperty {
+                if let boxes = nodes[index.raw]?.stateBoxes, position < boxes.count {
+                    state.link(to: boxes[position])
+                } else {
+                    adopt(state.erasedBox, for: index)
+                }
+                position += 1
+            } else if let property = child.value as? any EnvironmentProperty {
+                if environment == nil {
+                    environment = self.environment(for: index)
+                }
+                property.inject(environment ?? EnvironmentValues())
+            }
+        }
+    }
+
+    private func adopt(_ box: AnyObject, for index: NodeIndex) {
+        nodes[index.raw]?.stateBoxes.append(box)
+        let id = ObjectIdentifier(box)
+        (box as? any PersistentStateBox)?.onWrite = { [weak self] in self?.stateDidChange(id) }
+    }
+
+    /// The environment a node sees: the defaults with every override above it applied.
+    private func environment(for index: NodeIndex) -> EnvironmentValues {
+        var writers: [any EnvironmentWriting] = []
+        var current = nodes[index.raw]?.parent
+        while let ancestor = current, let node = nodes[ancestor.raw] {
+            if case .environment(let writer?) = node.kind {
+                writers.append(writer)
+            }
+            current = node.parent
+        }
+        var values = EnvironmentValues()
+        for writer in writers.reversed() {
+            writer.apply(to: &values)
+        }
+        return values
+    }
+
+    private func evaluateBody(of view: any View, at index: NodeIndex) -> any View {
+        prepare(view, for: index)
+        return tracking(index) { view.erasedBody }
+    }
+
+    private func evaluateBody(of modifier: any ViewModifier, at index: NodeIndex) -> any View {
+        prepare(modifier, for: index)
+        return tracking(index) { modifier.erasedBody }
+    }
+
+    /// When an override's value changes, or a conditional override turns on or off,
+    /// re-renders the readers of that key below it.
+    private func environmentChanged(
+        at index: NodeIndex, from old: (any EnvironmentWriting)?, to new: (any EnvironmentWriting)?
+    ) {
+        guard let keyPath = (new ?? old)?.environmentKeyPath else { return }
+        if let old, let new, valuesEqual(old.environmentValue, new.environmentValue) {
+            return
+        }
+        for reader in keyReaders[keyPath] ?? [] {
+            if let readerIndex = resolve(reader), sees(keyPath, from: index, at: readerIndex) {
+                dirty.insert(reader)
+            }
+        }
+    }
+
+    /// Whether the node at `index` is below the override at `ancestor` with no closer override
+    /// of the same key in between, so it sees that override's value.
+    private func sees(_ keyPath: AnyKeyPath, from ancestor: NodeIndex, at index: NodeIndex) -> Bool
+    {
+        var current = nodes[index.raw]?.parent
+        while let node = current {
+            if node == ancestor {
+                return true
+            }
+            if case .environment(let writer?) = nodes[node.raw]?.kind,
+                writer.environmentKeyPath == keyPath
+            {
+                return false
+            }
+            current = nodes[node.raw]?.parent
+        }
+        return false
+    }
+
+    // MARK: Classification
+
+    private func shape(of view: any View, classes: [String], at index: NodeIndex) -> Shape {
+        // First: a dynamic cast unwraps an optional, so `Text?.some(text) as? Text` succeeds,
+        // and any later check would mistake a present optional for its wrapped view.
+        if let optional = view as? any OptionalViewProtocol {
+            return .optional(optional.wrappedView)
+        }
+        if let rendering = elementRendering(for: view, extraClasses: classes) {
+            return .element(rendering)
+        }
+        if let tuple = view as? any TupleViewProtocol {
+            return .tuple(tuple.childViews)
+        }
+        if let conditional = view as? any ConditionalViewProtocol {
+            let branch = conditional.activeBranch
+            return .conditional(isTrue: branch.isTrue, branch.view)
+        }
+        if let forEach = view as? any ForEachProtocol {
+            let items = forEach.identifiedViews
+            if diagnostics == .development {
+                checkIDsAreStable(items.map(\.id), forEach.identifiers, at: index)
+            }
+            return .forEach(uniqued(items))
+        }
+        if let modified = view as? any ModifiedContentProtocol {
+            let content = modified.contentView
+            var modifier = modified.viewModifier
+            var isConditional = false
+            var isActive = true
+            while let conditional = modifier as? any ConditionalModifierProtocol {
+                isConditional = true
+                isActive = isActive && conditional.isActive
+                modifier = conditional.wrappedModifier
+            }
+            if let writer = modifier as? any EnvironmentWriting {
+                return .environmentModifier(content: content, writer: isActive ? writer : nil)
+            }
+            if let rendering = layoutRendering(
+                for: modifier, isActive: isActive, content: content, extraClasses: classes,
+                warn: warn)
+            {
+                return .element(rendering)
+            }
+            if modifier is any BuiltinModifier {
+                guard let added = SparRuntime.classes(for: modifier) else {
+                    warn("built-in modifier \(type(of: modifier)) has no rendering; ignoring it")
+                    return .builtinModifier(content: content, classes: [])
+                }
+                return .builtinModifier(content: content, classes: isActive ? added : [])
+            }
+            if isConditional {
+                return .conditionalModifier(
+                    content: content, modifier: modifier, isActive: isActive)
+            }
+            return .customModifier(content: content, modifier: modifier)
+        }
+        if view is any ViewModifierContentProtocol {
+            return .modifierContent
+        }
+        if view is EmptyView {
+            return .empty
+        }
+        if view.isPrimitive {
+            warn("primitive view \(type(of: view)) has no rendering; rendering nothing")
+            return .empty
+        }
+        return .composite
+    }
+
+    private func uniqued(
+        _ items: [(id: AnyHashable, view: any View)]
+    ) -> [(id: AnyHashable, view: any View)] {
+        var seen = Set<AnyHashable>()
+        return items.filter { item in
+            guard seen.insert(item.id).inserted else {
+                warn("ForEach has more than one element with id \(item.id); showing the first")
+                return false
+            }
+            return true
+        }
+    }
+
+    // MARK: Mounting
+
+    /// Mounts a view, inserting its top-level elements into the context's element before
+    /// `before` (``NodeID/null`` appends).
+    @discardableResult
+    private func mount(
+        _ view: any View, parent: NodeIndex?, in context: Context, before: NodeID
+    ) -> NodeIndex {
+        let depth = parent.flatMap { nodes[$0.raw]?.depth }.map { $0 + 1 } ?? 0
+        let index = allocate(
+            Node(view: view, kind: .empty, parent: parent, depth: depth, context: context))
+        let shape = tracking(index) {
+            self.shape(of: view, classes: context.classes, at: index)
+        }
+        switch shape {
+        case .element(let rendering):
+            let host = nextNode()
+            var element = Element(
+                host: host, description: rendering.description, layout: rendering.layout)
+            builder.create(host, kind: rendering.description.kind)
+            emitInitialProperties(of: &element)
+            set(index, kind: .element(element))
+            hostIndex[host] = index
+            bindActions(rendering.actions, to: index)
+            if let content = rendering.content {
+                var inner = context
+                inner.hostParent = host
+                inner.classes = []
+                let child = mount(content, parent: index, in: inner, before: .null)
+                nodes[index.raw]?.children = [child]
+            }
+            // The classes go last, once the children are known, so a new element's
+            // flexibility is in its first class list.
+            if case .element(var mounted) = nodes[index.raw]?.kind {
+                mounted.fill = fill(of: index, rule: mounted.layout)
+                if !mounted.wireClasses.isEmpty {
+                    builder.setClass(host, classes: mounted.wireClasses)
+                }
+                set(index, kind: .element(mounted))
+            }
+            builder.insert(host, into: context.hostParent, before: before)
+            layoutDirty.insert(context.hostParent)
+        case .composite:
+            set(index, kind: .composite)
+            let body = evaluateBody(of: view, at: index)
+            let child = mount(body, parent: index, in: context, before: before)
+            nodes[index.raw]?.children = [child]
+        case .tuple(let views):
+            set(index, kind: .tuple)
+            let children = views.map { mount($0, parent: index, in: context, before: before) }
+            nodes[index.raw]?.children = children
+        case .conditional(let isTrue, let branch):
+            set(index, kind: .conditional(isTrue: isTrue))
+            let child = mount(branch, parent: index, in: context, before: before)
+            nodes[index.raw]?.children = [child]
+        case .optional(let wrapped):
+            set(index, kind: .optional)
+            if let wrapped {
+                let child = mount(wrapped, parent: index, in: context, before: before)
+                nodes[index.raw]?.children = [child]
+            }
+        case .forEach(let items):
+            set(index, kind: .forEach(ids: items.map(\.id)))
+            let children = items.map { mount($0.view, parent: index, in: context, before: before) }
+            nodes[index.raw]?.children = children
+        case .builtinModifier(let content, let classes):
+            set(index, kind: .modifier)
+            var inner = context
+            inner.classes += classes
+            let child = mount(content, parent: index, in: inner, before: before)
+            nodes[index.raw]?.children = [child]
+        case .environmentModifier(let content, let writer):
+            set(index, kind: .environment(writer))
+            let child = mount(content, parent: index, in: context, before: before)
+            nodes[index.raw]?.children = [child]
+        case .customModifier(let content, let modifier):
+            set(index, kind: .modifier)
+            let body = evaluateBody(of: modifier, at: index)
+            let inner = bodyContext(context, content: content, owner: nil)
+            let child = mount(body, parent: index, in: inner, before: before)
+            nodes[index.raw]?.children = [child]
+        case .conditionalModifier(let content, let modifier, let isActive):
+            set(index, kind: .conditionalModifier(isActive: isActive, content: nil))
+            if isActive {
+                let body = evaluateBody(of: modifier, at: index)
+                let inner = bodyContext(context, content: content, owner: ref(to: index))
+                let child = mount(body, parent: index, in: inner, before: before)
+                nodes[index.raw]?.children = [child]
+            } else {
+                let child = mount(content, parent: index, in: context, before: before)
+                nodes[index.raw]?.children = [child]
+                set(index, kind: .conditionalModifier(isActive: false, content: ref(to: child)))
+            }
+        case .modifierContent:
+            set(index, kind: .modifierContent)
+            guard let entry = context.modifierContents.last else {
+                warn("modifier content used outside a modifier's body; rendering nothing")
+                break
+            }
+            var inner = context
+            inner.modifierContents.removeLast()
+            let child: NodeIndex
+            if let owner = entry.owner, let existing = detached.removeValue(forKey: owner) {
+                // The conditional modifier just turned on: move its content here instead of
+                // mounting it again, and update it once the whole body is in place.
+                for host in hosts(of: existing) {
+                    builder.insert(host, into: inner.hostParent, before: before)
+                }
+                if let oldParent = nodes[existing.raw]?.context.hostParent {
+                    layoutDirty.insert(oldParent)
+                }
+                layoutDirty.insert(inner.hostParent)
+                attach(existing, to: index, hostParent: inner.hostParent)
+                adoptions[owner] = (existing, entry.view, inner)
+                child = existing
+            } else {
+                child = mount(entry.view, parent: index, in: inner, before: before)
+            }
+            nodes[index.raw]?.children = [child]
+            if let owner = entry.owner {
+                recordContent(child, of: owner)
+            }
+        case .empty:
+            break
+        }
+        return index
+    }
+
+    private func emitInitialProperties(of element: inout Element) {
+        let host = element.host
+        let description = element.description
+        for key in description.attributes.keys.sorted() {
+            builder.setProp(host, key: key, value: description.attributes[key] ?? .null)
+        }
+        for key in description.styles.keys.sorted() {
+            builder.setStyle(host, key: key, value: description.styles[key] ?? .null)
+        }
+        if let text = description.text {
+            let textNode = nextNode()
+            builder.createText(textNode, text: text)
+            builder.insert(textNode, into: host)
+            element.textNode = textNode
+        }
+        if let value = description.inputValue {
+            builder.setInputValue(host, value: value, seq: element.inputSeq)
+        }
+    }
+
+    /// Registers handlers for the element's events, keeping existing handler ids, and listens
+    /// for new events or stops listening for ones it no longer handles.
+    private func bindActions(_ actions: [String: EventAction], to index: NodeIndex) {
+        guard var node = nodes[index.raw], case .element(var element) = node.kind else { return }
+        for event in element.handlers.keys.sorted() where actions[event] == nil {
+            if let handler = element.handlers.removeValue(forKey: event) {
+                handlers[handler] = nil
+            }
+            builder.unlisten(element.host, event: event)
+        }
+        for event in actions.keys.sorted() where element.handlers[event] == nil {
+            let handler = HandlerID(nextHandlerID)
+            nextHandlerID += 1
+            element.handlers[event] = handler
+            handlers[handler] = (index, event)
+            builder.listen(element.host, event: event, handler: handler)
+        }
+        element.actions = actions
+        node.kind = .element(element)
+        nodes[index.raw] = node
+    }
+
+    // MARK: Updating
+
+    /// Brings a mounted node up to date with a new value for the same position.
+    ///
+    /// `forced` re-renders even an unchanged `Equatable` view, for a node that was invalidated.
+    private func update(
+        _ index: NodeIndex, with view: any View, in context: Context, forced: Bool = false
+    ) {
+        guard let node = nodes[index.raw], let ref = ref(to: index) else { return }
+        guard type(of: node.view) == type(of: view) else {
+            replace(index, with: view, in: context)
+            return
+        }
+        let isDirty = forced || dirty.contains(ref)
+        if case .composite = node.kind, !isDirty, context.modifierContents.isEmpty,
+            node.context.classes == context.classes, valuesEqual(node.view, view)
+        {
+            return
+        }
+        dirty.remove(ref)
+        nodes[index.raw]?.view = view
+        nodes[index.raw]?.context = context
+        forgetDependencies(of: index)
+
+        let shape = tracking(index) {
+            self.shape(of: view, classes: context.classes, at: index)
+        }
+        switch shape {
+        case .element(let rendering):
+            guard case .element(var element) = node.kind,
+                element.description.kind == rendering.description.kind
+            else {
+                replace(index, with: view, in: context)
+                return
+            }
+            emitChanges(from: element.description, to: rendering.description, of: &element)
+            element.description = rendering.description
+            if element.layout != rendering.layout {
+                element.layout = rendering.layout
+                layoutDirty.insert(element.host)
+            }
+            set(index, kind: .element(element))
+            bindActions(rendering.actions, to: index)
+            var inner = context
+            inner.hostParent = element.host
+            inner.classes = []
+            updateSingleChild(of: index, with: rendering.content, in: inner)
+        case .composite:
+            updateSingleChild(of: index, with: evaluateBody(of: view, at: index), in: context)
+        case .tuple(let views):
+            for (child, childView) in zip(node.children, views) {
+                update(child, with: childView, in: context)
+            }
+        case .conditional(let isTrue, let branch):
+            guard case .conditional(let wasTrue) = node.kind, let child = node.children.first
+            else { return }
+            if wasTrue == isTrue {
+                update(child, with: branch, in: context)
+            } else {
+                set(index, kind: .conditional(isTrue: isTrue))
+                replace(child, with: branch, in: context)
+            }
+        case .optional(let wrapped):
+            updateSingleChild(of: index, with: wrapped, in: context)
+        case .forEach(let items):
+            updateForEach(index, with: items, in: context)
+        case .builtinModifier(let content, let classes):
+            var inner = context
+            inner.classes += classes
+            updateSingleChild(of: index, with: content, in: inner)
+        case .environmentModifier(let content, let writer):
+            if case .environment(let old) = node.kind {
+                environmentChanged(at: index, from: old, to: writer)
+            }
+            set(index, kind: .environment(writer))
+            updateSingleChild(of: index, with: content, in: context)
+        case .customModifier(let content, let modifier):
+            let body = evaluateBody(of: modifier, at: index)
+            let inner = bodyContext(context, content: content, owner: nil)
+            updateSingleChild(of: index, with: body, in: inner)
+        case .conditionalModifier(let content, let modifier, let isActive):
+            guard case .conditionalModifier(let wasActive, let contentNode) = node.kind else {
+                return
+            }
+            switch (wasActive, isActive) {
+            case (false, false):
+                updateSingleChild(of: index, with: content, in: context)
+            case (true, true):
+                let body = evaluateBody(of: modifier, at: index)
+                let inner = bodyContext(context, content: content, owner: ref)
+                updateSingleChild(of: index, with: body, in: inner)
+            case (false, true):
+                activate(index, content: content, modifier: modifier, in: context)
+            case (true, false):
+                deactivate(index, content: content, contentNode: contentNode, in: context)
+            }
+        case .modifierContent:
+            var inner = context
+            let entry = inner.modifierContents.popLast()
+            updateSingleChild(of: index, with: entry?.view, in: inner)
+        case .empty:
+            break
+        }
+    }
+
+    /// Updates, mounts or unmounts a node's only child.
+    private func updateSingleChild(
+        of index: NodeIndex, with view: (any View)?, in context: Context
+    ) {
+        let existing = nodes[index.raw]?.children.first
+        switch (existing, view) {
+        case (let child?, let view?):
+            update(child, with: view, in: context)
+        case (let child?, nil):
+            unmount(child, removingHosts: true)
+            nodes[index.raw]?.children = []
+        case (nil, let view?):
+            let before = nextHost(after: index, inside: true)
+            let child = mount(view, parent: index, in: context, before: before)
+            nodes[index.raw]?.children = [child]
+        case (nil, nil):
+            break
+        }
+    }
+
+    /// Replaces a node with a newly mounted one in the same position.
+    private func replace(_ index: NodeIndex, with view: any View, in context: Context) {
+        guard let node = nodes[index.raw] else { return }
+        let before = nextHost(after: index, inside: false)
+        unmount(index, removingHosts: true)
+        let replacement = mount(view, parent: node.parent, in: context, before: before)
+        if let parent = node.parent, let siblings = nodes[parent.raw]?.children {
+            nodes[parent.raw]?.children = siblings.map { $0 == index ? replacement : $0 }
+        } else {
+            root = replacement
+        }
+    }
+
+    private func emitChanges(
+        from old: ElementDescription, to new: ElementDescription, of element: inout Element
+    ) {
+        let host = element.host
+        if old.classes != new.classes {
+            builder.setClass(
+                host, classes: (new.classes + element.fill.classes).joined(separator: " "))
+        }
+        for key in Set(old.attributes.keys).union(new.attributes.keys).sorted()
+        where old.attributes[key] != new.attributes[key] {
+            builder.setProp(host, key: key, value: new.attributes[key] ?? .null)
+        }
+        for key in Set(old.styles.keys).union(new.styles.keys).sorted()
+        where old.styles[key] != new.styles[key] {
+            builder.setStyle(host, key: key, value: new.styles[key] ?? .null)
+        }
+        if old.text != new.text {
+            switch (element.textNode, new.text) {
+            case (let textNode?, let text?):
+                builder.setText(textNode, text: text)
+            case (let textNode?, nil):
+                builder.remove(textNode)
+                element.textNode = nil
+            case (nil, let text?):
+                let textNode = nextNode()
+                builder.createText(textNode, text: text)
+                builder.insert(textNode, into: host)
+                element.textNode = textNode
+            case (nil, nil):
+                break
+            }
+        }
+        if let value = new.inputValue, value != old.inputValue {
+            builder.setInputValue(host, value: value, seq: element.inputSeq)
+        }
+    }
+
+    /// Diffs `ForEach` children by id: removes, then updates in place, then mounts and moves,
+    /// moving only children outside the longest run already in order.
+    private func updateForEach(
+        _ index: NodeIndex, with items: [(id: AnyHashable, view: any View)], in context: Context
+    ) {
+        guard let node = nodes[index.raw], case .forEach(let oldIDs) = node.kind else { return }
+        let newIDs = Set(items.map(\.id))
+        if diagnostics == .development {
+            checkForChurn(index, oldIDs: oldIDs, newIDs: newIDs, count: items.count)
+        }
+
+        // Remove children whose ids are gone.
+        var keptIDs: [AnyHashable] = []
+        var keptChildren: [NodeIndex] = []
+        for (id, child) in zip(oldIDs, node.children) {
+            if newIDs.contains(id) {
+                keptIDs.append(id)
+                keptChildren.append(child)
+            } else {
+                unmount(child, removingHosts: true)
+            }
+        }
+        nodes[index.raw]?.children = keptChildren
+        set(index, kind: .forEach(ids: keptIDs))
+
+        // Update the children that stay, in their current order, so positions computed inside
+        // them still match the renderer's tree.
+        let newViews = Dictionary(
+            items.map { ($0.id, $0.view) }, uniquingKeysWith: { first, _ in first })
+        for (id, child) in zip(keptIDs, keptChildren) {
+            if let view = newViews[id] {
+                update(child, with: view, in: context)
+            }
+        }
+
+        // Mount new children and move the ones out of order, from the last to the first.
+        var keptPosition: [AnyHashable: Int] = [:]
+        for (position, id) in keptIDs.enumerated() {
+            keptPosition[id] = position
+        }
+        let staying = longestIncreasingSubsequence(items.compactMap { keptPosition[$0.id] })
+        var before = nextHost(after: index, inside: false)
+        var newChildren = [NodeIndex]()
+        newChildren.reserveCapacity(items.count)
+        for item in items.reversed() {
+            let child: NodeIndex
+            if let position = keptPosition[item.id] {
+                child = keptChildren[position]
+                if !staying.contains(position) {
+                    for host in hosts(of: child) {
+                        builder.insert(host, into: context.hostParent, before: before)
+                    }
+                }
+            } else {
+                child = mount(item.view, parent: index, in: context, before: before)
+            }
+            if let first = firstHost(of: child) {
+                before = first
+            }
+            newChildren.append(child)
+        }
+        nodes[index.raw]?.children = newChildren.reversed()
+        set(index, kind: .forEach(ids: items.map(\.id)))
+    }
+
+    // MARK: Flexibility
+
+    /// Brings the flexibility classes up to date for the elements whose children or layout
+    /// changed, deepest first, going up to each parent only while the result changes.
+    func resolveLayout() {
+        while let host = layoutDirty.max(by: { layoutDepth($0) < layoutDepth($1) }) {
+            layoutDirty.remove(host)
+            guard let index = hostIndex[host], case .element(var element) = nodes[index.raw]?.kind
+            else { continue }
+            let updated = fill(of: index, rule: element.layout)
+            guard updated != element.fill else { continue }
+            element.fill = updated
+            set(index, kind: .element(element))
+            builder.setClass(host, classes: element.wireClasses)
+            if let parent = nodes[index.raw]?.context.hostParent {
+                layoutDirty.insert(parent)
+            }
+        }
+    }
+
+    private func layoutDepth(_ host: NodeID) -> Int {
+        hostIndex[host].flatMap { nodes[$0.raw]?.depth } ?? -1
+    }
+
+    /// The axes along which an element is flexible, from its rule and its child elements.
+    private func fill(of index: NodeIndex, rule: LayoutRule) -> Fill {
+        var fromChildren: Fill = []
+        var hasSpacer = false
+        for child in nodes[index.raw]?.children ?? [] {
+            for element in topElements(of: child) {
+                guard case .element(let childElement) = nodes[element.raw]?.kind else { continue }
+                if childElement.layout == .spacer {
+                    hasSpacer = true
+                } else {
+                    fromChildren.formUnion(childElement.fill)
+                }
+            }
+        }
+        switch rule {
+        case .fixed(let fill):
+            return fill
+        case .spacer:
+            return []
+        case .stack(let axis):
+            guard hasSpacer else { return fromChildren }
+            return fromChildren.union(axis == .vertical ? .vertical : .horizontal)
+        case .wrapper(let forces, let blocks):
+            return fromChildren.subtracting(blocks).union(forces)
+        }
+    }
+
+    /// The nodes of a subtree's top-level elements, in order.
+    private func topElements(of index: NodeIndex) -> [NodeIndex] {
+        guard let node = nodes[index.raw] else { return [] }
+        if case .element = node.kind {
+            return [index]
+        }
+        return node.children.flatMap { topElements(of: $0) }
+    }
+
+    // MARK: Conditional modifiers
+
+    private func bodyContext(_ context: Context, content: any View, owner: NodeRef?) -> Context {
+        var inner = context
+        inner.modifierContents.append(ModifierContent(view: content, owner: owner))
+        return inner
+    }
+
+    /// Notes the first content node a conditional modifier's body mounts or takes over, so it
+    /// can be moved out again when the modifier turns off.
+    private func recordContent(_ content: NodeIndex, of owner: NodeRef) {
+        guard let ownerIndex = resolve(owner),
+            case .conditionalModifier(let isActive, let existing) = nodes[ownerIndex.raw]?.kind,
+            existing.flatMap(resolve) == nil
+        else { return }
+        set(ownerIndex, kind: .conditionalModifier(isActive: isActive, content: ref(to: content)))
+    }
+
+    /// Turns a conditional modifier on: mounts its body around the existing content node.
+    private func activate(
+        _ index: NodeIndex, content: any View, modifier: any ViewModifier, in context: Context
+    ) {
+        guard let ref = ref(to: index) else { return }
+        let before = nextHost(after: index, inside: false)
+        if let existing = nodes[index.raw]?.children.first {
+            detached[ref] = existing
+        }
+        nodes[index.raw]?.children = []
+        set(index, kind: .conditionalModifier(isActive: true, content: nil))
+        let body = evaluateBody(of: modifier, at: index)
+        let inner = bodyContext(context, content: content, owner: ref)
+        let child = mount(body, parent: index, in: inner, before: before)
+        nodes[index.raw]?.children = [child]
+        if let adoption = adoptions.removeValue(forKey: ref) {
+            update(adoption.node, with: adoption.view, in: adoption.context)
+        }
+        if let unused = detached.removeValue(forKey: ref) {
+            // The body has no placeholder, so the content isn't shown.
+            unmount(unused, removingHosts: true)
+        }
+    }
+
+    /// Turns a conditional modifier off: moves the content node out of the body, removes the
+    /// body, and puts the content in its place.
+    private func deactivate(
+        _ index: NodeIndex, content: any View, contentNode: NodeRef?, in context: Context
+    ) {
+        let body = nodes[index.raw]?.children.first
+        guard let existing = contentNode.flatMap(resolve),
+            let oldParent = nodes[existing.raw]?.parent
+        else {
+            if let body {
+                unmount(body, removingHosts: true)
+            }
+            nodes[index.raw]?.children = []
+            set(index, kind: .conditionalModifier(isActive: false, content: nil))
+            updateSingleChild(of: index, with: content, in: context)
+            if let child = nodes[index.raw]?.children.first {
+                set(index, kind: .conditionalModifier(isActive: false, content: ref(to: child)))
+            }
+            return
+        }
+        nodes[oldParent.raw]?.children.removeAll { $0 == existing }
+        // Move the content's elements out before removing the body, since removing an element
+        // removes everything inside it.
+        let before = body.flatMap(firstHost(of:)) ?? nextHost(after: index, inside: false)
+        for host in hosts(of: existing) {
+            builder.insert(host, into: context.hostParent, before: before)
+        }
+        if let oldParent = nodes[existing.raw]?.context.hostParent {
+            layoutDirty.insert(oldParent)
+        }
+        layoutDirty.insert(context.hostParent)
+        if let body {
+            unmount(body, removingHosts: true)
+        }
+        attach(existing, to: index, hostParent: context.hostParent)
+        nodes[index.raw]?.children = [existing]
+        set(index, kind: .conditionalModifier(isActive: false, content: ref(to: existing)))
+        update(existing, with: content, in: context)
+    }
+
+    /// Gives a moved node its new parent, and fixes the depths and element parents recorded
+    /// in its subtree.
+    private func attach(_ index: NodeIndex, to parent: NodeIndex, hostParent: NodeID) {
+        nodes[index.raw]?.parent = parent
+        let depth = (nodes[parent.raw]?.depth ?? 0) + 1
+        reposition(index, depth: depth, hostParent: hostParent)
+    }
+
+    private func reposition(_ index: NodeIndex, depth: Int, hostParent: NodeID?) {
+        guard let node = nodes[index.raw] else { return }
+        nodes[index.raw]?.depth = depth
+        if let hostParent {
+            nodes[index.raw]?.context.hostParent = hostParent
+        }
+        // Below an element, the element parents are inside the moved subtree and unchanged.
+        let below: NodeID? = if case .element = node.kind { nil } else { hostParent }
+        for child in node.children {
+            reposition(child, depth: depth + 1, hostParent: below)
+        }
+    }
+
+    // MARK: Identity diagnostics
+
+    /// Reports a `ForEach` whose ids differ between two reads of the same data, which means
+    /// they are made fresh each time they are read.
+    private func checkIDsAreStable(
+        _ first: [AnyHashable], _ second: [AnyHashable], at index: NodeIndex
+    ) {
+        guard first != second, nodes[index.raw]?.warnedUnstableIdentity == false else { return }
+        nodes[index.raw]?.warnedUnstableIdentity = true
+        warn(
+            "\(forEachName(index)) has ids that change each time they are read, so every update "
+                + "replaces its items and their state; use ids stored in the data")
+    }
+
+    /// Reports a `ForEach` that replaced every item on several updates in a row, keeping the
+    /// item count: the sign of ids created during `body`.
+    private func checkForChurn(
+        _ index: NodeIndex, oldIDs: [AnyHashable], newIDs: Set<AnyHashable>, count: Int
+    ) {
+        guard let node = nodes[index.raw] else { return }
+        let churned = !oldIDs.isEmpty && oldIDs.count == count && newIDs.isDisjoint(with: oldIDs)
+        let streak = churned ? node.churnStreak + 1 : 0
+        nodes[index.raw]?.churnStreak = streak
+        guard streak >= Self.churnThreshold, !node.warnedUnstableIdentity else { return }
+        nodes[index.raw]?.warnedUnstableIdentity = true
+        warn(
+            "\(forEachName(index)) replaced every item on \(streak) updates in a row; its ids "
+                + "are probably unstable (for example, ids created in body)")
+    }
+
+    private static let churnThreshold = 3
+
+    /// "ForEach in <the nearest composite view above it>".
+    private func forEachName(_ index: NodeIndex) -> String {
+        var current = nodes[index.raw]?.parent
+        while let ancestor = current, let node = nodes[ancestor.raw] {
+            if case .composite = node.kind {
+                return "ForEach in \(type(of: node.view))"
+            }
+            current = node.parent
+        }
+        return "ForEach at the root"
+    }
+
+    // MARK: Unmounting
+
+    private func unmount(_ index: NodeIndex, removingHosts: Bool) {
+        if removingHosts {
+            let removed = hosts(of: index)
+            for host in removed {
+                builder.remove(host)
+            }
+            if !removed.isEmpty, let hostParent = nodes[index.raw]?.context.hostParent {
+                layoutDirty.insert(hostParent)
+            }
+        }
+        release(index)
+    }
+
+    /// Frees a subtree's nodes, handlers, state and dependencies. The renderer forgets
+    /// descendants of a removed element by itself, so no ops are needed below the top.
+    private func release(_ index: NodeIndex) {
+        guard let node = nodes[index.raw] else { return }
+        if case .element(let element) = node.kind {
+            for handler in element.handlers.values {
+                handlers[handler] = nil
+            }
+            hostIndex[element.host] = nil
+            layoutDirty.remove(element.host)
+        }
+        for box in node.stateBoxes {
+            (box as? any PersistentStateBox)?.onWrite = nil
+        }
+        forgetDependencies(of: index)
+        if let ref = ref(to: index) {
+            dirty.remove(ref)
+            deferred.remove(ref)
+        }
+        for child in node.children {
+            release(child)
+        }
+        nodes[index.raw] = nil
+        generations[index.raw] &+= 1
+        freeSlots.append(index.raw)
+    }
+
+    // MARK: Positions
+
+    /// The top-level elements of a subtree, in order.
+    func hosts(of index: NodeIndex) -> [NodeID] {
+        guard let node = nodes[index.raw] else { return [] }
+        if case .element(let element) = node.kind {
+            return [element.host]
+        }
+        return node.children.flatMap { hosts(of: $0) }
+    }
+
+    private func firstHost(of index: NodeIndex) -> NodeID? {
+        guard let node = nodes[index.raw] else { return nil }
+        if case .element(let element) = node.kind {
+            return element.host
+        }
+        for child in node.children {
+            if let host = firstHost(of: child) {
+                return host
+            }
+        }
+        return nil
+    }
+
+    /// The first element after a node's position in its host element, or ``NodeID/null`` when
+    /// nothing follows. With `inside`, the position is the end of the node's own children.
+    private func nextHost(after index: NodeIndex, inside: Bool) -> NodeID {
+        if inside, let node = nodes[index.raw], case .element = node.kind {
+            return .null
+        }
+        var current = index
+        while let node = nodes[current.raw], let parent = node.parent,
+            let parentNode = nodes[parent.raw]
+        {
+            if case .element = parentNode.kind {
+                return .null
+            }
+            if let position = parentNode.children.firstIndex(of: current) {
+                for sibling in parentNode.children[(position + 1)...] {
+                    if let host = firstHost(of: sibling) {
+                        return host
+                    }
+                }
+            }
+            current = parent
+        }
+        return .null
+    }
+
+    // MARK: Storage
+
+    private func allocate(_ node: Node) -> NodeIndex {
+        if let slot = freeSlots.popLast() {
+            nodes[slot] = node
+            return NodeIndex(raw: slot)
+        }
+        nodes.append(node)
+        generations.append(0)
+        return NodeIndex(raw: nodes.count - 1)
+    }
+
+    private func ref(to index: NodeIndex) -> NodeRef? {
+        guard nodes[index.raw] != nil else { return nil }
+        return NodeRef(index: index.raw, generation: generations[index.raw])
+    }
+
+    private func resolve(_ ref: NodeRef) -> NodeIndex? {
+        guard ref.index < nodes.count, nodes[ref.index] != nil,
+            generations[ref.index] == ref.generation
+        else { return nil }
+        return NodeIndex(raw: ref.index)
+    }
+
+    private func depth(of ref: NodeRef) -> Int {
+        resolve(ref).flatMap { nodes[$0.raw]?.depth } ?? 0
+    }
+
+    private func set(_ index: NodeIndex, kind: Kind) {
+        nodes[index.raw]?.kind = kind
+    }
+
+    private func nextNode() -> NodeID {
+        defer { nextNodeID += 1 }
+        return NodeID(nextNodeID)
+    }
+}

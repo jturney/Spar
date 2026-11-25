@@ -1,0 +1,24 @@
+{
+  "description": "Every value tag, with integer and float edge cases.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "data-x" },
+    { "op": "defineString", "sid": 2, "value": "text" },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "null" } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "bool", "value": false } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "bool", "value": true } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "int", "value": 0 } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "int", "value": -1 } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "int", "value": 64 } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "int", "value": 9007199254740991 } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "int", "value": -9007199254740991 } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "float", "bits": "3ff8000000000000" } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "float", "bits": "8000000000000000" } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "float", "bits": "7ff0000000000000" } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "float", "bits": "fff0000000000000" } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "float", "bits": "7ff8000000000000" } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "float", "bits": "7ff0000000000001" } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "float", "bits": "0000000000000001" } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "float", "bits": "7fefffffffffffff" } },
+    { "op": "setProp", "node": 2, "key": 1, "value": { "type": "string", "sid": 2 } }
+  ]
+}

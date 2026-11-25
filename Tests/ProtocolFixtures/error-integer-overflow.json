@@ -1,0 +1,7 @@
+{
+  "description": "An integer value of -2^53, one below the range.",
+  "error": {
+    "code": "varintOverflow",
+    "offset": 12
+  }
+}

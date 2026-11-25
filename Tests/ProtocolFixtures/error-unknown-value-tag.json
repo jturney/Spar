@@ -1,0 +1,7 @@
+{
+  "description": "A setProp value with tag 6.",
+  "error": {
+    "code": "unknownValueTag",
+    "offset": 11
+  }
+}

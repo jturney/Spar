@@ -1,0 +1,7 @@
+{
+  "description": "Op code 0x1F after a valid remove.",
+  "error": {
+    "code": "unknownOp",
+    "offset": 10
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "description": "setText replaces a text node's content.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "Hello" },
+    { "op": "createText", "node": 2, "text": 1 },
+    { "op": "defineString", "sid": 2, "value": "Goodbye" },
+    { "op": "setText", "node": 2, "text": 2 }
+  ]
+}

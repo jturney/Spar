@@ -1,0 +1,13 @@
+{
+  "description": "A frame with a maximum fills the space offered up to it, and its parent's alignment places it.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 400, "height": 60 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 400, "height": 20 },
+    { "element": "spar-frame", "x": 180, "y": 0, "width": 40, "height": 20 },
+    { "element": "spar-frame", "x": 100, "y": 20, "width": 200, "height": 20 },
+    { "element": "spar-frame", "x": 180, "y": 20, "width": 40, "height": 20 },
+    { "element": "spar-frame", "x": 100, "y": 40, "width": 200, "height": 20 },
+    { "element": "spar-frame", "x": 100, "y": 40, "width": 40, "height": 20 }
+  ]
+}

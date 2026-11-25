@@ -1,0 +1,491 @@
+/**
+ * Applies decoded frames to the DOM.
+ *
+ * A frame is validated in full against a staged view of the node model before anything is
+ * touched, so a frame with any bad op leaves the DOM and the string table exactly as they were.
+ * `docs/protocol.md` ("Renderer semantics") states the rules checked here.
+ */
+import { eventMessage, type InputState } from "./events.ts";
+import { type Op, ProtocolError, type Value } from "./protocol.ts";
+import type { PluginRegistry } from "./registry.ts";
+
+/** The id of the root mount point, the container element the renderer is given. */
+export const ROOT_NODE = 1;
+
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+const HTML_KIND = /^[a-z][a-z0-9-]*$/;
+const SVG_KIND = /^svg:[a-zA-Z][a-zA-Z0-9-]*$/;
+const FORBIDDEN_KINDS = new Set(["script", "iframe", "object", "embed", "base", "link", "meta", "style"]);
+const ATTRIBUTE_NAME = /^[A-Za-z_:][-A-Za-z0-9_:.]*$/;
+const PROPERTY_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const FORBIDDEN_PROPERTIES = new Set(["innerhtml", "outerhtml", "srcdoc"]);
+const URL_NAMES = new Set(["href", "xlink:href", "src", "action", "formaction"]);
+const METHODS = new Set(["focus", "blur", "scrollIntoView", "select"]);
+const TEXT_INPUT_KINDS = new Set(["input", "textarea"]);
+const TEXT_KIND = "#text";
+const ROOT_KIND = "#root";
+
+interface Listener {
+  handler: number;
+  listener: (event: Event) => void;
+}
+
+interface NodeRecord extends InputState {
+  readonly dom: Element | Text;
+  /** The element kind as sent (`div`, `svg:path`), `#text`, or `#root`. */
+  readonly kind: string;
+  parent: number;
+  readonly children: Set<number>;
+  readonly listeners: Map<string, Listener>;
+}
+
+/** The part of a node that validation needs. */
+interface NodeShape {
+  readonly kind: string;
+}
+
+/** The renderer's side of a session: the node model and the string table. */
+export class Session {
+  /** Records for nodes that exist; removed nodes are forgotten. */
+  readonly nodes = new Map<number, NodeRecord>();
+  /** Every id ever created, since ids are never reused. `0` means "none" and is never valid. */
+  readonly usedIDs = new Set<number>([0, ROOT_NODE]);
+  readonly strings: string[] = [];
+  private readonly document: Document;
+  private readonly send: (message: string) => void;
+  private readonly registry: PluginRegistry;
+
+  constructor(root: Element, send: (message: string) => void, registry: PluginRegistry) {
+    this.document = root.ownerDocument;
+    this.send = send;
+    this.registry = registry;
+    this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
+  }
+
+  /**
+   * Validates a whole frame without changing anything.
+   *
+   * @returns the strings the frame defines, to pass to `commit`.
+   * @throws {ProtocolError} for the first op that cannot be applied.
+   */
+  validate(ops: readonly Op[], offsets: readonly number[]): string[] {
+    const stage = new Stage(this);
+    ops.forEach((op, index) => stage.check(op, offsets[index] ?? 0));
+    return stage.newStrings;
+  }
+
+  /**
+   * Applies a validated frame.
+   *
+   * @returns errors from DOM property assignments that threw. Those assignments are skipped;
+   *   the rest of the frame is applied.
+   */
+  commit(ops: readonly Op[], offsets: readonly number[], newStrings: readonly string[]): ProtocolError[] {
+    this.strings.push(...newStrings);
+    const failures: ProtocolError[] = [];
+    ops.forEach((op, index) => {
+      const failure = this.applyOp(op, offsets[index] ?? 0);
+      if (failure) {
+        failures.push(failure);
+      }
+    });
+    return failures;
+  }
+
+  private string(sid: number): string {
+    return this.strings[sid - 1] ?? "";
+  }
+
+  private node(id: number): NodeRecord {
+    const node = this.nodes.get(id);
+    if (!node) {
+      // Validation guarantees every id an applied op names exists.
+      throw new Error(`renderer invariant broken: node ${id} missing after validation`);
+    }
+    return node;
+  }
+
+  private element(id: number): Element {
+    return this.node(id).dom as Element;
+  }
+
+  private applyOp(op: Op, offset: number): ProtocolError | undefined {
+    switch (op.op) {
+      case "defineString":
+        return;
+      case "create": {
+        const kind = this.string(op.kind);
+        const dom = kind === "svg"
+          ? this.document.createElementNS(SVG_NAMESPACE, "svg")
+          : kind.startsWith("svg:")
+            ? this.document.createElementNS(SVG_NAMESPACE, kind.slice(4))
+            : this.document.createElement(kind);
+        this.nodes.set(op.node, record(dom, kind));
+        this.usedIDs.add(op.node);
+        return;
+      }
+      case "createText":
+        this.nodes.set(op.node, record(this.document.createTextNode(this.string(op.text)), TEXT_KIND));
+        this.usedIDs.add(op.node);
+        return;
+      case "setText":
+        (this.node(op.node).dom as Text).data = this.string(op.text);
+        return;
+      case "setProp":
+        return this.setProp(this.element(op.node), this.string(op.key), this.jsValue(op.value), offset);
+      case "setStyle": {
+        const style = (this.element(op.node) as HTMLElement).style;
+        const key = this.string(op.key);
+        const value = this.jsValue(op.value);
+        if (value === null) {
+          style.removeProperty(key);
+        } else {
+          style.setProperty(key, String(value));
+        }
+        return;
+      }
+      case "setClass":
+        this.element(op.node).setAttribute("class", this.string(op.classes));
+        return;
+      case "insert": {
+        const parent = this.node(op.parent);
+        const child = this.node(op.child);
+        const before = op.before === 0 ? null : this.node(op.before).dom;
+        parent.dom.insertBefore(child.dom, before);
+        this.nodes.get(child.parent)?.children.delete(op.child);
+        parent.children.add(op.child);
+        child.parent = op.parent;
+        return;
+      }
+      case "remove": {
+        const node = this.node(op.node);
+        node.dom.remove();
+        this.nodes.get(node.parent)?.children.delete(op.node);
+        this.forget(op.node);
+        return;
+      }
+      case "listen": {
+        const node = this.node(op.node);
+        const kind = this.string(op.event);
+        const existing = node.listeners.get(kind);
+        if (existing) {
+          node.dom.removeEventListener(kind, existing.listener);
+        }
+        const handler = op.handler;
+        const element = node.dom as Element;
+        const listener = (event: Event) => this.send(eventMessage(handler, kind, event, element, node));
+        node.dom.addEventListener(kind, listener);
+        node.listeners.set(kind, { handler, listener });
+        return;
+      }
+      case "unlisten": {
+        const node = this.node(op.node);
+        const kind = this.string(op.event);
+        const existing = node.listeners.get(kind);
+        if (existing) {
+          node.dom.removeEventListener(kind, existing.listener);
+          node.listeners.delete(kind);
+        }
+        return;
+      }
+      case "call": {
+        const element = this.element(op.node) as HTMLInputElement;
+        const args = op.args.map((arg) => this.jsValue(arg));
+        switch (this.string(op.method)) {
+          case "focus":
+            element.focus();
+            return;
+          case "blur":
+            element.blur();
+            return;
+          case "scrollIntoView":
+            element.scrollIntoView(...(args as [boolean?]));
+            return;
+          case "select":
+            element.select();
+            return;
+        }
+        return;
+      }
+      case "setInputValue": {
+        const node = this.node(op.node);
+        const input = node.dom as HTMLInputElement;
+        const value = this.string(op.value);
+        // Apply only if Swift has seen the latest user edit; assign only on change, so the
+        // cursor stays put when the value already matches.
+        if (op.seq >= node.reportedSeq && input.value !== value) {
+          input.value = value;
+        }
+        return;
+      }
+    }
+  }
+
+  private setProp(element: Element, key: string, value: JSValue, offset: number): ProtocolError | undefined {
+    if (key.startsWith(".")) {
+      const name = key.slice(1);
+      try {
+        (element as unknown as Record<string, unknown>)[name] = value;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        return new ProtocolError("invalidValue", offset, `assigning property ${name} failed (${reason})`);
+      }
+      return;
+    }
+    if (value === null || value === false) {
+      element.removeAttribute(key);
+    } else {
+      element.setAttribute(key, value === true ? "" : String(value));
+    }
+    return;
+  }
+
+  private jsValue(value: Value): JSValue {
+    switch (value.type) {
+      case "null":
+        return null;
+      case "bool":
+      case "int":
+      case "float":
+        return value.value;
+      case "string":
+        return this.string(value.sid);
+    }
+  }
+
+  private forget(id: number): void {
+    const node = this.nodes.get(id);
+    if (!node) {
+      return;
+    }
+    this.nodes.delete(id);
+    for (const child of node.children) {
+      this.forget(child);
+    }
+  }
+
+  /** Whether a namespaced kind has a plugin renderer. */
+  hasPlugin(namespace: string): boolean {
+    return this.registry.has(namespace);
+  }
+}
+
+type JSValue = null | boolean | number | string;
+
+function record(dom: Element | Text, kind: string): NodeRecord {
+  return { dom, kind, parent: 0, children: new Set(), listeners: new Map(), reportedSeq: 0 };
+}
+
+/** The node model as it would be after the ops checked so far, without changing the session. */
+class Stage {
+  readonly newStrings: string[] = [];
+  private readonly session: Session;
+  private readonly created = new Map<number, NodeShape>();
+  private readonly parents = new Map<number, number>();
+  private readonly removed = new Set<number>();
+
+  constructor(session: Session) {
+    this.session = session;
+  }
+
+  check(op: Op, offset: number): void {
+    switch (op.op) {
+      case "defineString": {
+        const next = this.session.strings.length + this.newStrings.length + 1;
+        if (op.sid !== next) {
+          throw new ProtocolError("stringOutOfOrder", offset, `string ${op.sid} defined, expected ${next}`);
+        }
+        this.newStrings.push(op.value);
+        return;
+      }
+      case "create": {
+        this.checkNewNode(op.node, offset);
+        const kind = this.string(op.kind, offset);
+        this.checkKind(kind, offset);
+        this.created.set(op.node, { kind });
+        this.parents.set(op.node, 0);
+        return;
+      }
+      case "createText":
+        this.checkNewNode(op.node, offset);
+        this.string(op.text, offset);
+        this.created.set(op.node, { kind: TEXT_KIND });
+        this.parents.set(op.node, 0);
+        return;
+      case "setText":
+        if (this.node(op.node, offset).kind !== TEXT_KIND) {
+          throw new ProtocolError("wrongNodeType", offset, `setText on element ${op.node}`);
+        }
+        this.string(op.text, offset);
+        return;
+      case "setProp":
+        this.element(op.node, offset);
+        this.checkProp(this.string(op.key, offset), this.value(op.value, offset), offset);
+        return;
+      case "setStyle": {
+        this.element(op.node, offset);
+        this.string(op.key, offset);
+        if (op.value.type === "bool") {
+          throw new ProtocolError("invalidValue", offset, "a style value cannot be a bool");
+        }
+        this.value(op.value, offset);
+        return;
+      }
+      case "setClass":
+        this.element(op.node, offset);
+        this.string(op.classes, offset);
+        return;
+      case "insert":
+        this.checkInsert(op.parent, op.child, op.before, offset);
+        this.parents.set(op.child, op.parent);
+        return;
+      case "remove":
+        this.node(op.node, offset);
+        if (op.node === ROOT_NODE) {
+          throw new ProtocolError("invalidInsert", offset, "the root cannot be removed");
+        }
+        this.removed.add(op.node);
+        return;
+      case "listen":
+        this.element(op.node, offset);
+        if (this.string(op.event, offset) === "") {
+          throw new ProtocolError("invalidValue", offset, "empty event name");
+        }
+        return;
+      case "unlisten":
+        this.element(op.node, offset);
+        this.string(op.event, offset);
+        return;
+      case "call": {
+        const node = this.element(op.node, offset);
+        const method = this.string(op.method, offset);
+        if (!METHODS.has(method)) {
+          throw new ProtocolError("unknownMethod", offset, `unknown method ${JSON.stringify(method)}`);
+        }
+        if (method === "select" && !TEXT_INPUT_KINDS.has(node.kind)) {
+          throw new ProtocolError("wrongNodeType", offset, `select on ${node.kind}`);
+        }
+        op.args.forEach((arg) => this.value(arg, offset));
+        return;
+      }
+      case "setInputValue":
+        if (!TEXT_INPUT_KINDS.has(this.element(op.node, offset).kind)) {
+          throw new ProtocolError("wrongNodeType", offset, `setInputValue on node ${op.node}`);
+        }
+        this.string(op.value, offset);
+        return;
+    }
+  }
+
+  private string(sid: number, offset: number): string {
+    const existing = this.session.strings.length;
+    const value = sid >= 1 && sid <= existing
+      ? this.session.strings[sid - 1]
+      : this.newStrings[sid - existing - 1];
+    if (value === undefined) {
+      throw new ProtocolError("unknownString", offset, `string ${sid} is not defined`);
+    }
+    return value;
+  }
+
+  private value(value: Value, offset: number): JSValue {
+    switch (value.type) {
+      case "null":
+        return null;
+      case "bool":
+      case "int":
+      case "float":
+        return value.value;
+      case "string":
+        return this.string(value.sid, offset);
+    }
+  }
+
+  private parentOf(id: number): number {
+    return this.parents.get(id) ?? this.session.nodes.get(id)?.parent ?? 0;
+  }
+
+  /** The node as staged, if it exists and no ancestor of it has been removed. */
+  private node(id: number, offset: number): NodeShape {
+    const shape = this.created.get(id) ?? this.session.nodes.get(id);
+    let exists = shape !== undefined;
+    for (let current = id; exists && current !== 0; current = this.parentOf(current)) {
+      exists = !this.removed.has(current);
+    }
+    if (!shape || !exists) {
+      throw new ProtocolError("unknownNode", offset, `node ${id} does not exist`);
+    }
+    return shape;
+  }
+
+  private element(id: number, offset: number): NodeShape {
+    const shape = this.node(id, offset);
+    if (shape.kind === TEXT_KIND) {
+      throw new ProtocolError("wrongNodeType", offset, `node ${id} is a text node`);
+    }
+    return shape;
+  }
+
+  private checkNewNode(id: number, offset: number): void {
+    if (this.session.usedIDs.has(id) || this.created.has(id)) {
+      throw new ProtocolError("duplicateNode", offset, `node id ${id} was used before`);
+    }
+  }
+
+  private checkKind(kind: string, offset: number): void {
+    const slash = kind.indexOf("/");
+    if (slash >= 0) {
+      if (!this.session.hasPlugin(kind.slice(0, slash))) {
+        throw new ProtocolError("unknownPlugin", offset, `no plugin renders ${JSON.stringify(kind)}`);
+      }
+      return;
+    }
+    const valid = kind === "svg" || HTML_KIND.test(kind) || SVG_KIND.test(kind);
+    const name = kind.startsWith("svg:") ? kind.slice(4) : kind;
+    if (!valid || FORBIDDEN_KINDS.has(name)) {
+      throw new ProtocolError("forbiddenKind", offset, `kind ${JSON.stringify(kind)} is not allowed`);
+    }
+  }
+
+  private checkProp(key: string, value: JSValue, offset: number): void {
+    const isProperty = key.startsWith(".");
+    const name = isProperty ? key.slice(1) : key;
+    if (!(isProperty ? PROPERTY_NAME : ATTRIBUTE_NAME).test(name)) {
+      throw new ProtocolError("invalidValue", offset, `invalid ${isProperty ? "property" : "attribute"} name ${JSON.stringify(name)}`);
+    }
+    const lower = name.toLowerCase();
+    const forbidden = lower.startsWith("on")
+      || FORBIDDEN_PROPERTIES.has(lower)
+      || (URL_NAMES.has(lower) && typeof value === "string" && isScriptURL(value));
+    if (forbidden) {
+      throw new ProtocolError("forbiddenProp", offset, `${JSON.stringify(key)} is not allowed`);
+    }
+  }
+
+  private checkInsert(parentID: number, childID: number, beforeID: number, offset: number): void {
+    if (this.node(parentID, offset).kind === TEXT_KIND) {
+      throw new ProtocolError("wrongNodeType", offset, `cannot insert into text node ${parentID}`);
+    }
+    this.node(childID, offset);
+    if (childID === ROOT_NODE) {
+      throw new ProtocolError("invalidInsert", offset, "the root cannot be inserted");
+    }
+    if (beforeID !== 0) {
+      this.node(beforeID, offset);
+      if (beforeID === childID || this.parentOf(beforeID) !== parentID) {
+        throw new ProtocolError("invalidInsert", offset, `node ${beforeID} is not another child of ${parentID}`);
+      }
+    }
+    for (let current = parentID; current !== 0; current = this.parentOf(current)) {
+      if (current === childID) {
+        throw new ProtocolError("invalidInsert", offset, `inserting ${childID} into ${parentID} makes a cycle`);
+      }
+    }
+  }
+}
+
+/** Whether a URL would run script, after the whitespace and case tricks browsers accept. */
+function isScriptURL(url: string): boolean {
+  // Browsers drop ASCII whitespace and control characters inside the scheme.
+  return url.replace(/[\x00-\x20]/g, "").toLowerCase().startsWith("javascript:");
+}

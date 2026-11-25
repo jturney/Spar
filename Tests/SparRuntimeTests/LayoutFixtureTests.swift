@@ -1,0 +1,309 @@
+import Foundation
+import SparCore
+import SparHeadless
+import SparProtocol
+import SparRuntime
+import Testing
+
+/// A fixed-size box with no content, so no case depends on font metrics.
+@MainActor
+private func box(_ width: Double, _ height: Double) -> some View {
+    EmptyView().frame(width: width, height: height)
+}
+
+/// One layout case: a view, and the rectangle the rules in `docs/layout.md` give each of its
+/// layout elements, worked out by hand.
+struct LayoutCase: CustomTestStringConvertible, Sendable {
+    struct Rect: Sendable {
+        let element: String
+        let x: Int
+        let y: Int
+        let width: Int
+        let height: Int
+
+        init(_ element: String, _ x: Int, _ y: Int, _ width: Int, _ height: Int) {
+            self.element = element
+            self.x = x
+            self.y = y
+            self.width = width
+            self.height = height
+        }
+    }
+
+    let name: String
+    let description: String
+    let view: @MainActor @Sendable () -> any View
+    /// Every element whose first class is a layout class, in document order, relative to the
+    /// container's top leading corner.
+    let rects: [Rect]
+
+    var testDescription: String { name }
+
+    /// The size of the container the case is rendered in.
+    static let container = (width: 400, height: 300)
+
+    /// The first classes of the elements a case measures.
+    static let measured: Set<String> = [
+        "spar-vstack", "spar-hstack", "spar-spacer", "spar-padding", "spar-frame",
+    ]
+
+    var json: String {
+        let lines = rects.map { rect in
+            #"    { "element": "\#(rect.element)", "x": \#(rect.x), "y": \#(rect.y), "#
+                + #""width": \#(rect.width), "height": \#(rect.height) }"#
+        }
+        return """
+            {
+              "description": "\(description)",
+              "container": { "width": \(Self.container.width), "height": \(Self.container.height) },
+              "rects": [
+            \(lines.joined(separator: ",\n"))
+              ]
+            }
+
+            """
+    }
+}
+
+extension LayoutCase {
+    static let all: [LayoutCase] = [
+        LayoutCase(
+            name: "vstack-default-spacing-leading",
+            description:
+                "A VStack is as large as its content, with the default spacing between children aligned to the leading edge.",
+            view: {
+                VStack(alignment: .leading) {
+                    box(40, 20); box(80, 10); box(60, 30)
+                }
+            },
+            rects: [
+                Rect("spar-vstack", 0, 0, 80, 76),
+                Rect("spar-frame", 0, 0, 40, 20),
+                Rect("spar-frame", 0, 28, 80, 10),
+                Rect("spar-frame", 0, 46, 60, 30),
+            ]),
+        LayoutCase(
+            name: "hstack-spacing-bottom",
+            description: "An HStack with explicit spacing aligns its children's bottom edges.",
+            view: {
+                HStack(alignment: .bottom, spacing: 12) {
+                    box(30, 40); box(50, 20); box(20, 10)
+                }
+            },
+            rects: [
+                Rect("spar-hstack", 0, 0, 124, 40),
+                Rect("spar-frame", 0, 0, 30, 40),
+                Rect("spar-frame", 42, 20, 50, 20),
+                Rect("spar-frame", 104, 30, 20, 10),
+            ]),
+        LayoutCase(
+            name: "spacer-pushes-to-edge",
+            description:
+                "A Spacer makes its HStack fill a fixed frame, and pushes the last box to the trailing edge.",
+            view: {
+                HStack {
+                    box(40, 20); Spacer(); box(30, 20)
+                }.frame(width: 200)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 20),
+                Rect("spar-hstack", 0, 0, 200, 20),
+                Rect("spar-frame", 0, 0, 40, 20),
+                Rect("spar-spacer", 48, 10, 114, 0),
+                Rect("spar-frame", 170, 0, 30, 20),
+            ]),
+        LayoutCase(
+            name: "flexibility-reaches-outer-stack",
+            description:
+                "An HStack made flexible by its Spacer makes the VStack around it flexible too, so both fill the frame.",
+            view: {
+                VStack(alignment: .leading) {
+                    HStack {
+                        box(40, 20); Spacer(); box(40, 20)
+                    }
+                    box(100, 30)
+                }
+                .frame(width: 300)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 300, 58),
+                Rect("spar-vstack", 0, 0, 300, 58),
+                Rect("spar-hstack", 0, 0, 300, 20),
+                Rect("spar-frame", 0, 0, 40, 20),
+                Rect("spar-spacer", 48, 10, 204, 0),
+                Rect("spar-frame", 260, 0, 40, 20),
+                Rect("spar-frame", 0, 28, 100, 30),
+            ]),
+        LayoutCase(
+            name: "spacers-share-leftover",
+            description:
+                "Leftover space is shared equally among Spacers, on top of each one's minimum length.",
+            view: {
+                HStack(spacing: 0) {
+                    box(40, 20)
+                    Spacer(minLength: 40)
+                    box(20, 20)
+                    Spacer()
+                    box(20, 20)
+                }
+                .frame(width: 200)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 20),
+                Rect("spar-hstack", 0, 0, 200, 20),
+                Rect("spar-frame", 0, 0, 40, 20),
+                Rect("spar-spacer", 40, 10, 76, 0),
+                Rect("spar-frame", 116, 0, 20, 20),
+                Rect("spar-spacer", 136, 10, 44, 0),
+                Rect("spar-frame", 180, 0, 20, 20),
+            ]),
+        LayoutCase(
+            name: "vertical-spacer-fills-height",
+            description:
+                "A Spacer in a VStack makes it fill a fixed height; the frame is as wide as the stack.",
+            view: {
+                VStack {
+                    box(40, 20); Spacer(); box(60, 20)
+                }.frame(height: 120)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 60, 120),
+                Rect("spar-vstack", 0, 0, 60, 120),
+                Rect("spar-frame", 10, 0, 40, 20),
+                Rect("spar-spacer", 30, 28, 0, 64),
+                Rect("spar-frame", 0, 100, 60, 20),
+            ]),
+        LayoutCase(
+            name: "padding-edges",
+            description:
+                "Padding adds the default 16 px on every edge, or a given length on the chosen edges.",
+            view: {
+                VStack(alignment: .leading, spacing: 0) {
+                    box(40, 20).padding()
+                    box(40, 20).padding(.horizontal, 10)
+                    box(40, 20).padding([.top, .leading], 4)
+                }
+            },
+            rects: [
+                Rect("spar-vstack", 0, 0, 72, 96),
+                Rect("spar-padding", 0, 0, 72, 52),
+                Rect("spar-frame", 16, 16, 40, 20),
+                Rect("spar-padding", 0, 52, 60, 20),
+                Rect("spar-frame", 10, 52, 40, 20),
+                Rect("spar-padding", 0, 72, 44, 24),
+                Rect("spar-frame", 4, 76, 40, 20),
+            ]),
+        LayoutCase(
+            name: "frame-alignment",
+            description:
+                "A fixed frame places its content with its alignment, centered by default.",
+            view: {
+                VStack(spacing: 0) {
+                    box(40, 20).frame(width: 100, height: 60, alignment: .bottomTrailing)
+                    box(40, 20).frame(width: 100, height: 60, alignment: .topLeading)
+                    box(40, 20).frame(width: 100, height: 60)
+                }
+            },
+            rects: [
+                Rect("spar-vstack", 0, 0, 100, 180),
+                Rect("spar-frame", 0, 0, 100, 60),
+                Rect("spar-frame", 60, 40, 40, 20),
+                Rect("spar-frame", 0, 60, 100, 60),
+                Rect("spar-frame", 0, 60, 40, 20),
+                Rect("spar-frame", 0, 120, 100, 60),
+                Rect("spar-frame", 30, 140, 40, 20),
+            ]),
+        LayoutCase(
+            name: "max-width-fills",
+            description:
+                "A frame with a maximum fills the space offered up to it, and its parent's alignment places it.",
+            view: {
+                VStack(spacing: 0) {
+                    box(40, 20).frame(maxWidth: .infinity)
+                    box(40, 20).frame(maxWidth: 200)
+                    box(40, 20).frame(maxWidth: 200, alignment: .leading)
+                }
+            },
+            rects: [
+                Rect("spar-vstack", 0, 0, 400, 60),
+                Rect("spar-frame", 0, 0, 400, 20),
+                Rect("spar-frame", 180, 0, 40, 20),
+                Rect("spar-frame", 100, 20, 200, 20),
+                Rect("spar-frame", 180, 20, 40, 20),
+                Rect("spar-frame", 100, 40, 200, 20),
+                Rect("spar-frame", 100, 40, 40, 20),
+            ]),
+        LayoutCase(
+            name: "overflow-is-centered",
+            description:
+                "Content larger than its frame overflows equally on both sides, and doesn't change the frame's size.",
+            view: { box(100, 50).frame(width: 60, height: 30).padding(40) },
+            rects: [
+                Rect("spar-padding", 0, 0, 140, 110),
+                Rect("spar-frame", 40, 40, 60, 30),
+                Rect("spar-frame", 20, 30, 100, 50),
+            ]),
+    ]
+}
+
+/// Checks the layout fixtures in `Tests/LayoutFixtures/` against the runtime. The browser tests
+/// apply the frames and compare the geometry with the rectangles.
+///
+/// Run with `SPAR_REGENERATE_FIXTURES=1` to rewrite them after an intended change, then review
+/// the diff.
+@MainActor
+@Suite struct LayoutFixtureTests {
+    static let directory = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("LayoutFixtures")
+
+    static let regenerating = ProcessInfo.processInfo.environment["SPAR_REGENERATE_FIXTURES"] == "1"
+
+    private func url(_ name: String, _ ext: String) -> URL {
+        Self.directory.appendingPathComponent(name).appendingPathExtension(ext)
+    }
+
+    /// The one frame mounting the case's view sends.
+    private func frame(of layoutCase: LayoutCase) throws -> PatchFrame {
+        var frames: [PatchFrame] = []
+        let runtime = Runtime(
+            scheduler: ManualFrameScheduler(), sink: { frames.append($0) },
+            onWarning: { Issue.record("warning: \($0)") })
+        runtime.mount(layoutCase.view())
+        try #require(frames.count == 1)
+        return try #require(frames.first)
+    }
+
+    @Test(arguments: LayoutCase.all)
+    func fixtureMatchesTheRuntime(_ layoutCase: LayoutCase) throws {
+        let bytes = try frame(of: layoutCase).encoded()
+        if Self.regenerating {
+            try FileManager.default.createDirectory(
+                at: Self.directory, withIntermediateDirectories: true)
+            try Data(bytes).write(to: url(layoutCase.name, "bin"))
+            try Data(layoutCase.json.utf8).write(to: url(layoutCase.name, "json"))
+        }
+        let stored = try [UInt8](Data(contentsOf: url(layoutCase.name, "bin")))
+        let json = try String(
+            decoding: Data(contentsOf: url(layoutCase.name, "json")), as: UTF8.self)
+        #expect(stored == bytes, "\(layoutCase.name).bin is stale")
+        #expect(json == layoutCase.json, "\(layoutCase.name).json is stale")
+
+        // The rectangles must name the frame's layout elements, in document order.
+        var tree = HeadlessTree()
+        try tree.apply(PatchFrame(decoding: stored))
+        let elements = tree.descendants()
+            .compactMap(\.classes.first)
+            .filter { LayoutCase.measured.contains($0) }
+        #expect(elements == layoutCase.rects.map(\.element))
+    }
+
+    @Test func directoryHoldsNoStaleFixtures() throws {
+        let expected = Set(LayoutCase.all.flatMap { ["\($0.name).bin", "\($0.name).json"] })
+        let present = try Set(
+            FileManager.default.contentsOfDirectory(atPath: Self.directory.path)
+                .filter { $0.hasSuffix(".bin") || $0.hasSuffix(".json") })
+        #expect(present == expected)
+    }
+}

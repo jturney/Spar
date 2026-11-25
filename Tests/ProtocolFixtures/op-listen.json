@@ -1,0 +1,9 @@
+{
+  "description": "listen forwards a DOM event with a handler id.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "button" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "defineString", "sid": 2, "value": "click" },
+    { "op": "listen", "node": 2, "event": 2, "handler": 42 }
+  ]
+}

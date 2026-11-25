@@ -1,0 +1,10 @@
+{
+  "description": "unlisten stops forwarding an event.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "button" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "defineString", "sid": 2, "value": "click" },
+    { "op": "listen", "node": 2, "event": 2, "handler": 42 },
+    { "op": "unlisten", "node": 2, "event": 2 }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "One byte follows the declared payload.",
+  "error": {
+    "code": "lengthMismatch",
+    "offset": 10
+  }
+}

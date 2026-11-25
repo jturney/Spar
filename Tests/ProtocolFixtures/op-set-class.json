@@ -1,0 +1,9 @@
+{
+  "description": "setClass replaces the class list.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "div" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "defineString", "sid": 2, "value": "card card--raised" },
+    { "op": "setClass", "node": 2, "classes": 2 }
+  ]
+}

@@ -1,0 +1,68 @@
+# Theme
+
+How Spar looks, and the rules that keep it consistent.
+
+## Tokens
+
+`Renderer/css/tokens.css` is the only file that writes a color, size, font or timing.
+Every other stylesheet reads its custom properties, and `Renderer/test/theme.test.ts` fails on any literal elsewhere: hex colors, color functions, named colors, lengths, durations, and font properties that aren't tokens.
+Zero, unitless numbers and percentages are allowed.
+
+| Group | Tokens |
+| --- | --- |
+| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`), accent and its states, `border-field`, `focus-ring`, the switch, and `shadow` |
+| Type | `--spar-font-family` (Inter), weights, and a size, line height and letter spacing for each style |
+| Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
+| Shape | radii and the border width |
+| Elevation | `--spar-shadow-1`, `--spar-shadow-2` |
+| Controls | control height and padding, field width, switch size, focus ring width and offset |
+| Motion | `--spar-duration-fast` and `--spar-easing-standard`; durations are 0 when the OS asks for reduced motion |
+
+## Color schemes
+
+The colors come in a light set and a dark set, chosen by the OS setting through `prefers-color-scheme`.
+
+Every pair of colors used together is listed in the theme test and checked in both schemes:
+
+- text on each background it appears on meets WCAG AA for normal text, 4.5:1;
+- a control's boundary, the focus ring and the switch meet 3:1 against what is next to them (WCAG 1.4.11).
+
+A new color token must join a pair, or the test fails.
+
+## Type
+
+Inter 4.1, the variable font, is bundled in `Renderer/fonts/` under the SIL Open Font License (`Inter-LICENSE.txt`), so text looks the same on every OS.
+Inter is the decided face, as the Handoff's visual defaults record.
+
+| Style | Size / line height | Weight |
+| --- | --- | --- |
+| `largeTitle` | 28 / 36 | bold |
+| `title` | 20 / 28 | semibold |
+| `headline` | 14 / 20 | semibold |
+| `body` | 14 / 20 | regular |
+| `caption` | 12 / 16 | regular, secondary color |
+
+`.monospacedDigit()` turns on tabular figures, so digits line up in columns and numbers don't shift as they change.
+
+## Controls
+
+- **Button:** filled with the accent color, 32 px tall, with hover and pressed states.
+- **Toggle:** the title, then a switch drawn in CSS; `aria-checked` sets its state.
+- **Text field:** a bordered field, 32 px tall and at least 200 px wide, with a placeholder color that meets AA.
+- **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
+
+## Screenshots
+
+`Renderer/browser/theme.spec.ts` renders `Tests/VisualFixtures/gallery.bin`, every primitive in its usual states, in Chromium and WebKit, in light and dark, at rest and with keyboard focus on each kind of control.
+Baselines live in `Renderer/browser/__screenshots__/<platform>/`, since font rendering differs by platform.
+
+A change to how anything looks fails until its screenshots are reviewed and committed:
+
+```
+cd Renderer
+npm run build
+npx playwright test browser/theme.spec.ts --update-snapshots
+```
+
+CI runs on Linux and never writes baselines.
+When it fails on a screenshot, the Browser job uploads the actual and diff images as `browser-test-results`; after review, copy the actual images into `browser/__screenshots__/linux/`.
