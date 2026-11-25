@@ -53,9 +53,21 @@
         ///   - scheduler: Decides when update passes run.
         ///   - logRenders: Whether to report each view that re-renders, and why.
         ///   - makeRoot: Makes the root view, once the renderer has said `hello`.
-        public init(
+        public convenience init(
             scheduler: any FrameScheduler = TaskFrameScheduler(),
             logRenders: Bool = false,
+            makeRoot: @escaping @MainActor () -> any View
+        ) {
+            self.init(
+                scheduler: scheduler, logRenders: logRenders, focusedValues: nil,
+                makeRoot: makeRoot)
+        }
+
+        /// Creates a host whose views publish `.focusedSceneValue`s to a window's store.
+        package init(
+            scheduler: any FrameScheduler = TaskFrameScheduler(),
+            logRenders: Bool = false,
+            focusedValues: FocusedValueStore?,
             makeRoot: @escaping @MainActor () -> any View
         ) {
             let configuration = WKWebViewConfiguration()
@@ -74,7 +86,9 @@
             navigationGuard.host = self
             connection = RendererConnection(
                 scheduler: scheduler,
+                diagnostics: .forThisBuild,
                 logRenders: logRenders,
+                focusedValues: focusedValues,
                 send: { [weak self] bytes in self?.enqueue(bytes) },
                 report: { [weak self] level, message in self?.report(level, message) },
                 mount: { runtime in runtime.mount(makeRoot()) })

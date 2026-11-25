@@ -28,7 +28,11 @@ Their items are views: a `Button` is a command, a `Toggle` a command with a chec
 `.keyboardShortcut(_:modifiers:)` gives a command its key equivalent, and `.disabled(_:)` greys it out.
 
 The host builds the menu bar under Observation tracking, so when a model the commands read changes, the menu bar is built again and titles, enabled states and checkmarks follow.
-Commands read the app's models, not `@State`; commands that act on the frontmost window come with focus.
+Commands read the app's models, not `@State`.
+To act on the frontmost window, a window's views publish values with `.focusedSceneValue(\.document, document)`, and commands read them with `@FocusedValue(\.document) var document`, using a `FocusedValueKey` and a property on `FocusedValues` as SwiftUI does.
+The menu bar reads the key window's values under the same tracking, so commands follow both the values and which window is key.
+When several views in a window publish the same key, the most recently mounted one's value is current, and when it goes, the earlier one's comes back; publishing an equal value doesn't rebuild the menus.
+In the browser, which has no menu bar, `.focusedSceneValue` does nothing.
 
 The standard menus are always there: the app menu (About, Hide, Hide Others, Show All, Quit), File (Close, with the `.newItem` and `.saveItem` groups), Edit (Undo, Redo, Cut, Copy, Paste, Select All), Window (Minimize, Zoom, Bring All to Front), and Help when it has commands.
 The Edit commands work in text fields, and the Swift binding follows each one.
@@ -97,7 +101,7 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 
 `Tests/SparHostTests` drives real, offscreen web views and windows under `swift test` on macOS:
 
-- menus: commands appear among the standard menus, follow their model, and run their actions;
+- menus: commands appear among the standard menus, follow their model, run their actions, and follow the key window's focused values, including a value going away with its view;
 - windows: groups open windows, a value finds its window, views open and close windows through their environment, a group's window reopens where it was, and the title bar is unified with the page starting below it;
 - the Edit menu's copy, cut, paste and undo in a text field, with the binding following (the test saves and restores the clipboard);
 

@@ -52,12 +52,24 @@ public final class HeadlessHost {
     ///   - diagnostics: Which development checks the runtime runs. By default, all of them in
     ///     debug builds and none in release builds.
     ///   - delivery: When events reach Swift and frames reach the tree.
-    public init(diagnostics: RuntimeDiagnostics = .forThisBuild, delivery: Delivery = .immediate) {
+    public convenience init(
+        diagnostics: RuntimeDiagnostics = .forThisBuild, delivery: Delivery = .immediate
+    ) {
+        self.init(diagnostics: diagnostics, delivery: delivery, focusedValues: nil)
+    }
+
+    /// Creates a host whose views publish `.focusedSceneValue`s to a store, as a desktop
+    /// window's do.
+    package init(
+        diagnostics: RuntimeDiagnostics = .forThisBuild, delivery: Delivery = .immediate,
+        focusedValues: FocusedValueStore?
+    ) {
         self.delivery = delivery
         runtime = Runtime(
             scheduler: scheduler,
             sink: { [weak self] frame in self?.receive(frame) },
             diagnostics: diagnostics,
+            focusedValues: focusedValues,
             onRender: { [weak self] record in self?.renders.append(record) },
             onWarning: { [weak self] warning in self?.warnings.append(warning) })
     }

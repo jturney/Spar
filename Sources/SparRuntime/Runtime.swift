@@ -34,16 +34,28 @@ public final class Runtime {
     ///     re-render. `nil`, the default, collects nothing.
     ///   - onWarning: Receives warnings about the view tree, such as duplicate `ForEach` ids.
     ///     By default they are printed.
-    public init(
+    public convenience init(
         scheduler: any FrameScheduler = TaskFrameScheduler(),
         sink: @escaping @MainActor (PatchFrame) -> Void,
         diagnostics: RuntimeDiagnostics = .forThisBuild,
         onRender: (@MainActor (RenderRecord) -> Void)? = nil,
         onWarning: @escaping @MainActor (String) -> Void = { print("[Spar] \($0)") }
     ) {
+        self.init(
+            scheduler: scheduler, sink: sink, diagnostics: diagnostics, focusedValues: nil,
+            onRender: onRender, onWarning: onWarning)
+    }
+
+    /// Creates a runtime that publishes `.focusedSceneValue`s to a host's store.
+    package init(
+        scheduler: any FrameScheduler, sink: @escaping @MainActor (PatchFrame) -> Void,
+        diagnostics: RuntimeDiagnostics, focusedValues: FocusedValueStore?,
+        onRender: (@MainActor (RenderRecord) -> Void)?,
+        onWarning: @escaping @MainActor (String) -> Void
+    ) {
         self.sink = sink
         self.scheduler = scheduler
-        graph = ViewGraph(diagnostics: diagnostics, warn: onWarning)
+        graph = ViewGraph(diagnostics: diagnostics, focusedValues: focusedValues, warn: onWarning)
         graph.onRender = onRender
         graph.requestPass = { [weak self] in self?.requestFrame() }
     }

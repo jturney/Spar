@@ -28,6 +28,7 @@ public final class RendererConnection {
     private let scheduler: any FrameScheduler
     private let diagnostics: RuntimeDiagnostics
     private let logRenders: Bool
+    private let focusedValues: FocusedValueStore?
 
     /// Creates a connection.
     ///
@@ -39,7 +40,7 @@ public final class RendererConnection {
     ///   - send: Delivers one encoded frame to the renderer, in order.
     ///   - report: Receives warnings and errors, and render records when `logRenders` is on.
     ///   - mount: Mounts the app's root view on the new runtime.
-    public init(
+    public convenience init(
         scheduler: any FrameScheduler = TaskFrameScheduler(),
         diagnostics: RuntimeDiagnostics = .forThisBuild,
         logRenders: Bool = false,
@@ -47,6 +48,20 @@ public final class RendererConnection {
         report: @escaping @MainActor (Level, String) -> Void,
         mount: @escaping @MainActor (Runtime) -> Void
     ) {
+        self.init(
+            scheduler: scheduler, diagnostics: diagnostics, logRenders: logRenders,
+            focusedValues: nil, send: send, report: report, mount: mount)
+    }
+
+    /// Creates a connection whose runtime publishes `.focusedSceneValue`s to a host's store.
+    package init(
+        scheduler: any FrameScheduler, diagnostics: RuntimeDiagnostics, logRenders: Bool,
+        focusedValues: FocusedValueStore?,
+        send: @escaping @MainActor ([UInt8]) -> Void,
+        report: @escaping @MainActor (Level, String) -> Void,
+        mount: @escaping @MainActor (Runtime) -> Void
+    ) {
+        self.focusedValues = focusedValues
         self.scheduler = scheduler
         self.diagnostics = diagnostics
         self.logRenders = logRenders
@@ -82,6 +97,7 @@ public final class RendererConnection {
                 scheduler: scheduler,
                 sink: { [weak self] frame in self?.deliver(frame) },
                 diagnostics: diagnostics,
+                focusedValues: focusedValues,
                 onRender: onRender,
                 onWarning: { report(.warning, $0) })
             self.runtime = runtime

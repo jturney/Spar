@@ -8,6 +8,16 @@
     ///
     /// The commands are read under Observation tracking, so when a model they read changes the
     /// menu bar is built again, and titles, enabled states and checkmarks follow the app's state.
+    /// Which window is key, as far as menus care: its focused values.
+    @MainActor
+    @Observable
+    package final class KeyWindowValues {
+        /// The key window's store, or `nil` when no window of the app is key.
+        package var store: FocusedValueStore?
+
+        package init() {}
+    }
+
     @MainActor
     package final class MenuBar {
         /// The menu bar as last built.
@@ -17,12 +27,17 @@
 
         private let appName: String
         private let commandSources: [@MainActor () -> any Commands]
+        private let keyWindow: KeyWindowValues
         private var actions: [MenuAction] = []
         private weak var application: NSApplication?
 
-        package init(appName: String, commandSources: [@MainActor () -> any Commands]) {
+        package init(
+            appName: String, commandSources: [@MainActor () -> any Commands],
+            keyWindow: KeyWindowValues = KeyWindowValues()
+        ) {
             self.appName = appName
             self.commandSources = commandSources
+            self.keyWindow = keyWindow
             rebuild()
         }
 
@@ -34,7 +49,11 @@
 
         private func rebuild() {
             let built = withObservationTracking {
-                build(CommandsDescription(commandSources.map { $0() }))
+                // Commands' @FocusedValue properties read the key window's values; reading
+                // them here, under tracking, rebuilds the menus when either changes.
+                FocusedValueStore.current = keyWindow.store
+                defer { FocusedValueStore.current = nil }
+                return build(CommandsDescription(commandSources.map { $0() }))
             } onChange: { [weak self] in
                 Task { @MainActor in self?.rebuild() }
             }

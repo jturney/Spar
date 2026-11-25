@@ -16,6 +16,7 @@
 
         package let scenes: SceneContents
         package let menuBar: MenuBar
+        package let keyWindow = KeyWindowValues()
         package private(set) var windows: [DesktopWindow] = []
         private let showsWindows: Bool
 
@@ -27,7 +28,8 @@
         ///   - scene: The app's scenes.
         package init(name: String, showsWindows: Bool = true, scene: any Scene) {
             scenes = SceneContents(scene)
-            menuBar = MenuBar(appName: name, commandSources: scenes.commandSources)
+            menuBar = MenuBar(
+                appName: name, commandSources: scenes.commandSources, keyWindow: keyWindow)
             self.showsWindows = showsWindows
         }
 
@@ -103,6 +105,8 @@
         package let host: DesktopHost
         package let groupID: String
         package let value: AnyHashable?
+        /// What this window's views publish with `.focusedSceneValue`.
+        package let focusedValues = FocusedValueStore()
         private weak var application: DesktopApplication?
 
         /// The name a group's first window saves its frame under.
@@ -120,7 +124,10 @@
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered, defer: false)
             let actions = WindowEnvironment()
-            host = DesktopHost { withWindowEnvironment(content, actions.values) }
+            let focusedValues = focusedValues
+            host = DesktopHost(focusedValues: focusedValues) {
+                withWindowEnvironment(content, actions.values)
+            }
             super.init()
 
             window.title = group.groupTitle
@@ -150,7 +157,22 @@
         }
 
         package func windowWillClose(_ notification: Notification) {
+            resignKey()
             application?.didClose(self)
+        }
+
+        package func windowDidBecomeKey(_ notification: Notification) {
+            application?.keyWindow.store = focusedValues
+        }
+
+        package func windowDidResignKey(_ notification: Notification) {
+            resignKey()
+        }
+
+        private func resignKey() {
+            if application?.keyWindow.store === focusedValues {
+                application?.keyWindow.store = nil
+            }
         }
 
         package func windowDidResize(_ notification: Notification) {

@@ -330,3 +330,111 @@
         }
     }
 #endif
+
+#if os(macOS)
+    // MARK: Focused values
+
+    private struct DocumentNameKey: FocusedValueKey { typealias Value = String }
+
+    extension FocusedValues {
+        fileprivate var documentName: String? {
+            get { self[DocumentNameKey.self] }
+            set { self[DocumentNameKey.self] = newValue }
+        }
+    }
+
+    private struct DocumentView: View {
+        let name: String
+        @State private var isOpen = true
+
+        var body: some View {
+            VStack {
+                if isOpen {
+                    Text("editing \(name)").focusedSceneValue(\.documentName, name)
+                }
+                Button("Close document") { isOpen = false }
+            }
+        }
+    }
+
+    private struct DocumentCommands: Commands {
+        @FocusedValue(\.documentName) var name
+
+        var body: some Commands {
+            CommandMenu("Document") {
+                Button("Save\(name.map { " \($0)" } ?? "")") {}.disabled(name == nil)
+            }
+        }
+    }
+
+    private struct Documents: Scene {
+        var body: some Scene {
+            WindowGroup("Document", id: "spar-test-document", for: String.self) { name in
+                DocumentView(name: name)
+            }
+            .commands { DocumentCommands() }
+        }
+    }
+
+    @MainActor
+    @Suite(.serialized, .timeLimit(.minutes(1)))
+    struct FocusedValueMenuTests {
+        private func save(_ app: DesktopApplication) -> NSMenuItem? {
+            app.menuBar.menu.item(withTitle: "Document")?.submenu?.items.first
+        }
+
+        /// Waits for the Save command to read `title`, enabled or not.
+        private func waitForSave(
+            _ app: DesktopApplication, _ title: String, enabled: Bool,
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) async throws {
+            for _ in 0..<400 {
+                if save(app)?.title == title, save(app)?.isEnabled == enabled {
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            Issue.record(
+                "Save reads \(save(app)?.title ?? "nothing"), enabled: \(save(app)?.isEnabled ?? false)",
+                sourceLocation: sourceLocation)
+        }
+
+        private func becomeKey(_ window: DesktopWindow) {
+            window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        }
+
+        private func resignKey(_ window: DesktopWindow) {
+            window.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        }
+
+        @Test func commandsFollowTheKeyWindowsValues() async throws {
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: Documents())
+            try await waitForSave(app, "Save", enabled: false)
+            let first = try #require(app.open(id: nil, value: "Budget"))
+            let second = try #require(app.open(id: nil, value: "Plan"))
+
+            becomeKey(first)
+            try await waitForSave(app, "Save Budget", enabled: true)
+
+            resignKey(first)
+            becomeKey(second)
+            try await waitForSave(app, "Save Plan", enabled: true)
+
+            // The view publishing the value goes, and its value with it.
+            _ = try await second.host.webView.callAsyncJavaScript(
+                """
+                for (let i = 0; i < 200 && !document.querySelector('button'); i++) {
+                  await new Promise((resolve) => setTimeout(resolve, 10));
+                }
+                document.querySelector('button').click();
+                """, arguments: [:], in: nil, contentWorld: .page)
+            try await waitForSave(app, "Save", enabled: false)
+
+            resignKey(second)
+            becomeKey(first)
+            try await waitForSave(app, "Save Budget", enabled: true)
+            first.close()
+            try await waitForSave(app, "Save", enabled: false)
+        }
+    }
+#endif

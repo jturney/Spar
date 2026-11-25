@@ -62,6 +62,8 @@ final class ViewGraph: DependencyReader {
         case modifierContent
         /// `.onAppear`, `.onDisappear` or `.task`; the node keeps the modifier and its task.
         case lifecycle
+        /// `.focusedSceneValue`: publishes to the window's focused values while mounted.
+        case focusedValue
         case empty
     }
 
@@ -124,6 +126,7 @@ final class ViewGraph: DependencyReader {
             focus: Binding<Bool>? = nil, shortcut: KeyboardShortcut? = nil)
         case environmentModifier(content: any View, writer: (any EnvironmentWriting)?)
         case lifecycle(content: any View, modifier: LifecycleModifier)
+        case focusedValue(content: any View, modifier: FocusedSceneValueModifier)
         case customModifier(content: any View, modifier: any ViewModifier)
         case conditionalModifier(content: any View, modifier: any ViewModifier, isActive: Bool)
         case modifierContent
@@ -182,6 +185,8 @@ final class ViewGraph: DependencyReader {
     var builder = PatchBatchBuilder()
     let warn: @MainActor (String) -> Void
     let diagnostics: RuntimeDiagnostics
+    /// Where `.focusedSceneValue` publishes, for the host's menus; `nil` where there are none.
+    let focusedValues: FocusedValueStore?
     /// Receives a record of each body that runs in an update; reasons are only collected while
     /// it is set.
     var onRender: (@MainActor (RenderRecord) -> Void)?
@@ -192,8 +197,12 @@ final class ViewGraph: DependencyReader {
     /// Asks for an update pass; set by the runtime.
     var requestPass: @MainActor () -> Void = {}
 
-    init(diagnostics: RuntimeDiagnostics, warn: @escaping @MainActor (String) -> Void) {
+    init(
+        diagnostics: RuntimeDiagnostics, focusedValues: FocusedValueStore? = nil,
+        warn: @escaping @MainActor (String) -> Void
+    ) {
         self.diagnostics = diagnostics
+        self.focusedValues = focusedValues
         self.warn = warn
     }
 
@@ -492,6 +501,9 @@ final class ViewGraph: DependencyReader {
             if let lifecycle = modifier as? LifecycleModifier {
                 return .lifecycle(content: content, modifier: lifecycle)
             }
+            if let published = modifier as? FocusedSceneValueModifier {
+                return .focusedValue(content: content, modifier: published)
+            }
             if let rendering = layoutRendering(
                 for: modifier, isActive: isActive, content: content, extraClasses: classes,
                 warn: warn)
@@ -630,6 +642,11 @@ final class ViewGraph: DependencyReader {
             nodes[index.raw]?.children = [child]
         case .environmentModifier(let content, let writer):
             set(index, kind: .environment(writer))
+            let child = mount(content, parent: index, in: context, before: before)
+            nodes[index.raw]?.children = [child]
+        case .focusedValue(let content, let modifier):
+            set(index, kind: .focusedValue)
+            publish(modifier, for: index)
             let child = mount(content, parent: index, in: context, before: before)
             nodes[index.raw]?.children = [child]
         case .lifecycle(let content, let modifier):
@@ -820,6 +837,9 @@ final class ViewGraph: DependencyReader {
                 environmentChanged(at: index, from: old, to: writer)
             }
             set(index, kind: .environment(writer))
+            updateSingleChild(of: index, with: content, in: context)
+        case .focusedValue(let content, let modifier):
+            publish(modifier, for: index)
             updateSingleChild(of: index, with: content, in: context)
         case .lifecycle(let content, let modifier):
             if case .task(let oldID?, _, _)? = node.lifecycle?.kind,
@@ -1077,6 +1097,16 @@ final class ViewGraph: DependencyReader {
             let click = element.actions["click"]
         else { return }
         click(EventPayload(kind: "click"))
+    }
+
+    // MARK: Focused values
+
+    /// Publishes what a `.focusedSceneValue` writes, owned by its node.
+    private func publish(_ modifier: FocusedSceneValueModifier, for index: NodeIndex) {
+        guard let focusedValues, let ref = ref(to: index) else { return }
+        var written = FocusedValues()
+        modifier.write(&written)
+        focusedValues.publish(written, by: ref)
     }
 
     // MARK: Lifecycle
@@ -1357,6 +1387,9 @@ final class ViewGraph: DependencyReader {
             }
         }
         node.runningTask?.cancel()
+        if case .focusedValue = node.kind, let ref = ref(to: index) {
+            focusedValues?.withdraw(ref)
+        }
         if case .disappear(let action)? = node.lifecycle?.kind {
             lifecycleWork.append(.disappear(action))
         }
