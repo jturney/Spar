@@ -143,6 +143,13 @@ final class ViewGraph: DependencyReader {
     var builder = PatchBatchBuilder()
     let warn: @MainActor (String) -> Void
     let diagnostics: RuntimeDiagnostics
+    /// Receives a record of each body that runs in an update; reasons are only collected while
+    /// it is set.
+    var onRender: (@MainActor (RenderRecord) -> Void)?
+    /// Why each dirty node was invalidated, while ``onRender`` is set.
+    private var renderReasons: [NodeRef: [RenderReason]] = [:]
+    /// The property name of each `@State` box, for render records.
+    private var stateNames: [ObjectIdentifier: String] = [:]
     /// Asks for an update pass; set by the runtime.
     var requestPass: @MainActor () -> Void = {}
 
@@ -223,7 +230,22 @@ final class ViewGraph: DependencyReader {
         }
         for reader in stateReaders[source] ?? [] {
             invalidate(reader)
+            note(.state(stateNames[source] ?? "value"), for: reader)
         }
+    }
+
+    /// Records why a node was invalidated, for render records.
+    private func note(_ reason: RenderReason, for ref: NodeRef) {
+        guard onRender != nil, resolve(ref) != nil else { return }
+        if renderReasons[ref]?.contains(reason) != true {
+            renderReasons[ref, default: []].append(reason)
+        }
+    }
+
+    /// Reports a body about to run in an update.
+    private func report(_ subject: Any, _ reasons: [RenderReason]) {
+        guard let onRender else { return }
+        onRender(RenderRecord(view: "\(type(of: subject))", reasons: reasons))
     }
 
     /// Marks a node dirty and asks for a pass if one isn't coming.
@@ -271,7 +293,10 @@ final class ViewGraph: DependencyReader {
         }
         return withObservationTracking(work) { [weak self] in
             // Observation may call this on any thread; the graph lives on the main actor.
-            Task { @MainActor in self?.invalidate(ref) }
+            Task { @MainActor in
+                self?.invalidate(ref)
+                self?.note(.observable, for: ref)
+            }
         }
     }
 
@@ -286,6 +311,8 @@ final class ViewGraph: DependencyReader {
                     state.link(to: boxes[position])
                 } else {
                     adopt(state.erasedBox, for: index)
+                    let name = child.label.map { $0.hasPrefix("_") ? String($0.dropFirst()) : $0 }
+                    stateNames[ObjectIdentifier(state.erasedBox)] = name
                 }
                 position += 1
             } else if let property = child.value as? any EnvironmentProperty {
@@ -342,6 +369,7 @@ final class ViewGraph: DependencyReader {
         for reader in keyReaders[keyPath] ?? [] {
             if let readerIndex = resolve(reader), sees(keyPath, from: index, at: readerIndex) {
                 dirty.insert(reader)
+                note(.environment("\(keyPath)"), for: reader)
             }
         }
     }
@@ -632,6 +660,7 @@ final class ViewGraph: DependencyReader {
             return
         }
         let isDirty = forced || dirty.contains(ref)
+        let reasons = isDirty ? renderReasons.removeValue(forKey: ref) ?? [] : [.parent]
         if case .composite = node.kind, !isDirty, context.modifierContents.isEmpty,
             node.context.classes == context.classes, valuesEqual(node.view, view)
         {
@@ -666,6 +695,7 @@ final class ViewGraph: DependencyReader {
             inner.classes = []
             updateSingleChild(of: index, with: rendering.content, in: inner)
         case .composite:
+            report(view, reasons)
             updateSingleChild(of: index, with: evaluateBody(of: view, at: index), in: context)
         case .tuple(let views):
             for (child, childView) in zip(node.children, views) {
@@ -695,6 +725,7 @@ final class ViewGraph: DependencyReader {
             set(index, kind: .environment(writer))
             updateSingleChild(of: index, with: content, in: context)
         case .customModifier(let content, let modifier):
+            report(modifier, reasons)
             let body = evaluateBody(of: modifier, at: index)
             let inner = bodyContext(context, content: content, owner: nil)
             updateSingleChild(of: index, with: body, in: inner)
@@ -706,6 +737,7 @@ final class ViewGraph: DependencyReader {
             case (false, false):
                 updateSingleChild(of: index, with: content, in: context)
             case (true, true):
+                report(modifier, reasons)
                 let body = evaluateBody(of: modifier, at: index)
                 let inner = bodyContext(context, content: content, owner: ref)
                 updateSingleChild(of: index, with: body, in: inner)
@@ -1093,11 +1125,13 @@ final class ViewGraph: DependencyReader {
         }
         for box in node.stateBoxes {
             (box as? any PersistentStateBox)?.onWrite = nil
+            stateNames[ObjectIdentifier(box)] = nil
         }
         forgetDependencies(of: index)
         if let ref = ref(to: index) {
             dirty.remove(ref)
             deferred.remove(ref)
+            renderReasons[ref] = nil
         }
         for child in node.children {
             release(child)

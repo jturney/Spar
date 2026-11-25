@@ -85,7 +85,7 @@ test("FormDemo: items are added and removed in order", async ({ page }) => {
 
 test("FormDemo: fast typing keeps every character and the cursor", async ({ page }) => {
   const problems = await open(page, "FormDemo", "Profile");
-  const field = page.getByPlaceholder("Name");
+  const field = page.getByRole("textbox", { name: "Name" });
   const text = "Ada Lovelace, 1815-1852: the first program!";
   // No delay between keys, so edits arrive faster than Swift answers them.
   await field.pressSequentially(text, { delay: 0 });

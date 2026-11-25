@@ -8,7 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "typecheck": "tsc --project tsconfig.json",
+    "typecheck": "tsc --project tsconfig.json && tsc --project tsconfig.test.json",
     "bundle": "esbuild src/index.ts --bundle --format=esm --target=es2022 --sourcemap --outfile=dist/spar-renderer.js && esbuild css/spar.css --bundle --loader:.woff2=file --asset-names=[name] --outfile=dist/spar.css",
     "build": "npm run typecheck && npm run bundle",
     "test": "node --test \"test/**/*.test.ts\"",
@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
+    "@types/node": "24.19.2",
     "esbuild": "0.28.2",
     "typescript": "7.0.2",
     "uwasi": "1.5.2"

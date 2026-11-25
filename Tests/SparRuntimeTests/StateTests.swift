@@ -409,3 +409,50 @@ final class Profile {
         #expect(log["first"] == 1)
     }
 }
+
+@MainActor
+@Observable final class EditableProfile {
+    var name = "Ada"
+    var subscribed = false
+}
+
+@MainActor
+@Suite struct BindableTests {
+    struct Editor: View {
+        @Bindable var profile: EditableProfile
+
+        var body: some View {
+            VStack {
+                TextField("Name", text: $profile.name)
+                Toggle("Subscribed", isOn: Bindable(profile).subscribed)
+                Text("Hello, \(profile.name)")
+            }
+        }
+    }
+
+    @Test func bindingsWriteTheModelAndViewsThatReadItUpdate() async throws {
+        let profile = EditableProfile()
+        let host = HeadlessHost()
+        try host.mount(Editor(profile: profile))
+        #expect(host.find(kind: "input")?.inputValue == "Ada")
+
+        try host.type("Grace", into: host.find(kind: "input"))
+        #expect(profile.name == "Grace")
+        try await host.settle()
+        #expect(host.find(text: "Hello, Grace") != nil)
+
+        try host.click(host.find(role: "switch"))
+        #expect(profile.subscribed)
+        try await host.settle()
+        #expect(host.find(role: "switch")?.attributes["aria-checked"] == .string("true"))
+    }
+
+    @Test func aChangeToTheModelReachesTheField() async throws {
+        let profile = EditableProfile()
+        let host = HeadlessHost()
+        try host.mount(Editor(profile: profile))
+        profile.name = "Grace"
+        try await host.settle()
+        #expect(host.find(kind: "input")?.inputValue == "Grace")
+    }
+}

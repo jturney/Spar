@@ -25,7 +25,7 @@ for (const scheme of ["light", "dark"] as const) {
     for (const [name, locate] of [
       ["button", "role=button[name='Save']"],
       ["toggle", "role=switch[name='Monthly summary']"],
-      ["field", "[placeholder='Name']"],
+      ["field", "role=textbox[name='Name']"],
     ] as const) {
       test(`keyboard focus on a ${name}`, async ({ page }) => {
         // A key press first, so the browser treats the focus as keyboard focus and shows the ring.

@@ -5,9 +5,12 @@ patch stream: first to the DOM, either in a system web view or as Wasm in the br
 user is a separate private app. Nothing specific to one app belongs here.
 
 ## Read first
-- `docs/architecture.md`: why things are designed the way they are. Read once per session.
-- `docs/handoff.md`: what to build. Defaults, layouts, wire format, tasks. This is the source of truth.
-- This repo owns tasks **F1.x** in `docs/handoff.md`.
+- `docs/Architecture.md`: why things are designed the way they are. Read once per session.
+- `docs/Handoff.md`: what to build. Defaults, layouts, wire format, tasks. This is the source of truth.
+- This repo owns tasks **F1.x** in `docs/Handoff.md`.
+- Both are design specs kept as local, untracked files, not committed. A clone without them has the
+  repo docs (`docs/protocol.md`, `layout.md`, `rendering.md`, `theme.md`, `examples.md`,
+  `toolchain.md`), which record what was built.
 
 ## How to work
 - Do one task per session, in order, unless Jet says otherwise. Put the task ID in the PR title (e.g. `F1.3`).
@@ -24,7 +27,7 @@ user is a separate private app. Nothing specific to one app belongs here.
 - `docs/protocol.md` is the wire-format source of truth. Any new op or field means a protocol
   version bump and Jet's approval.
 - Components read only design tokens: no hard-coded colors, sizes or fonts.
-- Avoid every quirk in the "SwiftUI quirks to avoid" table in `docs/architecture.md`.
+- Avoid every quirk in the "SwiftUI quirks to avoid" table in `docs/Architecture.md`.
 
 ## Stop and ask Jet when
 - a SwiftUI-compatible API would bring back one of the listed quirks;

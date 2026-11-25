@@ -14,6 +14,7 @@ CI fails if the Swift compiler it runs does not match `.swift-version`.
 | TypeScript | 7.0.2 | `Renderer/package.json` |
 | esbuild | 0.28.2 | `Renderer/package.json` |
 | Playwright | 1.65.1, with its Chromium and WebKit builds | `Renderer/package.json` |
+| @types/node | 24.19.2 | `Renderer/package.json` |
 | JavaScriptKit | 0.63.0 (Wasm bridge and event loop; only on WASI) | `Package.swift` |
 | uwasi | 1.5.2 (WASI shim bundled into the example pages) | `Renderer/package.json` |
 | Inter | 4.1, the variable `woff2` (SIL Open Font License) | `Renderer/fonts/` |
@@ -52,7 +53,7 @@ esbuild's postinstall only validates the platform binary, which npm already inst
 ## Renderer tests
 
 `npm test` runs `test/**/*.test.ts` with Node's built-in test runner, which strips the TypeScript types.
-`npm run build` type-checks `src/` only: the test files import `node:test`, whose types would need `@types/node` as another dev dependency.
+`npm run build` type-checks `src/` against the browser's types, then the tests, browser tests and scripts against Node's (`tsconfig.test.json`, with `@types/node` pinned to the Node 24 line).
 
 ## Browser tests
 

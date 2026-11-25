@@ -14,7 +14,7 @@ npm run example -- Counter --serve
 ```
 
 Then open http://localhost:8080.
-Add `--release` for an optimized build, and `--port <n>` for another port.
+Add `--release` for an optimized build, `--port <n>` for another port, and `--log-renders` to log each view that re-renders, and why, to the browser console.
 The page is served on localhost only.
 
 The script needs:

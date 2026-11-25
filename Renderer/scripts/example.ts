@@ -1,7 +1,7 @@
 /**
  * Builds a Spar example for the browser, and optionally serves it.
  *
- *   node scripts/example.ts <Product> [--release] [--serve] [--port <n>]
+ *   node scripts/example.ts <Product> [--release] [--serve] [--port <n>] [--log-renders]
  *
  * It compiles the product to Wasm with JavaScriptKit's PackageToJS plugin, bundles the
  * generated loader with the renderer and its WASI shim, and writes a page to
@@ -25,11 +25,17 @@ function fail(message: string): never {
 }
 
 const args = process.argv.slice(2);
-const product = args.find((arg) => !arg.startsWith("--") && !/^\d+$/.test(arg));
-if (product === undefined || !/^[A-Za-z][A-Za-z0-9]*$/.test(product)) {
-  fail("usage: node scripts/example.ts <Product> [--release] [--serve] [--port <n>]");
+/** The product named on the command line: a Swift identifier. */
+function parseProduct(): string {
+  const named = args.find((arg) => !arg.startsWith("--") && !/^\d+$/.test(arg));
+  if (named === undefined || !/^[A-Za-z][A-Za-z0-9]*$/.test(named)) {
+    fail("usage: node scripts/example.ts <Product> [--release] [--serve] [--port <n>]");
+  }
+  return named;
 }
+const product = parseProduct();
 const release = args.includes("--release");
+const logRenders = args.includes("--log-renders");
 const portIndex = args.indexOf("--port");
 const port = portIndex >= 0 ? Number(args[portIndex + 1]) : 8080;
 const swiftVersion = readFileSync(join(repository, ".swift-version"), "utf8").trim();
@@ -128,7 +134,7 @@ async function assemble(): Promise<void> {
       contents: [
         `import { init } from ${JSON.stringify(join(packaged, "index.js"))};`,
         `import { startSpar } from ${JSON.stringify(join(renderer, "src", "index.ts"))};`,
-        `startSpar({ root: document.getElementById("app"), load: () => init() })`,
+        `startSpar({ root: document.getElementById("app"), load: () => init(), logRenders: ${logRenders} })`,
         `  .catch((error) => console.error("[Spar]", error));`,
       ].join("\n"),
       resolveDir: renderer,

@@ -14,7 +14,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `Spacer` | `div` | `spar-spacer` | `--spar-min-length` when a minimum is given; the CSS applies it along the parent stack's axis | none |
 | `Button` | `button`, holding its label | `spar-button` | `type="button"` | `click` runs the action |
 | `Toggle` | `button` with one text node | `spar-toggle` | `type="button"`, `role="switch"`, `aria-checked` | `click` flips the binding |
-| `TextField` | `input` | `spar-textfield` | `type="text"`, `placeholder`; the value is sent with `setInputValue` | `input` writes the binding |
+| `TextField` | `input` | `spar-textfield` | `type="text"`, and the prompt as both `placeholder` and `aria-label`, so the field keeps its accessible name once text is typed; the value is sent with `setInputValue` | `input` writes the binding |
 | `.padding` | `div`, holding the content | `spar-padding` | `padding-block-start`, `padding-inline-end`, `padding-block-end`, `padding-inline-start` for the chosen edges, as a length or `var(--spar-space-4)` | none |
 | `.frame` | `div`, holding the content | `spar-frame spar-frame-<alignment>`, plus `spar-capped-h` or `spar-capped-v` for a finite maximum | `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height` as given; an infinite maximum sends none | none |
 
@@ -75,6 +75,8 @@ Primitives' own reads count too; a `Toggle` bound to a parent's state depends on
 - **Environment.** A view's environment is the defaults with every `.environment` override above it applied. When an override's value changes, only views below it that read that key, and see no closer override of the same key, are marked dirty. Values whose type isn't `Equatable` always count as changed.
 - **Observation.** Each evaluation runs inside `withObservationTracking`. Its change callback may arrive on any thread, so it hops to the main actor before marking the view dirty.
 - **Update passes.** The runtime asks its `FrameScheduler` for a frame when something becomes dirty, and at most once until that frame runs. The pass re-renders dirty views parents first and sends one frame, so several changes in one turn cost one pass. A parent's re-render reaches its child views as in "Updates" above; a child that is `Equatable` and unchanged is skipped unless it is dirty itself.
+- **Render records.** `Runtime(onRender:)` receives a `RenderRecord` for each `body` that runs in an update: the view's type and why it ran (a named `@State` property, an environment key, an `@Observable` property, or its parent's re-render). Reasons are collected only while a receiver is set. `HeadlessHost.renders` keeps them for tests, and `startSpar({ logRenders: true })` logs them in the browser. This is where the graph inspector starts.
+- **Bindings to models.** `@Bindable var model` gives `$model.property` as a `Binding`, and `Bindable(model).property` gives one without the property wrapper; reads through them are tracked like any other read of the model.
 - **Unmounted views.** References to views carry a generation, so a change that arrives after a view was unmounted, or after its slot was reused, is ignored.
 
 ## Diagnostics

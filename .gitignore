@@ -6,3 +6,4 @@
 /Renderer/dist/
 /Renderer/test-results/
 /Renderer/playwright-report/
+*.swp

@@ -29,17 +29,22 @@ public final class Runtime {
     ///   - sink: Receives each frame, in order.
     ///   - diagnostics: Which development checks to run. By default, all of them in debug
     ///     builds and none in release builds.
+    ///   - onRender: Receives a record of each `body` that runs in an update, and why: the
+    ///     state, environment value or `@Observable` property that changed, or the parent's
+    ///     re-render. `nil`, the default, collects nothing.
     ///   - onWarning: Receives warnings about the view tree, such as duplicate `ForEach` ids.
     ///     By default they are printed.
     public init(
         scheduler: any FrameScheduler = TaskFrameScheduler(),
         sink: @escaping @MainActor (PatchFrame) -> Void,
         diagnostics: RuntimeDiagnostics = .forThisBuild,
+        onRender: (@MainActor (RenderRecord) -> Void)? = nil,
         onWarning: @escaping @MainActor (String) -> Void = { print("[Spar] \($0)") }
     ) {
         self.sink = sink
         self.scheduler = scheduler
         graph = ViewGraph(diagnostics: diagnostics, warn: onWarning)
+        graph.onRender = onRender
         graph.requestPass = { [weak self] in self?.requestFrame() }
     }
 

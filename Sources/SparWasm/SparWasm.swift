@@ -75,8 +75,13 @@
                     return
                 }
                 guard runtime == nil else { return }
+                var onRender: (@MainActor (RenderRecord) -> Void)?
+                if host.logRenders.boolean == true {
+                    onRender = { record in WasmHost.report("debug", "render: \(record)") }
+                }
                 let runtime = Runtime(
                     sink: { [weak self] frame in self?.send(frame) },
+                    onRender: onRender,
                     onWarning: { WasmHost.report("warn", $0) })
                 self.runtime = runtime
                 mount(runtime)

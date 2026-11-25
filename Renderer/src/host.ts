@@ -9,6 +9,8 @@ export interface StartOptions {
   load: () => Promise<{ instance: WebAssembly.Instance }>;
   /** The plugin renderers available. Defaults to none. */
   registry?: PluginRegistry;
+  /** Logs each view that re-renders, and why, to the console. Defaults to off. */
+  logRenders?: boolean;
 }
 
 /** The object the Swift side finds at `globalThis.__sparHost`. */
@@ -17,6 +19,8 @@ interface SparHost {
   connect(onMessage: (message: string) => void): void;
   /** Swift hands over one frame: `length` bytes at `pointer` in its memory. */
   receive(pointer: number, length: number): void;
+  /** Whether Swift should log re-renders. */
+  readonly logRenders: boolean;
 }
 
 /**
@@ -32,6 +36,7 @@ export async function startSpar(options: StartOptions): Promise<Renderer> {
   let memory: WebAssembly.Memory | undefined;
   let renderer: Renderer | undefined;
   const host: SparHost = {
+    logRenders: options.logRenders ?? false,
     connect(onMessage) {
       deliver = onMessage;
     },

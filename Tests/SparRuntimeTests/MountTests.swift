@@ -29,7 +29,7 @@ import Testing
                 == #"<div class="spar-vstack spar-align-leading spar-fill-h" style="gap:12px">"#
                 + #"<span class="spar-text spar-font-title">Profile</span>"#
                 + #"<button class="spar-toggle" aria-checked="true" role="switch" type="button">Enabled</button>"#
-                + #"<input class="spar-textfield spar-fill-h" placeholder="Name" type="text"></input>"#
+                + #"<input class="spar-textfield spar-fill-h" aria-label="Name" placeholder="Name" type="text"></input>"#
                 + #"<div class="spar-hstack spar-align-center spar-fill-h">"#
                 + #"<div class="spar-spacer" style="--spar-min-length:8px"></div>"#
                 + #"<button class="spar-button" type="button"><span class="spar-text">Save</span></button>"#

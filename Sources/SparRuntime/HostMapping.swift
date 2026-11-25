@@ -59,7 +59,12 @@ func elementRendering(for view: any View, extraClasses: [String]) -> ElementRend
         return ElementRendering(
             description: ElementDescription(
                 kind: "input", classes: ["spar-textfield"] + extraClasses,
-                attributes: ["type": .string("text"), "placeholder": .string(field.prompt)],
+                // The prompt is also the accessible name: a placeholder alone disappears once
+                // the user types, and assistive technology treats it only as a fallback.
+                attributes: [
+                    "type": .string("text"), "placeholder": .string(field.prompt),
+                    "aria-label": .string(field.prompt),
+                ],
                 inputValue: text.wrappedValue),
             actions: [
                 "input": { event in

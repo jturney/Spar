@@ -22,6 +22,8 @@ public final class HeadlessHost {
     public private(set) var frames: [PatchFrame] = []
     /// Warnings the runtime reported.
     public private(set) var warnings: [String] = []
+    /// Every `body` that ran in an update, and why, in order.
+    public private(set) var renders: [RenderRecord] = []
     private var runtime: Runtime?
     private let scheduler = ManualFrameScheduler()
     private var failure: HeadlessError?
@@ -54,6 +56,7 @@ public final class HeadlessHost {
             scheduler: scheduler,
             sink: { [weak self] frame in self?.receive(frame) },
             diagnostics: diagnostics,
+            onRender: { [weak self] record in self?.renders.append(record) },
             onWarning: { [weak self] warning in self?.warnings.append(warning) })
     }
 
