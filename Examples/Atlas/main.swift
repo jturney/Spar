@@ -31,6 +31,22 @@ struct CityView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(name).font(.title).navigationTitle(name)
             Text("Visited \(visits) times")
+            // A layout that adapts to the space the screen gives it: a row when there's room,
+            // otherwise a column.
+            SizeReader { size in
+                if size.width >= 520 {
+                    HStack(spacing: 24) {
+                        Text("\(Int(size.width)) points wide").font(.caption)
+                        Text("Wide: one row").font(.caption)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(Int(size.width)) points wide").font(.caption)
+                        Text("Narrow: one column").font(.caption)
+                    }
+                }
+            }
+            .frame(height: 40)
             HStack {
                 Button("Visit") { visits += 1 }
                 NavigationLink("Notes", value: Place.notes(name))

@@ -63,10 +63,10 @@ public final class HeadlessHost {
     }
 
     /// Creates a host whose views publish `.focusedSceneValue`s to a store, as a desktop
-    /// window's do.
+    /// window's do, and which may toggle the layout overlay with the browser page's shortcut.
     package init(
         diagnostics: RuntimeDiagnostics = .forThisBuild, delivery: Delivery = .immediate,
-        focusedValues: FocusedValueStore?, location: String = ""
+        focusedValues: FocusedValueStore?, location: String = "", overlayShortcut: Bool = false
     ) {
         self.delivery = delivery
         // Like the browser, the headless page keeps history entries of its own.
@@ -75,12 +75,16 @@ public final class HeadlessHost {
             sink: { [weak self] frame in self?.receive(frame) },
             diagnostics: diagnostics,
             focusedValues: focusedValues,
-            history: nil, mirrorsHistory: true,
+            history: nil, mirrorsHistory: true, layoutOverlay: nil,
+            overlayShortcut: overlayShortcut,
             onRender: { [weak self] record in self?.renders.append(record) },
             onWarning: { [weak self] warning in self?.warnings.append(warning) })
         runtime?.navigationHistory.initialFragment = location
         tree.location = location
     }
+
+    /// Whether the page shows the layout overlay.
+    package var layoutOverlay: LayoutOverlay? { runtime?.layoutOverlay }
 
     /// The navigation history of the page.
     public var navigationHistory: NavigationHistory? { runtime?.navigationHistory }
@@ -284,6 +288,26 @@ public final class HeadlessHost {
         case .manual:
             eventsInFlight.append((handler, event))
         }
+    }
+
+    /// Reports new content-box sizes for watched elements, as the renderer's `sizes` message
+    /// does: all of them in one turn, so Swift applies them in one update pass. Elements that
+    /// aren't watched are skipped, as the renderer skips them.
+    public func reportSizes(_ sizes: [(node: HeadlessNode?, size: Size)]) throws(HeadlessError) {
+        var reported = false
+        for (node, size) in sizes {
+            guard let node, let handler = tree.nodes[node.id]?.listeners["resize"] else { continue }
+            runtime?.dispatch(handler: handler, event: EventPayload(kind: "resize", size: size))
+            reported = true
+        }
+        guard reported else { return }
+        scheduler.runPendingFrames()
+        try check()
+    }
+
+    /// The elements Swift watches for size changes, in document order.
+    public var watchedForSize: [HeadlessNode] {
+        findAll { $0.listeners["resize"] != nil }
     }
 
     /// Whether events are waiting to reach Swift, with ``Delivery/manual``.

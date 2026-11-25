@@ -77,6 +77,20 @@ private func baseRendering(
                 attributes: ["role": .string("separator")]),
             layout: .divider)
     }
+    if let box = view as? any MeasuredBoxProtocol {
+        let resize = box.resizeAction
+        return ElementRendering(
+            description: ElementDescription(kind: "div", classes: ["spar-measured"] + extraClasses),
+            actions: [
+                "resize": { event in
+                    if let size = event.size {
+                        resize(size)
+                    }
+                }
+            ],
+            content: box.measuredContent,
+            layout: .fixed([.horizontal, .vertical]))
+    }
     if let dialog = view as? any PresentationDialogProtocol {
         let cancel = dialog.cancelAction
         var attributes: [String: PatchBatchBuilder.Value] = [:]

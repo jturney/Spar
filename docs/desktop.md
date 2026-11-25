@@ -48,6 +48,11 @@ Sheets and alerts are the page's own modal `<dialog>`, as in the browser, so the
 On desktop they come down from just below the title bar, where macOS puts sheets, rather than sitting in the middle of the window.
 Menu commands stay enabled while one is open, as they do with native sheets; the page's keyboard shortcuts work only inside the topmost dialog.
 
+## Debug menu
+
+Debug builds have a Debug menu with Show Layout (Control-Option-Command-L), which shows the layout overlay in the key window, with a checkmark while it's on; see "The layout overlay" in `docs/protocol.md`.
+Release builds don't have the menu.
+
 ## File panels
 
 `@Environment(\.openPanel)` and `@Environment(\.savePanel)` show the system's open and save panels attached to the view's window, and return the chosen paths:
@@ -121,6 +126,7 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 
 - menus: commands appear among the standard menus, follow their model, run their actions, and follow the key window's focused values, including a value going away with its view;
 - windows: groups open windows, a value finds its window, views open and close windows through their environment, a group's window reopens where it was, the title bar is unified with the page starting below it, and a split view's sidebar is clear over the window's vibrancy while its detail stays opaque;
+- a `SizeReader` gets the window's size, and the Debug menu's Show Layout turns on the overlay and checks itself;
 - a sheet opens as a modal dialog below the title bar, takes the focus, closes on Escape and gives the focus back;
 - the Edit menu's copy, cut, paste and undo in a text field, with the binding following (the test saves and restores the clipboard);
 

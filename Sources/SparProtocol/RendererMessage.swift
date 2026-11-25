@@ -8,6 +8,25 @@ public enum RendererMessage: Equatable, Sendable {
     case event(Event)
     /// The renderer rejected a frame.
     case error(code: String, offset: UInt64, detail: String)
+    /// The new content-box sizes of watched elements, every one that changed in a frame.
+    case sizes([SizeReport])
+
+    /// One element's size in a `sizes` message.
+    public struct SizeReport: Equatable, Sendable {
+        /// The handler id from the element's `listen resize`.
+        public var handler: HandlerID
+        /// The width of the element's content box, in CSS pixels.
+        public var width: Double
+        /// The height of the element's content box, in CSS pixels.
+        public var height: Double
+
+        /// Creates a size report.
+        public init(handler: HandlerID, width: Double, height: Double) {
+            self.handler = handler
+            self.width = width
+            self.height = height
+        }
+    }
 
     /// The fields of an `event` message.
     public struct Event: Equatable, Sendable {
@@ -84,6 +103,16 @@ public enum RendererMessage: Equatable, Sendable {
                 code: try reader.string("code"),
                 offset: UInt64(try reader.integer("offset", in: 0...Int64(WireLimits.maxUnsigned))),
                 detail: try reader.optionalString("detail") ?? "")
+        case "sizes":
+            self = .sizes(
+                try reader.array("sizes").map { value throws(MessageError) in
+                    guard case .object(let entry) = value else { throw .invalidField("sizes") }
+                    let fields = FieldReader(fields: entry)
+                    return SizeReport(
+                        handler: HandlerID(
+                            UInt64(try fields.integer("h", in: 1...Int64(WireLimits.maxUnsigned)))),
+                        width: try fields.length("width"), height: try fields.length("height"))
+                })
         case let other:
             throw .unknownType(other)
         }
@@ -131,6 +160,15 @@ private struct FieldReader {
         case .array(let values): return values
         default: throw .invalidField(name)
         }
+    }
+
+    /// A finite, non-negative number.
+    func length(_ name: String) throws(MessageError) -> Double {
+        guard case .number(let number)? = fields[name] else {
+            throw fields[name] == nil ? .missingField(name) : .invalidField(name)
+        }
+        guard number.isFinite, number >= 0 else { throw .invalidField(name) }
+        return number
     }
 
     func integer(_ name: String, in range: ClosedRange<Int64>) throws(MessageError) -> Int64 {

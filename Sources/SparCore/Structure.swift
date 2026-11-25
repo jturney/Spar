@@ -176,6 +176,18 @@ extension AlertButton: ButtonProtocol {
     package var isDefaultButton: Bool { isDefault }
 }
 
+/// A ``MeasuredBox`` of any content type.
+@MainActor
+package protocol MeasuredBoxProtocol {
+    var resizeAction: @MainActor (Size) -> Void { get }
+    var measuredContent: any View { get }
+}
+
+extension MeasuredBox: MeasuredBoxProtocol {
+    package var resizeAction: @MainActor (Size) -> Void { onResize }
+    package var measuredContent: any View { content }
+}
+
 /// A ``PresentationDialog`` of any content type.
 @MainActor
 package protocol PresentationDialogProtocol {

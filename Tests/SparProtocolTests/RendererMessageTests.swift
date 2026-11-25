@@ -107,9 +107,27 @@ import Testing
             (#"{"t":"hello","protocol":[2,1]}"#, .invalidField("protocol")),
             (#"{"t":"hello","protocol":[1]}"#, .invalidField("protocol")),
             (#"{"t":"error","code":"x"}"#, .missingField("offset")),
+            (#"{"t":"sizes"}"#, .missingField("sizes")),
+            (#"{"t":"sizes","sizes":[3]}"#, .invalidField("sizes")),
+            (#"{"t":"sizes","sizes":[{"h":1,"width":10}]}"#, .missingField("height")),
+            (#"{"t":"sizes","sizes":[{"h":1,"width":-1,"height":2}]}"#, .invalidField("width")),
+            (#"{"t":"sizes","sizes":[{"h":0,"width":1,"height":2}]}"#, .invalidField("h")),
         ] as [(String, MessageError)])
     func rejectsMessagesThatBreakTheProtocol(_ json: String, _ expected: MessageError) {
         #expect(throws: expected) { try RendererMessage(json: json) }
+    }
+
+    @Test func decodesSizeReports() throws {
+        let message = try RendererMessage(
+            json:
+                #"{"t":"sizes","sizes":[{"h":5,"width":320.5,"height":200},{"h":6,"width":0,"height":40}]}"#
+        )
+        #expect(
+            message
+                == .sizes([
+                    .init(handler: HandlerID(5), width: 320.5, height: 200),
+                    .init(handler: HandlerID(6), width: 0, height: 40),
+                ]))
     }
 
     @Test func reportsInvalidJSON() {

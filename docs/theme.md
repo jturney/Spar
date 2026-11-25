@@ -10,7 +10,7 @@ Zero, unitless numbers and percentages are allowed.
 
 | Group | Tokens |
 | --- | --- |
-| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`), accent and destructive and their states, `border-field`, `focus-ring`, the switch, `shadow`, and `backdrop` |
+| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`), accent and destructive and their states, `border-field`, `focus-ring`, the switch, `shadow`, `backdrop`, and the layout overlay's `overlay-outline`, `overlay-highlight`, `overlay-label` and `overlay-label-text` |
 | Type | `--spar-font-family` (Inter), weights, and a size, line height and letter spacing for each style |
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
@@ -53,6 +53,7 @@ Inter is the decided face, as the Handoff's visual defaults record.
 - **Text field:** a bordered field, 32 px tall and at least 200 px wide, with a placeholder color that meets AA.
 - **Disabled controls:** secondary text on the control color; a disabled switch's track takes the control color too.
 - **Divider:** `--spar-color-divider`, a decorative color with no contrast pair.
+- **Layout overlay:** pink outlines and highlight, decorative, and a label whose text and background are a contrast pair; pink so it can't be mistaken for the app's own colors.
 - **Sheets and alerts:** the elevated color, the large radius and the third shadow, over the page dimmed by `--spar-color-backdrop`, which is decorative like the divider.
   The elevated color is white in light mode and lifted from the background in dark mode, and text, field borders and the focus ring are checked against it.
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.

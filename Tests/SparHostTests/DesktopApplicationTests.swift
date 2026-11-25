@@ -155,6 +155,16 @@
         }
     }
 
+    private struct ReaderScene: Scene {
+        var body: some Scene {
+            WindowGroup("Reader", id: "spar-test-reader") {
+                SizeReader { size in
+                    Text("\(Int(size.width))×\(Int(size.height))")
+                }
+            }
+        }
+    }
+
     private struct SheetView: View {
         @State private var isPresented = false
 
@@ -580,6 +590,49 @@
             if !condition() {
                 Issue.record("timed out waiting for \(what)", sourceLocation: sourceLocation)
             }
+        }
+
+        @Test func aSizeReaderGetsItsSizeAndTheDebugMenuShowsTheLayoutOverlay() async throws {
+            _ = NSApplication.shared
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: ReaderScene())
+            let window = try #require(app.openInitialWindow())
+            window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+            let run = { (script: String) in
+                try await window.host.webView.callAsyncJavaScript(
+                    script, arguments: [:], in: nil, contentWorld: .page)
+            }
+            // The reader fills the window's content, so its width is the window's.
+            let width = Int(window.window.contentLayoutRect.width)
+            var shown = ""
+            for _ in 0..<400 where !shown.hasPrefix("\(width)×") {
+                shown =
+                    try await run("return document.getElementById('app')?.innerText ?? '';")
+                    as? String
+                    ?? ""
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(shown.hasPrefix("\(width)×"))
+
+            let debug = try #require(app.menuBar.menu.item(withTitle: "Debug")?.submenu)
+            let item = try #require(debug.item(withTitle: "Show Layout"))
+            #expect(item.keyEquivalent == "l")
+            #expect(item.keyEquivalentModifierMask == [.control, .option, .command])
+            #expect(item.state == .off)
+            debug.performActionForItem(at: 0)
+            try await waitUntil({ window.host.layoutOverlay?.isShown == true }, "the overlay")
+            var overlays = 0
+            for _ in 0..<400 where overlays == 0 {
+                overlays =
+                    try await run(
+                        "return document.querySelectorAll('.spar-layout-overlay').length;")
+                    as? Int ?? 0
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(overlays == 1)
+            try await waitUntil(
+                { app.menuBar.menu.item(withTitle: "Debug")?.submenu?.items.first?.state == .on },
+                "the checkmark")
+            window.close()
         }
 
         @Test func theGoMenuAndTheWindowTitleFollowTheStack() async throws {

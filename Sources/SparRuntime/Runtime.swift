@@ -51,7 +51,8 @@ public final class Runtime {
     ) {
         self.init(
             scheduler: scheduler, sink: sink, diagnostics: diagnostics, focusedValues: nil,
-            history: nil, mirrorsHistory: false, onRender: onRender, onWarning: onWarning)
+            history: nil, mirrorsHistory: false, layoutOverlay: nil, overlayShortcut: false,
+            onRender: onRender, onWarning: onWarning)
     }
 
     /// Creates a runtime for a host.
@@ -62,10 +63,14 @@ public final class Runtime {
     ///   - mirrorsHistory: Whether history steps become the page's history entries, with
     ///     `pushHistory` and `replaceHistory`, and the page's back and forward buttons move
     ///     through them, as in the browser.
+    ///   - layoutOverlay: Whether the page shows the layout overlay; one of its own if `nil`.
+    ///   - overlayShortcut: Whether the page toggles the overlay with Control-Option-Command-L,
+    ///     in debug builds; for a browser page, which has no Debug menu.
     package init(
         scheduler: any FrameScheduler, sink: @escaping @MainActor (PatchFrame) -> Void,
         diagnostics: RuntimeDiagnostics, focusedValues: FocusedValueStore?,
-        history: NavigationHistory?, mirrorsHistory: Bool,
+        history: NavigationHistory?, mirrorsHistory: Bool, layoutOverlay: LayoutOverlay?,
+        overlayShortcut: Bool,
         onRender: (@MainActor (RenderRecord) -> Void)?,
         onWarning: @escaping @MainActor (String) -> Void
     ) {
@@ -76,11 +81,29 @@ public final class Runtime {
         navigationHistory = history ?? NavigationHistory()
         navigationHistory.coding = JSONPathCoding()
         graph = ViewGraph(diagnostics: diagnostics, focusedValues: focusedValues, warn: onWarning)
+        let overlay = layoutOverlay ?? LayoutOverlay()
+        self.layoutOverlay = overlay
         graph.onRender = onRender
         graph.requestPass = { [weak self] in self?.requestFrame() }
         if mirrorsHistory {
             mirrorHistory()
         }
+        overlay.onChange = { [weak self] in self?.requestFrame() }
+        if overlayShortcut, diagnostics == .development {
+            graph.builtinShortcuts["alt+ctrl+meta+l"] = { overlay.isShown.toggle() }
+        }
+    }
+
+    /// Whether the page shows the layout overlay.
+    package let layoutOverlay: LayoutOverlay
+    private var publishedOverlay = false
+
+    /// Writes the overlay's state to the root's `data-spar-overlay` when it has changed.
+    private func publishOverlay() {
+        guard layoutOverlay.isShown != publishedOverlay else { return }
+        publishedOverlay = layoutOverlay.isShown
+        graph.builder.setProp(
+            .root, key: "data-spar-overlay", value: publishedOverlay ? .string("layout") : .null)
     }
 
     /// Mirrors history steps into the page and listens for its back and forward buttons.
@@ -171,6 +194,7 @@ public final class Runtime {
 
     private func flush() {
         publishTitle()
+        publishOverlay()
         graph.resolveShortcuts()
         graph.resolveLayout()
         graph.flushFocusCalls()

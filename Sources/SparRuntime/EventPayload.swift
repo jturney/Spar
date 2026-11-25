@@ -1,3 +1,5 @@
+import SparCore
+
 /// A DOM event the renderer forwarded to Swift, as the runtime's handlers receive it.
 ///
 /// The fields follow "Event messages" in `docs/protocol.md`.
@@ -12,16 +14,19 @@ public struct EventPayload: Hashable, Sendable {
     public var key: String?
     /// The modifier keys held during a key event.
     public var mods: [String]
+    /// The element's content-box size, for a `resize` report.
+    public var size: Size?
 
     /// Creates an event payload.
     public init(
         kind: String, value: String? = nil, seq: UInt64? = nil, key: String? = nil,
-        mods: [String] = []
+        mods: [String] = [], size: Size? = nil
     ) {
         self.kind = kind
         self.value = value
         self.seq = seq
         self.key = key
         self.mods = mods
+        self.size = size
     }
 }

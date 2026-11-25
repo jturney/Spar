@@ -138,6 +138,7 @@ const textPairs: [string, string][] = [
   ["text-on-destructive", "destructive"],
   ["text-on-destructive", "destructive-hover"],
   ["text-on-destructive", "destructive-pressed"],
+  ["overlay-label-text", "overlay-label"],
 ];
 
 /** A control's boundary or state against what is next to it: WCAG 1.4.11, 3:1. */
@@ -155,7 +156,7 @@ const outlinePairs: [string, string][] = [
 ];
 
 /** Colors that are neither text nor an outline, so have no pair. */
-const unpaired = new Set(["shadow", "divider", "backdrop"]);
+const unpaired = new Set(["shadow", "divider", "backdrop", "overlay-outline", "overlay-highlight"]);
 
 describe("every color pair has enough contrast", () => {
   const css = read(tokensFile);

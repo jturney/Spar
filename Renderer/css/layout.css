@@ -13,7 +13,8 @@
 .spar-padding,
 .spar-frame,
 .spar-split-sidebar,
-.spar-split-detail {
+.spar-split-detail,
+.spar-measured {
   display: flex;
   box-sizing: border-box;
   gap: var(--spar-space-2);
@@ -24,7 +25,8 @@
 .spar-padding,
 .spar-frame,
 .spar-split-sidebar,
-.spar-split-detail {
+.spar-split-detail,
+.spar-measured {
   flex-direction: column;
 }
 
@@ -33,8 +35,17 @@
 }
 
 /* Children keep their size; content that doesn't fit overflows. */
-:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-frame) > * {
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-frame, .spar-measured) > * {
   flex-shrink: 0;
+}
+
+/* A size reader's size never depends on what it holds: size containment sizes it as if it were
+   empty, so it is exactly the space it's offered, and content built from that size can't change
+   it. Its content overflows, visibly, if it's larger. */
+.spar-measured {
+  contain: size layout;
+  min-width: 0;
+  min-height: 0;
 }
 
 .spar-fill-h,
@@ -42,11 +53,12 @@
   box-sizing: border-box;
 }
 
-/* The root, padding and split columns place content at the top leading corner. */
+/* The root, padding, split columns and size readers place content at the top leading corner. */
 .spar-root,
 .spar-padding,
 .spar-split-sidebar,
-.spar-split-detail {
+.spar-split-detail,
+.spar-measured {
   justify-content: flex-start;
   align-items: flex-start;
 }
@@ -95,18 +107,18 @@
 }
 
 /* Flexible children: grow along a row or column, fill across it. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail) > .spar-fill-v,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured) > .spar-fill-v,
 .spar-hstack > .spar-fill-h {
   flex-grow: 1;
 }
 
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail) > .spar-fill-h,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured) > .spar-fill-h,
 .spar-hstack > .spar-fill-v {
   align-self: stretch;
 }
 
 /* A frame with a finite maximum fills up to it, then the parent's alignment places it. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail) > .spar-capped-h {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured) > .spar-capped-h {
   align-self: auto;
   width: 100%;
 }

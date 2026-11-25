@@ -61,8 +61,12 @@ payload     sequence of ops, applied in order
 {"t":"event","h":42,"kind":"click"}
 {"t":"event","h":43,"kind":"input","value":"12,500","seq":7}
 {"t":"event","h":44,"kind":"keydown","key":"Enter","mods":["meta"]}
+{"t":"sizes","sizes":[{"h":45,"width":320.5,"height":200}]}
 {"t":"error","code":"unknownOp","offset":312,"detail":"unknown op 0x1F at offset 312"}
 ```
+
+`sizes` carries the new content-box size, in CSS pixels, of every element watched with `listen <node> "resize"` whose size changed in one rendering frame: `h` is the handler id of that `listen`, and `width` and `height` are finite and non-negative.
+There is at most one `sizes` message per rendering frame, and Swift applies all of its sizes in one update pass.
 
 `offset` is the frame-relative byte offset of the error: the offending field for decoding errors, or the first byte of the op for the errors in "Renderer semantics".
 `detail` is for people and may change; code that reacts to errors uses `code` and `offset`.
@@ -149,6 +153,7 @@ For those listeners only:
 
 - Swift lists the active shortcuts in the root's `data-spar-shortcuts` attribute, separated by spaces.
   A combination is named by its held modifiers in the order `alt`, `ctrl`, `meta`, `shift`, then the key, joined with `+`: a single character lowercased, Space as `space`, and other keys by their DOM `key` value lowercased (`meta+s`, `meta+shift+n`, `enter`).
+  With Option (`alt`) held, a letter or digit is named by the key pressed, from the DOM `code`, since macOS types another character for it (Option-L types `¬`, but the combination is `alt+ctrl+meta+l`).
 - The renderer forwards only the combinations in that list, read when the key is pressed, and calls `preventDefault` for each one it forwards, so the browser's own action for it (such as Save for Command-S) doesn't run.
 - While focus is in a text field (`input`, `textarea`, or editable content), the renderer forwards nothing the field needs: no key without Command, Control or Option, and none of the editing combinations (Command or Control with A, C, V, X, Z or Y).
 
@@ -167,6 +172,15 @@ They call `history.pushState` and `history.replaceState` with the URL and the st
 A `popstate` listener on the root is attached to the window, and forwards the state's index in `value`, so Swift restores its own record of that entry rather than reading the URL.
 
 **The title.** Setting `data-spar-title` on the root also sets `document.title` to its value.
+
+**Sizes.** `listen <node> "resize"` watches the element with the renderer's one `ResizeObserver`, and `unlisten`, or removing the node, stops watching it.
+The renderer sends the content-box sizes the observer reports, one `sizes` message for each of its callbacks, so at most one per rendering frame.
+An element that isn't rendered, such as one inside an element with `display: none`, isn't reported, so Swift keeps its last size rather than seeing zero.
+
+**The layout overlay.** Setting `data-spar-overlay` on the root to `layout` shows the layout overlay, and removing it hides it.
+The overlay is a fixed layer, `div.spar-layout-overlay`, appended to the document's body, that never takes the pointer and is hidden from assistive technology.
+It outlines every element with a `spar-` class, and highlights and labels the one under the pointer: `Button 84×32 · offered 480×640 · fills —`, giving its border-box size, its parent's content-box size, and the axes it fills by its `spar-fill-h` and `spar-fill-v` classes.
+Dialogs in the top layer draw above it.
 
 **`setInputValue`** applies only to `input` and `textarea`.
 The renderer counts the `input` events it reports for each node; that count is the `seq` in the event.
@@ -200,5 +214,5 @@ The renderer rejects frames with a version it doesn't support and sends an `erro
 New ops or fields mean a version bump.
 Swift doesn't send patches until it has the `hello` message.
 
-**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener.
+**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`.
 v2 stays open through phase 2, collecting that phase's additions, and is frozen when phase 2 ends.

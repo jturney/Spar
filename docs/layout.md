@@ -22,6 +22,7 @@ Flexibility comes from a few views and spreads outward through every container, 
 | `.frame(minWidth:maxWidth:...)` | yes, when it gives a maximum width; otherwise if its content is | the same, for the height |
 | `Divider` | in a `VStack`, as the stack is flexible across | in an `HStack`, likewise |
 | `TextField` | yes | no |
+| `SizeReader` | yes | yes |
 | `Text`, `Toggle` | no | no |
 
 The runtime works flexibility out and sends it to the renderer as the classes `spar-fill-h` and `spar-fill-v`, so the CSS only ever looks at an element's direct children.
@@ -66,6 +67,13 @@ When a change makes an element gain or lose flexibility, the runtime updates tha
 - Content larger than the frame overflows it equally on both sides around the alignment point, and doesn't change the frame's size.
   It isn't clipped.
 - A size or minimum that is negative, infinite or NaN, a maximum that is negative or NaN, or a minimum above the maximum, is reported as a warning, and that axis is left unconstrained.
+
+## SizeReader
+
+A `SizeReader` is flexible along both axes, and its size never depends on its content: it is exactly the space it's offered, as if it were empty, and content larger than that overflows it.
+The CSS gives it size containment, so the browser sizes it without looking at its content, even where an ancestor is sized by its content.
+It lays out its content like the root: a column with the default spacing, at the top leading corner.
+Its content is built from its content-box size, which the renderer reports; see "Sizes" in `docs/protocol.md`.
 
 ## Content with several views
 

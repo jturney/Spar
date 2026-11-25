@@ -142,6 +142,12 @@ export class FakeElement extends FakeNode {
 
   /** Whether a dialog is open. */
   open = false;
+  /** Whether the element is rendered; `display: none` makes it not. */
+  rendered = true;
+
+  getClientRects(): object[] {
+    return this.rendered ? [{}] : [];
+  }
 
   focus(): void {
     this.calls.push("focus");
@@ -193,7 +199,30 @@ export class FakeElement extends FakeNode {
 export const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 
 /** The part of `window` the renderer uses: history, the location's fragment, and popstate. */
+/** A `ResizeObserver` that reports only when a test calls `report`. */
+export class FakeResizeObserver {
+  static instances: FakeResizeObserver[] = [];
+  readonly observed = new Set<FakeElement>();
+  private readonly callback: (entries: unknown[]) => void;
+
+  constructor(callback: (entries: unknown[]) => void) {
+    this.callback = callback;
+    FakeResizeObserver.instances.push(this);
+  }
+  observe(element: FakeElement): void {
+    this.observed.add(element);
+  }
+  unobserve(element: FakeElement): void {
+    this.observed.delete(element);
+  }
+  /** Delivers one rendering frame's entries, as the browser does. */
+  report(sizes: [FakeElement, number, number][]): void {
+    this.callback(sizes.map(([target, width, height]) => ({ target, contentRect: { width, height } })));
+  }
+}
+
 export class FakeWindow {
+  readonly ResizeObserver = FakeResizeObserver;
   readonly entries: { state: unknown; url: string }[] = [{ state: null, url: "" }];
   position = 0;
   readonly location = { hash: "" };

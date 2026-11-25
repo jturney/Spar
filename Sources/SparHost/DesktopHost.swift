@@ -132,6 +132,9 @@
         /// The navigation history of this host's page.
         package var navigationHistory: NavigationHistory? { connection?.history }
 
+        /// Whether this host's page shows the layout overlay.
+        package var layoutOverlay: LayoutOverlay? { connection?.layoutOverlay }
+
         /// Loads the page; the app mounts when the renderer says `hello`.
         public func load() {
             if let url = URL(string: "app://spar/index.html") {

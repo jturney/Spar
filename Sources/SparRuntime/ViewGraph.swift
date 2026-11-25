@@ -185,6 +185,11 @@ final class ViewGraph: DependencyReader {
     /// `focus` and `blur` calls, sent at the end of the frame, once every element they name is
     /// in the page.
     private var focusCalls: [(host: NodeID, method: String)] = []
+    /// Shortcuts the runtime handles itself, by name, such as the layout overlay's; they work
+    /// whatever is on the page.
+    var builtinShortcuts: [String: @MainActor () -> Void] = [:] {
+        didSet { shortcutsChanged = true }
+    }
     /// Dialogs mounted this frame, to open with `showModal` before any focus call, since opening
     /// a dialog moves the focus into it.
     private var openingDialogs: [NodeID] = []
@@ -1132,7 +1137,9 @@ final class ViewGraph: DependencyReader {
     func resolveShortcuts() {
         guard shortcutsChanged else { return }
         shortcutsChanged = false
-        let listed = activeShortcuts().map(\.name).joined(separator: " ")
+        let names = activeShortcuts().map(\.name)
+        let listed = (names + builtinShortcuts.keys.sorted().filter { !names.contains($0) })
+            .joined(separator: " ")
         guard listed != publishedShortcuts else { return }
         publishedShortcuts = listed
         builder.setProp(
@@ -1152,7 +1159,11 @@ final class ViewGraph: DependencyReader {
     private func runShortcut(_ event: EventPayload) {
         guard event.kind == "keydown", let key = event.key else { return }
         let name = shortcutName(key: key, mods: event.mods)
-        guard let button = activeShortcuts().first(where: { $0.name == name })?.button,
+        guard let button = activeShortcuts().first(where: { $0.name == name })?.button else {
+            builtinShortcuts[name]?()
+            return
+        }
+        guard
             case .element(let element)? = nodes[button.raw]?.kind,
             let click = element.actions["click"]
         else { return }

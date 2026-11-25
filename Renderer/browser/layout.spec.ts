@@ -24,7 +24,7 @@ interface LayoutCase {
 }
 
 /** The first classes of the elements a case measures; the Swift fixture test uses the same. */
-const measured = ["spar-vstack", "spar-hstack", "spar-spacer", "spar-padding", "spar-frame"];
+const measured = ["spar-vstack", "spar-hstack", "spar-spacer", "spar-padding", "spar-frame", "spar-measured"];
 
 const names = readdirSync(fixtures)
   .filter((file) => file.endsWith(".json"))
@@ -36,7 +36,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("the layout fixtures are all here", () => {
-  expect(names.length).toBe(10);
+  expect(names.length).toBe(11);
 });
 
 for (const name of names) {

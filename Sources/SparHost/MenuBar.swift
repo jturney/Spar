@@ -16,6 +16,8 @@
         package var store: FocusedValueStore?
         /// The key window's navigation history.
         package var history: NavigationHistory?
+        /// The key window's layout overlay.
+        package var layoutOverlay: LayoutOverlay?
 
         package init() {}
     }
@@ -153,6 +155,26 @@
                             },
                         ]))
             }
+            #if DEBUG
+                if let overlay = keyWindow.layoutOverlay {
+                    bar.addItem(
+                        submenu(
+                            "Debug",
+                            [
+                                item(
+                                    MenuItemDescription(
+                                        kind: .toggle(
+                                            Binding(
+                                                get: { overlay.isShown },
+                                                set: { overlay.isShown = $0 })),
+                                        title: "Show Layout",
+                                        shortcut: KeyboardShortcut(
+                                            "l", modifiers: [.control, .option, .command]),
+                                        isEnabled: true),
+                                    &actions)
+                            ]))
+                }
+            #endif
             bar.addItem(
                 submenu(
                     "Window",

@@ -34,6 +34,8 @@ public final class RendererConnection {
     /// The navigation history of this connection's window or page. It exists from the start,
     /// so a host can show it before the renderer says `hello`.
     public let history = NavigationHistory()
+    /// Whether this connection's window or page shows the layout overlay.
+    package let layoutOverlay = LayoutOverlay()
 
     /// Creates a connection.
     ///
@@ -107,6 +109,9 @@ public final class RendererConnection {
                 focusedValues: focusedValues,
                 history: history,
                 mirrorsHistory: mirrorsHistory,
+                layoutOverlay: layoutOverlay,
+                // A browser page has no menus, so the page's own shortcut toggles the overlay.
+                overlayShortcut: mirrorsHistory,
                 onRender: onRender,
                 onWarning: { report(.warning, $0) })
             self.runtime = runtime
@@ -117,6 +122,14 @@ public final class RendererConnection {
                 event: EventPayload(
                     kind: event.kind, value: event.value, seq: event.seq, key: event.key,
                     mods: event.mods))
+        case .sizes(let reports):
+            // Every size that changed in one renderer frame, applied in one update pass.
+            for report in reports {
+                runtime?.dispatch(
+                    handler: report.handler,
+                    event: EventPayload(
+                        kind: "resize", size: Size(width: report.width, height: report.height)))
+            }
         case .error(let code, let offset, let detail):
             report(.error, "the renderer rejected a frame: \(code) at \(offset): \(detail)")
         }

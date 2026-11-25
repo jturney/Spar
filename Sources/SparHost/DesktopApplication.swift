@@ -180,6 +180,7 @@
         package func windowDidBecomeKey(_ notification: Notification) {
             application?.keyWindow.store = focusedValues
             application?.keyWindow.history = host.navigationHistory
+            application?.keyWindow.layoutOverlay = host.layoutOverlay
         }
 
         package func windowDidResignKey(_ notification: Notification) {
@@ -190,6 +191,7 @@
             if application?.keyWindow.store === focusedValues {
                 application?.keyWindow.store = nil
                 application?.keyWindow.history = nil
+                application?.keyWindow.layoutOverlay = nil
             }
         }
 

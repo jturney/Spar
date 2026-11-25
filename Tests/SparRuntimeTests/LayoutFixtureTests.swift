@@ -45,6 +45,7 @@ struct LayoutCase: CustomTestStringConvertible, Sendable {
     /// The first classes of the elements a case measures.
     static let measured: Set<String> = [
         "spar-vstack", "spar-hstack", "spar-spacer", "spar-padding", "spar-frame",
+        "spar-measured",
     ]
 
     var json: String {
@@ -242,6 +243,25 @@ extension LayoutCase {
                 Rect("spar-padding", 0, 0, 140, 110),
                 Rect("spar-frame", 40, 40, 60, 30),
                 Rect("spar-frame", 20, 30, 100, 50),
+            ]),
+        LayoutCase(
+            name: "size-reader-ignores-its-content",
+            description:
+                "A SizeReader fills the space it's offered, whatever it holds: content larger than that overflows without growing it.",
+            view: {
+                VStack(alignment: .leading) {
+                    box(40, 20)
+                    // A SizeReader's element, given content at once as if its size were known.
+                    MeasuredBox(onResize: { _ in }, content: box(600, 500))
+                }
+                .frame(width: 200, height: 100)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 100),
+                Rect("spar-vstack", 0, 0, 200, 100),
+                Rect("spar-frame", 0, 0, 40, 20),
+                Rect("spar-measured", 0, 28, 200, 72),
+                Rect("spar-frame", 0, 28, 600, 500),
             ]),
     ]
 }

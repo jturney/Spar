@@ -324,3 +324,62 @@ test("Atlas: the split view has a sidebar on the surface color beside an opaque 
   expect(columns.sidebar.height).toBe(columns.viewport.height);
   expect(problems).toEqual([]);
 });
+
+test("Atlas: a SizeReader's content follows the space it's given as the window resizes", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  const problems = await open(page, "Atlas", "Choose a city");
+  await page.getByRole("button", { name: "Lisbon" }).click();
+  const width = () =>
+    page.evaluate(() => {
+      const reader = document.querySelector(".spar-measured") as HTMLElement;
+      const style = getComputedStyle(reader);
+      return Math.trunc(reader.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+    });
+  await expect(page.getByText(`${await width()} points wide`)).toBeVisible();
+  const before = await width();
+  expect(before).toBeGreaterThanOrEqual(520);
+  await expect(page.getByText("Wide: one row")).toBeVisible();
+
+  await page.setViewportSize({ width: 700, height: 600 });
+  await expect(page.getByText(`${before - 200} points wide`)).toBeVisible();
+  expect(await width()).toBe(before - 200);
+  await expect(page.getByText("Narrow: one column")).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("Atlas: the layout overlay toggles with its shortcut, labels what's under the pointer, and never gets in the way", async ({
+  page,
+}) => {
+  const problems = await open(page, "Atlas", "Choose a city");
+  await page.getByRole("button", { name: "Kyoto" }).click();
+  const overlay = page.locator(".spar-layout-overlay");
+  await expect(overlay).toHaveCount(0);
+
+  await page.keyboard.press("Control+Alt+Meta+KeyL");
+  await expect(overlay).toHaveCount(1);
+  await expect(overlay).toHaveAttribute("aria-hidden", "true");
+  expect(await overlay.evaluate((element) => getComputedStyle(element).pointerEvents)).toBe("none");
+
+  const visit = page.getByRole("button", { name: "Visit" });
+  const box = await visit.boundingBox();
+  await page.mouse.move((box?.x ?? 0) + 4, (box?.y ?? 0) + 4);
+  const label = page.locator(".spar-layout-overlay-label");
+  const offered = await visit.evaluate((button) => {
+    const parent = button.parentElement as HTMLElement;
+    const style = getComputedStyle(parent);
+    const width = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const height = parent.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    return `${Math.round(width)}×${Math.round(height)}`;
+  });
+  await expect(label).toHaveText(
+    `Button ${Math.round(box?.width ?? 0)}×${Math.round(box?.height ?? 0)} · offered ${offered} · fills —`,
+  );
+
+  // Clicks go through to the page.
+  await visit.click();
+  await expect(page.getByText("Visited 1 times")).toBeVisible();
+
+  await page.keyboard.press("Control+Alt+Meta+KeyL");
+  await expect(overlay).toHaveCount(0);
+  expect(problems).toEqual([]);
+});

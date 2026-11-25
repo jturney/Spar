@@ -4,7 +4,7 @@
 
 - **Counter**: one `@State` value, a `Button` and a `Text`.
 - **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, a `ForEach` list, an "Edit name…" sheet that Escape can't close while its draft has unsaved changes, and a confirmation dialog before clearing the list.
-- **Atlas**: a `NavigationSplitView` whose sidebar picks a city and whose detail is a `NavigationStack` with a typed path, links, titles, history and deep links.
+- **Atlas**: a `NavigationSplitView` whose sidebar picks a city and whose detail is a `NavigationStack` with a typed path, links, titles, history and deep links; each city's screen lays out a few facts in a row or a column, by the width a `SizeReader` measures.
 
 ## Running one
 

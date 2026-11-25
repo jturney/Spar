@@ -44,6 +44,10 @@
   --spar-color-divider: #e2e5ea;
   --spar-color-shadow: rgb(16 24 40 / 0.1);
   --spar-color-backdrop: rgb(16 24 40 / 0.32);
+  --spar-color-overlay-outline: rgb(219 39 119 / 0.45);
+  --spar-color-overlay-highlight: rgb(219 39 119 / 0.12);
+  --spar-color-overlay-label: #831843;
+  --spar-color-overlay-label-text: #ffffff;
 
   /* Typography. Sizes and line heights sit on the 4 px grid. */
   --spar-font-family: "Inter Variable", system-ui, sans-serif;
@@ -131,6 +135,10 @@
     --spar-color-divider: #2a2f38;
     --spar-color-shadow: rgb(0 0 0 / 0.4);
     --spar-color-backdrop: rgb(0 0 0 / 0.56);
+    --spar-color-overlay-outline: rgb(244 114 182 / 0.5);
+    --spar-color-overlay-highlight: rgb(244 114 182 / 0.16);
+    --spar-color-overlay-label: #fbcfe8;
+    --spar-color-overlay-label-text: #500724;
   }
 }
 

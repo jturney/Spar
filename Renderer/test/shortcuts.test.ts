@@ -28,10 +28,22 @@ function withShortcuts() {
 
 describe("keyboard shortcuts", () => {
   test("combinations are named with their modifiers in a fixed order", () => {
-    const base = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
+    const base = { code: "", altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
     assert.equal(shortcutName({ ...base, key: "S", metaKey: true, shiftKey: true }), "meta+shift+s");
     assert.equal(shortcutName({ ...base, key: "Enter", altKey: true, ctrlKey: true }), "alt+ctrl+enter");
     assert.equal(shortcutName({ ...base, key: " " }), "space");
+  });
+
+  test("with Option held, a letter or digit is named by its key, not the character macOS types", () => {
+    const base = { altKey: true, ctrlKey: true, metaKey: true, shiftKey: false };
+    assert.equal(shortcutName({ ...base, key: "¬", code: "KeyL" }), "alt+ctrl+meta+l");
+    assert.equal(shortcutName({ ...base, key: "¡", code: "Digit1" }), "alt+ctrl+meta+1");
+    assert.equal(shortcutName({ ...base, key: "Enter", code: "Enter" }), "alt+ctrl+meta+enter");
+    assert.equal(
+      shortcutName({ ...base, altKey: false, key: "ł", code: "KeyL" }),
+      "ctrl+meta+ł",
+      "without Option, the character typed names the key, as on other layouts",
+    );
   });
 
   test("the root hears listed combinations from anywhere in the document, and takes them", () => {

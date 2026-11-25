@@ -7,6 +7,7 @@
  */
 import { eventMessage, type InputState } from "./events.ts";
 import { type Op, ProtocolError, type Value } from "./protocol.ts";
+import { LayoutOverlay } from "./overlay.ts";
 import type { PluginRegistry } from "./registry.ts";
 
 /** The id of the root mount point, the container element the renderer is given. */
@@ -46,13 +47,19 @@ interface Listener {
  * single character is lowercased; Space is `space`, and other keys use their DOM `key` value,
  * lowercased (`enter`, `escape`, `backspace`).
  */
-export function shortcutName(event: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">): string {
+export function shortcutName(
+  event: Pick<KeyboardEvent, "key" | "code" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">,
+): string {
   const parts: string[] = [];
   if (event.altKey) parts.push("alt");
   if (event.ctrlKey) parts.push("ctrl");
   if (event.metaKey) parts.push("meta");
   if (event.shiftKey) parts.push("shift");
-  parts.push(event.key === " " ? "space" : event.key.toLowerCase());
+  // On macOS, Option turns a letter or digit into another character (Option-L is "¬"), so with
+  // Option held, those keys are named by the key pressed.
+  const physical = event.altKey ? /^(?:Key([A-Z])|Digit([0-9]))$/.exec(event.code ?? "") : null;
+  const key = physical ? (physical[1] ?? physical[2] ?? "").toLowerCase() : event.key;
+  parts.push(key === " " ? "space" : key.toLowerCase());
   return parts.join("+");
 }
 
@@ -109,6 +116,12 @@ export class Session {
   private lastClicked: Element | null = null;
   /** Where each open dialog returns the focus when it closes. */
   private readonly openers = new WeakMap<Element, Element>();
+  /** The layout overlay, while the root's `data-spar-overlay` asks for it. */
+  private overlay: LayoutOverlay | null = null;
+  /** Watches the elements Swift listens to for `resize`, created when the first one is. */
+  private resizeObserver: ResizeObserver | null = null;
+  /** The handler for each watched element. */
+  private readonly resizeHandlers = new Map<Element, number>();
 
   constructor(root: Element, send: (message: string) => void, registry: PluginRegistry) {
     this.document = root.ownerDocument;
@@ -169,6 +182,41 @@ export class Session {
 
   private element(id: number): Element {
     return this.node(id).dom as Element;
+  }
+
+  private watchSize(element: Element, handler: number): void {
+    if (this.resizeObserver === null) {
+      const Observer = this.document.defaultView?.ResizeObserver;
+      if (Observer === undefined) {
+        return;
+      }
+      this.resizeObserver = new Observer((entries) => this.reportSizes(entries));
+    }
+    this.resizeHandlers.set(element, handler);
+    this.resizeObserver.observe(element);
+  }
+
+  private unwatchSize(element: Element): void {
+    this.resizeHandlers.delete(element);
+    this.resizeObserver?.unobserve(element);
+  }
+
+  /**
+   * Sends the sizes that changed in one rendering frame as one message. An element that isn't
+   * rendered, such as one on a hidden screen, isn't reported, so it keeps its last size.
+   */
+  private reportSizes(entries: readonly ResizeObserverEntry[]): void {
+    const sizes: { h: number; width: number; height: number }[] = [];
+    for (const entry of entries) {
+      const handler = this.resizeHandlers.get(entry.target);
+      if (handler === undefined || entry.target.getClientRects().length === 0) {
+        continue;
+      }
+      sizes.push({ h: handler, width: entry.contentRect.width, height: entry.contentRect.height });
+    }
+    if (sizes.length > 0) {
+      this.send(JSON.stringify({ t: "sizes", sizes }));
+    }
   }
 
   private applyOp(op: Op, offset: number): ProtocolError | undefined {
@@ -235,6 +283,13 @@ export class Session {
         }
         const handler = op.handler;
         const element = node.dom as Element;
+        if (kind === "resize") {
+          // Sizes: one observer for every watched element, reporting in one message per frame.
+          this.watchSize(element, handler);
+          const target = { removeEventListener: () => this.unwatchSize(element) };
+          node.listeners.set(kind, { handler, listener: () => {}, target });
+          return;
+        }
         if (kind === "cancel" && node.kind === "dialog") {
           // Escape: the browser never closes a dialog by itself, so Swift decides every time.
           // Both the key and the `cancel` event it would cause are stopped, since Chromium
@@ -396,6 +451,15 @@ export class Session {
     if (key === "data-spar-title" && element === this.nodes.get(ROOT_NODE)?.dom && typeof value === "string") {
       this.document.title = value;
     }
+    // The root's overlay attribute shows or hides the layout overlay.
+    if (key === "data-spar-overlay" && element === this.nodes.get(ROOT_NODE)?.dom) {
+      if (value === "layout" && this.overlay === null) {
+        this.overlay = new LayoutOverlay(element);
+      } else if (value !== "layout" && this.overlay !== null) {
+        this.overlay.remove();
+        this.overlay = null;
+      }
+    }
     return;
   }
 
@@ -418,6 +482,10 @@ export class Session {
       return;
     }
     this.nodes.delete(id);
+    // Listeners on the element go with it, but a watched size has to be unwatched.
+    for (const [kind, listener] of node.listeners) {
+      listener.target.removeEventListener(kind, listener.listener);
+    }
     for (const child of node.children) {
       this.forget(child);
     }

@@ -1,0 +1,11 @@
+{
+  "description": "A SizeReader fills the space it's offered, whatever it holds: content larger than that overflows without growing it.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 200, "height": 100 },
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 200, "height": 100 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 40, "height": 20 },
+    { "element": "spar-measured", "x": 0, "y": 28, "width": 200, "height": 72 },
+    { "element": "spar-frame", "x": 0, "y": 28, "width": 600, "height": 500 }
+  ]
+}
