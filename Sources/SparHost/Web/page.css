@@ -12,3 +12,25 @@ body {
   height: 100%;
   padding-top: var(--spar-safe-area-top, 0);
 }
+
+/* With a split view, the window's vibrancy shows through the sidebar: the page, the root and the
+   sidebar are clear, the detail keeps its color, and the columns clear the title bar themselves,
+   so the sidebar runs up behind the window's buttons. */
+html:has(.spar-split),
+html:has(.spar-split) body,
+#app:has(.spar-split) {
+  background-color: transparent;
+}
+
+#app:has(.spar-split) {
+  padding-top: 0;
+}
+
+.spar-split > .spar-split-sidebar {
+  background-color: transparent;
+}
+
+.spar-split > .spar-split-sidebar,
+.spar-split > .spar-split-detail {
+  padding-top: var(--spar-safe-area-top, 0);
+}

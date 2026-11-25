@@ -4,7 +4,7 @@
 
 - **Counter**: one `@State` value, a `Button` and a `Text`.
 - **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, and a `ForEach` list.
-- **Atlas**: a `NavigationStack` with a typed path, links, titles, history and deep links.
+- **Atlas**: a `NavigationSplitView` whose sidebar picks a city and whose detail is a `NavigationStack` with a typed path, links, titles, history and deep links.
 
 ## Running one
 

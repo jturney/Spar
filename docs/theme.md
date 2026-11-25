@@ -16,6 +16,7 @@ Zero, unitless numbers and percentages are allowed.
 | Shape | radii and the border width |
 | Elevation | `--spar-shadow-1`, `--spar-shadow-2` |
 | Controls | control height and padding, field width, switch size, focus ring width and offset |
+| Layout | `--spar-sidebar-width`, a split view's sidebar |
 | Motion | `--spar-duration-fast` and `--spar-easing-standard`; durations are 0 when the OS asks for reduced motion |
 
 ## Color schemes

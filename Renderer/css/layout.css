@@ -11,7 +11,9 @@
 .spar-vstack,
 .spar-hstack,
 .spar-padding,
-.spar-frame {
+.spar-frame,
+.spar-split-sidebar,
+.spar-split-detail {
   display: flex;
   box-sizing: border-box;
   gap: var(--spar-space-2);
@@ -20,7 +22,9 @@
 .spar-root,
 .spar-vstack,
 .spar-padding,
-.spar-frame {
+.spar-frame,
+.spar-split-sidebar,
+.spar-split-detail {
   flex-direction: column;
 }
 
@@ -38,9 +42,11 @@
   box-sizing: border-box;
 }
 
-/* The root and padding place content at the top leading corner. */
+/* The root, padding and split columns place content at the top leading corner. */
 .spar-root,
-.spar-padding {
+.spar-padding,
+.spar-split-sidebar,
+.spar-split-detail {
   justify-content: flex-start;
   align-items: flex-start;
 }
@@ -89,18 +95,18 @@
 }
 
 /* Flexible children: grow along a row or column, fill across it. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame) > .spar-fill-v,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail) > .spar-fill-v,
 .spar-hstack > .spar-fill-h {
   flex-grow: 1;
 }
 
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame) > .spar-fill-h,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail) > .spar-fill-h,
 .spar-hstack > .spar-fill-v {
   align-self: stretch;
 }
 
 /* A frame with a finite maximum fills up to it, then the parent's alignment places it. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame) > .spar-capped-h {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail) > .spar-capped-h {
   align-self: auto;
   width: 100%;
 }
@@ -108,6 +114,29 @@
 .spar-hstack > .spar-capped-v {
   align-self: auto;
   height: 100%;
+}
+
+/* A split view: a sidebar of fixed width and a detail that takes the rest, each scrolling on
+   its own. The split itself fills its container. */
+.spar-split {
+  display: flex;
+  flex-direction: row;
+  box-sizing: border-box;
+  align-self: stretch;
+  flex-grow: 1;
+  min-height: 0;
+}
+
+.spar-split > .spar-split-sidebar {
+  flex: none;
+  width: var(--spar-sidebar-width);
+  overflow: auto;
+}
+
+.spar-split > .spar-split-detail {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: auto;
 }
 
 /* A navigation stack's screens below the top one: mounted, but out of layout and out of reach. */

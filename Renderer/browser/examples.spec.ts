@@ -153,7 +153,7 @@ test("FormDemo: Command-Return adds an item, even from a field, which keeps plai
 });
 
 test("Atlas: links push screens, and the browser's buttons move back and forward through them", async ({ page }) => {
-  const problems = await open(page, "Atlas", "Cities");
+  const problems = await open(page, "Atlas", "Choose a city");
   await expect(page).toHaveTitle("Atlas");
   await page.getByRole("button", { name: "Kyoto" }).click();
   await expect(page.getByText("Visited 0 times")).toBeVisible();
@@ -169,7 +169,7 @@ test("Atlas: links push screens, and the browser's buttons move back and forward
   await page.goBack();
   await expect(page.getByText("Visited 2 times"), "still on the path, so kept").toBeVisible();
   await page.goBack();
-  await expect(page.getByText("Cities", { exact: true })).toBeVisible();
+  await expect(page.getByText("Choose a city", { exact: true })).toBeVisible();
   await expect(page).toHaveTitle("Atlas");
   await page.goForward();
   await expect(page.getByText("Visited 0 times"), "it left the path, so it starts again").toBeVisible();
@@ -177,7 +177,7 @@ test("Atlas: links push screens, and the browser's buttons move back and forward
 });
 
 test("Atlas: a deep link opens its screen, and reloading keeps it", async ({ page, context }) => {
-  const problems = await open(page, "Atlas", "Cities");
+  const problems = await open(page, "Atlas", "Choose a city");
   await page.getByRole("button", { name: "Quito" }).click();
   await page.getByRole("button", { name: "Notes" }).click();
   await expect(page.getByText("Notes on Quito")).toBeVisible();
@@ -190,4 +190,35 @@ test("Atlas: a deep link opens its screen, and reloading keeps it", async ({ pag
   await expect(fresh.getByText("Notes on Quito")).toBeVisible();
   expect(problems).toEqual([]);
   expect(freshProblems).toEqual([]);
+});
+
+test("Atlas: the split view has a sidebar on the surface color beside an opaque detail", async ({ page }) => {
+  const problems = await open(page, "Atlas", "Choose a city");
+  const columns = await page.evaluate(() => {
+    const read = (selector: string) => {
+      const element = document.querySelector(selector) as HTMLElement;
+      const rect = element.getBoundingClientRect();
+      return { width: Math.round(rect.width), height: Math.round(rect.height), color: getComputedStyle(element).backgroundColor };
+    };
+    const tokens = getComputedStyle(document.documentElement);
+    const probe = document.createElement("div");
+    document.body.append(probe);
+    const resolve = (token: string) => {
+      probe.style.backgroundColor = tokens.getPropertyValue(token);
+      return getComputedStyle(probe).backgroundColor;
+    };
+    return {
+      sidebar: read(".spar-split-sidebar"),
+      detail: read(".spar-split-detail"),
+      surface: resolve("--spar-color-surface"),
+      background: resolve("--spar-color-bg"),
+      viewport: { width: innerWidth, height: innerHeight },
+    };
+  });
+  expect(columns.sidebar.width).toBe(240);
+  expect(columns.sidebar.color).toBe(columns.surface);
+  expect(columns.detail.color).toBe(columns.background);
+  expect(columns.detail.width).toBe(columns.viewport.width - 240);
+  expect(columns.sidebar.height).toBe(columns.viewport.height);
+  expect(problems).toEqual([]);
 });

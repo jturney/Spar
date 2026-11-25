@@ -143,6 +143,18 @@
         }
     }
 
+    private struct SplitScene: Scene {
+        var body: some Scene {
+            WindowGroup("Split", id: "spar-test-split") {
+                NavigationSplitView {
+                    Text("sidebar")
+                } detail: {
+                    Text("detail")
+                }
+            }
+        }
+    }
+
     @MainActor
     @Suite(.serialized, .timeLimit(.minutes(1)))
     struct DesktopWindowTests {
@@ -236,6 +248,46 @@
                     "return getComputedStyle(document.getElementById('app')).paddingTop;")
                 as? String
             #expect(inset == "\(Int(titleBar))px")
+        }
+
+        @Test func aSplitViewsSidebarShowsTheWindowsVibrancy() async throws {
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: SplitScene())
+            let main = try #require(app.openInitialWindow())
+            let vibrancy = try #require(main.window.contentView as? NSVisualEffectView)
+            #expect(vibrancy.material == .sidebar)
+            #expect(vibrancy.blendingMode == .behindWindow)
+            #expect(main.host.webView.superview === vibrancy)
+            #expect(
+                main.window.frame.size.width == 900, "installing the views kept the window's size")
+            #expect(main.host.webView.frame.size == vibrancy.bounds.size)
+            #expect(main.host.webView.value(forKey: "drawsBackground") as? Bool == false)
+            #expect(!main.host.reports.contains { $0.level == .warning })
+
+            try await waitFor(main.host, shows("detail"))
+            let titleBar = Int(main.window.frame.height - main.window.contentLayoutRect.height)
+            let styles =
+                try await run(
+                    main.host,
+                    """
+                    const read = (element) => {
+                      const style = getComputedStyle(element);
+                      return style.backgroundColor + "|" + style.paddingTop;
+                    };
+                    return [
+                      read(document.documentElement), read(document.body),
+                      read(document.getElementById('app')),
+                      read(document.querySelector('.spar-split-sidebar')),
+                      read(document.querySelector('.spar-split-detail')),
+                    ];
+                    """) as? [String]
+            let clear = "rgba(0, 0, 0, 0)"
+            #expect(styles?[0] == "\(clear)|0px", "the page is clear")
+            #expect(styles?[1] == "\(clear)|0px")
+            #expect(styles?[2] == "\(clear)|0px", "the app runs up under the title bar")
+            #expect(styles?[3] == "\(clear)|\(titleBar)px", "the sidebar is clear")
+            let detail = try #require(styles?[4].split(separator: "|"))
+            #expect(detail.first.map(String.init) != clear, "the detail is opaque")
+            #expect(detail.last.map(String.init) == "\(titleBar)px")
         }
     }
 

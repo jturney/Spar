@@ -108,6 +108,27 @@
             webView.evaluateJavaScript(script, completionHandler: nil)
         }
 
+        /// Stops the web view drawing its own background, so a window's vibrancy shows wherever
+        /// the page is clear.
+        ///
+        /// WebKit has no public API for this. Like other web-view shells, it sets the web view's
+        /// `drawsBackground` through key-value coding, after checking the web view still
+        /// answers to it, so a future WebKit can't crash the app over it. Key-value coding finds
+        /// the setter as `setDrawsBackground:` or `_setDrawsBackground:`, which WebKit uses today.
+        ///
+        /// - Returns: Whether the background is off.
+        @discardableResult
+        package func clearBackground() -> Bool {
+            let setters = ["setDrawsBackground:", "_setDrawsBackground:"]
+            guard setters.contains(where: { webView.responds(to: NSSelectorFromString($0)) }) else {
+                report(
+                    .warning, "this WebKit can't draw a clear background; sidebars will be opaque")
+                return false
+            }
+            webView.setValue(false, forKey: "drawsBackground")
+            return webView.value(forKey: "drawsBackground") as? Bool == false
+        }
+
         /// The navigation history of this host's page.
         package var navigationHistory: NavigationHistory? { connection?.history }
 

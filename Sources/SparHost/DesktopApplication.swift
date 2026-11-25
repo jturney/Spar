@@ -137,7 +137,19 @@
             window.titlebarAppearsTransparent = true
             window.toolbarStyle = .unified
             window.isReleasedWhenClosed = false
-            window.contentView = host.webView
+            // The window's content is vibrancy, behind a web view with no background of its own:
+            // the page is opaque except where it's clear, as in a split view's sidebar.
+            // Both start at the window's content size, so installing them can't resize the window.
+            let vibrancy = NSVisualEffectView(
+                frame: window.contentRect(forFrameRect: window.frame))
+            vibrancy.material = .sidebar
+            vibrancy.blendingMode = .behindWindow
+            vibrancy.state = .followsWindowActiveState
+            host.webView.frame = vibrancy.bounds
+            host.webView.autoresizingMask = [.width, .height]
+            vibrancy.addSubview(host.webView)
+            window.contentView = vibrancy
+            host.clearBackground()
             window.delegate = self
             window.center()
             if autosaves {

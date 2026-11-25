@@ -57,6 +57,13 @@ The browser doesn't support them yet: they report a warning and return nothing.
 Windows have a unified, transparent title bar with the page running underneath it.
 The host sets the CSS variable `--spar-safe-area-top` to the title bar's height, and the page pads its content by it, so nothing starts under the title bar.
 
+A window's content is an `NSVisualEffectView` with the sidebar material, behind a web view that draws no background of its own.
+The page is opaque, so the vibrancy shows only where the page is clear: in a split view the page, the app and the sidebar are clear, and the sidebar runs up behind the window's buttons, while the detail keeps the background color.
+Each column then clears the title bar itself, instead of the page.
+
+WebKit has no public API for a clear web view.
+The host sets `drawsBackground` through key-value coding, which WebKit answers today as `_setDrawsBackground:`, after checking the web view responds to it; if a future WebKit doesn't, the host reports a warning and the sidebar stays opaque, rather than crashing.
+
 ## Pieces
 
 - **`DesktopHost`** (`SparHost`) owns the web view, serves the page, and carries frames and messages.
@@ -107,7 +114,7 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 `Tests/SparHostTests` drives real, offscreen web views and windows under `swift test` on macOS:
 
 - menus: commands appear among the standard menus, follow their model, run their actions, and follow the key window's focused values, including a value going away with its view;
-- windows: groups open windows, a value finds its window, views open and close windows through their environment, a group's window reopens where it was, and the title bar is unified with the page starting below it;
+- windows: groups open windows, a value finds its window, views open and close windows through their environment, a group's window reopens where it was, the title bar is unified with the page starting below it, and a split view's sidebar is clear over the window's vibrancy while its detail stays opaque;
 - the Edit menu's copy, cut, paste and undo in a text field, with the binding following (the test saves and restores the clipboard);
 
 - an app mounts and answers clicks;

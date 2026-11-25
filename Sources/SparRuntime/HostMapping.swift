@@ -57,6 +57,19 @@ private func baseRendering(
         }
         return ElementRendering(description: description, layout: .spacer)
     }
+    if let split = view as? any SplitViewProtocol {
+        return ElementRendering(
+            description: ElementDescription(kind: "div", classes: ["spar-split"] + extraClasses),
+            content: split.columns, layout: .fixed([.horizontal, .vertical]))
+    }
+    if let column = view as? any SplitColumnProtocol {
+        let role = column.columnRole == .sidebar ? "sidebar" : "detail"
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div", classes: ["spar-split-\(role)"] + extraClasses),
+            content: column.columnContent,
+            layout: .fixed(column.columnRole == .sidebar ? .vertical : [.horizontal, .vertical]))
+    }
     if view is Divider {
         return ElementRendering(
             description: ElementDescription(

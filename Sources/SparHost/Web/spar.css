@@ -64,6 +64,7 @@
   --spar-control-height: 32px;
   --spar-control-padding: var(--spar-space-3);
   --spar-field-min-width: 200px;
+  --spar-sidebar-width: 240px;
   --spar-switch-width: 36px;
   --spar-switch-height: 20px;
   --spar-switch-thumb-radius: 8px;
@@ -106,7 +107,9 @@
 .spar-vstack,
 .spar-hstack,
 .spar-padding,
-.spar-frame {
+.spar-frame,
+.spar-split-sidebar,
+.spar-split-detail {
   display: flex;
   box-sizing: border-box;
   gap: var(--spar-space-2);
@@ -114,7 +117,9 @@
 .spar-root,
 .spar-vstack,
 .spar-padding,
-.spar-frame {
+.spar-frame,
+.spar-split-sidebar,
+.spar-split-detail {
   flex-direction: column;
 }
 .spar-hstack {
@@ -128,7 +133,9 @@
   box-sizing: border-box;
 }
 .spar-root,
-.spar-padding {
+.spar-padding,
+.spar-split-sidebar,
+.spar-split-detail {
   justify-content: flex-start;
   align-items: flex-start;
 }
@@ -164,21 +171,39 @@
 :is(.spar-frame-top-trailing, .spar-frame-trailing, .spar-frame-bottom-trailing) {
   align-items: flex-end;
 }
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame) > .spar-fill-v,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail) > .spar-fill-v,
 .spar-hstack > .spar-fill-h {
   flex-grow: 1;
 }
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame) > .spar-fill-h,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail) > .spar-fill-h,
 .spar-hstack > .spar-fill-v {
   align-self: stretch;
 }
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame) > .spar-capped-h {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail) > .spar-capped-h {
   align-self: auto;
   width: 100%;
 }
 .spar-hstack > .spar-capped-v {
   align-self: auto;
   height: 100%;
+}
+.spar-split {
+  display: flex;
+  flex-direction: row;
+  box-sizing: border-box;
+  align-self: stretch;
+  flex-grow: 1;
+  min-height: 0;
+}
+.spar-split > .spar-split-sidebar {
+  flex: none;
+  width: var(--spar-sidebar-width);
+  overflow: auto;
+}
+.spar-split > .spar-split-detail {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: auto;
 }
 .spar-screen-hidden {
   display: none;
@@ -296,6 +321,13 @@
 .spar-textfield:disabled {
   background-color: var(--spar-color-control);
   color: var(--spar-color-text-secondary);
+}
+.spar-split-sidebar {
+  background-color: var(--spar-color-surface);
+  border-inline-end: var(--spar-border-width) solid var(--spar-color-divider);
+}
+.spar-split-detail {
+  background-color: var(--spar-color-bg);
 }
 .spar-divider {
   background-color: var(--spar-color-divider);

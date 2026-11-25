@@ -272,3 +272,35 @@ extension CommandGroup: CommandGroupProtocol {
     }
     package var groupContent: any View { content }
 }
+
+/// A ``NavigationSplitView`` of any content types.
+@MainActor
+package protocol SplitViewProtocol {
+    /// The two columns, as one view.
+    var columns: any View { get }
+}
+
+extension NavigationSplitView: SplitViewProtocol {
+    package var columns: any View {
+        TupleView(
+            SplitColumn(role: .sidebar, content: sidebar),
+            SplitColumn(role: .detail, content: detail))
+    }
+}
+
+/// A ``SplitColumn`` of any content type.
+@MainActor
+package protocol SplitColumnProtocol {
+    var columnRole: SplitColumn<EmptyView>.Role { get }
+    var columnContent: any View { get }
+}
+
+extension SplitColumn: SplitColumnProtocol {
+    package var columnRole: SplitColumn<EmptyView>.Role {
+        switch role {
+        case .sidebar: .sidebar
+        case .detail: .detail
+        }
+    }
+    package var columnContent: any View { content }
+}

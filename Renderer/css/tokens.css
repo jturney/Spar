@@ -82,6 +82,7 @@
   --spar-control-height: 32px;
   --spar-control-padding: var(--spar-space-3);
   --spar-field-min-width: 200px;
+  --spar-sidebar-width: 240px;
   --spar-switch-width: 36px;
   --spar-switch-height: 20px;
   --spar-switch-thumb-radius: 8px;

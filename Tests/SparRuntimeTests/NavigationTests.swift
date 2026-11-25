@@ -155,6 +155,30 @@ private struct Navigator: View {
         #expect(title(host) == "History 3")
     }
 
+    @Test func aSplitViewRendersASidebarBesideADetail() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            NavigationSplitView {
+                Text("cities")
+            } detail: {
+                Navigator()
+            })
+        let markup = host.markup
+        #expect(
+            markup.hasPrefix(
+                #"<div class="spar-split spar-fill-h spar-fill-v">"#
+                    + #"<div class="spar-split-sidebar spar-fill-v"><span class="spar-text">cities</span></div>"#
+                    + #"<div class="spar-split-detail spar-fill-h spar-fill-v"><div class="spar-frame"#
+            ))
+
+        // The stack in the detail still titles the page and takes part in history.
+        try host.flushUpdates()
+        #expect(title(host) == "Home")
+        try click(host, "Open 1")
+        #expect(title(host) == "Record 1")
+        #expect(host.navigationHistory?.canGoBack == true)
+    }
+
     @Test func aLinkThisAppCantReadStartsAtTheRoot() throws {
         let host = HeadlessHost(location: "#/%5Bnot%20json")
         try host.mount(Navigator())

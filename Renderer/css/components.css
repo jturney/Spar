@@ -117,6 +117,16 @@
   color: var(--spar-color-text-secondary);
 }
 
+/* Split view: the sidebar on the surface color, set off by a divider line. */
+.spar-split-sidebar {
+  background-color: var(--spar-color-surface);
+  border-inline-end: var(--spar-border-width) solid var(--spar-color-divider);
+}
+
+.spar-split-detail {
+  background-color: var(--spar-color-bg);
+}
+
 /* Divider. */
 .spar-divider {
   background-color: var(--spar-color-divider);

@@ -1,4 +1,5 @@
-// Atlas: a NavigationStack whose path is plain data, with history, deep links and titles.
+// Atlas: a NavigationSplitView with a NavigationStack whose path is plain data, with history,
+// deep links and titles.
 
 import SparUI
 
@@ -7,12 +8,15 @@ enum Place: Hashable, Codable {
     case notes(String)
 }
 
+/// The sidebar: picking a city shows it in the detail, replacing what was there.
 struct CityList: View {
+    @Binding var path: [Place]
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Cities").font(.title).navigationTitle("Atlas")
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Cities").font(.headline)
             ForEach(["Lisbon", "Kyoto", "Quito"], id: \.self) { city in
-                NavigationLink(city, value: Place.city(city))
+                Button(city) { path = [.city(city)] }
             }
         }
         .padding()
@@ -50,12 +54,16 @@ struct Atlas: View {
     @State private var path: [Place] = []
 
     var body: some View {
-        NavigationStack(path: $path) {
-            CityList()
-        } destination: { place in
-            switch place {
-            case .city(let name): CityView(name: name)
-            case .notes(let name): NotesView(name: name)
+        NavigationSplitView {
+            CityList(path: $path)
+        } detail: {
+            NavigationStack(path: $path) {
+                Text("Choose a city").padding().navigationTitle("Atlas")
+            } destination: { place in
+                switch place {
+                case .city(let name): CityView(name: name)
+                case .notes(let name): NotesView(name: name)
+                }
             }
         }
     }

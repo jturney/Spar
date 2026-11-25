@@ -335,3 +335,48 @@ extension View {
         focusedSceneValue(\.navigationTitle, title)
     }
 }
+
+/// A sidebar beside a detail area, the usual layout of a desktop app's window.
+///
+/// ```swift
+/// NavigationSplitView {
+///     RecordList(model: model)
+/// } detail: {
+///     NavigationStack(path: $path) { Overview() } destination: { route in ... }
+/// }
+/// ```
+///
+/// The split fills the space it's offered. The sidebar has the design system's sidebar width and
+/// the detail takes the rest; each scrolls on its own. On desktop the sidebar is translucent,
+/// showing the window's vibrancy; in the browser it has the surface color.
+public struct NavigationSplitView<Sidebar: View, Detail: View>: View {
+    package let sidebar: Sidebar
+    package let detail: Detail
+
+    /// Creates a split view.
+    public init(@ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail) {
+        self.sidebar = sidebar()
+        self.detail = detail()
+    }
+
+    /// Primitive views have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+/// One column of a ``NavigationSplitView``. Package-internal: the split view makes them.
+package struct SplitColumn<Content: View>: View {
+    package enum Role: Sendable {
+        case sidebar, detail
+    }
+
+    package let role: Role
+    package let content: Content
+
+    package init(role: Role, content: Content) {
+        self.role = role
+        self.content = content
+    }
+
+    /// Primitive views have no body.
+    package var body: Never { primitiveBody(of: Self.self) }
+}
