@@ -102,5 +102,6 @@ public final class Runtime {
         if !frame.ops.isEmpty {
             sink(frame)
         }
+        graph.runLifecycleWork()
     }
 }

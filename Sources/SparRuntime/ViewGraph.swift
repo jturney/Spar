@@ -57,6 +57,8 @@ final class ViewGraph: DependencyReader {
         /// content while not; `content` is the content's node, wherever it is.
         case conditionalModifier(isActive: Bool, content: NodeRef?)
         case modifierContent
+        /// `.onAppear`, `.onDisappear` or `.task`; the node keeps the modifier and its task.
+        case lifecycle
         case empty
     }
 
@@ -97,6 +99,9 @@ final class ViewGraph: DependencyReader {
         var churnStreak = 0
         /// Whether this node was already reported for unstable identity.
         var warnedUnstableIdentity = false
+        /// For a lifecycle node: the modifier as last rendered, and its running task.
+        var lifecycle: LifecycleModifier?
+        var runningTask: Task<Void, Never>?
     }
 
     /// How the runtime classifies one view value.
@@ -109,6 +114,7 @@ final class ViewGraph: DependencyReader {
         case forEach([(id: AnyHashable, view: any View)])
         case builtinModifier(content: any View, classes: [String], disables: Bool = false)
         case environmentModifier(content: any View, writer: (any EnvironmentWriting)?)
+        case lifecycle(content: any View, modifier: LifecycleModifier)
         case customModifier(content: any View, modifier: any ViewModifier)
         case conditionalModifier(content: any View, modifier: any ViewModifier, isActive: Bool)
         case modifierContent
@@ -141,6 +147,18 @@ final class ViewGraph: DependencyReader {
     private var detached: [NodeRef: NodeIndex] = [:]
     /// Content nodes a placeholder took over, to update once the body is in place.
     private var adoptions: [NodeRef: (node: NodeIndex, view: any View, context: Context)] = [:]
+
+    /// Lifecycle work for after the next frame is sent, in order.
+    private enum LifecycleWork {
+        /// A lifecycle node was mounted: run its appear action or start its task.
+        case appear(NodeRef)
+        /// A task's id changed: start it again.
+        case restart(NodeRef)
+        /// A lifecycle node was removed: its disappear action.
+        case disappear(@MainActor () -> Void)
+    }
+
+    private var lifecycleWork: [LifecycleWork] = []
 
     var builder = PatchBatchBuilder()
     let warn: @MainActor (String) -> Void
@@ -441,6 +459,9 @@ final class ViewGraph: DependencyReader {
             if let writer = modifier as? any EnvironmentWriting {
                 return .environmentModifier(content: content, writer: isActive ? writer : nil)
             }
+            if let lifecycle = modifier as? LifecycleModifier {
+                return .lifecycle(content: content, modifier: lifecycle)
+            }
             if let rendering = layoutRendering(
                 for: modifier, isActive: isActive, content: content, extraClasses: classes,
                 warn: warn)
@@ -564,6 +585,15 @@ final class ViewGraph: DependencyReader {
             nodes[index.raw]?.children = [child]
         case .environmentModifier(let content, let writer):
             set(index, kind: .environment(writer))
+            let child = mount(content, parent: index, in: context, before: before)
+            nodes[index.raw]?.children = [child]
+        case .lifecycle(let content, let modifier):
+            set(index, kind: .lifecycle)
+            nodes[index.raw]?.lifecycle = modifier
+            // Queued before the content mounts, so parents appear before children.
+            if let ref = ref(to: index) {
+                lifecycleWork.append(.appear(ref))
+            }
             let child = mount(content, parent: index, in: context, before: before)
             nodes[index.raw]?.children = [child]
         case .customModifier(let content, let modifier):
@@ -741,6 +771,16 @@ final class ViewGraph: DependencyReader {
             }
             set(index, kind: .environment(writer))
             updateSingleChild(of: index, with: content, in: context)
+        case .lifecycle(let content, let modifier):
+            if case .task(let oldID?, _, _)? = node.lifecycle?.kind,
+                case .task(let newID?, _, _) = modifier.kind, !valuesEqual(oldID, newID)
+            {
+                nodes[index.raw]?.runningTask?.cancel()
+                nodes[index.raw]?.runningTask = nil
+                lifecycleWork.append(.restart(ref))
+            }
+            nodes[index.raw]?.lifecycle = modifier
+            updateSingleChild(of: index, with: content, in: context)
         case .customModifier(let content, let modifier):
             report(modifier, reasons)
             let body = evaluateBody(of: modifier, at: index)
@@ -905,6 +945,38 @@ final class ViewGraph: DependencyReader {
         }
         nodes[index.raw]?.children = newChildren.reversed()
         set(index, kind: .forEach(ids: items.map(\.id)))
+    }
+
+    // MARK: Lifecycle
+
+    /// Runs the lifecycle work the last frame caused: appear actions, task starts and restarts,
+    /// and disappear actions, in the order they happened. The runtime calls this right after it
+    /// sends each frame, so the elements a view's actions expect are already in the page.
+    func runLifecycleWork() {
+        while !lifecycleWork.isEmpty {
+            let work = lifecycleWork.removeFirst()
+            switch work {
+            case .appear(let ref), .restart(let ref):
+                // A node mounted and removed in the same pass never appears.
+                guard let index = resolve(ref), let kind = nodes[index.raw]?.lifecycle?.kind
+                else { continue }
+                switch kind {
+                case .appear(let action):
+                    if case .appear = work {
+                        action()
+                    }
+                case .task(_, let priority, let action):
+                    nodes[index.raw]?.runningTask?.cancel()
+                    nodes[index.raw]?.runningTask = Task(priority: priority) { @MainActor in
+                        await action()
+                    }
+                case .disappear:
+                    break
+                }
+            case .disappear(let action):
+                action()
+            }
+        }
     }
 
     // MARK: Flexibility
@@ -1148,6 +1220,10 @@ final class ViewGraph: DependencyReader {
             }
             hostIndex[element.host] = nil
             layoutDirty.remove(element.host)
+        }
+        node.runningTask?.cancel()
+        if case .disappear(let action)? = node.lifecycle?.kind {
+            lifecycleWork.append(.disappear(action))
         }
         for box in node.stateBoxes {
             (box as? any PersistentStateBox)?.onWrite = nil
