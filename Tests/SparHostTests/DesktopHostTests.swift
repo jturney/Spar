@@ -1,0 +1,166 @@
+#if os(macOS)
+    import Foundation
+    import SparCore
+    import Testing
+    import WebKit
+
+    @testable import SparHost
+
+    private struct Counter: View {
+        @State private var count = 0
+
+        var body: some View {
+            VStack {
+                Text("Count: \(count)")
+                Button("Increment") { count += 1 }
+            }
+        }
+    }
+
+    /// A field whose binding uppercases what's typed, so Swift answers every edit with a value
+    /// that differs from the page's: the case where a late answer could overwrite newer typing.
+    private struct Shouting: View {
+        @State private var text = ""
+
+        var body: some View {
+            TextField("Name", text: Binding(get: { text }, set: { text = $0.uppercased() }))
+        }
+    }
+
+    /// Integration tests: a real WKWebView, offscreen, with real IPC between Swift and the page.
+    @MainActor
+    @Suite(.serialized, .timeLimit(.minutes(1)))
+    struct DesktopHostTests {
+        /// Evaluates a JavaScript function body in the page and returns its result.
+        private func run(_ host: DesktopHost, _ body: String) async throws -> Any? {
+            try await host.webView.callAsyncJavaScript(
+                body, arguments: [:], in: nil, contentWorld: .page)
+        }
+
+        /// Waits until a JavaScript expression is true, or fails after `seconds`.
+        private func waitFor(
+            _ host: DesktopHost, _ expression: String, seconds: Double = 10,
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) async throws {
+            let deadline = Date().addingTimeInterval(seconds)
+            while Date() < deadline {
+                // Before the page loads, the expression may throw; that counts as not yet.
+                let check = "try { return Boolean(\(expression)); } catch { return false; }"
+                if try await run(host, check) as? Bool == true {
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            Issue.record("timed out waiting for \(expression)", sourceLocation: sourceLocation)
+        }
+
+        private func text(_ host: DesktopHost) async throws -> String {
+            try await run(host, "return document.getElementById('app').innerText;") as? String
+                ?? ""
+        }
+
+        @Test func anAppMountsAndAnswersClicks() async throws {
+            let host = DesktopHost { Counter() }
+            host.load()
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+            _ = try await run(host, "document.querySelector('button').click();")
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 1')")
+            #expect(host.reports.filter { $0.level != .debug }.map(\.message) == [])
+        }
+
+        @Test func fastTypingOverRealIPCKeepsEveryKeystroke() async throws {
+            let host = DesktopHost { Shouting() }
+            // Each answer to the renderer's fetch for frames waits, so Swift's echoes of earlier
+            // edits arrive while the user is still typing.
+            host.frameDelay = .milliseconds(8)
+            host.load()
+            try await waitFor(host, "document.querySelector('input') !== null")
+            let typed = String(repeating: "spar keeps every keystroke ", count: 3).prefix(80)
+            // Types a character about every 2 ms, as the DOM would: the value changes, then
+            // `input`. Between keystrokes the page yields through a MessageChannel, which an
+            // offscreen web view doesn't throttle the way it does timers, so frames from Swift
+            // are applied mid-typing.
+            let overwrites =
+                try await run(
+                    host,
+                    """
+                    const field = document.querySelector('input');
+                    const overwrites = [];
+                    let typed = '';
+                    const yieldToEvents = () => new Promise((resolve) => {
+                      const channel = new MessageChannel();
+                      channel.port1.onmessage = resolve;
+                      channel.port2.postMessage(0);
+                    });
+                    field.focus();
+                    for (const character of \(String(reflecting: String(typed)))) {
+                      // Whatever Swift sent meanwhile, the field must still hold all that was typed.
+                      if (field.value.toLowerCase() !== typed) {
+                        overwrites.push(field.value);
+                      }
+                      typed += character;
+                      field.value += character;
+                      field.setSelectionRange(field.value.length, field.value.length);
+                      field.dispatchEvent(new InputEvent('input', { bubbles: true, data: character }));
+                      const next = performance.now() + 2;
+                      while (performance.now() < next) await yieldToEvents();
+                    }
+                    return overwrites;
+                    """) as? [String]
+            #expect(overwrites == [], "a late echo overwrote newer typing")
+            let expected = typed.uppercased()
+            try await waitFor(host, "document.querySelector('input').value === '\(expected)'")
+            let state =
+                try await run(
+                    host,
+                    """
+                    const field = document.querySelector('input');
+                    return [field.value, field.selectionStart, field.selectionEnd];
+                    """) as? [Any]
+            #expect(state?.first as? String == expected)
+            #expect(
+                state?.dropFirst().compactMap { $0 as? Int } == [expected.count, expected.count])
+        }
+
+        @Test func navigationOutsideTheAppIsBlocked() async throws {
+            let host = DesktopHost { Counter() }
+            host.load()
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+            _ = try await run(host, "location.href = 'https://example.com/';")
+            _ = try await run(host, "window.open('https://example.com/other');")
+            let deadline = Date().addingTimeInterval(5)
+            while host.blockedNavigations.count < 2, Date() < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(
+                host.blockedNavigations.map(\.absoluteString) == [
+                    "https://example.com/", "https://example.com/other",
+                ])
+            #expect(try await text(host).contains("Count: 0"), "the app is still loaded")
+        }
+
+        @Test func thePageRunsUnderTheContentSecurityPolicy() async throws {
+            let host = DesktopHost { Counter() }
+            host.load()
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+            let outcomes =
+                try await run(
+                    host,
+                    """
+                    const results = {};
+                    try { eval('1'); results.eval = 'allowed'; } catch { results.eval = 'blocked'; }
+                    const outside = await fetch('https://example.com/').then(() => 'allowed', () => 'blocked');
+                    results.network = outside;
+                    const escape = await fetch('app://spar/..%2FPackage.swift');
+                    results.escape = escape.status;
+                    const missing = await fetch('app://spar/nothing.js');
+                    results.missing = missing.status;
+                    return results;
+                    """) as? [String: Any]
+            #expect(outcomes?["eval"] as? String == "blocked")
+            #expect(outcomes?["network"] as? String == "blocked")
+            #expect(outcomes?["escape"] as? Int == 404)
+            #expect(outcomes?["missing"] as? Int == 404)
+        }
+    }
+#endif

@@ -1,0 +1,270 @@
+// SparHost: the native desktop host. Swift runs as a normal process and drives a WKWebView
+// that loads the renderer from the app:// scheme.
+
+#if os(macOS)
+    import AppKit
+    import Foundation
+    import SparCore
+    import SparRuntime
+    import WebKit
+
+    /// Runs a Spar app in a native `WKWebView`, with Swift in this process.
+    ///
+    /// The web view loads only `app://spar/`, which this host serves: the page, the renderer and
+    /// its stylesheet come from the target's resources, under a Content Security Policy that
+    /// allows nothing else. Messages from the renderer arrive through WebKit's message channel.
+    /// Frames go the other way as binary: the renderer keeps a fetch of `app://spar/frames` open,
+    /// and the host answers it with every frame that is ready, back to back.
+    @MainActor
+    public final class DesktopHost {
+        /// The web view the app renders into.
+        public let webView: WKWebView
+
+        private var connection: RendererConnection?
+        private let assets: URL?
+        private let schemeHandler = SchemeHandler()
+        private let messageHandler = MessageHandler()
+        private let navigationGuard = NavigationGuard()
+
+        /// Frames encoded but not yet fetched by the renderer.
+        private var queued: [UInt8] = []
+        /// The renderer's open fetch for frames, if it has one.
+        private var waiting: (any WKURLSchemeTask)?
+        private var isAnswering = false
+
+        /// How long the host waits before answering a fetch for frames: a stand-in for a slow
+        /// connection, for tests. Frames that arrive meanwhile go out in the same answer.
+        package var frameDelay: Duration = .zero
+        /// Navigations the host refused, newest last.
+        package private(set) var blockedNavigations: [URL] = []
+        /// What the connection and the host reported, newest last.
+        package private(set) var reports: [(level: RendererConnection.Level, message: String)] =
+            []
+
+        /// The policy every response from `app://` carries; the page repeats it in a meta tag.
+        static let contentSecurityPolicy =
+            "default-src 'none'; script-src app:; style-src app:; font-src app:; "
+            + "connect-src app:; img-src app: data:"
+
+        /// Creates a host for the app whose root view `makeRoot` returns. Call ``load()`` to
+        /// start it.
+        ///
+        /// - Parameters:
+        ///   - scheduler: Decides when update passes run.
+        ///   - logRenders: Whether to report each view that re-renders, and why.
+        ///   - makeRoot: Makes the root view, once the renderer has said `hello`.
+        public init<Root: View>(
+            scheduler: any FrameScheduler = TaskFrameScheduler(),
+            logRenders: Bool = false,
+            makeRoot: @escaping @MainActor () -> Root
+        ) {
+            let configuration = WKWebViewConfiguration()
+            configuration.setURLSchemeHandler(schemeHandler, forURLScheme: "app")
+            configuration.userContentController.add(messageHandler, name: "spar")
+            webView = WKWebView(frame: .zero, configuration: configuration)
+            webView.navigationDelegate = navigationGuard
+            webView.uiDelegate = navigationGuard
+            #if DEBUG
+                webView.isInspectable = true
+            #endif
+            assets = Bundle.module.url(forResource: "Web", withExtension: nil)
+
+            schemeHandler.host = self
+            messageHandler.host = self
+            navigationGuard.host = self
+            connection = RendererConnection(
+                scheduler: scheduler,
+                logRenders: logRenders,
+                send: { [weak self] bytes in self?.enqueue(bytes) },
+                report: { [weak self] level, message in self?.report(level, message) },
+                mount: { runtime in runtime.mount(makeRoot()) })
+        }
+
+        /// Loads the page; the app mounts when the renderer says `hello`.
+        public func load() {
+            if let url = URL(string: "app://spar/index.html") {
+                webView.load(URLRequest(url: url))
+            }
+        }
+
+        // MARK: Messages
+
+        fileprivate func receive(_ text: String) {
+            connection?.receive(text)
+        }
+
+        private func report(_ level: RendererConnection.Level, _ message: String) {
+            reports.append((level, message))
+            let label =
+                switch level {
+                case .debug: "debug"
+                case .warning: "warning"
+                case .error: "error"
+                }
+            FileHandle.standardError.write(Data("[Spar] \(label): \(message)\n".utf8))
+        }
+
+        // MARK: Frames
+
+        private func enqueue(_ bytes: [UInt8]) {
+            queued.append(contentsOf: bytes)
+            answerIfReady()
+        }
+
+        private func answerIfReady() {
+            guard let task = waiting, !queued.isEmpty, !isAnswering else { return }
+            isAnswering = true
+            if frameDelay == .zero {
+                answer(task)
+            } else {
+                let delay = frameDelay
+                Task { [weak self] in
+                    try? await Task.sleep(for: delay)
+                    self?.answer(task)
+                }
+            }
+        }
+
+        /// Answers the open fetch with every queued frame, unless WebKit stopped it meanwhile.
+        private func answer(_ task: any WKURLSchemeTask) {
+            isAnswering = false
+            guard let current = waiting, current === task else {
+                answerIfReady()
+                return
+            }
+            let body = Data(queued)
+            queued = []
+            waiting = nil
+            respond(task, status: 200, type: "application/octet-stream", body: body)
+        }
+
+        // MARK: The app:// scheme
+
+        fileprivate func start(_ task: any WKURLSchemeTask) {
+            guard let url = task.request.url, url.host == "spar" else {
+                respond(task, status: 404, type: "text/plain", body: Data())
+                return
+            }
+            if url.path == "/frames" {
+                if let previous = waiting {
+                    // One fetch at a time; a second one ends the first with no frames.
+                    respond(previous, status: 200, type: "application/octet-stream", body: Data())
+                }
+                waiting = task
+                answerIfReady()
+                return
+            }
+            let name = String(url.path.dropFirst())
+            guard let file = asset(named: name), let body = try? Data(contentsOf: file) else {
+                respond(task, status: 404, type: "text/plain", body: Data())
+                return
+            }
+            respond(task, status: 200, type: Self.contentType(of: name), body: body)
+        }
+
+        fileprivate func stop(_ task: any WKURLSchemeTask) {
+            if let current = waiting, current === task {
+                waiting = nil
+            }
+        }
+
+        /// A file in the resources' `Web` folder, by a plain name only, so a request can't
+        /// reach anything else.
+        private func asset(named name: String) -> URL? {
+            let allowed = name.unicodeScalars.allSatisfy {
+                CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)
+            }
+            guard allowed, !name.hasPrefix("."), let assets else { return nil }
+            let file = assets.appendingPathComponent(name)
+            return FileManager.default.fileExists(atPath: file.path) ? file : nil
+        }
+
+        static func contentType(of name: String) -> String {
+            switch (name as NSString).pathExtension {
+            case "html": "text/html; charset=utf-8"
+            case "js": "text/javascript; charset=utf-8"
+            case "css": "text/css; charset=utf-8"
+            case "woff2": "font/woff2"
+            default: "application/octet-stream"
+            }
+        }
+
+        private func respond(
+            _ task: any WKURLSchemeTask, status: Int, type: String, body: Data
+        ) {
+            guard let url = task.request.url,
+                let response = HTTPURLResponse(
+                    url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                    headerFields: [
+                        "Content-Type": type,
+                        "Cache-Control": "no-store",
+                        "Content-Security-Policy": Self.contentSecurityPolicy,
+                    ])
+            else { return }
+            task.didReceive(response)
+            task.didReceive(body)
+            task.didFinish()
+        }
+
+        // MARK: Navigation
+
+        fileprivate func allows(_ url: URL?) -> Bool {
+            guard let url else { return false }
+            if url.scheme == "app", url.host == "spar" {
+                return true
+            }
+            blockedNavigations.append(url)
+            report(.warning, "blocked navigation to \(url.absoluteString)")
+            return false
+        }
+    }
+
+    // WebKit keeps strong references to these, so each holds the host weakly.
+
+    @MainActor
+    private final class SchemeHandler: NSObject, WKURLSchemeHandler {
+        weak var host: DesktopHost?
+
+        func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+            host?.start(urlSchemeTask)
+        }
+
+        func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+            host?.stop(urlSchemeTask)
+        }
+    }
+
+    @MainActor
+    private final class MessageHandler: NSObject, WKScriptMessageHandler {
+        weak var host: DesktopHost?
+
+        func userContentController(
+            _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+        ) {
+            if let text = message.body as? String {
+                host?.receive(text)
+            }
+        }
+    }
+
+    @MainActor
+    private final class NavigationGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
+        weak var host: DesktopHost?
+
+        func webView(
+            _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            decisionHandler(host?.allows(navigationAction.request.url) == true ? .allow : .cancel)
+        }
+
+        /// Links that would open a new window are refused too.
+        func webView(
+            _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            _ = host?.allows(navigationAction.request.url)
+            return nil
+        }
+    }
+#endif

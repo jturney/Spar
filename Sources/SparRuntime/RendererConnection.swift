@@ -1,0 +1,107 @@
+import SparCore
+import SparProtocol
+
+/// The Swift end of a connection to a renderer, whatever carries the bytes.
+///
+/// A backend gives it a way to send encoded frames and hands it each message the renderer
+/// sends. The connection waits for `hello`, checks the protocol version, creates the runtime and
+/// mounts the app, then turns `event` messages into handler calls and reports `error` messages.
+/// The Wasm bridge and the desktop host both use it, so the handshake can't differ between them.
+@MainActor
+public final class RendererConnection {
+    /// How serious a report is.
+    public enum Level: Sendable {
+        /// Detail for development, such as render records.
+        case debug
+        /// Something wrong that the app recovered from.
+        case warning
+        /// Something the renderer or the runtime couldn't do.
+        case error
+    }
+
+    /// The runtime, once `hello` has arrived.
+    public private(set) var runtime: Runtime?
+
+    private let mount: @MainActor (Runtime) -> Void
+    private let send: @MainActor ([UInt8]) -> Void
+    private let report: @MainActor (Level, String) -> Void
+    private let scheduler: any FrameScheduler
+    private let diagnostics: RuntimeDiagnostics
+    private let logRenders: Bool
+
+    /// Creates a connection.
+    ///
+    /// - Parameters:
+    ///   - scheduler: Decides when update passes run.
+    ///   - diagnostics: Which development checks the runtime runs.
+    ///   - logRenders: Whether to report each view that re-renders, and why, at
+    ///     ``Level/debug``.
+    ///   - send: Delivers one encoded frame to the renderer, in order.
+    ///   - report: Receives warnings and errors, and render records when `logRenders` is on.
+    ///   - mount: Mounts the app's root view on the new runtime.
+    public init(
+        scheduler: any FrameScheduler = TaskFrameScheduler(),
+        diagnostics: RuntimeDiagnostics = .forThisBuild,
+        logRenders: Bool = false,
+        send: @escaping @MainActor ([UInt8]) -> Void,
+        report: @escaping @MainActor (Level, String) -> Void,
+        mount: @escaping @MainActor (Runtime) -> Void
+    ) {
+        self.scheduler = scheduler
+        self.diagnostics = diagnostics
+        self.logRenders = logRenders
+        self.send = send
+        self.report = report
+        self.mount = mount
+    }
+
+    /// Handles one message from the renderer: its UTF-8 JSON text.
+    public func receive(_ text: String) {
+        let message: RendererMessage
+        do {
+            message = try RendererMessage(json: text)
+        } catch {
+            report(.warning, "ignoring a message that isn't valid: \(error)")
+            return
+        }
+        switch message {
+        case .hello(let versions, _):
+            guard versions.contains(Int(FrameHeader.protocolVersion)) else {
+                report(
+                    .error,
+                    "the renderer speaks protocol \(versions), not \(FrameHeader.protocolVersion)")
+                return
+            }
+            guard runtime == nil else { return }
+            let report = self.report
+            var onRender: (@MainActor (RenderRecord) -> Void)?
+            if logRenders {
+                onRender = { record in report(.debug, "render: \(record)") }
+            }
+            let runtime = Runtime(
+                scheduler: scheduler,
+                sink: { [weak self] frame in self?.deliver(frame) },
+                diagnostics: diagnostics,
+                onRender: onRender,
+                onWarning: { report(.warning, $0) })
+            self.runtime = runtime
+            mount(runtime)
+        case .event(let event):
+            runtime?.dispatch(
+                handler: event.handler,
+                event: EventPayload(
+                    kind: event.kind, value: event.value, seq: event.seq, key: event.key,
+                    mods: event.mods))
+        case .error(let code, let offset, let detail):
+            report(.error, "the renderer rejected a frame: \(code) at \(offset): \(detail)")
+        }
+    }
+
+    private func deliver(_ frame: PatchFrame) {
+        do {
+            send(try frame.encoded())
+        } catch {
+            report(.error, "a frame could not be encoded: \(error)")
+        }
+    }
+}

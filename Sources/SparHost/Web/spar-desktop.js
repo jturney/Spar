@@ -1,0 +1,816 @@
+// src/events.ts
+var MODIFIERS = [
+  ["alt", "altKey"],
+  ["ctrl", "ctrlKey"],
+  ["meta", "metaKey"],
+  ["shift", "shiftKey"]
+];
+function eventMessage(handler, kind, event, element, state) {
+  switch (kind) {
+    case "input":
+      state.reportedSeq += 1;
+      return JSON.stringify({ t: "event", h: handler, kind, value: valueOf(element), seq: state.reportedSeq });
+    case "change":
+      return JSON.stringify({ t: "event", h: handler, kind, value: valueOf(element), seq: state.reportedSeq });
+    case "keydown":
+    case "keyup": {
+      const keyboard = event;
+      const mods = MODIFIERS.filter(([, property]) => keyboard[property]).map(([name]) => name);
+      return JSON.stringify({ t: "event", h: handler, kind, key: keyboard.key, mods });
+    }
+    default:
+      return JSON.stringify({ t: "event", h: handler, kind });
+  }
+}
+function valueOf(element) {
+  const value = element.value;
+  return typeof value === "string" ? value : "";
+}
+
+// src/protocol.ts
+var FrameHeader = {
+  /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
+  magic: [85, 73],
+  /** The patch protocol version this renderer speaks. */
+  protocolVersion: 1,
+  /** The frame kind of a patch batch, the only kind in version 1. */
+  patchBatchKind: 1,
+  /** The size of the frame header in bytes. */
+  byteCount: 8
+};
+var Opcode = {
+  defineString: 1,
+  create: 2,
+  createText: 3,
+  setText: 4,
+  setProp: 5,
+  setStyle: 6,
+  setClass: 7,
+  insert: 8,
+  remove: 9,
+  listen: 10,
+  unlisten: 11,
+  call: 12,
+  setInputValue: 13
+};
+var MAX_UNSIGNED = Number.MAX_SAFE_INTEGER;
+var ProtocolError = class extends Error {
+  code;
+  offset;
+  constructor(code, offset, reason) {
+    super(`${reason ?? code} at offset ${offset}`);
+    this.name = "ProtocolError";
+    this.code = code;
+    this.offset = offset;
+  }
+};
+
+// src/apply.ts
+var ROOT_NODE = 1;
+var SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+var HTML_KIND = /^[a-z][a-z0-9-]*$/;
+var SVG_KIND = /^svg:[a-zA-Z][a-zA-Z0-9-]*$/;
+var FORBIDDEN_KINDS = /* @__PURE__ */ new Set(["script", "iframe", "object", "embed", "base", "link", "meta", "style"]);
+var ATTRIBUTE_NAME = /^[A-Za-z_:][-A-Za-z0-9_:.]*$/;
+var PROPERTY_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+var FORBIDDEN_PROPERTIES = /* @__PURE__ */ new Set(["innerhtml", "outerhtml", "srcdoc"]);
+var URL_NAMES = /* @__PURE__ */ new Set(["href", "xlink:href", "src", "action", "formaction"]);
+var METHODS = /* @__PURE__ */ new Set(["focus", "blur", "scrollIntoView", "select"]);
+var TEXT_INPUT_KINDS = /* @__PURE__ */ new Set(["input", "textarea"]);
+var TEXT_KIND = "#text";
+var ROOT_KIND = "#root";
+var Session = class {
+  /** Records for nodes that exist; removed nodes are forgotten. */
+  nodes = /* @__PURE__ */ new Map();
+  /** Every id ever created, since ids are never reused. `0` means "none" and is never valid. */
+  usedIDs = /* @__PURE__ */ new Set([0, ROOT_NODE]);
+  strings = [];
+  document;
+  send;
+  registry;
+  constructor(root2, send, registry) {
+    this.document = root2.ownerDocument;
+    this.send = send;
+    this.registry = registry;
+    this.nodes.set(ROOT_NODE, record(root2, ROOT_KIND));
+  }
+  /**
+   * Validates a whole frame without changing anything.
+   *
+   * @returns the strings the frame defines, to pass to `commit`.
+   * @throws {ProtocolError} for the first op that cannot be applied.
+   */
+  validate(ops, offsets) {
+    const stage = new Stage(this);
+    ops.forEach((op, index) => stage.check(op, offsets[index] ?? 0));
+    return stage.newStrings;
+  }
+  /**
+   * Applies a validated frame.
+   *
+   * @returns errors from DOM property assignments that threw. Those assignments are skipped;
+   *   the rest of the frame is applied.
+   */
+  commit(ops, offsets, newStrings) {
+    this.strings.push(...newStrings);
+    const failures = [];
+    ops.forEach((op, index) => {
+      const failure = this.applyOp(op, offsets[index] ?? 0);
+      if (failure) {
+        failures.push(failure);
+      }
+    });
+    return failures;
+  }
+  string(sid) {
+    return this.strings[sid - 1] ?? "";
+  }
+  node(id) {
+    const node = this.nodes.get(id);
+    if (!node) {
+      throw new Error(`renderer invariant broken: node ${id} missing after validation`);
+    }
+    return node;
+  }
+  element(id) {
+    return this.node(id).dom;
+  }
+  applyOp(op, offset) {
+    switch (op.op) {
+      case "defineString":
+        return;
+      case "create": {
+        const kind = this.string(op.kind);
+        const dom = kind === "svg" ? this.document.createElementNS(SVG_NAMESPACE, "svg") : kind.startsWith("svg:") ? this.document.createElementNS(SVG_NAMESPACE, kind.slice(4)) : this.document.createElement(kind);
+        this.nodes.set(op.node, record(dom, kind));
+        this.usedIDs.add(op.node);
+        return;
+      }
+      case "createText":
+        this.nodes.set(op.node, record(this.document.createTextNode(this.string(op.text)), TEXT_KIND));
+        this.usedIDs.add(op.node);
+        return;
+      case "setText":
+        this.node(op.node).dom.data = this.string(op.text);
+        return;
+      case "setProp":
+        return this.setProp(this.element(op.node), this.string(op.key), this.jsValue(op.value), offset);
+      case "setStyle": {
+        const style = this.element(op.node).style;
+        const key = this.string(op.key);
+        const value = this.jsValue(op.value);
+        if (value === null) {
+          style.removeProperty(key);
+        } else {
+          style.setProperty(key, String(value));
+        }
+        return;
+      }
+      case "setClass":
+        this.element(op.node).setAttribute("class", this.string(op.classes));
+        return;
+      case "insert": {
+        const parent = this.node(op.parent);
+        const child = this.node(op.child);
+        const before = op.before === 0 ? null : this.node(op.before).dom;
+        parent.dom.insertBefore(child.dom, before);
+        this.nodes.get(child.parent)?.children.delete(op.child);
+        parent.children.add(op.child);
+        child.parent = op.parent;
+        return;
+      }
+      case "remove": {
+        const node = this.node(op.node);
+        node.dom.remove();
+        this.nodes.get(node.parent)?.children.delete(op.node);
+        this.forget(op.node);
+        return;
+      }
+      case "listen": {
+        const node = this.node(op.node);
+        const kind = this.string(op.event);
+        const existing = node.listeners.get(kind);
+        if (existing) {
+          node.dom.removeEventListener(kind, existing.listener);
+        }
+        const handler = op.handler;
+        const element = node.dom;
+        const listener = (event) => this.send(eventMessage(handler, kind, event, element, node));
+        node.dom.addEventListener(kind, listener);
+        node.listeners.set(kind, { handler, listener });
+        return;
+      }
+      case "unlisten": {
+        const node = this.node(op.node);
+        const kind = this.string(op.event);
+        const existing = node.listeners.get(kind);
+        if (existing) {
+          node.dom.removeEventListener(kind, existing.listener);
+          node.listeners.delete(kind);
+        }
+        return;
+      }
+      case "call": {
+        const element = this.element(op.node);
+        const args = op.args.map((arg) => this.jsValue(arg));
+        switch (this.string(op.method)) {
+          case "focus":
+            element.focus();
+            return;
+          case "blur":
+            element.blur();
+            return;
+          case "scrollIntoView":
+            element.scrollIntoView(...args);
+            return;
+          case "select":
+            element.select();
+            return;
+        }
+        return;
+      }
+      case "setInputValue": {
+        const node = this.node(op.node);
+        const input = node.dom;
+        const value = this.string(op.value);
+        if (op.seq >= node.reportedSeq && input.value !== value) {
+          input.value = value;
+        }
+        return;
+      }
+    }
+  }
+  setProp(element, key, value, offset) {
+    if (key.startsWith(".")) {
+      const name = key.slice(1);
+      try {
+        element[name] = value;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        return new ProtocolError("invalidValue", offset, `assigning property ${name} failed (${reason})`);
+      }
+      return;
+    }
+    if (value === null || value === false) {
+      element.removeAttribute(key);
+    } else {
+      element.setAttribute(key, value === true ? "" : String(value));
+    }
+    return;
+  }
+  jsValue(value) {
+    switch (value.type) {
+      case "null":
+        return null;
+      case "bool":
+      case "int":
+      case "float":
+        return value.value;
+      case "string":
+        return this.string(value.sid);
+    }
+  }
+  forget(id) {
+    const node = this.nodes.get(id);
+    if (!node) {
+      return;
+    }
+    this.nodes.delete(id);
+    for (const child of node.children) {
+      this.forget(child);
+    }
+  }
+  /** Whether a namespaced kind has a plugin renderer. */
+  hasPlugin(namespace) {
+    return this.registry.has(namespace);
+  }
+};
+function record(dom, kind) {
+  return { dom, kind, parent: 0, children: /* @__PURE__ */ new Set(), listeners: /* @__PURE__ */ new Map(), reportedSeq: 0 };
+}
+var Stage = class {
+  newStrings = [];
+  session;
+  created = /* @__PURE__ */ new Map();
+  parents = /* @__PURE__ */ new Map();
+  removed = /* @__PURE__ */ new Set();
+  constructor(session) {
+    this.session = session;
+  }
+  check(op, offset) {
+    switch (op.op) {
+      case "defineString": {
+        const next = this.session.strings.length + this.newStrings.length + 1;
+        if (op.sid !== next) {
+          throw new ProtocolError("stringOutOfOrder", offset, `string ${op.sid} defined, expected ${next}`);
+        }
+        this.newStrings.push(op.value);
+        return;
+      }
+      case "create": {
+        this.checkNewNode(op.node, offset);
+        const kind = this.string(op.kind, offset);
+        this.checkKind(kind, offset);
+        this.created.set(op.node, { kind });
+        this.parents.set(op.node, 0);
+        return;
+      }
+      case "createText":
+        this.checkNewNode(op.node, offset);
+        this.string(op.text, offset);
+        this.created.set(op.node, { kind: TEXT_KIND });
+        this.parents.set(op.node, 0);
+        return;
+      case "setText":
+        if (this.node(op.node, offset).kind !== TEXT_KIND) {
+          throw new ProtocolError("wrongNodeType", offset, `setText on element ${op.node}`);
+        }
+        this.string(op.text, offset);
+        return;
+      case "setProp":
+        this.element(op.node, offset);
+        this.checkProp(this.string(op.key, offset), this.value(op.value, offset), offset);
+        return;
+      case "setStyle": {
+        this.element(op.node, offset);
+        this.string(op.key, offset);
+        if (op.value.type === "bool") {
+          throw new ProtocolError("invalidValue", offset, "a style value cannot be a bool");
+        }
+        this.value(op.value, offset);
+        return;
+      }
+      case "setClass":
+        this.element(op.node, offset);
+        this.string(op.classes, offset);
+        return;
+      case "insert":
+        this.checkInsert(op.parent, op.child, op.before, offset);
+        this.parents.set(op.child, op.parent);
+        return;
+      case "remove":
+        this.node(op.node, offset);
+        if (op.node === ROOT_NODE) {
+          throw new ProtocolError("invalidInsert", offset, "the root cannot be removed");
+        }
+        this.removed.add(op.node);
+        return;
+      case "listen":
+        this.element(op.node, offset);
+        if (this.string(op.event, offset) === "") {
+          throw new ProtocolError("invalidValue", offset, "empty event name");
+        }
+        return;
+      case "unlisten":
+        this.element(op.node, offset);
+        this.string(op.event, offset);
+        return;
+      case "call": {
+        const node = this.element(op.node, offset);
+        const method = this.string(op.method, offset);
+        if (!METHODS.has(method)) {
+          throw new ProtocolError("unknownMethod", offset, `unknown method ${JSON.stringify(method)}`);
+        }
+        if (method === "select" && !TEXT_INPUT_KINDS.has(node.kind)) {
+          throw new ProtocolError("wrongNodeType", offset, `select on ${node.kind}`);
+        }
+        op.args.forEach((arg) => this.value(arg, offset));
+        return;
+      }
+      case "setInputValue":
+        if (!TEXT_INPUT_KINDS.has(this.element(op.node, offset).kind)) {
+          throw new ProtocolError("wrongNodeType", offset, `setInputValue on node ${op.node}`);
+        }
+        this.string(op.value, offset);
+        return;
+    }
+  }
+  string(sid, offset) {
+    const existing = this.session.strings.length;
+    const value = sid >= 1 && sid <= existing ? this.session.strings[sid - 1] : this.newStrings[sid - existing - 1];
+    if (value === void 0) {
+      throw new ProtocolError("unknownString", offset, `string ${sid} is not defined`);
+    }
+    return value;
+  }
+  value(value, offset) {
+    switch (value.type) {
+      case "null":
+        return null;
+      case "bool":
+      case "int":
+      case "float":
+        return value.value;
+      case "string":
+        return this.string(value.sid, offset);
+    }
+  }
+  parentOf(id) {
+    return this.parents.get(id) ?? this.session.nodes.get(id)?.parent ?? 0;
+  }
+  /** The node as staged, if it exists and no ancestor of it has been removed. */
+  node(id, offset) {
+    const shape = this.created.get(id) ?? this.session.nodes.get(id);
+    let exists = shape !== void 0;
+    for (let current = id; exists && current !== 0; current = this.parentOf(current)) {
+      exists = !this.removed.has(current);
+    }
+    if (!shape || !exists) {
+      throw new ProtocolError("unknownNode", offset, `node ${id} does not exist`);
+    }
+    return shape;
+  }
+  element(id, offset) {
+    const shape = this.node(id, offset);
+    if (shape.kind === TEXT_KIND) {
+      throw new ProtocolError("wrongNodeType", offset, `node ${id} is a text node`);
+    }
+    return shape;
+  }
+  checkNewNode(id, offset) {
+    if (this.session.usedIDs.has(id) || this.created.has(id)) {
+      throw new ProtocolError("duplicateNode", offset, `node id ${id} was used before`);
+    }
+  }
+  checkKind(kind, offset) {
+    const slash = kind.indexOf("/");
+    if (slash >= 0) {
+      if (!this.session.hasPlugin(kind.slice(0, slash))) {
+        throw new ProtocolError("unknownPlugin", offset, `no plugin renders ${JSON.stringify(kind)}`);
+      }
+      return;
+    }
+    const valid = kind === "svg" || HTML_KIND.test(kind) || SVG_KIND.test(kind);
+    const name = kind.startsWith("svg:") ? kind.slice(4) : kind;
+    if (!valid || FORBIDDEN_KINDS.has(name)) {
+      throw new ProtocolError("forbiddenKind", offset, `kind ${JSON.stringify(kind)} is not allowed`);
+    }
+  }
+  checkProp(key, value, offset) {
+    const isProperty = key.startsWith(".");
+    const name = isProperty ? key.slice(1) : key;
+    if (!(isProperty ? PROPERTY_NAME : ATTRIBUTE_NAME).test(name)) {
+      throw new ProtocolError("invalidValue", offset, `invalid ${isProperty ? "property" : "attribute"} name ${JSON.stringify(name)}`);
+    }
+    const lower = name.toLowerCase();
+    const forbidden = lower.startsWith("on") || FORBIDDEN_PROPERTIES.has(lower) || URL_NAMES.has(lower) && typeof value === "string" && isScriptURL(value);
+    if (forbidden) {
+      throw new ProtocolError("forbiddenProp", offset, `${JSON.stringify(key)} is not allowed`);
+    }
+  }
+  checkInsert(parentID, childID, beforeID, offset) {
+    if (this.node(parentID, offset).kind === TEXT_KIND) {
+      throw new ProtocolError("wrongNodeType", offset, `cannot insert into text node ${parentID}`);
+    }
+    this.node(childID, offset);
+    if (childID === ROOT_NODE) {
+      throw new ProtocolError("invalidInsert", offset, "the root cannot be inserted");
+    }
+    if (beforeID !== 0) {
+      this.node(beforeID, offset);
+      if (beforeID === childID || this.parentOf(beforeID) !== parentID) {
+        throw new ProtocolError("invalidInsert", offset, `node ${beforeID} is not another child of ${parentID}`);
+      }
+    }
+    for (let current = parentID; current !== 0; current = this.parentOf(current)) {
+      if (current === childID) {
+        throw new ProtocolError("invalidInsert", offset, `inserting ${childID} into ${parentID} makes a cycle`);
+      }
+    }
+  }
+};
+function isScriptURL(url) {
+  return url.replace(/[\x00-\x20]/g, "").toLowerCase().startsWith("javascript:");
+}
+
+// src/decode.ts
+var utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+function decodeFrame(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < FrameHeader.byteCount) {
+    throw new ProtocolError("truncated", bytes.length);
+  }
+  if (view.getUint8(0) !== FrameHeader.magic[0] || view.getUint8(1) !== FrameHeader.magic[1]) {
+    throw new ProtocolError("badMagic", 0);
+  }
+  if (view.getUint8(2) !== FrameHeader.protocolVersion) {
+    throw new ProtocolError("unsupportedVersion", 2, `unsupported version ${view.getUint8(2)}`);
+  }
+  if (view.getUint8(3) !== FrameHeader.patchBatchKind) {
+    throw new ProtocolError("unknownFrameKind", 3, `unknown frame kind ${hexByte(view.getUint8(3))}`);
+  }
+  const end = FrameHeader.byteCount + view.getUint32(4, true);
+  if (bytes.length < end) {
+    throw new ProtocolError("truncated", bytes.length);
+  }
+  if (bytes.length > end) {
+    throw new ProtocolError("lengthMismatch", end);
+  }
+  const reader = new Reader(bytes, view, FrameHeader.byteCount, end);
+  const ops = [];
+  const offsets = [];
+  while (reader.offset < end) {
+    offsets.push(reader.offset);
+    ops.push(reader.op());
+  }
+  return { ops, offsets };
+}
+var Reader = class {
+  offset;
+  bytes;
+  view;
+  end;
+  constructor(bytes, view, offset, end) {
+    this.bytes = bytes;
+    this.view = view;
+    this.offset = offset;
+    this.end = end;
+  }
+  op() {
+    const start = this.offset;
+    const code = this.byte();
+    switch (code) {
+      case Opcode.defineString:
+        return { op: "defineString", sid: this.varint(), value: this.string() };
+      case Opcode.create:
+        return { op: "create", node: this.varint(), kind: this.varint() };
+      case Opcode.createText:
+        return { op: "createText", node: this.varint(), text: this.varint() };
+      case Opcode.setText:
+        return { op: "setText", node: this.varint(), text: this.varint() };
+      case Opcode.setProp:
+        return { op: "setProp", node: this.varint(), key: this.varint(), value: this.value() };
+      case Opcode.setStyle:
+        return { op: "setStyle", node: this.varint(), key: this.varint(), value: this.value() };
+      case Opcode.setClass:
+        return { op: "setClass", node: this.varint(), classes: this.varint() };
+      case Opcode.insert:
+        return { op: "insert", parent: this.varint(), child: this.varint(), before: this.varint() };
+      case Opcode.remove:
+        return { op: "remove", node: this.varint() };
+      case Opcode.listen:
+        return { op: "listen", node: this.varint(), event: this.varint(), handler: this.varint() };
+      case Opcode.unlisten:
+        return { op: "unlisten", node: this.varint(), event: this.varint() };
+      case Opcode.call: {
+        const node = this.varint();
+        const method = this.varint();
+        const count = this.varint();
+        const args = [];
+        for (let index = 0; index < count; index++) {
+          args.push(this.value());
+        }
+        return { op: "call", node, method, args };
+      }
+      case Opcode.setInputValue:
+        return { op: "setInputValue", node: this.varint(), value: this.varint(), seq: this.varint() };
+      default:
+        throw new ProtocolError("unknownOp", start, `unknown op ${hexByte(code)}`);
+    }
+  }
+  value() {
+    const start = this.offset;
+    const tag = this.byte();
+    switch (tag) {
+      case 0:
+        return { type: "null" };
+      case 1:
+        return { type: "bool", value: false };
+      case 2:
+        return { type: "bool", value: true };
+      case 3:
+        return { type: "int", value: this.signedVarint() };
+      case 4:
+        return this.float64();
+      case 5:
+        return { type: "string", sid: this.varint() };
+      default:
+        throw new ProtocolError("unknownValueTag", start, `unknown value tag ${tag}`);
+    }
+  }
+  byte() {
+    if (this.offset >= this.end) {
+      throw new ProtocolError("truncated", this.end);
+    }
+    return this.view.getUint8(this.offset++);
+  }
+  /** Reads a shortest-form unsigned varint no larger than `2^53 - 1`. */
+  varint() {
+    const start = this.offset;
+    let value = 0;
+    let scale = 1;
+    let count = 0;
+    for (; ; ) {
+      if (count === 8) {
+        throw new ProtocolError("varintOverflow", start);
+      }
+      const byte = this.byte();
+      count++;
+      value += (byte & 127) * scale;
+      scale *= 128;
+      if ((byte & 128) === 0) {
+        if (count > 1 && byte === 0) {
+          throw new ProtocolError("overlongVarint", start);
+        }
+        break;
+      }
+    }
+    if (value > MAX_UNSIGNED) {
+      throw new ProtocolError("varintOverflow", start);
+    }
+    return value;
+  }
+  /**
+   * Reads a zigzag varint within `±(2^53 - 1)`.
+   *
+   * The zigzag form needs up to 54 bits, more than a `Number` holds exactly, so this
+   * accumulates `raw >> 1` and the sign bit separately; each fits exactly.
+   */
+  signedVarint() {
+    const start = this.offset;
+    let half = 0;
+    let negative = false;
+    let scale = 1;
+    let count = 0;
+    for (; ; ) {
+      if (count === 8) {
+        throw new ProtocolError("varintOverflow", start);
+      }
+      const byte = this.byte();
+      const group = byte & 127;
+      if (count === 0) {
+        negative = (group & 1) === 1;
+        half = group >>> 1;
+        scale = 64;
+      } else {
+        half += group * scale;
+        scale *= 128;
+      }
+      count++;
+      if ((byte & 128) === 0) {
+        if (count > 1 && byte === 0) {
+          throw new ProtocolError("overlongVarint", start);
+        }
+        break;
+      }
+    }
+    if (half > MAX_UNSIGNED || half === MAX_UNSIGNED && negative) {
+      throw new ProtocolError("varintOverflow", start);
+    }
+    return negative ? -half - 1 : half;
+  }
+  float64() {
+    if (this.end - this.offset < 8) {
+      throw new ProtocolError("truncated", this.end);
+    }
+    const low = this.view.getUint32(this.offset, true);
+    const high = this.view.getUint32(this.offset + 4, true);
+    const value = this.view.getFloat64(this.offset, true);
+    this.offset += 8;
+    return { type: "float", value, bits: hex32(high) + hex32(low) };
+  }
+  string() {
+    const length = this.varint();
+    if (length > this.end - this.offset) {
+      throw new ProtocolError("truncated", this.end);
+    }
+    const start = this.offset;
+    let slice = this.bytes.subarray(start, start + length);
+    if (typeof SharedArrayBuffer !== "undefined" && slice.buffer instanceof SharedArrayBuffer) {
+      slice = slice.slice();
+    }
+    let value;
+    try {
+      value = utf8.decode(slice);
+    } catch {
+      throw new ProtocolError("invalidUTF8", start);
+    }
+    this.offset += length;
+    return value;
+  }
+};
+function hexByte(byte) {
+  return "0x" + byte.toString(16).toUpperCase().padStart(2, "0");
+}
+function hex32(word) {
+  return word.toString(16).padStart(8, "0");
+}
+
+// src/registry.ts
+var PluginRegistry = class {
+  loaded = /* @__PURE__ */ new Set();
+  /** The namespaces announced in the `hello` message. */
+  get namespaces() {
+    return [...this.loaded].sort();
+  }
+  /** Whether a namespace has a renderer. */
+  has(namespace) {
+    return this.loaded.has(namespace);
+  }
+};
+
+// src/renderer.ts
+var Renderer = class {
+  send;
+  registry;
+  session;
+  constructor(options) {
+    this.send = options.send;
+    this.registry = options.registry ?? new PluginRegistry();
+    options.root.classList.add("spar-root");
+    this.session = new Session(options.root, options.send, this.registry);
+  }
+  /** Sends the `hello` message Swift waits for before sending patches. */
+  start() {
+    const version = FrameHeader.protocolVersion;
+    this.send(JSON.stringify({ t: "hello", protocol: [version, version], plugins: this.registry.namespaces }));
+  }
+  /**
+   * Applies one frame, all or nothing.
+   *
+   * A frame that fails to decode, or holds any op that cannot be applied, changes nothing and is
+   * reported in one `error` message. A DOM property assignment that throws is skipped and
+   * reported after the rest of the frame is applied.
+   *
+   * @returns the errors reported, empty when the frame applied cleanly.
+   */
+  receive(frame) {
+    let errors;
+    try {
+      const { ops, offsets } = decodeFrame(frame);
+      const newStrings = this.session.validate(ops, offsets);
+      errors = this.session.commit(ops, offsets, newStrings);
+    } catch (error) {
+      if (!(error instanceof ProtocolError)) {
+        throw error;
+      }
+      errors = [error];
+    }
+    for (const error of errors) {
+      this.send(JSON.stringify({ t: "error", code: error.code, offset: error.offset, detail: error.message }));
+    }
+    return errors;
+  }
+};
+
+// src/desktop.ts
+async function startDesktop(options) {
+  const channel = globalThis.webkit?.messageHandlers?.spar;
+  const send = options.send ?? (channel === void 0 ? void 0 : (message) => channel.postMessage(message));
+  if (send === void 0) {
+    throw new Error("no Spar host: this page must be loaded by the desktop host");
+  }
+  const framesURL = options.framesURL ?? "app://spar/frames";
+  const fetchFrames = options.fetchFrames ?? defaultFetch;
+  const renderer = new Renderer({ root: options.root, send });
+  renderer.start();
+  for (; ; ) {
+    let bytes;
+    try {
+      bytes = await fetchFrames(framesURL);
+    } catch {
+      return;
+    }
+    if (bytes.length === 0) {
+      return;
+    }
+    for (const frame of splitFrames(bytes)) {
+      renderer.receive(frame);
+    }
+  }
+}
+async function defaultFetch(url) {
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(`frame stream ended: ${response.status}`);
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
+function splitFrames(bytes) {
+  const frames = [];
+  let offset = 0;
+  while (offset < bytes.length) {
+    const remaining = bytes.length - offset;
+    if (remaining < 8) {
+      frames.push(bytes.subarray(offset));
+      break;
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset + offset, 8);
+    const length = 8 + view.getUint32(4, true);
+    if (length > remaining) {
+      frames.push(bytes.subarray(offset));
+      break;
+    }
+    frames.push(bytes.subarray(offset, offset + length));
+    offset += length;
+  }
+  return frames;
+}
+
+// src/desktop-entry.ts
+var root = document.getElementById("app");
+if (root === null) {
+  console.error("[Spar] the page has no #app element");
+} else {
+  startDesktop({ root }).catch((error) => console.error("[Spar]", error));
+}

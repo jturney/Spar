@@ -26,7 +26,13 @@ let package = Package(
             dependencies: [
                 "SparCore", "SparRuntime",
                 .target(name: "SparWasm", condition: .when(platforms: [.wasi])),
+                .target(name: "SparHost", condition: .when(platforms: [.macOS])),
             ]),
+        // The native desktop host; its code is macOS-only. Web/ holds the page and the
+        // renderer assets that `npm run build` writes.
+        .target(
+            name: "SparHost", dependencies: ["SparCore", "SparRuntime"],
+            resources: [.copy("Web")]),
         .target(name: "SparHeadless", dependencies: ["SparRuntime", "SparProtocol"]),
         .target(
             name: "SparWasm",
@@ -50,6 +56,8 @@ let package = Package(
             name: "SparRuntimeTests",
             dependencies: ["SparCore", "SparProtocol", "SparRuntime", "SparHeadless"]),
         .testTarget(name: "SparProtocolTests", dependencies: ["SparProtocol"]),
+        .testTarget(
+            name: "SparHostTests", dependencies: ["SparCore", "SparRuntime", "SparHost"]),
     ],
     swiftLanguageModes: [.v6]
 )

@@ -86,6 +86,10 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The build writes the desktop host's assets; they must already be committed as built.
+      - name: Check the desktop host's assets are current
+        run: git diff --exit-code -- ../Sources/SparHost/Web
+
       - name: Test
         run: npm test
 

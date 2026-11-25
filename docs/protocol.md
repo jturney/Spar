@@ -5,7 +5,7 @@ Any new op or field means a protocol version bump and Jet's approval.
 
 Patches from Swift to the renderer are binary, because they're high-volume.
 Events from the renderer to Swift are small UTF-8 JSON messages, because they're low-volume and easy to debug.
-The same format is used in Wasm (shared memory) and on desktop (IPC).
+The same format is used in Wasm (shared memory) and on desktop (IPC); `docs/examples.md` and `docs/desktop.md` describe how each carries the bytes.
 
 ## Frame (Swift → renderer)
 

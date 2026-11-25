@@ -42,7 +42,8 @@ struct CounterApp: App {
 5. Each frame is handed to the host as an address and a length in Wasm memory. The renderer reads it in place, without a copy, and applies it before the call returns, so no view of the memory outlives a call.
 6. Events go back as the JSON messages in `docs/protocol.md`, parsed in Swift by `RendererMessage`, without Foundation.
 
-In a native build, `App.main()` prints that the app needs the Wasm SDK; the native backend comes later.
+On macOS, a native build runs the app in a window of its own (`swift run Counter`); `docs/desktop.md` describes that host.
+On other platforms, `App.main()` prints that the app needs the Wasm SDK.
 
 ## Size
 

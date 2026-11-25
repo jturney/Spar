@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+
+import { splitFrames, startDesktop } from "../src/desktop.ts";
+import { buildDesktopAssets, webDirectory } from "../scripts/desktop-assets.ts";
+import { FrameBuilder } from "./encode.ts";
+import { serialize, setup } from "./fake-dom.ts";
+
+describe("desktop transport", () => {
+  test("back-to-back frames are split by their header lengths", () => {
+    const first = new FrameBuilder().create(2, "p").frame();
+    const second = new FrameBuilder().create(3, "p").create(4, "b").frame();
+    const joined = new Uint8Array([...first, ...second]);
+    assert.deepEqual(splitFrames(joined).map((frame) => [...frame]), [[...first], [...second]]);
+  });
+
+  test("a frame that runs past the bytes is passed on whole, for the renderer to reject", () => {
+    const frame = new FrameBuilder().create(2, "p").frame();
+    const cut = frame.subarray(0, frame.length - 1);
+    assert.deepEqual(splitFrames(cut).map((part) => [...part]), [[...cut]]);
+    assert.deepEqual(splitFrames(new Uint8Array([0x55, 0x49])).map((part) => [...part]), [[0x55, 0x49]]);
+  });
+
+  test("the renderer says hello, then applies the frames the host answers with", async () => {
+    const context = setup();
+    const sent: string[] = [];
+    const answers = [
+      new Uint8Array([
+        ...new FrameBuilder().create(2, "p").text(3, "hi").insert(2, 3).insert(1, 2).frame(),
+      ]),
+      new Uint8Array(),
+    ];
+    await startDesktop({
+      root: context.root as unknown as Element,
+      send: (message) => sent.push(message),
+      fetchFrames: async () => answers.shift() ?? new Uint8Array(),
+    });
+    assert.deepEqual(sent.map((message) => JSON.parse(message).t), ["hello"]);
+    assert.equal(serialize(context.root), '<main class="spar-root"><p>"hi"</></>');
+  });
+
+  test("without a host channel it refuses to start", async () => {
+    const context = setup();
+    await assert.rejects(startDesktop({ root: context.root as unknown as Element }), /no Spar host/);
+  });
+});
+
+describe("the desktop host's committed assets", () => {
+  test("match a fresh build (run npm run build after changing the renderer or its CSS)", async () => {
+    const fresh = await buildDesktopAssets();
+    for (const [name, contents] of fresh) {
+      const path = join(webDirectory, name);
+      assert.ok(existsSync(path), `${name} is missing`);
+      assert.ok(Buffer.from(contents).equals(readFileSync(path)), `${name} is stale`);
+    }
+    // index.html and page.css are written by hand; everything else is built.
+    const built = new Set([...fresh.keys(), "index.html", "page.css"]);
+    assert.deepEqual(readdirSync(webDirectory).filter((name) => !built.has(name)), [], "no stray files");
+  });
+});

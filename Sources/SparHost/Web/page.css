@@ -1,0 +1,11 @@
+/* The desktop page itself: the app fills the window. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background-color: var(--spar-color-bg);
+}
+
+#app {
+  height: 100%;
+}
