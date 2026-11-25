@@ -21,6 +21,7 @@
   --spar-color-accent-hover: #1d4ed8;
   --spar-color-accent-pressed: #1e40af;
   --spar-color-text-on-accent: #ffffff;
+  --spar-color-text-destructive: #b91c1c;
   --spar-color-destructive: #dc2626;
   --spar-color-destructive-hover: #b91c1c;
   --spar-color-destructive-pressed: #991b1b;
@@ -101,6 +102,7 @@
     --spar-color-accent-hover: #1d4ed8;
     --spar-color-accent-pressed: #1e40af;
     --spar-color-text-on-accent: #ffffff;
+    --spar-color-text-destructive: #f87171;
     --spar-color-destructive: #dc2626;
     --spar-color-destructive-hover: #b91c1c;
     --spar-color-destructive-pressed: #991b1b;
@@ -481,6 +483,30 @@
 .spar-textfield:focus-visible {
   border-color: var(--spar-color-focus-ring);
   outline-offset: calc(-1 * var(--spar-border-width));
+}
+spar-forms-number,
+spar-forms-date {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spar-space-1);
+}
+.spar-field-label {
+  color: var(--spar-color-text-secondary);
+  font-size: var(--spar-font-size-caption);
+  font-weight: var(--spar-font-weight-medium);
+  line-height: var(--spar-line-height-caption);
+}
+spar-forms-number .spar-field-input {
+  font-variant-numeric: tabular-nums;
+}
+.spar-field-input[aria-invalid=true] {
+  border-color: var(--spar-color-destructive);
+}
+.spar-field-message {
+  min-height: var(--spar-line-height-caption);
+  color: var(--spar-color-text-destructive);
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
 }
 .spar-layout-overlay {
   position: fixed;

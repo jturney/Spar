@@ -54,12 +54,14 @@ public final class HeadlessHost {
     ///   - delivery: When events reach Swift and frames reach the tree.
     ///   - location: The page's location fragment at load, as the renderer reports it in
     ///     `hello`: a deep link such as `#/[...]`, or empty.
+    ///   - plugins: The plugin modules the app uses; each that can't be registered is a warning.
     public convenience init(
         diagnostics: RuntimeDiagnostics = .forThisBuild, delivery: Delivery = .immediate,
-        location: String = ""
+        location: String = "", plugins: [any FrameworkPlugin.Type] = []
     ) {
         self.init(
-            diagnostics: diagnostics, delivery: delivery, focusedValues: nil, location: location)
+            diagnostics: diagnostics, delivery: delivery, focusedValues: nil, location: location,
+            plugins: plugins)
     }
 
     /// Creates a host whose views publish `.focusedSceneValue`s to a store, as a desktop

@@ -217,6 +217,15 @@
                 ])
         }
 
+        @Test func thePageKnowsTheSystemsLocale() async throws {
+            let host = DesktopHost { Counter() }
+            host.load()
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+            let locale = try await run(
+                host, "return document.documentElement.getAttribute('data-spar-locale');")
+            #expect(locale as? String == Locale.current.identifier(.bcp47))
+        }
+
         @Test func anAppMountsAndAnswersClicks() async throws {
             let host = DesktopHost { Counter() }
             host.load()

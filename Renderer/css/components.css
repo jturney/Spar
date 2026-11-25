@@ -262,6 +262,39 @@
   outline-offset: calc(-1 * var(--spar-border-width));
 }
 
+/* Forms plugin fields: a label above the input, and the field's message below it. */
+spar-forms-number,
+spar-forms-date {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spar-space-1);
+}
+
+.spar-field-label {
+  color: var(--spar-color-text-secondary);
+  font-size: var(--spar-font-size-caption);
+  font-weight: var(--spar-font-weight-medium);
+  line-height: var(--spar-line-height-caption);
+}
+
+/* Amounts line up: every digit is the same width. */
+spar-forms-number .spar-field-input {
+  font-variant-numeric: tabular-nums;
+}
+
+.spar-field-input[aria-invalid="true"] {
+  border-color: var(--spar-color-destructive);
+}
+
+/* The message's line is kept even when it's empty, so a message appearing as the user leaves
+   a field doesn't move what's below, such as the button they're pressing. */
+.spar-field-message {
+  min-height: var(--spar-line-height-caption);
+  color: var(--spar-color-text-destructive);
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+}
+
 /* The layout overlay, a development aid: outlines on a canvas, and the element under the pointer
    highlighted and labelled. It never takes the pointer. Pink, so it can't be mistaken for the
    app's own colors. */

@@ -3,7 +3,7 @@
 `Examples/` holds two apps that run in the browser from Swift compiled to WebAssembly:
 
 - **Counter**: one `@State` value, a `Button` and a `Text`.
-- **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, a `ForEach` list, an "Edit name…" sheet that Escape can't close while its draft has unsaved changes, and a confirmation dialog before clearing the list.
+- **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, a `ForEach` list, an "Edit name…" sheet that Escape can't close while its draft has unsaved changes, and a confirmation dialog before clearing the list; then a plan form with the Forms plugin's currency, percent and date fields (`docs/forms.md`), which Save checks.
 - **Atlas**: a `NavigationSplitView` whose sidebar picks a city and whose detail is a `NavigationStack` with a typed path, links, titles, history and deep links; each city's screen lays out a few facts in a row or a column, by the width a `SizeReader` measures.
 - **Stamps**: an extension (`docs/extensions.md`): a card that shows the city it's given and stamps it on request, telling the app each time.
   Building Atlas builds it into Atlas's `web/extensions/`, with its index.

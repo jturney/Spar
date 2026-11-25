@@ -1,0 +1,73 @@
+# Forms
+
+`SparForms` is a plugin module (`docs/plugins.md`): currency, percent and date fields, and forms that validate them.
+An app imports `SparForms` and lists the plugin in `App.plugins`:
+
+```swift
+import SparForms
+import SparUI
+
+@main
+struct BudgetApp: App {
+    static var plugins: [any FrameworkPlugin.Type] { [FormsPlugin.self] }
+    var body: some Scene { WindowGroup("Budget") { BudgetView() } }
+}
+```
+
+## Fields
+
+```swift
+Form(isValid: $canSave, showsAllMessages: triedToSave) {
+    CurrencyField("Monthly budget", value: $budget, currency: "USD")
+        .validate { $0 == nil ? "Enter a budget" : nil }
+    PercentField("Savings rate", value: $rate)
+        .validate { ($0 ?? 0) > 1 ? "At most 100%" : nil }
+    DateField("Start date", value: $start)
+}
+```
+
+| Field | Value | Shows |
+| --- | --- | --- |
+| `CurrencyField` | `Decimal?` | The amount in the currency's format: `$12,500.50`, `12.500,50 €`, `￥12,500` |
+| `PercentField` | `Decimal?`, the fraction: `0.0525` | The percentage: `5.25%` |
+| `DateField` | `CalendarDate?` | The browser's date picker |
+
+- Values are exact: `Decimal` is Foundation's, never `Double`, and `nil` means the field is empty.
+  `SparForms` re-exports the Foundation it takes `Decimal` from: `FoundationEssentials` in Wasm, which keeps the rest of Foundation out of the binary, and `Foundation` on macOS.
+- The currency's ISO 4217 code sets its symbol and how many decimals it takes: two for USD, none for JPY.
+  A percent takes two decimals unless `.decimals(_:)` says otherwise.
+- Negative values are refused unless the field says `.allowsNegative()`.
+- `CalendarDate` is a day on the calendar, with no time and no time zone, so it can't move a day when read elsewhere.
+  It's written `YYYY-MM-DD` in JSON and in the date input.
+
+## Formatting as the user types
+
+A number field formats in the page, on every keystroke, so the cursor never waits on Swift:
+
+- The text is reduced to what the user typed: digits, one decimal separator and, if allowed, a minus sign; anything else, such as grouping, symbols or the letters of a paste, is dropped.
+  Digits past the currency's or percent's decimals are dropped too.
+- It's shown in the locale's format with `Intl.NumberFormat`, and the cursor goes back after the same number of digits, decimal separators and minus signs it followed before.
+  So typing or deleting in the middle of `$12,500` keeps the cursor where the user is typing.
+- Backspace just after a grouping separator or symbol deletes the digit before it, and Delete just before one deletes the digit after it.
+- Leaving the field shows the value finished: a currency with all its minor units (`$12.00`), a percent without trailing zeros.
+
+The page reports only the canonical value to Swift: plain digits with `.` and `-` (`12500.5`), which for a percent is the fraction (`0.0525`).
+Swift sends a value back only when the app changes it, not when the binding changes because the user typed, so a late answer can't overwrite newer typing.
+
+## Locale
+
+A field formats and parses for the user's locale: in the browser, the page's language; on desktop, the system's language and region, which the host gives the page as the root's `data-spar-locale`, since WebKit's language alone can miss a region's formats.
+`.formLocale("de-DE")` sets the locale for the fields inside a view instead.
+
+## Validation
+
+- `.validate { value -> String? }` gives a field a rule: a pure function of its value, returning a message when the value is wrong and `nil` when it's fine.
+- A field shows its message once the user has edited it and moved on, or when its form's `showsAllMessages` is true, as after a failed attempt to save; an empty form doesn't open covered in errors.
+- The message is the input's accessible description (`aria-describedby`), and the input is marked `aria-invalid` while it has one.
+- Each field keeps a line for its message below it, empty when there's none, so a message appearing never moves what's below it, such as the button the user is pressing.
+- `Form` collects each field's current error, as a field appears, changes and leaves, and writes `isValid` after the update in which validity changed, never while views render.
+
+## The renderer
+
+`Renderer/src/plugins/forms.ts` defines the elements `forms/number` (currency and percent) and `forms/date`, each a label, an input and a message built inside the element.
+The formatting rules are in `Renderer/src/forms/number-format.ts`, tested on their own in `Renderer/test/forms.test.ts`; the FormDemo browser tests type into real fields in both engines.

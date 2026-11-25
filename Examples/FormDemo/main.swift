@@ -1,6 +1,7 @@
 // FormDemo: `TextField`, `Toggle`, conditional content, `ForEach`, focus, a keyboard shortcut, a
-// sheet and a confirmation dialog.
+// sheet and a confirmation dialog, then a plan form with the Forms plugin's fields.
 
+import SparForms
 import SparUI
 
 struct Item: Identifiable {
@@ -52,6 +53,7 @@ struct FormDemo: View {
             ForEach(items) { item in
                 Text(item.label)
             }
+            PlanForm()
         }
         .padding()
         .frame(maxWidth: 480, alignment: .leading)
@@ -63,6 +65,40 @@ struct FormDemo: View {
             Button("Remove All", role: .destructive) { items = [] }
         } message: {
             Text("The list starts over from empty.")
+        }
+    }
+}
+
+/// A savings plan, with the Forms plugin's fields: Save checks every field first.
+struct PlanForm: View {
+    @State private var monthly: Decimal?
+    @State private var rate: Decimal?
+    @State private var start: CalendarDate?
+    @State private var isValid = false
+    @State private var triedToSave = false
+    @State private var saved: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Plan").font(.headline)
+            Form(isValid: $isValid, showsAllMessages: triedToSave) {
+                CurrencyField("Monthly savings", value: $monthly, currency: "USD")
+                    .validate { $0 == nil ? "Enter an amount" : nil }
+                PercentField("Savings rate", value: $rate)
+                    .validate { ($0 ?? 0) > 1 ? "At most 100%" : nil }
+                DateField("Start date", value: $start)
+                    .validate { $0 == nil ? "Pick a start date" : nil }
+            }
+            Button("Save plan") {
+                if isValid, let start {
+                    saved = "Plan saved, starting \(start)"
+                } else {
+                    triedToSave = true
+                }
+            }
+            if let saved {
+                Text(saved)
+            }
         }
     }
 }
@@ -97,6 +133,8 @@ struct NameEditor: View {
 
 @main
 struct FormDemoApp: App {
+    static var plugins: [any FrameworkPlugin.Type] { [FormsPlugin.self] }
+
     var body: some Scene {
         WindowGroup("Form Demo") { FormDemo() }
     }

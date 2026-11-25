@@ -10,7 +10,8 @@ user is a separate private app. Nothing specific to one app belongs here.
 - This repo owns tasks **F1.x** in `docs/Handoff.md`.
 - Both are design specs kept as local, untracked files, not committed. A clone without them has the
   repo docs (`docs/protocol.md`, `layout.md`, `rendering.md`, `theme.md`, `desktop.md`,
-  `plugins.md`, `extensions.md`, `examples.md`, `toolchain.md`), which record what was built.
+  `plugins.md`, `forms.md`, `extensions.md`, `examples.md`,
+  `toolchain.md`), which record what was built.
 
 ## How to work
 - Do one task per session, in order, unless Jet says otherwise. Put the task ID in the PR title (e.g. `F1.3`).

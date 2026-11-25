@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 /**
  * Runs the Wasm examples, built by `npm run example -- <Product>` into
@@ -399,4 +399,119 @@ test("Atlas: a city's screen shows a card from the Stamps extension, whose stamp
   await expect(card).toContainText("Stamped once");
   await expect(page.getByText("Stamped for Kyoto")).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+/** A field's text, with its cursor marked `|`. */
+async function withCaret(field: Locator): Promise<string> {
+  return field.evaluate((input: HTMLInputElement) => {
+    const caret = input.selectionStart ?? input.value.length;
+    return `${input.value.slice(0, caret)}|${input.value.slice(caret)}`;
+  });
+}
+
+async function placeCaret(field: Locator, index: number): Promise<void> {
+  await field.evaluate((input: HTMLInputElement, at: number) => input.setSelectionRange(at, at), index);
+}
+
+test("FormDemo: a currency field formats as you type, and the cursor stays where you're typing", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Hello!");
+  const field = page.getByLabel("Monthly savings");
+  await field.click();
+  await page.keyboard.type("12500");
+  expect(await withCaret(field)).toBe("$12,500|");
+
+  // Typing in the middle: a 9 after the 5.
+  await placeCaret(field, 5);
+  await page.keyboard.type("9");
+  expect(await withCaret(field)).toBe("$125,9|00");
+
+  // Deleting in the middle: the 9 again.
+  await page.keyboard.press("Backspace");
+  expect(await withCaret(field)).toBe("$12,5|00");
+
+  // Backspace just after a grouping comma deletes the digit before it.
+  await placeCaret(field, 4);
+  await page.keyboard.press("Backspace");
+  expect(await withCaret(field)).toBe("$1|,500");
+
+  // Delete just before a comma deletes the digit after it.
+  await placeCaret(field, 2);
+  await page.keyboard.press("Delete");
+  expect(await withCaret(field)).toBe("$1|00");
+
+  // Decimals, at most two, and fast typing at the end.
+  await placeCaret(field, 4);
+  await page.keyboard.type(".2567890");
+  expect(await withCaret(field)).toBe("$100.25|");
+  await field.selectText();
+  await page.keyboard.type("1234567.8", { delay: 0 });
+  expect(await withCaret(field)).toBe("$1,234,567.8|");
+
+  // Leaving the field shows the amount finished, with both cents.
+  await page.keyboard.press("Tab");
+  await expect(field).toHaveValue("$1,234,567.80");
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: a paste keeps only the amount", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Hello!");
+  const field = page.getByLabel("Monthly savings");
+  await field.click();
+  await page.keyboard.insertText("USD 4 321.5");
+  expect(await withCaret(field)).toBe("$4,321.5|");
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: messages appear once a field is left, or all of them on Save, and describe their fields", async ({
+  page,
+}) => {
+  const problems = await open(page, "FormDemo", "Hello!");
+  const amount = page.getByLabel("Monthly savings");
+  const rate = page.getByLabel("Savings rate");
+  const start = page.getByLabel("Start date");
+  await expect(page.getByText("Enter an amount")).toHaveCount(0);
+
+  // A percent is typed as a percent; 150% is a fraction of 1.5, over the limit.
+  await rate.click();
+  await page.keyboard.type("150");
+  await expect(rate).toHaveValue("150%");
+  await page.keyboard.press("Tab");
+  await expect(rate).toHaveAccessibleDescription("At most 100%");
+  await expect(rate).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText("Enter an amount")).toHaveCount(0);
+
+  // Pressing Save takes the focus from the date field, so its message appears as the button is
+  // pressed; the message has its line already, so nothing moves and the click lands.
+  const save = page.getByRole("button", { name: "Save plan" });
+  const where = await save.boundingBox();
+  await save.click();
+  expect(await save.boundingBox()).toEqual(where);
+  await expect(amount).toHaveAccessibleDescription("Enter an amount");
+  await expect(start).toHaveAccessibleDescription("Pick a start date");
+  await expect(page.getByText(/Plan saved/)).toHaveCount(0);
+
+  await amount.fill("500");
+  await rate.fill("5.25");
+  await expect(rate).toHaveValue("5.25%");
+  await start.fill("2026-01-01");
+  await expect(rate).not.toHaveAttribute("aria-invalid");
+  await expect(amount).not.toHaveAttribute("aria-describedby");
+  await page.getByRole("button", { name: "Save plan" }).click();
+  await expect(page.getByText("Plan saved, starting 2026-01-01")).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test.describe("in German", () => {
+  test.use({ locale: "de-DE" });
+
+  test("FormDemo: a field formats for the user's locale", async ({ page }) => {
+    const problems = await open(page, "FormDemo", "Hello!");
+    const field = page.getByLabel("Monthly savings");
+    await field.click();
+    await page.keyboard.type("12500,5");
+    expect(await withCaret(field)).toBe("12.500,5| $");
+    await page.keyboard.press("Tab");
+    await expect(field).toHaveValue("12.500,50 $");
+    expect(problems).toEqual([]);
+  });
 });

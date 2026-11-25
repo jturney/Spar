@@ -123,6 +123,7 @@
                 report: { [weak self] level, message in self?.report(level, message) },
                 mount: { runtime in runtime.mount(makeRoot()) })
             reports.report = { [weak self] level, message in self?.report(level, message) }
+            setLocale(.current)
             extensionPage = self.extensions.attach(
                 DesktopExtensions.Page(
                     sendFrames: { [weak self] session, bytes in
@@ -136,14 +137,39 @@
         /// Tells the page how much of its top the window's title bar covers, as the CSS variable
         /// `--spar-safe-area-top`, so content starts below it. Kept for reloads too.
         package func setSafeAreaTop(_ points: Double) {
-            let script =
+            setPageScript(
+                "safe-area",
                 "document.documentElement.style.setProperty('--spar-safe-area-top', '\(points)px');"
+            )
+        }
+
+        /// Scripts run in every load of the page, by name, so one can be replaced alone.
+        private var pageScripts: [String: String] = [:]
+
+        /// Runs a script now and at the start of every later load, replacing the one with the
+        /// same name.
+        private func setPageScript(_ name: String, _ script: String) {
+            pageScripts[name] = script
             let controller = webView.configuration.userContentController
             controller.removeAllUserScripts()
-            controller.addUserScript(
-                WKUserScript(
-                    source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            for name in pageScripts.keys.sorted() {
+                controller.addUserScript(
+                    WKUserScript(
+                        source: pageScripts[name] ?? "", injectionTime: .atDocumentStart,
+                        forMainFrameOnly: true))
+            }
             webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+
+        /// Tells the page the user's locale, from the system's language and region settings, as
+        /// the root's `data-spar-locale`: WebKit's own language can miss the region's formats,
+        /// such as English with comma decimals.
+        private func setLocale(_ locale: Locale) {
+            let tag = locale.identifier(.bcp47)
+            let quoted = String(
+                decoding: (try? JSONEncoder().encode(tag)) ?? Data("\"\"".utf8), as: UTF8.self)
+            setPageScript(
+                "locale", "document.documentElement.setAttribute('data-spar-locale', \(quoted));")
         }
 
         /// Stops the web view drawing its own background, so a window's vibrancy shows wherever

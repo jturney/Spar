@@ -32,6 +32,7 @@
   --spar-color-accent-hover: #1d4ed8;
   --spar-color-accent-pressed: #1e40af;
   --spar-color-text-on-accent: #ffffff;
+  --spar-color-text-destructive: #b91c1c;
   --spar-color-destructive: #dc2626;
   --spar-color-destructive-hover: #b91c1c;
   --spar-color-destructive-pressed: #991b1b;
@@ -123,6 +124,7 @@
     --spar-color-accent-hover: #1d4ed8;
     --spar-color-accent-pressed: #1e40af;
     --spar-color-text-on-accent: #ffffff;
+    --spar-color-text-destructive: #f87171;
     --spar-color-destructive: #dc2626;
     --spar-color-destructive-hover: #b91c1c;
     --spar-color-destructive-pressed: #991b1b;

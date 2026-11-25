@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "SparUI", targets: ["SparUI"]),
         .library(name: "SparHeadless", targets: ["SparHeadless"]),
         .library(name: "SparWasm", targets: ["SparWasm"]),
+        .library(name: "SparForms", targets: ["SparForms"]),
         .executable(name: "Counter", targets: ["Counter"]),
         .executable(name: "FormDemo", targets: ["FormDemo"]),
         .executable(name: "Atlas", targets: ["Atlas"]),
@@ -36,6 +37,8 @@ let package = Package(
             name: "SparHost", dependencies: ["SparCore", "SparRuntime"],
             resources: [.copy("Web")]),
         .target(name: "SparHeadless", dependencies: ["SparRuntime", "SparProtocol"]),
+        // Plugin modules: their Swift views, and renderers in Renderer/src/plugins/.
+        .target(name: "SparForms", dependencies: ["SparCore", "SparRuntime"]),
         .target(
             name: "SparWasm",
             dependencies: [
@@ -50,7 +53,8 @@ let package = Package(
 
         // Examples.
         .executableTarget(name: "Counter", dependencies: ["SparUI"], path: "Examples/Counter"),
-        .executableTarget(name: "FormDemo", dependencies: ["SparUI"], path: "Examples/FormDemo"),
+        .executableTarget(
+            name: "FormDemo", dependencies: ["SparUI", "SparForms"], path: "Examples/FormDemo"),
         .executableTarget(name: "Atlas", dependencies: ["SparUI"], path: "Examples/Atlas"),
         // An extension Atlas loads at run time.
         .executableTarget(name: "Stamps", dependencies: ["SparUI"], path: "Examples/Stamps"),
@@ -61,6 +65,9 @@ let package = Package(
             name: "SparRuntimeTests",
             dependencies: ["SparCore", "SparProtocol", "SparRuntime", "SparHeadless"]),
         .testTarget(name: "SparProtocolTests", dependencies: ["SparProtocol"]),
+        .testTarget(
+            name: "SparFormsTests",
+            dependencies: ["SparForms", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol"]),
         .testTarget(
             name: "SparHostTests", dependencies: ["SparCore", "SparRuntime", "SparHost"]),
     ],
