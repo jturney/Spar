@@ -1,0 +1,237 @@
+#if os(macOS)
+    import AppKit
+    import SparCore
+    import SparRuntime
+    import UniformTypeIdentifiers
+
+    /// A Spar app on macOS: its window groups, its open windows, and its menu bar.
+    ///
+    /// Each window is a ``DesktopHost`` of its own, with its own runtime; windows share state
+    /// through the app's models. The first window group without a value type opens at launch;
+    /// the others open through ``EnvironmentValues/openWindow``.
+    @MainActor
+    public final class DesktopApplication {
+        /// The running app, kept alive for as long as it runs.
+        private static var running: DesktopApplication?
+
+        package let scenes: SceneContents
+        package let menuBar: MenuBar
+        package private(set) var windows: [DesktopWindow] = []
+        private let showsWindows: Bool
+
+        /// Creates the app's state without running it.
+        ///
+        /// - Parameters:
+        ///   - name: The app's name, for its menu.
+        ///   - showsWindows: Whether windows appear on screen; tests keep them offscreen.
+        ///   - scene: The app's scenes.
+        package init(name: String, showsWindows: Bool = true, scene: any Scene) {
+            scenes = SceneContents(scene)
+            menuBar = MenuBar(appName: name, commandSources: scenes.commandSources)
+            self.showsWindows = showsWindows
+        }
+
+        /// Runs an app until the user quits. Doesn't return.
+        public static func run(name: String, _ makeScene: @escaping @MainActor () -> any Scene) {
+            let application = NSApplication.shared
+            application.setActivationPolicy(.regular)
+            let delegate = ApplicationDelegate()
+            application.delegate = delegate
+            let desktop = DesktopApplication(name: name, scene: makeScene())
+            running = desktop
+            desktop.menuBar.install(in: application)
+            desktop.openInitialWindow()
+            application.activate()
+            withExtendedLifetime(delegate) { application.run() }
+        }
+
+        /// Opens the first window group without a value type.
+        @discardableResult
+        package func openInitialWindow() -> DesktopWindow? {
+            guard let group = scenes.windowGroups.first(where: { $0.groupValueType == nil }) else {
+                report("the app has no WindowGroup without a value type to open at launch")
+                return nil
+            }
+            return open(id: group.groupID, value: nil)
+        }
+
+        /// Opens a window of a group, by its id or by the type of value it shows; a window
+        /// already showing the same value is brought to the front instead.
+        @discardableResult
+        package func open(id: String?, value: AnyHashable?) -> DesktopWindow? {
+            guard let group = scenes.group(id: id, value: value) else {
+                report(
+                    "no WindowGroup for \(id.map { "id \($0)" } ?? "a value of \(value.map { "\(type(of: $0.base))" } ?? "no type")")"
+                )
+                return nil
+            }
+            if value != nil,
+                let existing = windows.first(where: {
+                    $0.groupID == group.groupID && $0.value == value
+                })
+            {
+                if showsWindows {
+                    existing.window.makeKeyAndOrderFront(nil)
+                }
+                return existing
+            }
+            guard let content = group.makeView(for: value) else {
+                report("WindowGroup \(group.groupID) can't show \(String(describing: value))")
+                return nil
+            }
+            let window = DesktopWindow(
+                application: self, group: group, value: value, content: content,
+                autosaves: !windows.contains { $0.groupID == group.groupID })
+            windows.append(window)
+            window.show(onScreen: showsWindows)
+            return window
+        }
+
+        fileprivate func didClose(_ window: DesktopWindow) {
+            windows.removeAll { $0 === window }
+        }
+
+        private func report(_ message: String) {
+            FileHandle.standardError.write(Data("[Spar] warning: \(message)\n".utf8))
+        }
+    }
+
+    /// One open window: an `NSWindow` holding a ``DesktopHost``.
+    @MainActor
+    package final class DesktopWindow: NSObject, NSWindowDelegate {
+        package let window: NSWindow
+        package let host: DesktopHost
+        package let groupID: String
+        package let value: AnyHashable?
+        private weak var application: DesktopApplication?
+
+        /// The name a group's first window saves its frame under.
+        package static func autosaveName(for groupID: String) -> String { "Spar \(groupID)" }
+
+        fileprivate init(
+            application: DesktopApplication, group: any WindowGroupProtocol, value: AnyHashable?,
+            content: any View, autosaves: Bool
+        ) {
+            self.application = application
+            groupID = group.groupID
+            self.value = value
+            window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered, defer: false)
+            let actions = WindowEnvironment()
+            host = DesktopHost { withWindowEnvironment(content, actions.values) }
+            super.init()
+
+            window.title = group.groupTitle
+            window.titlebarAppearsTransparent = true
+            window.toolbarStyle = .unified
+            window.isReleasedWhenClosed = false
+            window.contentView = host.webView
+            window.delegate = self
+            window.center()
+            if autosaves {
+                // Restores the frame saved for this group, if there is one.
+                window.setFrameAutosaveName(Self.autosaveName(for: group.groupID))
+            }
+            actions.bind(to: self, application: application)
+        }
+
+        fileprivate func show(onScreen: Bool) {
+            host.setSafeAreaTop(window.frame.height - window.contentLayoutRect.height)
+            host.load()
+            if onScreen {
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
+
+        package func close() {
+            window.close()
+        }
+
+        package func windowWillClose(_ notification: Notification) {
+            application?.didClose(self)
+        }
+
+        package func windowDidResize(_ notification: Notification) {
+            host.setSafeAreaTop(window.frame.height - window.contentLayoutRect.height)
+        }
+
+        fileprivate func openPanel(types: [String], allowsMultiple: Bool) async -> [String] {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = allowsMultiple
+            if !types.isEmpty {
+                panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
+            }
+            let response = await panel.beginSheetModal(for: window)
+            return response == .OK ? panel.urls.map(\.path) : []
+        }
+
+        fileprivate func savePanel(name: String, types: [String]) async -> String? {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+            if !types.isEmpty {
+                panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
+            }
+            let response = await panel.beginSheetModal(for: window)
+            return response == .OK ? panel.url?.path : nil
+        }
+    }
+
+    /// The window actions a window's views see in their environment. The actions are bound to
+    /// the window after it exists, so they hold it weakly.
+    @MainActor
+    private struct WindowEnvironment {
+        private final class Target {
+            weak var window: DesktopWindow?
+            weak var application: DesktopApplication?
+        }
+
+        private let target = Target()
+
+        func bind(to window: DesktopWindow, application: DesktopApplication) {
+            target.window = window
+            target.application = application
+        }
+
+        var values: (OpenWindowAction, DismissWindowAction, OpenPanelAction, SavePanelAction) {
+            let target = target
+            return (
+                OpenWindowAction { id, value in target.application?.open(id: id, value: value) },
+                DismissWindowAction { target.window?.close() },
+                OpenPanelAction { types, allowsMultiple in
+                    await target.window?.openPanel(types: types, allowsMultiple: allowsMultiple)
+                        ?? []
+                },
+                SavePanelAction { name, types in
+                    await target.window?.savePanel(name: name, types: types)
+                }
+            )
+        }
+    }
+
+    /// A window's content with the window actions in its environment.
+    @MainActor
+    private func withWindowEnvironment(
+        _ content: any View,
+        _ actions: (OpenWindowAction, DismissWindowAction, OpenPanelAction, SavePanelAction)
+    ) -> any View {
+        func wrap<Content: View>(_ content: Content) -> any View {
+            content
+                .environment(\.openWindow, actions.0)
+                .environment(\.dismissWindow, actions.1)
+                .environment(\.openPanel, actions.2)
+                .environment(\.savePanel, actions.3)
+        }
+        return wrap(content)
+    }
+
+    @MainActor
+    private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
+        func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+            true
+        }
+    }
+#endif

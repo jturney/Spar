@@ -128,6 +128,7 @@ const textPairs: [string, string][] = [
   ["text", "control-hover"],
   ["text-secondary", "bg"],
   ["text-secondary", "surface"],
+  ["text-secondary", "control"],
   ["text-placeholder", "field"],
   ["text-on-accent", "accent"],
   ["text-on-accent", "accent-hover"],
@@ -147,7 +148,7 @@ const outlinePairs: [string, string][] = [
 ];
 
 /** Colors that are neither text nor an outline, so have no pair. */
-const unpaired = new Set(["shadow"]);
+const unpaired = new Set(["shadow", "divider"]);
 
 describe("every color pair has enough contrast", () => {
   const css = read(tokensFile);

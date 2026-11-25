@@ -6,6 +6,9 @@ body {
   background-color: var(--spar-color-bg);
 }
 
+/* The window's title bar overlaps the page; the host sets how much. */
 #app {
+  box-sizing: border-box;
   height: 100%;
+  padding-top: var(--spar-safe-area-top, 0);
 }

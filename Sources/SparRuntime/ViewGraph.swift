@@ -74,6 +74,8 @@ final class ViewGraph: DependencyReader {
         var hostParent: NodeID
         /// Classes from built-in modifiers, for the next elements down.
         var classes: [String] = []
+        /// Whether a ``DisabledModifier`` above turned controls off.
+        var isDisabled = false
         /// The content of each custom modifier being rendered, innermost last.
         var modifierContents: [ModifierContent] = []
     }
@@ -105,7 +107,7 @@ final class ViewGraph: DependencyReader {
         case conditional(isTrue: Bool, any View)
         case optional((any View)?)
         case forEach([(id: AnyHashable, view: any View)])
-        case builtinModifier(content: any View, classes: [String])
+        case builtinModifier(content: any View, classes: [String], disables: Bool = false)
         case environmentModifier(content: any View, writer: (any EnvironmentWriting)?)
         case customModifier(content: any View, modifier: any ViewModifier)
         case conditionalModifier(content: any View, modifier: any ViewModifier, isActive: Bool)
@@ -179,6 +181,11 @@ final class ViewGraph: DependencyReader {
             case .element(var element) = node.kind, let action = element.actions[target.event]
         else {
             warn("event \(event.kind) for handler \(handler.rawValue), which no longer exists")
+            return
+        }
+        // The page doesn't send events for disabled controls; this guards against one that
+        // was disabled after the event was sent.
+        if element.description.attributes["disabled"] == .bool(true) {
             return
         }
         if event.kind == "input" {
@@ -395,13 +402,16 @@ final class ViewGraph: DependencyReader {
 
     // MARK: Classification
 
-    private func shape(of view: any View, classes: [String], at index: NodeIndex) -> Shape {
+    private func shape(of view: any View, in context: Context, at index: NodeIndex) -> Shape {
+        let classes = context.classes
         // First: a dynamic cast unwraps an optional, so `Text?.some(text) as? Text` succeeds,
         // and any later check would mistake a present optional for its wrapped view.
         if let optional = view as? any OptionalViewProtocol {
             return .optional(optional.wrappedView)
         }
-        if let rendering = elementRendering(for: view, extraClasses: classes) {
+        if let rendering = elementRendering(
+            for: view, extraClasses: classes, isDisabled: context.isDisabled)
+        {
             return .element(rendering)
         }
         if let tuple = view as? any TupleViewProtocol {
@@ -436,6 +446,10 @@ final class ViewGraph: DependencyReader {
                 warn: warn)
             {
                 return .element(rendering)
+            }
+            if let disabled = modifier as? DisabledModifier {
+                return .builtinModifier(
+                    content: content, classes: [], disables: isActive && disabled.isDisabled)
             }
             if modifier is any BuiltinModifier {
                 guard let added = SparRuntime.classes(for: modifier) else {
@@ -488,7 +502,7 @@ final class ViewGraph: DependencyReader {
         let index = allocate(
             Node(view: view, kind: .empty, parent: parent, depth: depth, context: context))
         let shape = tracking(index) {
-            self.shape(of: view, classes: context.classes, at: index)
+            self.shape(of: view, in: context, at: index)
         }
         switch shape {
         case .element(let rendering):
@@ -541,10 +555,11 @@ final class ViewGraph: DependencyReader {
             set(index, kind: .forEach(ids: items.map(\.id)))
             let children = items.map { mount($0.view, parent: index, in: context, before: before) }
             nodes[index.raw]?.children = children
-        case .builtinModifier(let content, let classes):
+        case .builtinModifier(let content, let classes, let disables):
             set(index, kind: .modifier)
             var inner = context
             inner.classes += classes
+            inner.isDisabled = inner.isDisabled || disables
             let child = mount(content, parent: index, in: inner, before: before)
             nodes[index.raw]?.children = [child]
         case .environmentModifier(let content, let writer):
@@ -662,7 +677,8 @@ final class ViewGraph: DependencyReader {
         let isDirty = forced || dirty.contains(ref)
         let reasons = isDirty ? renderReasons.removeValue(forKey: ref) ?? [] : [.parent]
         if case .composite = node.kind, !isDirty, context.modifierContents.isEmpty,
-            node.context.classes == context.classes, valuesEqual(node.view, view)
+            node.context.classes == context.classes,
+            node.context.isDisabled == context.isDisabled, valuesEqual(node.view, view)
         {
             return
         }
@@ -672,7 +688,7 @@ final class ViewGraph: DependencyReader {
         forgetDependencies(of: index)
 
         let shape = tracking(index) {
-            self.shape(of: view, classes: context.classes, at: index)
+            self.shape(of: view, in: context, at: index)
         }
         switch shape {
         case .element(let rendering):
@@ -714,9 +730,10 @@ final class ViewGraph: DependencyReader {
             updateSingleChild(of: index, with: wrapped, in: context)
         case .forEach(let items):
             updateForEach(index, with: items, in: context)
-        case .builtinModifier(let content, let classes):
+        case .builtinModifier(let content, let classes, let disables):
             var inner = context
             inner.classes += classes
+            inner.isDisabled = inner.isDisabled || disables
             updateSingleChild(of: index, with: content, in: inner)
         case .environmentModifier(let content, let writer):
             if case .environment(let old) = node.kind {
@@ -918,11 +935,14 @@ final class ViewGraph: DependencyReader {
     private func fill(of index: NodeIndex, rule: LayoutRule) -> Fill {
         var fromChildren: Fill = []
         var hasSpacer = false
+        var hasDivider = false
         for child in nodes[index.raw]?.children ?? [] {
             for element in topElements(of: child) {
                 guard case .element(let childElement) = nodes[element.raw]?.kind else { continue }
                 if childElement.layout == .spacer {
                     hasSpacer = true
+                } else if childElement.layout == .divider {
+                    hasDivider = true
                 } else {
                     fromChildren.formUnion(childElement.fill)
                 }
@@ -931,11 +951,17 @@ final class ViewGraph: DependencyReader {
         switch rule {
         case .fixed(let fill):
             return fill
-        case .spacer:
+        case .spacer, .divider:
             return []
         case .stack(let axis):
-            guard hasSpacer else { return fromChildren }
-            return fromChildren.union(axis == .vertical ? .vertical : .horizontal)
+            var fill = fromChildren
+            if hasSpacer {
+                fill.formUnion(axis == .vertical ? .vertical : .horizontal)
+            }
+            if hasDivider {
+                fill.formUnion(axis == .vertical ? .horizontal : .vertical)
+            }
+            return fill
         case .wrapper(let forces, let blocks):
             return fromChildren.subtracting(blocks).union(forces)
         }

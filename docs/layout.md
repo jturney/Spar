@@ -20,6 +20,7 @@ Flexibility comes from a few views and spreads outward through every container, 
 | `Button` | if its label is | if its label is |
 | `.frame(width:height:)` | no, when it gives a width; otherwise if its content is | the same, for the height |
 | `.frame(minWidth:maxWidth:...)` | yes, when it gives a maximum width; otherwise if its content is | the same, for the height |
+| `Divider` | in a `VStack`, as the stack is flexible across | in an `HStack`, likewise |
 | `TextField` | yes | no |
 | `Text`, `Toggle` | no | no |
 
@@ -35,6 +36,11 @@ When a change makes an element gain or lose flexibility, the runtime updates tha
 - When a flexible stack is longer than that, the leftover space is shared equally among its children that are flexible along the line, on top of each child's own size.
   A stack that has leftover space and no flexible child to give it to centers its children.
 - Children never shrink. Children that don't fit overflow the stack.
+
+## Divider
+
+- A `Divider` is a line `--spar-border-width` thick that spans the stack it's in: horizontal in a `VStack`, vertical in an `HStack`.
+- It makes its stack flexible across its axis, the way a `Spacer` makes it flexible along it, so the line can reach the edges.
 
 ## Spacer
 

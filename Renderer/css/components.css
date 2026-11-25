@@ -95,6 +95,33 @@
   background-color: var(--spar-color-accent-pressed);
 }
 
+/* Disabled controls: secondary text on the control color, and no response to the pointer. */
+.spar-button:disabled {
+  background-color: var(--spar-color-control);
+  box-shadow: none;
+  color: var(--spar-color-text-secondary);
+  cursor: default;
+}
+
+.spar-toggle:disabled {
+  color: var(--spar-color-text-secondary);
+  cursor: default;
+}
+
+.spar-toggle:disabled::after {
+  background-color: var(--spar-color-control);
+}
+
+.spar-textfield:disabled {
+  background-color: var(--spar-color-control);
+  color: var(--spar-color-text-secondary);
+}
+
+/* Divider. */
+.spar-divider {
+  background-color: var(--spar-color-divider);
+}
+
 /* Toggle: the title, then a switch drawn after it. */
 .spar-toggle {
   appearance: none;

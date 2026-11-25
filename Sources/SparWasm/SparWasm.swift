@@ -20,7 +20,7 @@
         private static var onMessage: JSClosure?
 
         /// Starts the app whose root view `makeRoot` returns.
-        public static func run<Root: View>(_ makeRoot: @escaping @MainActor () -> Root) {
+        public static func run(_ makeRoot: @escaping @MainActor () -> any View) {
             JavaScriptEventLoop.installGlobalExecutor()
             guard let host = JSObject.global.__sparHost.object else {
                 report(.error, "no Spar host on the page; load the app with startSpar()")

@@ -47,5 +47,7 @@ struct FormDemo: View {
 
 @main
 struct FormDemoApp: App {
-    var body: some View { FormDemo() }
+    var body: some Scene {
+        WindowGroup("Form Demo") { FormDemo() }
+    }
 }

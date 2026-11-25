@@ -53,10 +53,10 @@
         ///   - scheduler: Decides when update passes run.
         ///   - logRenders: Whether to report each view that re-renders, and why.
         ///   - makeRoot: Makes the root view, once the renderer has said `hello`.
-        public init<Root: View>(
+        public init(
             scheduler: any FrameScheduler = TaskFrameScheduler(),
             logRenders: Bool = false,
-            makeRoot: @escaping @MainActor () -> Root
+            makeRoot: @escaping @MainActor () -> any View
         ) {
             let configuration = WKWebViewConfiguration()
             configuration.setURLSchemeHandler(schemeHandler, forURLScheme: "app")
@@ -78,6 +78,19 @@
                 send: { [weak self] bytes in self?.enqueue(bytes) },
                 report: { [weak self] level, message in self?.report(level, message) },
                 mount: { runtime in runtime.mount(makeRoot()) })
+        }
+
+        /// Tells the page how much of its top the window's title bar covers, as the CSS variable
+        /// `--spar-safe-area-top`, so content starts below it. Kept for reloads too.
+        package func setSafeAreaTop(_ points: Double) {
+            let script =
+                "document.documentElement.style.setProperty('--spar-safe-area-top', '\(points)px');"
+            let controller = webView.configuration.userContentController
+            controller.removeAllUserScripts()
+            controller.addUserScript(
+                WKUserScript(
+                    source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            webView.evaluateJavaScript(script, completionHandler: nil)
         }
 
         /// Loads the page; the app mounts when the renderer says `hello`.

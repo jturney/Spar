@@ -1,0 +1,332 @@
+#if os(macOS)
+    import AppKit
+    import Observation
+    import SparCore
+    import Testing
+    import WebKit
+
+    @testable import SparHost
+
+    @MainActor
+    @Observable final class Library {
+        var selection: Int?
+        var archived: [Int] = []
+        var showsHidden = false
+        var created = 0
+        var name = "Ada"
+    }
+
+    private struct LibraryCommands: Commands {
+        let library: Library
+
+        var body: some Commands {
+            CommandMenu("Record") {
+                Button("Archive\(library.selection.map { " \($0)" } ?? "")") {
+                    if let selection = library.selection {
+                        library.archived.append(selection)
+                    }
+                }
+                .keyboardShortcut("e")
+                .disabled(library.selection == nil)
+                Divider()
+                Toggle("Show Hidden", isOn: Bindable(library).showsHidden)
+            }
+            CommandGroup(after: .newItem) {
+                Button("New Record") { library.created += 1 }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
+        }
+    }
+
+    @MainActor
+    @Suite(.serialized, .timeLimit(.minutes(1)))
+    struct MenuBarTests {
+        private func submenu(_ bar: MenuBar, _ title: String) throws -> NSMenu {
+            try #require(bar.menu.item(withTitle: title)?.submenu)
+        }
+
+        /// Waits for the menu bar to be built again after a model change.
+        private func rebuilt(_ bar: MenuBar, after builds: Int) async throws {
+            for _ in 0..<200 where bar.builds == builds {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(bar.builds > builds, "the menu bar was built again")
+        }
+
+        @Test func commandsAppearAmongTheStandardMenus() throws {
+            let library = Library()
+            let bar = MenuBar(
+                appName: "Test", commandSources: [{ LibraryCommands(library: library) }])
+            #expect(
+                bar.menu.items.map(\.title) == ["Test", "File", "Edit", "Record", "Window"])
+
+            let record = try submenu(bar, "Record")
+            let archive = try #require(record.items.first)
+            #expect(archive.title == "Archive")
+            #expect(!archive.isEnabled, "nothing is selected")
+            #expect(archive.keyEquivalent == "e")
+            #expect(archive.keyEquivalentModifierMask == .command)
+            #expect(record.items[1].isSeparatorItem)
+            #expect(record.items[2].title == "Show Hidden")
+            #expect(record.items[2].state == .off)
+
+            let file = try submenu(bar, "File")
+            #expect(file.items.map(\.title) == ["New Record", "", "Close"])
+            #expect(file.items[0].keyEquivalentModifierMask == [.command, .shift])
+            #expect(try submenu(bar, "Edit").items.map(\.title).contains("Paste"))
+        }
+
+        @Test func titlesAndEnabledStatesFollowTheModel() async throws {
+            let library = Library()
+            let bar = MenuBar(
+                appName: "Test", commandSources: [{ LibraryCommands(library: library) }])
+            let builds = bar.builds
+            library.selection = 7
+            try await rebuilt(bar, after: builds)
+            let archive = try #require(try submenu(bar, "Record").items.first)
+            #expect(archive.title == "Archive 7")
+            #expect(archive.isEnabled)
+        }
+
+        @Test func performingAnItemRunsItsAction() async throws {
+            // Menus dispatch through NSApp, which a real app always has.
+            _ = NSApplication.shared
+            let library = Library()
+            library.selection = 3
+            let bar = MenuBar(
+                appName: "Test", commandSources: [{ LibraryCommands(library: library) }])
+            let record = try submenu(bar, "Record")
+            record.performActionForItem(at: 0)
+            #expect(library.archived == [3])
+
+            let builds = bar.builds
+            record.performActionForItem(at: 2)
+            #expect(library.showsHidden)
+            try await rebuilt(bar, after: builds)
+            #expect(try submenu(bar, "Record").items[2].state == .on, "the checkmark follows")
+
+            try submenu(bar, "File").performActionForItem(at: 0)
+            #expect(library.created == 1)
+        }
+    }
+
+    // MARK: Windows
+
+    private struct MainView: View {
+        @Environment(\.openWindow) private var openWindow
+
+        var body: some View {
+            VStack {
+                Text("main")
+                Button("Open 9") { openWindow(value: 9) }
+            }
+        }
+    }
+
+    private struct RecordView: View {
+        let id: Int
+        @Environment(\.dismissWindow) private var dismissWindow
+
+        var body: some View {
+            VStack {
+                Text("record \(id)")
+                Button("Close") { dismissWindow() }
+            }
+        }
+    }
+
+    private struct Records: Scene {
+        var body: some Scene {
+            WindowGroup("Main", id: "spar-test-main") { MainView() }
+            WindowGroup("Record", id: "spar-test-record", for: Int.self) { id in RecordView(id: id)
+            }
+        }
+    }
+
+    @MainActor
+    @Suite(.serialized, .timeLimit(.minutes(1)))
+    struct DesktopWindowTests {
+        private func run(_ host: DesktopHost, _ body: String) async throws -> Any? {
+            try await host.webView.callAsyncJavaScript(
+                body, arguments: [:], in: nil, contentWorld: .page)
+        }
+
+        private func waitFor(
+            _ host: DesktopHost, _ expression: String,
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) async throws {
+            for _ in 0..<400 {
+                let check = "try { return Boolean(\(expression)); } catch { return false; }"
+                if try await run(host, check) as? Bool == true {
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            Issue.record("timed out waiting for \(expression)", sourceLocation: sourceLocation)
+        }
+
+        private func shows(_ text: String) -> String {
+            "document.getElementById('app').innerText.includes('\(text)')"
+        }
+
+        private func click(_ host: DesktopHost, _ title: String) async throws {
+            _ = try await run(
+                host,
+                """
+                [...document.querySelectorAll('button')].find((b) => b.innerText === '\(title)').click();
+                """)
+        }
+
+        @Test func groupsOpenWindowsAndValuesFindTheirWindow() async throws {
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: Records())
+            let main = try #require(app.openInitialWindow())
+            #expect(main.window.title == "Main")
+            try await waitFor(main.host, shows("main"))
+
+            let five = try #require(app.open(id: nil, value: 5))
+            #expect(five.window.title == "Record")
+            try await waitFor(five.host, shows("record 5"))
+            #expect(app.open(id: nil, value: 5) === five, "the same value finds the same window")
+            #expect(app.windows.count == 2)
+            five.close()
+            #expect(app.windows.count == 1)
+        }
+
+        @Test func viewsOpenAndCloseWindowsThroughTheirEnvironment() async throws {
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: Records())
+            let main = try #require(app.openInitialWindow())
+            try await waitFor(main.host, shows("Open 9"))
+            try await click(main.host, "Open 9")
+            let nine = try #require(app.windows.first { $0.value == AnyHashable(9) })
+            try await waitFor(nine.host, shows("record 9"))
+            try await click(nine.host, "Close")
+            for _ in 0..<100 where app.windows.count > 1 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(app.windows.map(\.groupID) == ["spar-test-main"])
+        }
+
+        @Test func aGroupsWindowReopensWhereItWas() throws {
+            let name = DesktopWindow.autosaveName(for: "spar-test-main")
+            defer { UserDefaults.standard.removeObject(forKey: "NSWindow Frame \(name)") }
+            let first = DesktopApplication(name: "Test", showsWindows: false, scene: Records())
+            let window = try #require(first.openInitialWindow())
+            #expect(window.window.frameAutosaveName == name)
+            let frame = NSRect(x: 120, y: 140, width: 700, height: 500)
+            window.window.setFrame(frame, display: false)
+            window.close()
+
+            let second = DesktopApplication(name: "Test", showsWindows: false, scene: Records())
+            let reopened = try #require(second.openInitialWindow())
+            #expect(reopened.window.frame == frame)
+        }
+
+        @Test func theTitleBarIsUnifiedAndThePageStartsBelowIt() async throws {
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: Records())
+            let main = try #require(app.openInitialWindow())
+            #expect(main.window.styleMask.contains(.fullSizeContentView))
+            #expect(main.window.titlebarAppearsTransparent)
+            #expect(main.window.toolbarStyle == .unified)
+            let titleBar = main.window.frame.height - main.window.contentLayoutRect.height
+            #expect(titleBar > 0)
+            try await waitFor(main.host, shows("main"))
+            let inset =
+                try await run(
+                    main.host,
+                    "return getComputedStyle(document.getElementById('app')).paddingTop;")
+                as? String
+            #expect(inset == "\(Int(titleBar))px")
+        }
+    }
+
+    // MARK: Editing commands
+
+    private struct NameField: View {
+        let library: Library
+
+        var body: some View {
+            TextField("Name", text: Bindable(library).name)
+        }
+    }
+
+    @MainActor
+    @Suite(.serialized, .timeLimit(.minutes(1)))
+    struct EditingCommandTests {
+        private func run(_ host: DesktopHost, _ body: String) async throws -> Any? {
+            try await host.webView.callAsyncJavaScript(
+                body, arguments: [:], in: nil, contentWorld: .page)
+        }
+
+        private func value(_ host: DesktopHost) async throws -> String? {
+            try await run(host, "return document.querySelector('input')?.value ?? null;") as? String
+        }
+
+        private func send(_ action: String, to host: DesktopHost) {
+            NSApplication.shared.sendAction(Selector(action), to: host.webView, from: nil)
+        }
+
+        /// Settles the page and Swift after an editing command.
+        private func settle() async throws {
+            try await Task.sleep(for: .milliseconds(150))
+        }
+
+        @Test func theEditMenusCommandsWorkInTextFields() async throws {
+            let pasteboard = NSPasteboard.general
+            let saved = pasteboard.pasteboardItems?.map { item in
+                item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) {
+                    $0[$1] = item.data(forType: $1)
+                }
+            }
+            defer {
+                pasteboard.clearContents()
+                for item in saved ?? [] {
+                    let restored = NSPasteboardItem()
+                    for (type, data) in item {
+                        restored.setData(data, forType: type)
+                    }
+                    pasteboard.writeObjects([restored])
+                }
+            }
+
+            let library = Library()
+            let host = DesktopHost { NameField(library: library) }
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host.webView
+            host.load()
+            for _ in 0..<400 where try await value(host) != "Ada" {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            window.makeFirstResponder(host.webView)
+            _ = try await run(host, "document.querySelector('input').focus();")
+
+            send("selectAll:", to: host)
+            send("copy:", to: host)
+            try await settle()
+            #expect(pasteboard.string(forType: .string) == "Ada", "copy")
+
+            send("selectAll:", to: host)
+            send("cut:", to: host)
+            try await settle()
+            #expect(try await value(host) == "", "cut")
+            #expect(library.name == "", "the binding follows a cut")
+
+            pasteboard.clearContents()
+            pasteboard.setString("Grace", forType: .string)
+            send("paste:", to: host)
+            try await settle()
+            #expect(try await value(host) == "Grace", "paste")
+            #expect(library.name == "Grace", "the binding follows a paste")
+
+            // Undo isn't the web view's: the responder chain carries it up to the window, which
+            // holds the undo manager WebKit registers its edits with.
+            NSApplication.shared.sendAction(Selector(("undo:")), to: window, from: nil)
+            try await settle()
+            #expect(try await value(host) == "", "undo")
+            #expect(library.name == "", "the binding follows an undo")
+            window.close()
+        }
+    }
+#endif

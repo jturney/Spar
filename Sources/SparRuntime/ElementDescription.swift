@@ -39,6 +39,9 @@ enum LayoutRule: Equatable {
     case fixed(Fill)
     /// Flexible along its parent stack's axis; the stack accounts for that.
     case spacer
+    /// Flexible across its parent stack's axis, as a line spanning the stack; the stack accounts
+    /// for that.
+    case divider
     /// Flexible where a child is; a `Spacer` child counts along the stack's axis only.
     case stack(StackAxis)
     /// Flexible where its content is, except along `blocks`, and always along `forces`.

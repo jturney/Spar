@@ -110,6 +110,21 @@
   height: 100%;
 }
 
+/* Dividers: a line across the stack they're in. */
+.spar-divider {
+  flex: 0 0 auto;
+  align-self: stretch;
+}
+
+.spar-vstack > .spar-divider,
+:is(.spar-root, .spar-padding, .spar-frame) > .spar-divider {
+  height: var(--spar-border-width);
+}
+
+.spar-hstack > .spar-divider {
+  width: var(--spar-border-width);
+}
+
 /* Spacers: no size outside a stack; inside one, at least their minimum length along it. */
 .spar-spacer {
   flex: 0 0 0;

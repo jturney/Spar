@@ -5,7 +5,11 @@ import SparProtocol
 ///
 /// `extraClasses` are the classes built-in modifiers above the element pass down.
 @MainActor
-func elementRendering(for view: any View, extraClasses: [String]) -> ElementRendering? {
+func elementRendering(
+    for view: any View, extraClasses: [String], isDisabled: Bool = false
+) -> ElementRendering? {
+    let disabledAttribute: [String: PatchBatchBuilder.Value] =
+        isDisabled ? ["disabled": .bool(true)] : [:]
     if let text = view as? Text {
         return ElementRendering(
             description: ElementDescription(
@@ -31,12 +35,19 @@ func elementRendering(for view: any View, extraClasses: [String]) -> ElementRend
         }
         return ElementRendering(description: description, layout: .spacer)
     }
+    if view is Divider {
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div", classes: ["spar-divider"] + extraClasses,
+                attributes: ["role": .string("separator")]),
+            layout: .divider)
+    }
     if let button = view as? any ButtonProtocol {
         let action = button.buttonAction
         return ElementRendering(
             description: ElementDescription(
                 kind: "button", classes: ["spar-button"] + extraClasses,
-                attributes: ["type": .string("button")]),
+                attributes: ["type": .string("button")].merging(disabledAttribute) { $1 }),
             actions: ["click": { _ in action() }],
             content: button.labelView,
             layout: .wrapper(forces: [], blocks: []))
@@ -50,7 +61,7 @@ func elementRendering(for view: any View, extraClasses: [String]) -> ElementRend
                     "type": .string("button"),
                     "role": .string("switch"),
                     "aria-checked": .string(isOn.wrappedValue ? "true" : "false"),
-                ],
+                ].merging(disabledAttribute) { $1 },
                 text: toggle.title),
             actions: ["click": { _ in isOn.wrappedValue.toggle() }])
     }
@@ -64,7 +75,7 @@ func elementRendering(for view: any View, extraClasses: [String]) -> ElementRend
                 attributes: [
                     "type": .string("text"), "placeholder": .string(field.prompt),
                     "aria-label": .string(field.prompt),
-                ],
+                ].merging(disabledAttribute) { $1 },
                 inputValue: text.wrappedValue),
             actions: [
                 "input": { event in
@@ -224,6 +235,10 @@ private func validated(
 /// runtime knows.
 @MainActor
 func classes(for modifier: any ViewModifier) -> [String]? {
+    if modifier is KeyboardShortcutModifier {
+        // Shortcuts in the page come with keyboard handling; menus read them directly.
+        return []
+    }
     if let font = modifier as? FontModifier {
         let style = kebabCase(font.font.style.rawValue)
         return ["spar-font-\(style)"] + (font.font.monospacedDigits ? ["spar-tabular-nums"] : [])

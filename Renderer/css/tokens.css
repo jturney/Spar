@@ -36,6 +36,7 @@
   --spar-color-switch-off: #8a93a2;
   --spar-color-switch-on: #2563eb;
   --spar-color-switch-thumb: #ffffff;
+  --spar-color-divider: #e2e5ea;
   --spar-color-shadow: rgb(16 24 40 / 0.1);
 
   /* Typography. Sizes and line heights sit on the 4 px grid. */
@@ -112,6 +113,7 @@
     --spar-color-switch-off: #6b7383;
     --spar-color-switch-on: #3b7bf0;
     --spar-color-switch-thumb: #ffffff;
+    --spar-color-divider: #2a2f38;
     --spar-color-shadow: rgb(0 0 0 / 0.4);
   }
 }

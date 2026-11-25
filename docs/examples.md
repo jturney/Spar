@@ -26,14 +26,18 @@ It builds into `.build/wasm`, apart from native builds, and writes the page to `
 
 ## How it fits together
 
-An app is a type that conforms to `App`, marked `@main`:
+An app is a type that conforms to `App`, marked `@main`, whose `body` lists its scenes:
 
 ```swift
 @main
 struct CounterApp: App {
-    var body: some View { Counter() }
+    var body: some Scene {
+        WindowGroup("Counter") { Counter() }
+    }
 }
 ```
+
+In the browser, the page shows the first `WindowGroup` without a value type.
 
 1. JavaScriptKit's `PackageToJS` plugin compiles the product to Wasm and generates a loader. The script bundles that loader, the renderer and the `uwasi` WASI shim into one `app.js` with esbuild, so the page loads nothing from other servers.
 2. The page calls `startSpar({ root, load })`. It puts a host object at `globalThis.__sparHost`, then loads the module.

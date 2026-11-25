@@ -1,0 +1,162 @@
+import Observation
+import SparCore
+import SparHeadless
+import SparRuntime
+import Testing
+
+@MainActor
+@Suite struct DisabledTests {
+    struct Form: View {
+        @State private var locked = true
+        @State private var taps = 0
+        @State private var name = ""
+
+        var body: some View {
+            VStack {
+                VStack {
+                    Button("Tap \(taps)") { taps += 1 }
+                    TextField("Name", text: $name)
+                    Toggle("On", isOn: .constant(false)).disabled(false)
+                }
+                .disabled(locked)
+                Button("Unlock") { locked = false }
+            }
+        }
+    }
+
+    private func disabled(_ host: HeadlessHost, _ kind: String, role: String? = nil) -> [Bool] {
+        host.findAll {
+            $0.kind == kind && (role == nil || $0.attributes["role"] == .string(role ?? ""))
+        }
+        .map { $0.attributes["disabled"] == .bool(true) }
+    }
+
+    @Test func disablingTurnsOffEveryControlInsideAndCantBeUndoneBelow() throws {
+        let host = HeadlessHost()
+        try host.mount(Form())
+        #expect(disabled(host, "button") == [true, true, false], "tap, the toggle, unlock")
+        #expect(disabled(host, "input") == [true])
+        try host.click(host.find(text: "Unlock"))
+        #expect(disabled(host, "button") == [false, false, false])
+        #expect(disabled(host, "input") == [false])
+    }
+
+    @Test func aDisabledControlIgnoresAnEventThatArrivesAnyway() throws {
+        let host = HeadlessHost()
+        try host.mount(Form())
+        try host.click(host.find(text: "Tap 0"))
+        #expect(host.find(text: "Tap 0") != nil, "the page wouldn't send it, and Swift ignores it")
+    }
+}
+
+@MainActor
+@Suite struct DividerTests {
+    @Test func aDividerIsASeparatorThatSpansItsStack() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Text("a"); Divider(); Text("b")
+            })
+        let divider = try #require(host.findAll { $0.classes.first == "spar-divider" }.first)
+        #expect(divider.attributes["role"] == .string("separator"))
+        #expect(host.find(kind: "div")?.classes.contains("spar-fill-h") == true)
+        try host.update(
+            HStack {
+                Text("a"); Divider()
+            })
+        #expect(host.find(kind: "div")?.classes.contains("spar-fill-v") == true)
+    }
+}
+
+@MainActor
+@Observable final class Inbox {
+    var unread = 0
+    var flagged = false
+}
+
+private struct InboxCommands: Commands {
+    let inbox: Inbox
+
+    var body: some Commands {
+        CommandMenu("Mail") {
+            Button("Mark All Read") {}.disabled(inbox.unread == 0).keyboardShortcut("k")
+            Group {
+                if inbox.unread > 5 {
+                    Button("Archive Old") {}
+                }
+                Button("Compact") {}
+            }
+            .keyboardShortcut("j")
+            Divider()
+            ForEach([1, 2], id: \.self) { number in
+                Button {
+                } label: {
+                    Text("Account \(number)")
+                }
+            }
+            Toggle("Flagged", isOn: Bindable(inbox).flagged)
+        }
+        CommandGroup(replacing: .help) {
+            Button("Mail Help") {}
+        }
+    }
+}
+
+/// Groups views without adding anything: lets the test put a modifier on several commands.
+private struct Group<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View { content }
+}
+
+@MainActor
+@Suite struct CommandsReaderTests {
+    @Test func menusReadThroughStructureAndComposites() {
+        let inbox = Inbox()
+        let commands = CommandsDescription([InboxCommands(inbox: inbox)])
+        let mail = commands.menus.first
+        #expect(mail?.name == "Mail")
+        #expect(
+            mail?.items.map(\.title) == [
+                "Mark All Read", "Compact", "", "Account 1", "Account 2", "Flagged",
+            ])
+        #expect(mail?.items.first?.isEnabled == false)
+        #expect(mail?.items.first?.shortcut == KeyboardShortcut("k"))
+        #expect(mail?.items[1].shortcut == nil, "one key can't run several commands")
+        #expect(commands.items(.replacing, .help)?.map(\.title) == ["Mail Help"])
+        #expect(commands.items(.after, .help) == nil)
+
+        inbox.unread = 9
+        inbox.flagged = true
+        let again = CommandsDescription([InboxCommands(inbox: inbox)]).menus.first
+        #expect(again?.items.map(\.title).prefix(3) == ["Mark All Read", "Archive Old", "Compact"])
+        #expect(again?.items[1].shortcut == nil && again?.items[2].shortcut == nil)
+        #expect(again?.items.first?.isEnabled == true)
+        #expect(again?.items.last?.isOn == true)
+    }
+}
+
+private struct Gallery: Scene {
+    var body: some Scene {
+        WindowGroup("Main") { Text("main") }
+        WindowGroup("Photo", for: Int.self) { id in Text("photo \(id)") }
+            .commands { CommandMenu("Photo") { Button("Rotate") {} } }
+        WindowGroup("Note", id: "notes", for: String.self) { text in Text(text) }
+    }
+}
+
+@MainActor
+@Suite struct SceneReaderTests {
+    @Test func scenesFlattenIntoGroupsAndCommandSources() {
+        let scenes = SceneContents(Gallery())
+        #expect(scenes.windowGroups.map(\.groupID) == ["Main", "Int", "notes"])
+        #expect(scenes.commandSources.count == 1)
+        #expect(scenes.group(id: nil, value: nil)?.groupID == "Main")
+        #expect(scenes.group(id: nil, value: 4)?.groupID == "Int")
+        #expect(scenes.group(id: nil, value: "x")?.groupID == "notes")
+        #expect(scenes.group(id: "notes", value: nil)?.groupTitle == "Note")
+        #expect(scenes.group(id: nil, value: 2.5) == nil, "no group shows Doubles")
+        #expect(scenes.group(id: "Int", value: nil)?.makeView(for: 3) != nil)
+        #expect(scenes.group(id: "Int", value: nil)?.makeView(for: "3") == nil, "wrong value type")
+    }
+}

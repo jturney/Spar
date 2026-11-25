@@ -18,5 +18,7 @@ struct Counter: View {
 
 @main
 struct CounterApp: App {
-    var body: some View { Counter() }
+    var body: some Scene {
+        WindowGroup("Counter") { Counter() }
+    }
 }

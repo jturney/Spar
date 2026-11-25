@@ -1,0 +1,106 @@
+/// A thin line between views: horizontal in a ``VStack``, vertical in an ``HStack``, and a
+/// separator in a menu.
+public struct Divider: View, Equatable {
+    /// Creates a divider.
+    public init() {}
+
+    /// Primitive views have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+/// Turns off the controls inside the modified view, or turns them back on. Apply it with
+/// ``View/disabled(_:)``.
+public struct DisabledModifier: ViewModifier, Equatable {
+    /// Whether the controls are off.
+    package let isDisabled: Bool
+
+    /// Built-in modifiers have no body.
+    public func body(content: Content) -> Never { primitiveBody(of: Self.self) }
+}
+
+/// A key, for a keyboard shortcut.
+public struct KeyEquivalent: Hashable, Sendable, ExpressibleByExtendedGraphemeClusterLiteral {
+    /// The character the key types.
+    public let character: Character
+
+    /// A key by the character it types.
+    public init(_ character: Character) {
+        self.character = character
+    }
+
+    /// A key by the character it types: `"s"`.
+    public init(extendedGraphemeClusterLiteral character: Character) {
+        self.character = character
+    }
+
+    /// Return.
+    public static let `return` = KeyEquivalent("\r")
+    /// Escape.
+    public static let escape = KeyEquivalent("\u{1B}")
+    /// Delete, the key that deletes backward.
+    public static let delete = KeyEquivalent("\u{08}")
+}
+
+/// Modifier keys held with a key.
+public struct EventModifiers: OptionSet, Hashable, Sendable {
+    /// The modifiers as bits.
+    public let rawValue: UInt8
+
+    /// Creates modifiers from their bits.
+    public init(rawValue: UInt8) {
+        self.rawValue = rawValue
+    }
+
+    /// Command.
+    public static let command = EventModifiers(rawValue: 1 << 0)
+    /// Shift.
+    public static let shift = EventModifiers(rawValue: 1 << 1)
+    /// Option.
+    public static let option = EventModifiers(rawValue: 1 << 2)
+    /// Control.
+    public static let control = EventModifiers(rawValue: 1 << 3)
+}
+
+/// A key with the modifiers held with it.
+public struct KeyboardShortcut: Hashable, Sendable {
+    /// The key.
+    public var key: KeyEquivalent
+    /// The modifiers.
+    public var modifiers: EventModifiers
+
+    /// Creates a shortcut.
+    public init(_ key: KeyEquivalent, modifiers: EventModifiers = .command) {
+        self.key = key
+        self.modifiers = modifiers
+    }
+}
+
+/// Gives the modified control a keyboard shortcut. Apply it with
+/// ``View/keyboardShortcut(_:modifiers:)``.
+public struct KeyboardShortcutModifier: ViewModifier, Equatable {
+    /// The shortcut.
+    package let shortcut: KeyboardShortcut
+
+    /// Built-in modifiers have no body.
+    public func body(content: Content) -> Never { primitiveBody(of: Self.self) }
+}
+
+extension View {
+    /// Turns off the controls in this view while `isDisabled` is true.
+    ///
+    /// A disabled control is shown as off and ignores the user; in a menu, the command is
+    /// greyed out. Disabling anywhere above a control disables it.
+    public func disabled(_ isDisabled: Bool) -> ModifiedContent<Self, DisabledModifier> {
+        modifier(DisabledModifier(isDisabled: isDisabled))
+    }
+
+    /// Gives this command a keyboard shortcut: `.keyboardShortcut("e")` is Command-E.
+    ///
+    /// In a menu, the shortcut is the command's key equivalent. It belongs to one command: on
+    /// a group of several, it applies to none of them, since one key can't run several.
+    public func keyboardShortcut(
+        _ key: KeyEquivalent, modifiers: EventModifiers = .command
+    ) -> ModifiedContent<Self, KeyboardShortcutModifier> {
+        modifier(KeyboardShortcutModifier(shortcut: KeyboardShortcut(key, modifiers: modifiers)))
+    }
+}

@@ -90,6 +90,8 @@ extension ViewModifierContent: ViewModifierContentProtocol {}
 package protocol BuiltinModifier {}
 
 extension FontModifier: BuiltinModifier {}
+extension DisabledModifier: BuiltinModifier {}
+extension KeyboardShortcutModifier: BuiltinModifier {}
 
 /// A modifier that is applied only while it is active.
 @MainActor
@@ -158,4 +160,113 @@ package protocol ButtonProtocol {
 extension Button: ButtonProtocol {
     package var labelView: any View { label }
     package var buttonAction: @MainActor () -> Void { action }
+}
+
+// MARK: Scenes and commands
+
+extension Scene {
+    /// The body of a composite scene, type-erased so the host can walk any scene.
+    package var erasedSceneBody: any Scene { body }
+    /// Whether this is a primitive scene, one the host handles directly.
+    package var isPrimitiveScene: Bool { Body.self == Never.self }
+}
+
+/// Several scenes.
+@MainActor
+package protocol TupleSceneProtocol {
+    var childScenes: [any Scene] { get }
+}
+
+extension TupleScene: TupleSceneProtocol {
+    package var childScenes: [any Scene] {
+        var scenes: [any Scene] = []
+        for child in repeat each content {
+            scenes.append(child)
+        }
+        return scenes
+    }
+}
+
+/// A ``WindowGroup`` of any content type.
+@MainActor
+package protocol WindowGroupProtocol {
+    var groupID: String { get }
+    var groupTitle: String { get }
+    var groupValueType: Any.Type? { get }
+    /// The view for a window: for a group with values, `nil` when the value has the wrong type.
+    func makeView(for value: AnyHashable?) -> (any View)?
+}
+
+extension WindowGroup: WindowGroupProtocol {
+    package var groupID: String { id }
+    package var groupTitle: String { title }
+    package var groupValueType: Any.Type? { valueType }
+    package func makeView(for value: AnyHashable?) -> (any View)? { makeContent(value) }
+}
+
+/// A scene with commands added.
+@MainActor
+package protocol CommandsSceneProtocol {
+    var baseScene: any Scene { get }
+    func makeCommands() -> any Commands
+}
+
+extension CommandsScene: CommandsSceneProtocol {
+    package var baseScene: any Scene { base }
+    package func makeCommands() -> any Commands { content() }
+}
+
+extension Commands {
+    /// The body of composite commands, type-erased.
+    package var erasedCommandsBody: any Commands { body }
+    /// Whether these are primitive commands.
+    package var isPrimitiveCommands: Bool { Body.self == Never.self }
+}
+
+/// Several groups of commands.
+@MainActor
+package protocol TupleCommandsProtocol {
+    var childCommands: [any Commands] { get }
+}
+
+extension TupleCommands: TupleCommandsProtocol {
+    package var childCommands: [any Commands] {
+        var commands: [any Commands] = []
+        for child in repeat each content {
+            commands.append(child)
+        }
+        return commands
+    }
+}
+
+/// A ``CommandMenu`` of any content type.
+@MainActor
+package protocol CommandMenuProtocol {
+    var menuName: String { get }
+    var menuContent: any View { get }
+}
+
+extension CommandMenu: CommandMenuProtocol {
+    package var menuName: String { name }
+    package var menuContent: any View { content }
+}
+
+/// A ``CommandGroup`` of any content type.
+@MainActor
+package protocol CommandGroupProtocol {
+    var groupPlacement: CommandGroupPlacement { get }
+    var groupPosition: CommandGroup<EmptyView>.Position { get }
+    var groupContent: any View { get }
+}
+
+extension CommandGroup: CommandGroupProtocol {
+    package var groupPlacement: CommandGroupPlacement { placement }
+    package var groupPosition: CommandGroup<EmptyView>.Position {
+        switch position {
+        case .before: .before
+        case .after: .after
+        case .replacing: .replacing
+        }
+    }
+    package var groupContent: any View { content }
 }

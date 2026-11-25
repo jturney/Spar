@@ -1,0 +1,123 @@
+/// A part of an app's user interface with a life of its own: on desktop, a kind of window.
+///
+/// An app's ``App/body`` lists its scenes:
+///
+/// ```swift
+/// var body: some Scene {
+///     WindowGroup("Workspace") { ContentView() }
+///     WindowGroup("Record", for: Record.ID.self) { id in RecordView(id: id) }
+/// }
+/// ```
+///
+/// In the browser, the page shows the first ``WindowGroup``.
+@MainActor
+public protocol Scene {
+    /// The type of scene this scene is made of.
+    associatedtype Body: Scene
+
+    /// The scene's content.
+    @SceneBuilder var body: Body { get }
+}
+
+extension Never: Scene {}
+
+/// Builds the scenes of an ``App``.
+@MainActor
+@resultBuilder
+public enum SceneBuilder {
+    /// Passes a single scene through unchanged.
+    public static func buildBlock<Content: Scene>(_ content: Content) -> Content {
+        content
+    }
+
+    /// Combines several scenes.
+    public static func buildBlock<each Content: Scene>(
+        _ content: repeat each Content
+    ) -> TupleScene<repeat each Content> {
+        TupleScene(repeat each content)
+    }
+}
+
+/// Several scenes, in order.
+public struct TupleScene<each Content: Scene>: Scene {
+    package let content: (repeat each Content)
+
+    package init(_ content: repeat each Content) {
+        self.content = (repeat each content)
+    }
+
+    /// Primitive scenes have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+/// A kind of window, and the view each window of that kind shows.
+///
+/// A group without a value type opens one window when the app starts, if it is the first
+/// scene. A group `for` a value type opens a window for each value passed to ``OpenWindowAction``;
+/// passing a value whose window is already open brings that window to the front.
+public struct WindowGroup<Content: View>: Scene {
+    /// Identifies the group, for ``OpenWindowAction`` and for remembering window frames.
+    package let id: String
+    /// The windows' title.
+    package let title: String
+    /// The type of value each window shows, or `nil` for a group without values.
+    package let valueType: Any.Type?
+    package let makeContent: @MainActor (AnyHashable?) -> Content?
+
+    /// A group whose windows all show the same content.
+    ///
+    /// - Parameters:
+    ///   - title: The windows' title.
+    ///   - id: Identifies the group; by default, its title.
+    ///   - content: The view each window shows.
+    public init(
+        _ title: String, id: String? = nil,
+        @ViewBuilder content: @escaping @MainActor () -> Content
+    ) {
+        self.title = title
+        self.id = id ?? title
+        valueType = nil
+        makeContent = { _ in content() }
+    }
+
+    /// A group with a window for each value of a type.
+    ///
+    /// - Parameters:
+    ///   - title: The windows' title.
+    ///   - id: Identifies the group; by default, the value type's name.
+    ///   - type: The type of value each window shows.
+    ///   - content: The view for one value.
+    public init<Value: Hashable & Codable & Sendable>(
+        _ title: String, id: String? = nil, for type: Value.Type,
+        @ViewBuilder content: @escaping @MainActor (Value) -> Content
+    ) {
+        self.title = title
+        self.id = id ?? "\(Value.self)"
+        valueType = Value.self
+        makeContent = { value in (value?.base as? Value).map(content) }
+    }
+
+    /// Primitive scenes have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+/// A scene with menu commands added. Apply it with ``Scene/commands(content:)``.
+public struct CommandsScene<Base: Scene, Content: Commands>: Scene {
+    package let base: Base
+    package let content: @MainActor () -> Content
+
+    /// Primitive scenes have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+extension Scene {
+    /// Adds commands to the app's menus while this scene is part of the app.
+    ///
+    /// The commands are built again whenever a model they read changes, so titles and enabled
+    /// states follow the app's state.
+    public func commands<Content: Commands>(
+        @CommandsBuilder content: @escaping @MainActor () -> Content
+    ) -> CommandsScene<Self, Content> {
+        CommandsScene(base: self, content: content)
+    }
+}

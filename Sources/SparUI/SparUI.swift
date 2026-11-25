@@ -9,37 +9,45 @@
     import SparHost
 #endif
 
-/// A Spar app: the root view, and the entry point that runs it.
+/// A Spar app: its scenes, and the entry point that runs them.
 ///
 /// ```swift
 /// @main
 /// struct CounterApp: App {
-///     var body: some View { Counter() }
+///     var body: some Scene {
+///         WindowGroup("Counter") { Counter() }
+///     }
 /// }
 /// ```
 @MainActor
 public protocol App {
-    /// The type of the root view.
-    associatedtype Body: View
+    /// The type of the app's scenes.
+    associatedtype Body: Scene
 
     /// Creates the app.
     init()
 
-    /// The root view.
-    @ViewBuilder var body: Body { get }
+    /// The app's scenes: its kinds of window, and their commands.
+    @SceneBuilder var body: Body { get }
 }
 
 extension App {
     /// Runs the app on the current platform's backend.
     ///
-    /// In WebAssembly, the app mounts in the page that loaded it. On macOS, it opens in a
-    /// window of its own. Other platforms' hosts come later; there, `main()` prints how to run
-    /// the app instead.
+    /// In WebAssembly, the page shows the first ``WindowGroup`` without a value type. On macOS,
+    /// the app opens that group's window and the others on request, with the app's commands in
+    /// the menu bar. Other platforms' hosts come later; there, `main()` prints how to run the app
+    /// instead.
     @MainActor public static func main() {
         #if os(WASI)
-            WasmHost.run { Self().body }
+            let scenes = SceneContents(Self().body)
+            guard let group = scenes.windowGroups.first(where: { $0.groupValueType == nil }) else {
+                print("[Spar] error: \(Self.self) has no WindowGroup without a value type to show")
+                return
+            }
+            WasmHost.run { group.makeView(for: nil) ?? EmptyView() }
         #elseif os(macOS)
-            DesktopHost.run(title: Self.windowTitle) { Self().body }
+            DesktopApplication.run(name: Self.appName) { Self().body }
         #else
             print(
                 "\(Self.self) runs in the browser: build it with the Swift SDK for WebAssembly "
@@ -47,8 +55,8 @@ extension App {
         #endif
     }
 
-    /// The type's name without a trailing "App": `CounterApp` opens a window titled "Counter".
-    static var windowTitle: String {
+    /// The type's name without a trailing "App": `CounterApp` is "Counter".
+    static var appName: String {
         let name = "\(Self.self)"
         return name.hasSuffix("App") && name.count > 3 ? String(name.dropLast(3)) : name
     }

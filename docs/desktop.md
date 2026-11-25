@@ -3,6 +3,51 @@
 On macOS, a Spar app runs as a native process: Swift drives a `WKWebView` in a window of its own, and the same renderer as in the browser draws the page.
 `swift run Counter` opens Counter this way.
 
+## Scenes and windows
+
+An app's `body` lists its scenes.
+Each `WindowGroup` is a kind of window: one without a value type opens at launch if it's the first, and one `for` a value type opens a window per value.
+
+```swift
+var body: some Scene {
+    WindowGroup("Workspace") { ContentView(model: model) }
+    WindowGroup("Record", for: Record.ID.self) { id in RecordView(id: id, model: model) }
+}
+```
+
+- Each window is a `DesktopHost` with its own runtime; windows share state through the app's models.
+- `@Environment(\.openWindow)` opens a group's window by id, or the window for a value; a value whose window is already open brings that window to the front.
+  `@Environment(\.dismissWindow)` closes the window a view is in.
+- The first window of each group saves its frame and reopens where it was, by the name `Spar <group id>`.
+- In the browser, the page shows the first group without a value type, and opening a window reports a warning.
+
+## Menus
+
+`.commands { }` on a scene adds commands to the menu bar: `CommandMenu` for a menu of its own, and `CommandGroup(before:after:replacing:)` next to a standard group (`.appInfo`, `.newItem`, `.saveItem`, `.help`).
+Their items are views: a `Button` is a command, a `Toggle` a command with a checkmark, and a `Divider` a separator.
+`.keyboardShortcut(_:modifiers:)` gives a command its key equivalent, and `.disabled(_:)` greys it out.
+
+The host builds the menu bar under Observation tracking, so when a model the commands read changes, the menu bar is built again and titles, enabled states and checkmarks follow.
+Commands read the app's models, not `@State`; commands that act on the frontmost window come with focus.
+
+The standard menus are always there: the app menu (About, Hide, Hide Others, Show All, Quit), File (Close, with the `.newItem` and `.saveItem` groups), Edit (Undo, Redo, Cut, Copy, Paste, Select All), Window (Minimize, Zoom, Bring All to Front), and Help when it has commands.
+The Edit commands work in text fields, and the Swift binding follows each one.
+
+## File panels
+
+`@Environment(\.openPanel)` and `@Environment(\.savePanel)` show the system's open and save panels attached to the view's window, and return the chosen paths:
+
+```swift
+let paths = await openPanel(types: ["json"], allowsMultiple: false)
+```
+
+The browser doesn't support them yet: they report a warning and return nothing.
+
+## Window chrome
+
+Windows have a unified, transparent title bar with the page running underneath it.
+The host sets the CSS variable `--spar-safe-area-top` to the title bar's height, and the page pads its content by it, so nothing starts under the title bar.
+
 ## Pieces
 
 - **`DesktopHost`** (`SparHost`) owns the web view, serves the page, and carries frames and messages.
@@ -50,7 +95,11 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 
 ## Tests
 
-`Tests/SparHostTests` drives real, offscreen web views under `swift test` on macOS:
+`Tests/SparHostTests` drives real, offscreen web views and windows under `swift test` on macOS:
+
+- menus: commands appear among the standard menus, follow their model, and run their actions;
+- windows: groups open windows, a value finds its window, views open and close windows through their environment, a group's window reopens where it was, and the title bar is unified with the page starting below it;
+- the Edit menu's copy, cut, paste and undo in a text field, with the binding following (the test saves and restores the clipboard);
 
 - an app mounts and answers clicks;
 - fast typing over real IPC, with the host delaying each answer by a few milliseconds, never loses a keystroke: the page checks before every keystroke that the field still holds everything typed, and the final value and cursor are checked too;

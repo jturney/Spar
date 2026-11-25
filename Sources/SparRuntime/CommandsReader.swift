@@ -1,0 +1,158 @@
+import SparCore
+
+/// One item of a menu, read from the views in a ``CommandMenu`` or ``CommandGroup``.
+@MainActor
+package struct MenuItemDescription {
+    package enum Kind {
+        /// A command; performing it runs the action.
+        case action(@MainActor () -> Void)
+        /// A command with a checkmark; performing it flips the binding.
+        case toggle(Binding<Bool>)
+        /// A separator.
+        case separator
+    }
+
+    package var kind: Kind
+    package var title: String
+    package var shortcut: KeyboardShortcut?
+    package var isEnabled: Bool
+
+    /// Whether the item shows a checkmark.
+    package var isOn: Bool {
+        if case .toggle(let binding) = kind {
+            return binding.wrappedValue
+        }
+        return false
+    }
+}
+
+/// Every command in an app's ``Commands``, read into plain descriptions for a host to show.
+@MainActor
+package struct CommandsDescription {
+    package struct Menu {
+        package var name: String
+        package var items: [MenuItemDescription]
+    }
+
+    package struct Group {
+        package var placement: CommandGroupPlacement
+        package var position: CommandGroup<EmptyView>.Position
+        package var items: [MenuItemDescription]
+    }
+
+    package var menus: [Menu] = []
+    package var groups: [Group] = []
+
+    /// Reads commands and everything inside them.
+    package init(_ commands: [any Commands]) {
+        for command in commands {
+            read(command)
+        }
+    }
+
+    /// The items placed relative to a standard group.
+    package func items(
+        _ position: CommandGroup<EmptyView>.Position, _ placement: CommandGroupPlacement
+    ) -> [MenuItemDescription]? {
+        let matching = groups.filter { $0.placement == placement && $0.position == position }
+        return matching.isEmpty ? nil : matching.flatMap(\.items)
+    }
+
+    private mutating func read(_ commands: any Commands) {
+        if let tuple = commands as? any TupleCommandsProtocol {
+            for child in tuple.childCommands {
+                read(child)
+            }
+        } else if let menu = commands as? any CommandMenuProtocol {
+            menus.append(Menu(name: menu.menuName, items: menuItems(in: menu.menuContent)))
+        } else if let group = commands as? any CommandGroupProtocol {
+            groups.append(
+                Group(
+                    placement: group.groupPlacement, position: group.groupPosition,
+                    items: menuItems(in: group.groupContent)))
+        } else if !commands.isPrimitiveCommands {
+            read(commands.erasedCommandsBody)
+        }
+    }
+}
+
+/// The menu items a view describes: buttons, toggles and dividers, through any structure and
+/// composite views. Views that aren't commands are ignored.
+@MainActor
+package func menuItems(in view: any View) -> [MenuItemDescription] {
+    var items: [MenuItemDescription] = []
+    collectMenuItems(view, isEnabled: true, shortcut: nil, into: &items)
+    return items
+}
+
+@MainActor
+private func collectMenuItems(
+    _ view: any View, isEnabled: Bool, shortcut: KeyboardShortcut?,
+    into items: inout [MenuItemDescription]
+) {
+    if let optional = view as? any OptionalViewProtocol {
+        if let wrapped = optional.wrappedView {
+            collectMenuItems(wrapped, isEnabled: isEnabled, shortcut: shortcut, into: &items)
+        }
+    } else if let tuple = view as? any TupleViewProtocol {
+        for child in tuple.childViews {
+            collectMenuItems(child, isEnabled: isEnabled, shortcut: nil, into: &items)
+        }
+    } else if let conditional = view as? any ConditionalViewProtocol {
+        collectMenuItems(
+            conditional.activeBranch.view, isEnabled: isEnabled, shortcut: shortcut, into: &items)
+    } else if let forEach = view as? any ForEachProtocol {
+        for item in forEach.identifiedViews {
+            collectMenuItems(item.view, isEnabled: isEnabled, shortcut: nil, into: &items)
+        }
+    } else if let modified = view as? any ModifiedContentProtocol {
+        var enabled = isEnabled
+        var key = shortcut
+        var modifier = modified.viewModifier
+        var isActive = true
+        while let conditional = modifier as? any ConditionalModifierProtocol {
+            isActive = isActive && conditional.isActive
+            modifier = conditional.wrappedModifier
+        }
+        if isActive, let disabled = modifier as? DisabledModifier, disabled.isDisabled {
+            enabled = false
+        }
+        if isActive, let keyboard = modifier as? KeyboardShortcutModifier {
+            key = keyboard.shortcut
+        }
+        collectMenuItems(modified.contentView, isEnabled: enabled, shortcut: key, into: &items)
+    } else if let button = view as? any ButtonProtocol {
+        items.append(
+            MenuItemDescription(
+                kind: .action(button.buttonAction), title: plainText(of: button.labelView),
+                shortcut: shortcut, isEnabled: isEnabled))
+    } else if let toggle = view as? Toggle {
+        items.append(
+            MenuItemDescription(
+                kind: .toggle(toggle.isOn), title: toggle.title, shortcut: shortcut,
+                isEnabled: isEnabled))
+    } else if view is Divider {
+        items.append(
+            MenuItemDescription(kind: .separator, title: "", shortcut: nil, isEnabled: true))
+    } else if !view.isPrimitive {
+        collectMenuItems(view.erasedBody, isEnabled: isEnabled, shortcut: shortcut, into: &items)
+    }
+}
+
+/// The text a label shows, for a menu item's title.
+@MainActor
+private func plainText(of view: any View) -> String {
+    if let text = view as? Text {
+        return text.content
+    }
+    if let modified = view as? any ModifiedContentProtocol {
+        return plainText(of: modified.contentView)
+    }
+    if let tuple = view as? any TupleViewProtocol {
+        return tuple.childViews.map(plainText(of:)).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+    if !view.isPrimitive {
+        return plainText(of: view.erasedBody)
+    }
+    return ""
+}

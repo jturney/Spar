@@ -20,11 +20,14 @@ private struct Gallery: View {
             HStack(spacing: 8) {
                 Button("Save") {}
                 Button("Cancel") {}
+                Button("Delete") {}.disabled(true)
             }
             Toggle("Notifications", isOn: .constant(false))
             Toggle("Monthly summary", isOn: .constant(true))
             TextField("Placeholder", text: .constant(""))
             TextField("Name", text: .constant("Ada Lovelace"))
+            TextField("Locked", text: .constant("Read only")).disabled(true)
+            Divider()
             HStack {
                 Text("Leading")
                 Spacer()

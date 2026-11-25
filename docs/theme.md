@@ -49,6 +49,8 @@ Inter is the decided face, as the Handoff's visual defaults record.
 - **Button:** filled with the accent color, 32 px tall, with hover and pressed states.
 - **Toggle:** the title, then a switch drawn in CSS; `aria-checked` sets its state.
 - **Text field:** a bordered field, 32 px tall and at least 200 px wide, with a placeholder color that meets AA.
+- **Disabled controls:** secondary text on the control color; a disabled switch's track takes the control color too.
+- **Divider:** `--spar-color-divider`, a decorative color with no contrast pair.
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
 
 ## Screenshots
