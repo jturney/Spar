@@ -15,6 +15,8 @@ export interface RendererOptions {
   send: (message: string) => void;
   /** The plugin renderers available. Defaults to none. */
   registry?: PluginRegistry;
+  /** The module URL of each plugin's renderer, by namespace, when no `registry` is given. */
+  plugins?: Record<string, string>;
 }
 
 /**
@@ -30,7 +32,7 @@ export class Renderer {
 
   constructor(options: RendererOptions) {
     this.send = options.send;
-    this.registry = options.registry ?? new PluginRegistry();
+    this.registry = options.registry ?? new PluginRegistry(options.plugins);
     this.root = options.root;
     options.root.classList.add("spar-root");
     this.session = new Session(options.root, options.send, this.registry);

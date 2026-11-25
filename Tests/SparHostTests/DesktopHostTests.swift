@@ -1,6 +1,7 @@
 #if os(macOS)
     import Foundation
     import SparCore
+    import SparRuntime
     import Testing
     import WebKit
 
@@ -41,6 +42,45 @@
         }
     }
 
+    private struct Badge: PluginElement {
+        static let kind = "test/badge"
+        let label: String
+        func describe(into element: inout PluginElementDescription) {
+            element.attributes["label"] = .string(label)
+        }
+    }
+
+    private enum TestPlugin: FrameworkPlugin {
+        static let id = "test"
+        static let protocolVersions = 2...2
+        static func register(in registry: inout PluginRegistry) {
+            registry.addElement(Badge.self)
+        }
+    }
+
+    private struct Badges: View {
+        @State private var shown = false
+
+        var body: some View {
+            VStack {
+                Button("Show") { shown = true }
+                if shown {
+                    Badge(label: "one")
+                    Badge(label: "two")
+                }
+            }
+        }
+    }
+
+    /// A plugin renderer, as a plugin module would ship it: it counts its loads and defines its
+    /// element, which shows its label once upgraded.
+    private let testPluginModule = """
+        globalThis.__testLoads = (globalThis.__testLoads ?? 0) + 1;
+        customElements.define("spar-test-badge", class extends HTMLElement {
+          connectedCallback() { this.textContent = "badge " + this.getAttribute("label"); }
+        });
+        """
+
     /// Integration tests: a real WKWebView, offscreen, with real IPC between Swift and the page.
     @MainActor
     @Suite(.serialized, .timeLimit(.minutes(1)))
@@ -71,6 +111,28 @@
         private func text(_ host: DesktopHost) async throws -> String {
             try await run(host, "return document.getElementById('app').innerText;") as? String
                 ?? ""
+        }
+
+        @Test func aPluginsRendererLoadsOverAppTheFirstTimeItsElementAppears() async throws {
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-plugins-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try Data(testPluginModule.utf8).write(to: folder.appendingPathComponent("test.js"))
+
+            let host = DesktopHost(
+                focusedValues: nil, plugins: [TestPlugin.self], pluginDirectory: folder
+            ) { Badges() }
+            host.load()
+            try await waitFor(host, "document.querySelector('button')")
+            #expect(try await run(host, "return globalThis.__testLoads ?? 0;") as? Int == 0)
+            _ = try await run(host, "document.querySelector('button').click();")
+            try await waitFor(
+                host,
+                "[...document.querySelectorAll('spar-test-badge')].map((b) => b.textContent).join() === 'badge one,badge two'"
+            )
+            #expect(try await run(host, "return globalThis.__testLoads;") as? Int == 1)
+            #expect(!host.reports.contains { $0.level == .error })
         }
 
         @Test func anAppMountsAndAnswersClicks() async throws {

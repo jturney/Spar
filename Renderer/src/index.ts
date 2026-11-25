@@ -11,5 +11,6 @@ export {
   ProtocolError,
   type Value,
 } from "./protocol.ts";
-export { PluginRegistry } from "./registry.ts";
+export { SparElement } from "./plugin.ts";
+export { PluginRegistry, pluginTag } from "./registry.ts";
 export { Renderer, type RendererOptions } from "./renderer.ts";

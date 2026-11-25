@@ -33,8 +33,7 @@ payload     sequence of ops, applied in order
 - A **value** is a tag byte then data: `0` null (removes), `1` false, `2` true, `3` integer (zigzag varint), `4` float64 little-endian, `5` string (sid).
   Floats are carried bit-exact, including NaN payloads and the sign of zero.
 - String bytes must be valid UTF-8.
-- The renderer applies a whole frame synchronously before the browser paints.
-  Patches for a subtree whose plugin is still loading are queued and applied, in order, once it loads.
+- The renderer applies a whole frame synchronously before the browser paints, including patches to plugin elements whose renderer is still loading; see "Plugin elements".
 
 ## Ops
 
@@ -127,7 +126,7 @@ The root can't be inserted or removed.
 
 **Kinds.** An HTML kind matches `[a-z][a-z0-9-]*`.
 `svg` and kinds written `svg:<name>`, where the name matches `[a-zA-Z][a-zA-Z0-9-]*` (`svg:path`, `svg:linearGradient`), are created in the SVG namespace.
-A kind containing `/` is a plugin kind; its namespace is the part before the `/`.
+A kind containing `/` is a plugin kind, `namespace/name`, each part matching `[a-z][a-z0-9-]*` (`forbiddenKind` otherwise); its namespace must be one the page can load (`unknownPlugin` otherwise).
 The kinds `script`, `iframe`, `object`, `embed`, `base`, `link`, `meta` and `style`, with or without `svg:`, are forbidden.
 
 **`setProp`.** A key is an attribute name unless it starts with `.`, in which case the rest is a DOM property name (`.checked`, `.indeterminate`).
@@ -173,6 +172,13 @@ A `popstate` listener on the root is attached to the window, and forwards the st
 
 **The title.** Setting `data-spar-title` on the root also sets `document.title` to its value.
 
+**Plugin elements.** A plugin kind `namespace/name` creates the custom element `spar-namespace-name` (`charts/line` is `<spar-charts-line>`).
+The first time an element of a namespace is created, the renderer imports that plugin's renderer module, once; the module defines the custom element, and the browser upgrades every such element in place.
+Until then the element is a plain, inert element, and every patch applies to it at once: attributes, properties, children and listeners.
+A `call` on a plugin element names one of the element's own methods: an identifier that isn't a member every element has, such as `remove` (`unknownMethod` otherwise); before the element is defined, its calls wait and then run in order.
+If a module fails to load, the renderer sends one `error` with code `pluginLoadFailed` and offset 0, since no frame is at fault, and that plugin's elements stay inert.
+`hello`'s `plugins` lists the namespaces whose renderers the page can load, loaded or not.
+
 **Sizes.** `listen <node> "resize"` watches the element with the renderer's one `ResizeObserver`, and `unlisten`, or removing the node, stops watching it.
 The renderer sends the content-box sizes the observer reports, one `sizes` message for each of its callbacks, so at most one per rendering frame.
 An element that isn't rendered, such as one inside an element with `display: none`, isn't reported, so Swift keeps its last size rather than seeing zero.
@@ -202,6 +208,7 @@ It assigns the value only when it differs from the current one, so the cursor do
 | `unknownMethod` | A `call` method outside the allowed four |
 | `invalidValue` | A malformed key or event name, a bool style, or a property assignment that threw |
 | `unknownPlugin` | A plugin kind whose namespace has no renderer |
+| `pluginLoadFailed` | Sent on its own, with offset 0, when a plugin's renderer module fails to load |
 
 ## Fixtures
 
@@ -214,5 +221,5 @@ The renderer rejects frames with a version it doesn't support and sends an `erro
 New ops or fields mean a version bump.
 Swift doesn't send patches until it has the `hello` message.
 
-**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`.
+**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`; then plugin elements as custom elements, calls to their own methods, the `pluginLoadFailed` error, and `hello`'s `plugins` as the loadable namespaces.
 v2 stays open through phase 2, collecting that phase's additions, and is frozen when phase 2 ends.

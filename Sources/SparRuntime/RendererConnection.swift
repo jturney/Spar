@@ -30,6 +30,8 @@ public final class RendererConnection {
     private let logRenders: Bool
     private let focusedValues: FocusedValueStore?
     private let mirrorsHistory: Bool
+    /// The plugin modules the app registered.
+    private let plugins: PluginRegistry
 
     /// The navigation history of this connection's window or page. It exists from the start,
     /// so a host can show it before the renderer says `hello`.
@@ -44,6 +46,8 @@ public final class RendererConnection {
     ///   - diagnostics: Which development checks the runtime runs.
     ///   - logRenders: Whether to report each view that re-renders, and why, at
     ///     ``Level/debug``.
+    ///   - plugins: The plugin modules the app uses; each that can't be registered is reported
+    ///     as an error, and its elements render nothing.
     ///   - send: Delivers one encoded frame to the renderer, in order.
     ///   - report: Receives warnings and errors, and render records when `logRenders` is on.
     ///   - mount: Mounts the app's root view on the new runtime.
@@ -51,23 +55,35 @@ public final class RendererConnection {
         scheduler: any FrameScheduler = TaskFrameScheduler(),
         diagnostics: RuntimeDiagnostics = .forThisBuild,
         logRenders: Bool = false,
+        plugins: [any FrameworkPlugin.Type] = [],
         send: @escaping @MainActor ([UInt8]) -> Void,
         report: @escaping @MainActor (Level, String) -> Void,
         mount: @escaping @MainActor (Runtime) -> Void
     ) {
         self.init(
             scheduler: scheduler, diagnostics: diagnostics, logRenders: logRenders,
-            focusedValues: nil, mirrorsHistory: true, send: send, report: report, mount: mount)
+            focusedValues: nil, mirrorsHistory: true, plugins: plugins, send: send,
+            report: report, mount: mount)
     }
 
     /// Creates a connection whose runtime publishes `.focusedSceneValue`s to a host's store.
     package init(
         scheduler: any FrameScheduler, diagnostics: RuntimeDiagnostics, logRenders: Bool,
         focusedValues: FocusedValueStore?, mirrorsHistory: Bool,
+        plugins: [any FrameworkPlugin.Type] = [],
         send: @escaping @MainActor ([UInt8]) -> Void,
         report: @escaping @MainActor (Level, String) -> Void,
         mount: @escaping @MainActor (Runtime) -> Void
     ) {
+        var registry = PluginRegistry()
+        for plugin in plugins {
+            do {
+                try registry.register(plugin)
+            } catch {
+                report(.error, error.description)
+            }
+        }
+        self.plugins = registry
         self.focusedValues = focusedValues
         self.mirrorsHistory = mirrorsHistory
         self.scheduler = scheduler
@@ -88,8 +104,15 @@ public final class RendererConnection {
             return
         }
         switch message {
-        case .hello(let versions, _, let location):
+        case .hello(let versions, let rendererPlugins, let location):
             history.initialFragment = location
+            for namespace in plugins.kinds.keys.sorted() where !rendererPlugins.contains(namespace)
+            {
+                report(
+                    .error,
+                    "the page has no renderer for plugin \"\(namespace)\", which the app registers; "
+                        + "its elements won't show")
+            }
             guard versions.contains(Int(FrameHeader.protocolVersion)) else {
                 report(
                     .error,
@@ -112,6 +135,7 @@ public final class RendererConnection {
                 layoutOverlay: layoutOverlay,
                 // A browser page has no menus, so the page's own shortcut toggles the overlay.
                 overlayShortcut: mirrorsHistory,
+                plugins: plugins,
                 onRender: onRender,
                 onWarning: { report(.warning, $0) })
             self.runtime = runtime

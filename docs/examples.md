@@ -25,6 +25,8 @@ The script needs:
 
 It builds into `.build/wasm`, apart from native builds, and writes the page to `.build/examples/<Product>/web/`.
 
+Plugin renderers from `Renderer/src/plugins/` are built into the page's `plugins/` folder, and the page loads each the first time one of its elements appears; see `docs/plugins.md`.
+
 ### The Wasm stack
 
 Every Spar Wasm app needs a larger stack than wasm-ld's default of 64 KB, which has nothing below it: a deep view tree in a debug build overflowed it and silently corrupted the heap.

@@ -221,8 +221,36 @@ export class FakeResizeObserver {
   }
 }
 
+/** The custom element registry: definitions, and promises waiting for them. */
+export class FakeCustomElements {
+  private readonly definitions = new Map<string, unknown>();
+  private readonly waiting = new Map<string, (() => void)[]>();
+
+  get(name: string): unknown {
+    return this.definitions.get(name);
+  }
+  define(name: string, constructor: unknown): void {
+    this.definitions.set(name, constructor);
+    for (const resolve of this.waiting.get(name) ?? []) {
+      resolve();
+    }
+    this.waiting.delete(name);
+  }
+  whenDefined(name: string): Promise<void> {
+    if (this.definitions.has(name)) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.waiting.set(name, [...(this.waiting.get(name) ?? []), resolve]);
+    });
+  }
+}
+
 export class FakeWindow {
   readonly ResizeObserver = FakeResizeObserver;
+  readonly customElements = new FakeCustomElements();
+  /** The members every element has, as far as plugin calls are checked against them. */
+  readonly HTMLElement = { prototype: { remove() {}, focus() {}, insertAdjacentHTML() {} } };
   readonly entries: { state: unknown; url: string }[] = [{ state: null, url: "" }];
   position = 0;
   readonly location = { hash: "" };

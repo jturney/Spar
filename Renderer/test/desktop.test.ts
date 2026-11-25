@@ -57,6 +57,9 @@ describe("the desktop host's committed assets", () => {
     }
     // index.html and page.css are written by hand; everything else is built.
     const built = new Set([...fresh.keys(), "index.html", "page.css"]);
-    assert.deepEqual(readdirSync(webDirectory).filter((name) => !built.has(name)), [], "no stray files");
+    const present = readdirSync(webDirectory, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name).slice(webDirectory.length + 1));
+    assert.deepEqual(present.filter((name) => !built.has(name)), [], "no stray files");
   });
 });

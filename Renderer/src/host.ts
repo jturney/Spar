@@ -9,6 +9,8 @@ export interface StartOptions {
   load: () => Promise<{ instance: WebAssembly.Instance }>;
   /** The plugin renderers available. Defaults to none. */
   registry?: PluginRegistry;
+  /** The module URL of each plugin's renderer, by namespace, when no `registry` is given. */
+  plugins?: Record<string, string>;
   /** Logs each view that re-renders, and why, to the console. Defaults to off. */
   logRenders?: boolean;
 }
@@ -63,6 +65,7 @@ export async function startSpar(options: StartOptions): Promise<Renderer> {
     root: options.root,
     send,
     ...(options.registry === undefined ? {} : { registry: options.registry }),
+    ...(options.plugins === undefined ? {} : { plugins: options.plugins }),
   });
   renderer.start();
   return renderer;

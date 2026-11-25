@@ -29,9 +29,16 @@ public protocol App {
 
     /// The app's scenes: its kinds of window, and their commands.
     @SceneBuilder var body: Body { get }
+
+    /// The plugin modules the app uses, such as charts; each must be registered for its elements
+    /// to show. None by default.
+    static var plugins: [any FrameworkPlugin.Type] { get }
 }
 
 extension App {
+    /// No plugins.
+    public static var plugins: [any FrameworkPlugin.Type] { [] }
+
     /// Runs the app on the current platform's backend.
     ///
     /// In WebAssembly, the page shows the first ``WindowGroup`` without a value type. On macOS,
@@ -45,9 +52,9 @@ extension App {
                 print("[Spar] error: \(Self.self) has no WindowGroup without a value type to show")
                 return
             }
-            WasmHost.run { group.makeView(for: nil) ?? EmptyView() }
+            WasmHost.run(plugins: Self.plugins) { group.makeView(for: nil) ?? EmptyView() }
         #elseif os(macOS)
-            DesktopApplication.run(name: Self.appName) { Self().body }
+            DesktopApplication.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #else
             print(
                 "\(Self.self) runs in the browser: build it with the Swift SDK for WebAssembly "

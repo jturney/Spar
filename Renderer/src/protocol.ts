@@ -89,8 +89,14 @@ export type ApplyErrorCode =
   | "invalidValue"
   | "unknownPlugin";
 
+/**
+ * A failure that isn't any frame's fault, sent on its own with offset 0: a plugin's renderer
+ * that didn't load.
+ */
+export type AsyncErrorCode = "pluginLoadFailed";
+
 /** Every code the renderer reports in an `error` message. */
-export type ErrorCode = DecodeErrorCode | ApplyErrorCode;
+export type ErrorCode = DecodeErrorCode | ApplyErrorCode | AsyncErrorCode;
 
 /** A rejected frame or op: what went wrong and the frame-relative byte offset where. */
 export class ProtocolError extends Error {

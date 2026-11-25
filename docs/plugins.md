@@ -1,0 +1,84 @@
+# Plugins
+
+Spar has two kinds of plugin.
+
+- **Modules** are Swift packages linked into the app, on both backends, whose views compose with the app's like any view, bindings included: forms, data grids and charts are modules.
+  Their renderer code is a JavaScript module the page loads the first time one of their elements appears.
+- **Extensions** are loaded at runtime and isolated: each runs its own Spar runtime and renders into a slot the app gives it.
+  They are task F2.8a and aren't built yet.
+
+This page describes modules.
+
+## A module's Swift side
+
+A module's views are primitives conforming to `PluginElement`, each with a kind `namespace/name`, and a type conforming to `FrameworkPlugin` registers them:
+
+```swift
+public struct LineChart: PluginElement {
+    public static let kind = "charts/line"
+    let points: [Double]
+
+    public func describe(into element: inout PluginElementDescription) {
+        element.properties["points"] = .string(points.map(String.init).joined(separator: " "))
+        element.actions["select"] = { event in ... }
+        element.fillsWidth = true
+    }
+}
+
+public enum ChartsPlugin: FrameworkPlugin {
+    public static let id = "charts"
+    public static let protocolVersions = 2...2
+    public static func register(in registry: inout PluginRegistry) {
+        registry.addElement(LineChart.self)
+    }
+}
+```
+
+An element describes its attributes, its DOM properties, the events it handles, any views inside it, and whether it fills the width or height it's offered.
+
+An app lists its modules in `App.plugins`:
+
+```swift
+@main
+struct Workspace: App {
+    static var plugins: [any FrameworkPlugin.Type] { [ChartsPlugin.self] }
+    var body: some Scene { ... }
+}
+```
+
+- A module whose `protocolVersions` doesn't include the runtime's is refused, with an error naming both: `plugin "charts" speaks protocol 1...1, but this runtime speaks 2`.
+- An element whose plugin isn't registered, or whose kind its plugin didn't add, renders nothing and reports a warning once, naming the plugin to add.
+- When the renderer says `hello`, the runtime reports any registered plugin whose renderer the page can't load.
+
+## A module's renderer
+
+The renderer is `Renderer/src/plugins/<namespace>.ts`, which defines a custom element for each kind: `charts/line` is `<spar-charts-line>`.
+Extending `SparElement` (from the renderer bundle) and calling `adoptProperties` keeps properties Swift set before the module loaded:
+
+```ts
+import { SparElement } from "../plugin.ts";
+
+class LineChart extends SparElement {
+  set points(value: string) { ... }
+  connectedCallback() {
+    this.adoptProperties("points");
+  }
+}
+customElements.define("spar-charts-line", LineChart);
+```
+
+The renderer creates a plugin's elements at once and applies every patch to them, then upgrades them in place when the module defines them, so nothing waits except calls to the element's own methods, which run in order once it's defined.
+See "Plugin elements" in `docs/protocol.md`.
+
+## Where renderers are served
+
+`npm run build` builds each plugin renderer into `Sources/SparHost/Web/plugins/<namespace>.js`, which the desktop host serves from `app://spar/plugins/` and lists in `app://spar/plugins.json`; the page reads that list before it starts the renderer.
+The example script builds them into each example's `web/plugins/` and passes the list to `startSpar`.
+A module's renderer is downloaded only when one of its elements first appears: an app that never shows a chart never downloads the charts code.
+
+## Tests
+
+- `PluginTests` and `RendererConnectionTests`: registration, refusal, unregistered kinds, and an element's attributes, properties, events and content.
+- `Renderer/test/plugins.test.ts`: custom element names, one load per plugin, calls that wait for the definition, call validation, and `pluginLoadFailed`.
+- `Renderer/browser/plugins.spec.ts`, with the test plugin in `Renderer/test-plugins/`: in Chromium and WebKit, the module isn't requested before its element appears, is requested once, and gets the properties and calls sent before it loaded.
+- `DesktopHostTests`: a plugin renderer loads over `app://` in a real window, once for two elements.

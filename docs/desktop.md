@@ -89,7 +89,7 @@ The web view loads only `app://spar/`, which the host serves itself; nothing com
 
 - `index.html` and `page.css` are written by hand.
   `spar-desktop.js`, `spar.css` and the font are written into `Sources/SparHost/Web/` by `npm run build` and committed; a renderer test fails, and CI fails, if they differ from a fresh build.
-- Only plain file names in that folder are served, so a request can't reach anything else.
+- Only plain file names in that folder are served, so a request can't reach anything else; plugin renderers are served as `plugins/<name>.js` from its `plugins` folder, and `plugins.json` lists them (see `docs/plugins.md`).
 - Every response carries a Content Security Policy that allows nothing but `app:`, and the page repeats it in a meta tag: no inline scripts or styles, no `eval`, no network.
   The renderer sets styles through the CSSOM, which the policy allows.
 - The navigation delegate cancels any navigation that isn't `app://spar/`, including links that would open a new window.

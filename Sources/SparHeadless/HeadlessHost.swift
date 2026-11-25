@@ -66,8 +66,18 @@ public final class HeadlessHost {
     /// window's do, and which may toggle the layout overlay with the browser page's shortcut.
     package init(
         diagnostics: RuntimeDiagnostics = .forThisBuild, delivery: Delivery = .immediate,
-        focusedValues: FocusedValueStore?, location: String = "", overlayShortcut: Bool = false
+        focusedValues: FocusedValueStore?, location: String = "", overlayShortcut: Bool = false,
+        plugins: [any FrameworkPlugin.Type] = []
     ) {
+        var registry = PluginRegistry()
+        var refused: [String] = []
+        for plugin in plugins {
+            do {
+                try registry.register(plugin)
+            } catch {
+                refused.append(error.description)
+            }
+        }
         self.delivery = delivery
         // Like the browser, the headless page keeps history entries of its own.
         runtime = Runtime(
@@ -76,10 +86,11 @@ public final class HeadlessHost {
             diagnostics: diagnostics,
             focusedValues: focusedValues,
             history: nil, mirrorsHistory: true, layoutOverlay: nil,
-            overlayShortcut: overlayShortcut,
+            overlayShortcut: overlayShortcut, plugins: registry,
             onRender: { [weak self] record in self?.renders.append(record) },
             onWarning: { [weak self] warning in self?.warnings.append(warning) })
         runtime?.navigationHistory.initialFragment = location
+        warnings += refused
         tree.location = location
     }
 

@@ -23,9 +23,9 @@ import Testing
         let scheduler = ManualFrameScheduler()
         var connection: RendererConnection!
 
-        init(logRenders: Bool = false) {
+        init(logRenders: Bool = false, plugins: [any FrameworkPlugin.Type] = []) {
             connection = RendererConnection(
-                scheduler: scheduler, logRenders: logRenders,
+                scheduler: scheduler, logRenders: logRenders, plugins: plugins,
                 send: { [unowned self] bytes in
                     do { try self.tree.apply(bytes) } catch { Issue.record("\(error)") }
                 },
@@ -46,6 +46,40 @@ import Testing
         harness.connection.receive(#"{"t":"hello","protocol":[2,2]}"#)
         #expect(harness.mounts == 1)
         #expect(harness.button.map { harness.tree.textContent(of: $0.id) } == "Count: 0")
+    }
+
+    enum ChartsPlugin: FrameworkPlugin {
+        static let id = "charts"
+        static let protocolVersions = 2...2
+        static func register(in registry: inout PluginRegistry) {}
+    }
+
+    enum OldPlugin: FrameworkPlugin {
+        static let id = "old"
+        static let protocolVersions = 1...1
+        static func register(in registry: inout PluginRegistry) {}
+    }
+
+    @Test func aPluginTheRuntimeRefusesIsReportedWhenTheConnectionStarts() {
+        let harness = Harness(plugins: [OldPlugin.self])
+        #expect(harness.reports.map(\.0) == [.error])
+        #expect(
+            harness.reports.first?.1
+                == #"plugin "old" speaks protocol 1...1, but this runtime speaks 2"#)
+    }
+
+    @Test func aRegisteredPluginThePageCantRenderIsReportedAtHello() {
+        let harness = Harness(plugins: [ChartsPlugin.self])
+        harness.connection.receive(#"{"t":"hello","protocol":[2,2],"plugins":["charts"]}"#)
+        #expect(harness.reports.isEmpty)
+
+        let missing = Harness(plugins: [ChartsPlugin.self])
+        missing.connection.receive(#"{"t":"hello","protocol":[2,2],"plugins":[]}"#)
+        #expect(
+            missing.reports.map(\.1) == [
+                #"the page has no renderer for plugin "charts", which the app registers; its elements won't show"#
+            ])
+        #expect(missing.mounts == 1, "the app still runs")
     }
 
     @Test func aRendererThatDoesntSpeakThisVersionIsReportedAndNotMounted() {

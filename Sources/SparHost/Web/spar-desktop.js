@@ -202,11 +202,54 @@ var LayoutOverlay = class {
   }
 };
 
+// src/registry.ts
+var PluginRegistry = class {
+  modules;
+  importModule;
+  loading = /* @__PURE__ */ new Map();
+  /**
+   * @param modules The module URL of each plugin's renderer, by namespace.
+   * @param importModule Loads a module; `import()` by default.
+   */
+  constructor(modules = {}, importModule = (url) => import(
+    /* @vite-ignore */
+    url
+  )) {
+    this.modules = new Map(Object.entries(modules));
+    this.importModule = importModule;
+  }
+  /** The namespaces announced in the `hello` message: the plugins this page can load. */
+  get namespaces() {
+    return [...this.modules.keys()].sort();
+  }
+  /** Whether a namespace has a renderer. */
+  has(namespace) {
+    return this.modules.has(namespace);
+  }
+  /**
+   * Loads a namespace's renderer, once; later calls get the same promise. It rejects with the
+   * reason if the module can't be loaded.
+   */
+  load(namespace) {
+    let pending = this.loading.get(namespace);
+    if (pending === void 0) {
+      const url = this.modules.get(namespace);
+      pending = url === void 0 ? Promise.reject(new Error(`no renderer for plugin ${JSON.stringify(namespace)}`)) : this.importModule(url).then(() => void 0);
+      this.loading.set(namespace, pending);
+    }
+    return pending;
+  }
+};
+function pluginTag(kind) {
+  return `spar-${kind.replace("/", "-")}`;
+}
+
 // src/apply.ts
 var ROOT_NODE = 1;
 var SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 var HTML_KIND = /^[a-z][a-z0-9-]*$/;
 var SVG_KIND = /^svg:[a-zA-Z][a-zA-Z0-9-]*$/;
+var PLUGIN_KIND = /^([a-z][a-z0-9-]*)\/[a-z][a-z0-9-]*$/;
 var FORBIDDEN_KINDS = /* @__PURE__ */ new Set(["script", "iframe", "object", "embed", "base", "link", "meta", "style"]);
 var ATTRIBUTE_NAME = /^[A-Za-z_:][-A-Za-z0-9_:.]*$/;
 var PROPERTY_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
@@ -268,6 +311,10 @@ var Session = class {
   lastClicked = null;
   /** Where each open dialog returns the focus when it closes. */
   openers = /* @__PURE__ */ new WeakMap();
+  /** The plugins whose renderers have started loading. */
+  startedPlugins = /* @__PURE__ */ new Set();
+  /** Calls on plugin elements waiting for their element to be defined, chained in order. */
+  pendingCalls = /* @__PURE__ */ new WeakMap();
   /** The layout overlay, while the root's `data-spar-overlay` asks for it. */
   overlay = null;
   /** Watches the elements Swift listens to for `resize`, created when the first one is. */
@@ -325,6 +372,53 @@ var Session = class {
   element(id) {
     return this.node(id).dom;
   }
+  /**
+   * Loads a plugin's renderer unless its element is already defined, starting each plugin's
+   * load once; reports a failure once.
+   */
+  loadPlugin(namespace, tag) {
+    const registry = this.document.defaultView?.customElements;
+    if (registry?.get(tag) !== void 0 || this.startedPlugins.has(namespace)) {
+      return;
+    }
+    this.startedPlugins.add(namespace);
+    this.registry.load(namespace).catch((error) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.send(JSON.stringify({
+        t: "error",
+        code: "pluginLoadFailed",
+        offset: 0,
+        detail: `the renderer for plugin ${JSON.stringify(namespace)} didn't load: ${reason}`
+      }));
+    });
+  }
+  /**
+   * Calls a method a plugin element defines. Before the element is defined, the call waits,
+   * behind any earlier ones for the same element, so calls always run in order.
+   */
+  callPluginElement(element, method, args) {
+    const registry = this.document.defaultView?.customElements;
+    const call = () => {
+      const target = element[method];
+      if (typeof target === "function") {
+        target.apply(element, args);
+      }
+    };
+    const earlier = this.pendingCalls.get(element);
+    const defined = registry?.get(element.localName) !== void 0;
+    if (defined && earlier === void 0) {
+      call();
+      return;
+    }
+    const ready = earlier ?? registry?.whenDefined(element.localName).then(() => void 0) ?? Promise.resolve();
+    const next = ready.then(call);
+    this.pendingCalls.set(element, next);
+    void next.finally(() => {
+      if (this.pendingCalls.get(element) === next) {
+        this.pendingCalls.delete(element);
+      }
+    });
+  }
   watchSize(element, handler) {
     if (this.resizeObserver === null) {
       const Observer = this.document.defaultView?.ResizeObserver;
@@ -363,6 +457,14 @@ var Session = class {
         return;
       case "create": {
         const kind = this.string(op.kind);
+        const plugin = PLUGIN_KIND.exec(kind);
+        if (plugin !== null) {
+          const element = this.document.createElement(pluginTag(kind));
+          this.nodes.set(op.node, record(element, kind));
+          this.usedIDs.add(op.node);
+          this.loadPlugin(plugin[1] ?? "", pluginTag(kind));
+          return;
+        }
         const dom = kind === "svg" ? this.document.createElementNS(SVG_NAMESPACE, "svg") : kind.startsWith("svg:") ? this.document.createElementNS(SVG_NAMESPACE, kind.slice(4)) : this.document.createElement(kind);
         this.nodes.set(op.node, record(dom, kind));
         this.usedIDs.add(op.node);
@@ -489,6 +591,10 @@ var Session = class {
       case "call": {
         const element = this.element(op.node);
         const args = op.args.map((arg) => this.jsValue(arg));
+        if (this.nodes.get(op.node)?.kind.includes("/")) {
+          this.callPluginElement(element, this.string(op.method), args);
+          return;
+        }
         switch (this.string(op.method)) {
           case "focus":
             element.focus();
@@ -606,6 +712,11 @@ var Session = class {
       this.forget(child);
     }
   }
+  /** Whether every element has a member of this name, as `remove` and `focus` are. */
+  isBuiltInElementMember(name) {
+    const prototype = this.document.defaultView?.HTMLElement?.prototype;
+    return prototype !== void 0 && name in prototype;
+  }
   /** Whether a namespaced kind has a plugin renderer. */
   hasPlugin(namespace) {
     return this.registry.has(namespace);
@@ -694,6 +805,14 @@ var Stage = class {
       case "call": {
         const node = this.element(op.node, offset);
         const method = this.string(op.method, offset);
+        if (node.kind.includes("/")) {
+          const builtIn = this.session.isBuiltInElementMember(method);
+          if (!PROPERTY_NAME.test(method) || builtIn) {
+            throw new ProtocolError("unknownMethod", offset, `${JSON.stringify(method)} isn't a plugin element's method`);
+          }
+          op.args.forEach((arg) => this.value(arg, offset));
+          return;
+        }
         if (!METHODS.has(method)) {
           throw new ProtocolError("unknownMethod", offset, `unknown method ${JSON.stringify(method)}`);
         }
@@ -773,6 +892,9 @@ var Stage = class {
   checkKind(kind, offset) {
     const slash = kind.indexOf("/");
     if (slash >= 0) {
+      if (!PLUGIN_KIND.test(kind)) {
+        throw new ProtocolError("forbiddenKind", offset, `plugin kind ${JSON.stringify(kind)} isn't namespace/name`);
+      }
       if (!this.session.hasPlugin(kind.slice(0, slash))) {
         throw new ProtocolError("unknownPlugin", offset, `no plugin renders ${JSON.stringify(kind)}`);
       }
@@ -1034,19 +1156,6 @@ function hex32(word) {
   return word.toString(16).padStart(8, "0");
 }
 
-// src/registry.ts
-var PluginRegistry = class {
-  loaded = /* @__PURE__ */ new Set();
-  /** The namespaces announced in the `hello` message. */
-  get namespaces() {
-    return [...this.loaded].sort();
-  }
-  /** Whether a namespace has a renderer. */
-  has(namespace) {
-    return this.loaded.has(namespace);
-  }
-};
-
 // src/renderer.ts
 var Renderer = class {
   send;
@@ -1055,7 +1164,7 @@ var Renderer = class {
   root;
   constructor(options) {
     this.send = options.send;
-    this.registry = options.registry ?? new PluginRegistry();
+    this.registry = options.registry ?? new PluginRegistry(options.plugins);
     this.root = options.root;
     options.root.classList.add("spar-root");
     this.session = new Session(options.root, options.send, this.registry);
@@ -1105,7 +1214,8 @@ async function startDesktop(options) {
   }
   const framesURL = options.framesURL ?? "app://spar/frames";
   const fetchFrames = options.fetchFrames ?? defaultFetch;
-  const renderer = new Renderer({ root: options.root, send });
+  const plugins = options.plugins ?? await hostPlugins();
+  const renderer = new Renderer({ root: options.root, send, plugins });
   renderer.start();
   for (; ; ) {
     let bytes;
@@ -1120,6 +1230,14 @@ async function startDesktop(options) {
     for (const frame of splitFrames(bytes)) {
       renderer.receive(frame);
     }
+  }
+}
+async function hostPlugins() {
+  try {
+    const response = await fetch("app://spar/plugins.json", { cache: "no-store" });
+    return response.ok ? await response.json() : {};
+  } catch {
+    return {};
   }
 }
 async function defaultFetch(url) {

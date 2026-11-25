@@ -70,7 +70,7 @@ public final class Runtime {
         scheduler: any FrameScheduler, sink: @escaping @MainActor (PatchFrame) -> Void,
         diagnostics: RuntimeDiagnostics, focusedValues: FocusedValueStore?,
         history: NavigationHistory?, mirrorsHistory: Bool, layoutOverlay: LayoutOverlay?,
-        overlayShortcut: Bool,
+        overlayShortcut: Bool, plugins: PluginRegistry = PluginRegistry(),
         onRender: (@MainActor (RenderRecord) -> Void)?,
         onWarning: @escaping @MainActor (String) -> Void
     ) {
@@ -84,6 +84,7 @@ public final class Runtime {
         let overlay = layoutOverlay ?? LayoutOverlay()
         self.layoutOverlay = overlay
         graph.onRender = onRender
+        graph.plugins = plugins
         graph.requestPass = { [weak self] in self?.requestFrame() }
         if mirrorsHistory {
             mirrorHistory()

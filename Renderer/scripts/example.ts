@@ -16,6 +16,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants as zlib } from "node:zlib";
 import { build } from "esbuild";
+import { buildPlugins } from "./desktop-assets.ts";
 
 const renderer = fileURLToPath(new URL("..", import.meta.url));
 const repository = resolve(renderer, "..");
@@ -133,12 +134,20 @@ function compile(wasmOpt: string): void {
 async function assemble(): Promise<void> {
   rmSync(web, { recursive: true, force: true });
   mkdirSync(web, { recursive: true });
+  // Each plugin renderer is its own module next to the page, imported the first time one of
+  // its elements appears.
+  const plugins: Record<string, string> = {};
+  for (const [name, contents] of await buildPlugins()) {
+    mkdirSync(join(web, "plugins"), { recursive: true });
+    writeFileSync(join(web, name), contents);
+    plugins[name.slice("plugins/".length, -".js".length)] = `./${name}`;
+  }
   await build({
     stdin: {
       contents: [
         `import { init } from ${JSON.stringify(join(packaged, "index.js"))};`,
         `import { startSpar } from ${JSON.stringify(join(renderer, "src", "index.ts"))};`,
-        `startSpar({ root: document.getElementById("app"), load: () => init(), logRenders: ${logRenders} })`,
+        `startSpar({ root: document.getElementById("app"), load: () => init(), logRenders: ${logRenders}, plugins: ${JSON.stringify(plugins)} })`,
         `  .catch((error) => console.error("[Spar]", error));`,
       ].join("\n"),
       resolveDir: renderer,

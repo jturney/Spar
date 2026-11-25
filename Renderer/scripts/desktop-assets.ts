@@ -3,12 +3,48 @@
  * esbuild. `npm run build` writes them into `Sources/SparHost/Web/`, where they're committed as
  * SwiftPM resources; a renderer test fails if the committed files differ from a fresh build.
  */
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 export const renderer = fileURLToPath(new URL("..", import.meta.url));
 export const webDirectory = join(renderer, "..", "Sources", "SparHost", "Web");
+
+/** The plugin renderers in `src/plugins/`, by namespace: `charts.ts` is the `charts` plugin. */
+export function pluginSources(): Map<string, string> {
+  const directory = join(renderer, "src", "plugins");
+  const sources = new Map<string, string>();
+  if (existsSync(directory)) {
+    for (const file of readdirSync(directory).sort()) {
+      if (file.endsWith(".ts")) {
+        sources.set(file.slice(0, -3), join(directory, file));
+      }
+    }
+  }
+  return sources;
+}
+
+/** Builds each plugin renderer as its own module, so a page imports it only when needed. */
+export async function buildPlugins(): Promise<Map<string, Uint8Array>> {
+  const modules = new Map<string, Uint8Array>();
+  for (const [namespace, source] of pluginSources()) {
+    const result = await build({
+      absWorkingDir: renderer,
+      entryPoints: [source],
+      bundle: true,
+      write: false,
+      format: "esm",
+      target: "es2022",
+      logLevel: "warning",
+      outfile: `plugins/${namespace}.js`,
+    });
+    for (const output of result.outputFiles) {
+      modules.set(`plugins/${namespace}.js`, output.contents);
+    }
+  }
+  return modules;
+}
 
 /** Builds the assets in memory: file name to contents. */
 export async function buildDesktopAssets(): Promise<Map<string, Uint8Array>> {
@@ -30,6 +66,9 @@ export async function buildDesktopAssets(): Promise<Map<string, Uint8Array>> {
   const files = new Map<string, Uint8Array>();
   for (const output of [...script.outputFiles, ...style.outputFiles]) {
     files.set(output.path.slice(webDirectory.length + 1), output.contents);
+  }
+  for (const [name, contents] of await buildPlugins()) {
+    files.set(name, contents);
   }
   return files;
 }

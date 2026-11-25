@@ -19,8 +19,11 @@
         private static var connection: RendererConnection?
         private static var onMessage: JSClosure?
 
-        /// Starts the app whose root view `makeRoot` returns.
-        public static func run(_ makeRoot: @escaping @MainActor () -> any View) {
+        /// Starts the app whose root view `makeRoot` returns, with the plugin modules it uses.
+        public static func run(
+            plugins: [any FrameworkPlugin.Type] = [],
+            _ makeRoot: @escaping @MainActor () -> any View
+        ) {
             JavaScriptEventLoop.installGlobalExecutor()
             guard let host = JSObject.global.__sparHost.object else {
                 report(.error, "no Spar host on the page; load the app with startSpar()")
@@ -28,6 +31,7 @@
             }
             let connection = RendererConnection(
                 logRenders: host.logRenders.boolean == true,
+                plugins: plugins,
                 send: { bytes in
                     bytes.withUnsafeBufferPointer { buffer in
                         let address = UInt(bitPattern: buffer.baseAddress)

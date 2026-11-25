@@ -15,6 +15,11 @@ export interface DesktopOptions {
   framesURL?: string;
   /** Fetches the next frames; a parameter so tests can stand in for the host. */
   fetchFrames?: (url: string) => Promise<Uint8Array>;
+  /**
+   * The module URL of each plugin's renderer, by namespace. By default the host lists them in
+   * `app://spar/plugins.json`.
+   */
+  plugins?: Record<string, string>;
 }
 
 /**
@@ -36,7 +41,8 @@ export async function startDesktop(options: DesktopOptions): Promise<void> {
   }
   const framesURL = options.framesURL ?? "app://spar/frames";
   const fetchFrames = options.fetchFrames ?? defaultFetch;
-  const renderer = new Renderer({ root: options.root, send });
+  const plugins = options.plugins ?? (await hostPlugins());
+  const renderer = new Renderer({ root: options.root, send, plugins });
   renderer.start();
   for (;;) {
     let bytes: Uint8Array;
@@ -51,6 +57,16 @@ export async function startDesktop(options: DesktopOptions): Promise<void> {
     for (const frame of splitFrames(bytes)) {
       renderer.receive(frame);
     }
+  }
+}
+
+/** The plugins the host serves; none if it lists none or can't be asked. */
+async function hostPlugins(): Promise<Record<string, string>> {
+  try {
+    const response = await fetch("app://spar/plugins.json", { cache: "no-store" });
+    return response.ok ? ((await response.json()) as Record<string, string>) : {};
+  } catch {
+    return {};
   }
 }
 

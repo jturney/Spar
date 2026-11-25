@@ -8,7 +8,7 @@
 import { eventMessage, type InputState } from "./events.ts";
 import { type Op, ProtocolError, type Value } from "./protocol.ts";
 import { LayoutOverlay } from "./overlay.ts";
-import type { PluginRegistry } from "./registry.ts";
+import { type PluginRegistry, pluginTag } from "./registry.ts";
 
 /** The id of the root mount point, the container element the renderer is given. */
 export const ROOT_NODE = 1;
@@ -16,6 +16,7 @@ export const ROOT_NODE = 1;
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const HTML_KIND = /^[a-z][a-z0-9-]*$/;
 const SVG_KIND = /^svg:[a-zA-Z][a-zA-Z0-9-]*$/;
+const PLUGIN_KIND = /^([a-z][a-z0-9-]*)\/[a-z][a-z0-9-]*$/;
 const FORBIDDEN_KINDS = new Set(["script", "iframe", "object", "embed", "base", "link", "meta", "style"]);
 const ATTRIBUTE_NAME = /^[A-Za-z_:][-A-Za-z0-9_:.]*$/;
 const PROPERTY_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
@@ -116,6 +117,10 @@ export class Session {
   private lastClicked: Element | null = null;
   /** Where each open dialog returns the focus when it closes. */
   private readonly openers = new WeakMap<Element, Element>();
+  /** The plugins whose renderers have started loading. */
+  private readonly startedPlugins = new Set<string>();
+  /** Calls on plugin elements waiting for their element to be defined, chained in order. */
+  private readonly pendingCalls = new WeakMap<Element, Promise<void>>();
   /** The layout overlay, while the root's `data-spar-overlay` asks for it. */
   private overlay: LayoutOverlay | null = null;
   /** Watches the elements Swift listens to for `resize`, created when the first one is. */
@@ -184,6 +189,55 @@ export class Session {
     return this.node(id).dom as Element;
   }
 
+  /**
+   * Loads a plugin's renderer unless its element is already defined, starting each plugin's
+   * load once; reports a failure once.
+   */
+  private loadPlugin(namespace: string, tag: string): void {
+    const registry = this.document.defaultView?.customElements;
+    if (registry?.get(tag) !== undefined || this.startedPlugins.has(namespace)) {
+      return;
+    }
+    this.startedPlugins.add(namespace);
+    this.registry.load(namespace).catch((error: unknown) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.send(JSON.stringify({
+        t: "error",
+        code: "pluginLoadFailed",
+        offset: 0,
+        detail: `the renderer for plugin ${JSON.stringify(namespace)} didn't load: ${reason}`,
+      }));
+    });
+  }
+
+  /**
+   * Calls a method a plugin element defines. Before the element is defined, the call waits,
+   * behind any earlier ones for the same element, so calls always run in order.
+   */
+  private callPluginElement(element: Element, method: string, args: JSValue[]): void {
+    const registry = this.document.defaultView?.customElements;
+    const call = () => {
+      const target = (element as unknown as Record<string, unknown>)[method];
+      if (typeof target === "function") {
+        (target as (...values: JSValue[]) => unknown).apply(element, args);
+      }
+    };
+    const earlier = this.pendingCalls.get(element);
+    const defined = registry?.get(element.localName) !== undefined;
+    if (defined && earlier === undefined) {
+      call();
+      return;
+    }
+    const ready = earlier ?? registry?.whenDefined(element.localName).then(() => undefined) ?? Promise.resolve();
+    const next = ready.then(call);
+    this.pendingCalls.set(element, next);
+    void next.finally(() => {
+      if (this.pendingCalls.get(element) === next) {
+        this.pendingCalls.delete(element);
+      }
+    });
+  }
+
   private watchSize(element: Element, handler: number): void {
     if (this.resizeObserver === null) {
       const Observer = this.document.defaultView?.ResizeObserver;
@@ -225,6 +279,16 @@ export class Session {
         return;
       case "create": {
         const kind = this.string(op.kind);
+        const plugin = PLUGIN_KIND.exec(kind);
+        if (plugin !== null) {
+          // A plugin's custom element: patches apply to it at once, and it upgrades in place
+          // when its renderer, loaded the first time one is created, defines it.
+          const element = this.document.createElement(pluginTag(kind));
+          this.nodes.set(op.node, record(element, kind));
+          this.usedIDs.add(op.node);
+          this.loadPlugin(plugin[1] ?? "", pluginTag(kind));
+          return;
+        }
         const dom = kind === "svg"
           ? this.document.createElementNS(SVG_NAMESPACE, "svg")
           : kind.startsWith("svg:")
@@ -363,6 +427,10 @@ export class Session {
       case "call": {
         const element = this.element(op.node) as HTMLInputElement;
         const args = op.args.map((arg) => this.jsValue(arg));
+        if (this.nodes.get(op.node)?.kind.includes("/")) {
+          this.callPluginElement(element, this.string(op.method), args);
+          return;
+        }
         switch (this.string(op.method)) {
           case "focus":
             element.focus();
@@ -491,6 +559,12 @@ export class Session {
     }
   }
 
+  /** Whether every element has a member of this name, as `remove` and `focus` are. */
+  isBuiltInElementMember(name: string): boolean {
+    const prototype = this.document.defaultView?.HTMLElement?.prototype;
+    return prototype !== undefined && name in prototype;
+  }
+
   /** Whether a namespaced kind has a plugin renderer. */
   hasPlugin(namespace: string): boolean {
     return this.registry.has(namespace);
@@ -586,6 +660,16 @@ class Stage {
       case "call": {
         const node = this.element(op.node, offset);
         const method = this.string(op.method, offset);
+        if (node.kind.includes("/")) {
+          // A plugin element's own method; the element's built-in ones, such as remove, would
+          // change the page behind the renderer's back.
+          const builtIn = this.session.isBuiltInElementMember(method);
+          if (!PROPERTY_NAME.test(method) || builtIn) {
+            throw new ProtocolError("unknownMethod", offset, `${JSON.stringify(method)} isn't a plugin element's method`);
+          }
+          op.args.forEach((arg) => this.value(arg, offset));
+          return;
+        }
         if (!METHODS.has(method)) {
           throw new ProtocolError("unknownMethod", offset, `unknown method ${JSON.stringify(method)}`);
         }
@@ -674,6 +758,9 @@ class Stage {
   private checkKind(kind: string, offset: number): void {
     const slash = kind.indexOf("/");
     if (slash >= 0) {
+      if (!PLUGIN_KIND.test(kind)) {
+        throw new ProtocolError("forbiddenKind", offset, `plugin kind ${JSON.stringify(kind)} isn't namespace/name`);
+      }
       if (!this.session.hasPlugin(kind.slice(0, slash))) {
         throw new ProtocolError("unknownPlugin", offset, `no plugin renders ${JSON.stringify(kind)}`);
       }

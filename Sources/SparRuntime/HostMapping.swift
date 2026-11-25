@@ -374,3 +374,42 @@ func kebabCase(_ name: String) -> String {
     }
     return result
 }
+
+/// The element for a plugin's primitive: its custom element, with what it describes.
+@MainActor
+func pluginRendering(for element: any PluginElement, extraClasses: [String]) -> ElementRendering {
+    var described = PluginElementDescription()
+    element.describe(into: &described)
+    var attributes: [String: PatchBatchBuilder.Value] = [:]
+    for (name, value) in described.attributes {
+        attributes[name] = patchValue(value)
+    }
+    for (name, value) in described.properties {
+        attributes[".\(name)"] = patchValue(value)
+    }
+    var actions: [String: EventAction] = [:]
+    for (kind, action) in described.actions {
+        actions[kind] = { event in action(PluginEvent(kind: event.kind, value: event.value)) }
+    }
+    var fill: Fill = []
+    if described.fillsWidth {
+        fill.insert(.horizontal)
+    }
+    if described.fillsHeight {
+        fill.insert(.vertical)
+    }
+    return ElementRendering(
+        description: ElementDescription(
+            kind: element.elementKind, classes: extraClasses, attributes: attributes),
+        actions: actions, content: described.content, layout: .fixed(fill))
+}
+
+private func patchValue(_ value: PluginValue) -> PatchBatchBuilder.Value {
+    switch value {
+    case .null: .null
+    case .bool(let flag): .bool(flag)
+    case .int(let number): .int(Int64(number))
+    case .double(let number): .float(number)
+    case .string(let text): .string(text)
+    }
+}

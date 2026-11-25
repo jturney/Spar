@@ -20,14 +20,21 @@
         package let keyWindow = KeyWindowValues()
         package private(set) var windows: [DesktopWindow] = []
         private let showsWindows: Bool
+        /// The plugin modules the app uses, registered by each window's runtime.
+        package let plugins: [any FrameworkPlugin.Type]
 
         /// Creates the app's state without running it.
         ///
         /// - Parameters:
         ///   - name: The app's name, for its menu.
         ///   - showsWindows: Whether windows appear on screen; tests keep them offscreen.
+        ///   - plugins: The plugin modules the app uses.
         ///   - scene: The app's scenes.
-        package init(name: String, showsWindows: Bool = true, scene: any Scene) {
+        package init(
+            name: String, showsWindows: Bool = true, plugins: [any FrameworkPlugin.Type] = [],
+            scene: any Scene
+        ) {
+            self.plugins = plugins
             scenes = SceneContents(scene)
             menuBar = MenuBar(
                 appName: name, commandSources: scenes.commandSources, keyWindow: keyWindow)
@@ -35,12 +42,15 @@
         }
 
         /// Runs an app until the user quits. Doesn't return.
-        public static func run(name: String, _ makeScene: @escaping @MainActor () -> any Scene) {
+        public static func run(
+            name: String, plugins: [any FrameworkPlugin.Type] = [],
+            _ makeScene: @escaping @MainActor () -> any Scene
+        ) {
             let application = NSApplication.shared
             application.setActivationPolicy(.regular)
             let delegate = ApplicationDelegate()
             application.delegate = delegate
-            let desktop = DesktopApplication(name: name, scene: makeScene())
+            let desktop = DesktopApplication(name: name, plugins: plugins, scene: makeScene())
             running = desktop
             desktop.menuBar.install(in: application)
             desktop.openInitialWindow()
@@ -128,7 +138,7 @@
                 backing: .buffered, defer: false)
             let actions = WindowEnvironment()
             let focusedValues = focusedValues
-            host = DesktopHost(focusedValues: focusedValues) {
+            host = DesktopHost(focusedValues: focusedValues, plugins: application.plugins) {
                 withWindowEnvironment(content, actions.values)
             }
             super.init()

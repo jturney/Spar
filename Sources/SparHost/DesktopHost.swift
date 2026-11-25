@@ -22,6 +22,8 @@
 
         private var connection: RendererConnection?
         private let assets: URL?
+        /// Where plugin renderers are served from, besides the bundled `Web/plugins/`.
+        private let pluginDirectory: URL?
         private let schemeHandler = SchemeHandler()
         private let messageHandler = MessageHandler()
         private let navigationGuard = NavigationGuard()
@@ -68,8 +70,11 @@
             scheduler: any FrameScheduler = TaskFrameScheduler(),
             logRenders: Bool = false,
             focusedValues: FocusedValueStore?,
+            plugins: [any FrameworkPlugin.Type] = [],
+            pluginDirectory: URL? = nil,
             makeRoot: @escaping @MainActor () -> any View
         ) {
+            self.pluginDirectory = pluginDirectory
             let configuration = WKWebViewConfiguration()
             configuration.setURLSchemeHandler(schemeHandler, forURLScheme: "app")
             configuration.userContentController.add(messageHandler, name: "spar")
@@ -90,6 +95,7 @@
                 logRenders: logRenders,
                 focusedValues: focusedValues,
                 mirrorsHistory: false,
+                plugins: plugins,
                 send: { [weak self] bytes in self?.enqueue(bytes) },
                 report: { [weak self] level, message in self?.report(level, message) },
                 mount: { runtime in runtime.mount(makeRoot()) })
@@ -210,6 +216,10 @@
                 return
             }
             let name = String(url.path.dropFirst())
+            if name == "plugins.json" {
+                respond(task, status: 200, type: "application/json", body: pluginList())
+                return
+            }
             guard let file = asset(named: name), let body = try? Data(contentsOf: file) else {
                 respond(task, status: 404, type: "text/plain", body: Data())
                 return
@@ -223,15 +233,45 @@
             }
         }
 
-        /// A file in the resources' `Web` folder, by a plain name only, so a request can't
-        /// reach anything else.
+        /// A file in the resources' `Web` folder, or a plugin's renderer as `plugins/<name>.js`,
+        /// by a plain name only, so a request can't reach anything else.
         private func asset(named name: String) -> URL? {
-            let allowed = name.unicodeScalars.allSatisfy {
-                CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)
+            if name.hasPrefix("plugins/") {
+                let file = String(name.dropFirst("plugins/".count))
+                guard Self.isPlainName(file), file.hasSuffix(".js") else { return nil }
+                return pluginFolders().lazy.map { $0.appendingPathComponent(file) }
+                    .first { FileManager.default.fileExists(atPath: $0.path) }
             }
-            guard allowed, !name.hasPrefix("."), let assets else { return nil }
+            guard Self.isPlainName(name), let assets else { return nil }
             let file = assets.appendingPathComponent(name)
             return FileManager.default.fileExists(atPath: file.path) ? file : nil
+        }
+
+        private static func isPlainName(_ name: String) -> Bool {
+            !name.isEmpty && !name.hasPrefix(".")
+                && name.unicodeScalars.allSatisfy {
+                    CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)
+                }
+        }
+
+        /// The folders plugin renderers are served from: the bundled one, then the extra one.
+        private func pluginFolders() -> [URL] {
+            [assets?.appendingPathComponent("plugins"), pluginDirectory].compactMap { $0 }
+        }
+
+        /// The renderer modules the page can load, by plugin namespace, as JSON.
+        private func pluginList() -> Data {
+            var modules: [String: String] = [:]
+            for folder in pluginFolders().reversed() {
+                let files =
+                    (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                for file in files where file.hasSuffix(".js") && Self.isPlainName(file) {
+                    modules[String(file.dropLast(3))] = "app://spar/plugins/\(file)"
+                }
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            return (try? encoder.encode(modules)) ?? Data("{}".utf8)
         }
 
         static func contentType(of name: String) -> String {

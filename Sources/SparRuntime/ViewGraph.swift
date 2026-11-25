@@ -185,6 +185,10 @@ final class ViewGraph: DependencyReader {
     /// `focus` and `blur` calls, sent at the end of the frame, once every element they name is
     /// in the page.
     private var focusCalls: [(host: NodeID, method: String)] = []
+    /// The plugins the app registered, whose elements the graph may render.
+    var plugins = PluginRegistry()
+    /// Plugin kinds already warned about, so each is reported once.
+    private var warnedPluginKinds: Set<String> = []
     /// Shortcuts the runtime handles itself, by name, such as the layout overlay's; they work
     /// whatever is on the page.
     var builtinShortcuts: [String: @MainActor () -> Void] = [:] {
@@ -482,6 +486,15 @@ final class ViewGraph: DependencyReader {
         // and any later check would mistake a present optional for its wrapped view.
         if let optional = view as? any OptionalViewProtocol {
             return .optional(optional.wrappedView)
+        }
+        if let element = view as? any PluginElement {
+            if let problem = plugins.problem(with: element.elementKind) {
+                if warnedPluginKinds.insert(element.elementKind).inserted {
+                    warn("\(problem); rendering nothing")
+                }
+                return .empty
+            }
+            return .element(pluginRendering(for: element, extraClasses: classes))
         }
         if let rendering = elementRendering(
             for: view, extraClasses: classes, isDisabled: context.isDisabled,
