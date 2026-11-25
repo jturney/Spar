@@ -106,3 +106,48 @@ test("FormDemo: fast typing keeps every character and the cursor", async ({ page
   expect(await field.evaluate((input: HTMLInputElement) => input.selectionStart)).toBe(8);
   expect(problems).toEqual([]);
 });
+
+test("FormDemo: focus starts in the name field, and the keyboard reaches and works every control", async ({
+  page,
+  browserName,
+}) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
+
+  // Safari's setting, which WebKit follows on macOS, skips buttons on Tab unless Option is held.
+  const tab = browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+  const focusedLabel = () =>
+    page.evaluate(() => {
+      const element = document.activeElement as HTMLElement | null;
+      return element?.getAttribute("aria-label") ?? element?.innerText ?? "";
+    });
+  const order = [await focusedLabel()];
+  for (let step = 0; step < 4; step++) {
+    await page.keyboard.press(tab);
+    order.push(await focusedLabel());
+  }
+  expect(order).toEqual(["Name", "Monthly budget", "Subscribe to updates", "Add item", "Remove first"]);
+
+  await page.keyboard.press(`Shift+${tab}`);
+  await page.keyboard.press(`Shift+${tab}`);
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press(tab);
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Item 1", { exact: true })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: Command-Return adds an item, even from a field, which keeps plain Return", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const name = page.getByRole("textbox", { name: "Name" });
+  await expect(name).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/^Item \d$/)).toHaveCount(0);
+  await page.keyboard.press("Meta+Enter");
+  await expect(page.getByText("Item 1", { exact: true })).toBeVisible();
+  await name.blur();
+  await page.keyboard.press("Meta+Enter");
+  await expect(page.getByText("Item 2", { exact: true })).toBeVisible();
+  expect(problems).toEqual([]);
+});

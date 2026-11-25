@@ -79,7 +79,7 @@ Some kinds carry more fields:
 | `keydown`, `keyup` | `key`: the DOM `key` value. `mods`: the held modifiers, a subset of `["alt","ctrl","meta","shift"]` in that order. |
 | any other | none |
 
-The renderer never calls `preventDefault`.
+The renderer calls `preventDefault` only for the keyboard shortcuts in "Keyboard shortcuts" below.
 
 ## Decoding errors
 
@@ -140,6 +140,14 @@ Inserting a node into itself or into one of its descendants is `invalidInsert`.
 
 **`listen` and `unlisten`.** Each node has at most one handler per event name: `listen` again replaces it, and `unlisten` with no handler does nothing.
 Events are forwarded as described in "Event messages".
+
+**Keyboard shortcuts.** A `keydown` or `keyup` listener on node 1, the root, is attached to the document rather than the container, so the app hears keys when nothing has focus.
+For those listeners only:
+
+- Swift lists the active shortcuts in the root's `data-spar-shortcuts` attribute, separated by spaces.
+  A combination is named by its held modifiers in the order `alt`, `ctrl`, `meta`, `shift`, then the key, joined with `+`: a single character lowercased, Space as `space`, and other keys by their DOM `key` value lowercased (`meta+s`, `meta+shift+n`, `enter`).
+- The renderer forwards only the combinations in that list, read when the key is pressed, and calls `preventDefault` for each one it forwards, so the browser's own action for it (such as Save for Command-S) doesn't run.
+- While focus is in a text field (`input`, `textarea`, or editable content), the renderer forwards nothing the field needs: no key without Command, Control or Option, and none of the editing combinations (Command or Control with A, C, V, X, Z or Y).
 
 **`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select`; `select` only on `input` and `textarea`.
 Arguments are passed as plain JS values.

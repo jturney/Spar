@@ -14,6 +14,9 @@ struct ElementDescription: Equatable {
     var text: String?
     /// The value of a text input.
     var inputValue: String?
+    /// Whether a ``FocusState`` wants this control focused. Not sent as such: the runtime calls
+    /// `focus` or `blur` when it changes.
+    var wantsFocus = false
 }
 
 /// What a handler does with an event.
@@ -54,4 +57,8 @@ struct ElementRendering {
     var actions: [String: EventAction] = [:]
     var content: (any View)?
     var layout: LayoutRule = .fixed([])
+    /// Whether this element takes the focus binding from the context, so views inside it don't.
+    var takesFocus = false
+    /// The shortcut that clicks this element, for a button.
+    var shortcut: KeyboardShortcut?
 }

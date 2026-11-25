@@ -7,9 +7,14 @@ type Listener = (event: FakeEvent) => void;
 
 export class FakeEvent {
   readonly type: string;
+  target: unknown = null;
+  defaultPrevented = false;
   constructor(type: string, init: Record<string, unknown> = {}) {
     this.type = type;
     Object.assign(this, init);
+  }
+  preventDefault(): void {
+    this.defaultPrevented = true;
   }
 }
 
@@ -152,6 +157,28 @@ export class FakeElement extends FakeNode {
 export const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 
 export class FakeDocument {
+  private readonly listeners = new Map<string, Set<Listener>>();
+
+  addEventListener(type: string, listener: Listener): void {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(listener);
+  }
+
+  removeEventListener(type: string, listener: Listener): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  /** Delivers a key event as the page would: to the document, with `target` the focused node. */
+  dispatchEvent(event: FakeEvent): void {
+    for (const listener of this.listeners.get(event.type) ?? []) {
+      listener(event);
+    }
+  }
+
   createElement(name: string): FakeElement {
     return new FakeElement(this, name, HTML_NAMESPACE);
   }

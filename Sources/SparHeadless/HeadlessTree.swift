@@ -87,6 +87,8 @@ public struct HeadlessTree: Sendable {
     /// The session string table.
     public private(set) var strings = StringTable()
     private var usedIDs: Set<NodeID> = [.null, .root]
+    /// The element with keyboard focus, as `call focus` and `call blur` and the user leave it.
+    public internal(set) var focused: NodeID?
 
     /// Creates a tree holding only the root.
     public init() {}
@@ -161,9 +163,14 @@ public struct HeadlessTree: Sendable {
             nodes[node] = target
         case .call(let node, let method, let args):
             _ = try element(node, index)
-            _ = try string(method, index)
+            let name = try string(method, index)
             for arg in args {
                 _ = try resolve(arg, index)
+            }
+            if name == "focus" {
+                focused = node
+            } else if name == "blur", focused == node {
+                focused = nil
             }
         case .setInputValue(let node, let value, let seq):
             var target = try element(node, index)
@@ -231,6 +238,9 @@ public struct HeadlessTree: Sendable {
 
     private mutating func forget(_ id: NodeID) {
         guard let node = nodes.removeValue(forKey: id) else { return }
+        if focused == id {
+            focused = nil
+        }
         for child in node.children {
             forget(child)
         }

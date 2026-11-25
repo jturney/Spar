@@ -33,6 +33,9 @@ final class ViewGraph: DependencyReader {
         var actions: [String: EventAction] = [:]
         /// The last `seq` the renderer reported for this input.
         var inputSeq: UInt64 = 0
+        /// Whether the page last said this element has focus.
+        var isFocused = false
+        var shortcut: KeyboardShortcut?
         var layout: LayoutRule
         /// The axes along which the element is flexible, as last sent.
         var fill: Fill = []
@@ -78,6 +81,10 @@ final class ViewGraph: DependencyReader {
         var classes: [String] = []
         /// Whether a ``DisabledModifier`` above turned controls off.
         var isDisabled = false
+        /// The focus binding for the first focusable control down.
+        var focus: Binding<Bool>?
+        /// The keyboard shortcut for the first button down.
+        var shortcut: KeyboardShortcut?
         /// The content of each custom modifier being rendered, innermost last.
         var modifierContents: [ModifierContent] = []
     }
@@ -112,7 +119,9 @@ final class ViewGraph: DependencyReader {
         case conditional(isTrue: Bool, any View)
         case optional((any View)?)
         case forEach([(id: AnyHashable, view: any View)])
-        case builtinModifier(content: any View, classes: [String], disables: Bool = false)
+        case builtinModifier(
+            content: any View, classes: [String], disables: Bool = false,
+            focus: Binding<Bool>? = nil, shortcut: KeyboardShortcut? = nil)
         case environmentModifier(content: any View, writer: (any EnvironmentWriting)?)
         case lifecycle(content: any View, modifier: LifecycleModifier)
         case customModifier(content: any View, modifier: any ViewModifier)
@@ -160,6 +169,16 @@ final class ViewGraph: DependencyReader {
 
     private var lifecycleWork: [LifecycleWork] = []
 
+    /// Whether a button's shortcut was added, removed or changed since the last frame.
+    private var shortcutsChanged = false
+    /// The shortcuts last written to the root's `data-spar-shortcuts`.
+    private var publishedShortcuts = ""
+    /// The handler of the root's `keydown` listener, while any shortcut exists.
+    private var rootKeyHandler: HandlerID?
+    /// `focus` and `blur` calls, sent at the end of the frame, once every element they name is
+    /// in the page.
+    private var focusCalls: [(host: NodeID, method: String)] = []
+
     var builder = PatchBatchBuilder()
     let warn: @MainActor (String) -> Void
     let diagnostics: RuntimeDiagnostics
@@ -195,6 +214,10 @@ final class ViewGraph: DependencyReader {
     }
 
     func dispatch(handler: HandlerID, event: EventPayload) {
+        if handler == rootKeyHandler {
+            runShortcut(event)
+            return
+        }
         guard let target = handlers[handler], var node = nodes[target.node.raw],
             case .element(var element) = node.kind, let action = element.actions[target.event]
         else {
@@ -205,6 +228,12 @@ final class ViewGraph: DependencyReader {
         // was disabled after the event was sent.
         if element.description.attributes["disabled"] == .bool(true) {
             return
+        }
+        if event.kind == "focus" || event.kind == "blur" {
+            element.isFocused = event.kind == "focus"
+            element.description.wantsFocus = element.isFocused
+            node.kind = .element(element)
+            nodes[target.node.raw] = node
         }
         if event.kind == "input" {
             // The renderer already shows this value; record it so the next render doesn't echo
@@ -428,7 +457,8 @@ final class ViewGraph: DependencyReader {
             return .optional(optional.wrappedView)
         }
         if let rendering = elementRendering(
-            for: view, extraClasses: classes, isDisabled: context.isDisabled)
+            for: view, extraClasses: classes, isDisabled: context.isDisabled,
+            focus: context.focus, shortcut: context.shortcut)
         {
             return .element(rendering)
         }
@@ -467,6 +497,14 @@ final class ViewGraph: DependencyReader {
                 warn: warn)
             {
                 return .element(rendering)
+            }
+            if let focused = modifier as? FocusedModifier {
+                return .builtinModifier(
+                    content: content, classes: [], focus: isActive ? focused.isFocused : nil)
+            }
+            if let keyboard = modifier as? KeyboardShortcutModifier {
+                return .builtinModifier(
+                    content: content, classes: [], shortcut: isActive ? keyboard.shortcut : nil)
             }
             if let disabled = modifier as? DisabledModifier {
                 return .builtinModifier(
@@ -530,15 +568,17 @@ final class ViewGraph: DependencyReader {
             let host = nextNode()
             var element = Element(
                 host: host, description: rendering.description, layout: rendering.layout)
+            element.shortcut = rendering.shortcut
+            if rendering.shortcut != nil {
+                shortcutsChanged = true
+            }
             builder.create(host, kind: rendering.description.kind)
             emitInitialProperties(of: &element)
             set(index, kind: .element(element))
             hostIndex[host] = index
             bindActions(rendering.actions, to: index)
             if let content = rendering.content {
-                var inner = context
-                inner.hostParent = host
-                inner.classes = []
+                let inner = innerContext(context, host: host, rendering: rendering)
                 let child = mount(content, parent: index, in: inner, before: .null)
                 nodes[index.raw]?.children = [child]
             }
@@ -553,6 +593,9 @@ final class ViewGraph: DependencyReader {
             }
             builder.insert(host, into: context.hostParent, before: before)
             layoutDirty.insert(context.hostParent)
+            if rendering.description.wantsFocus {
+                focusCalls.append((host, "focus"))
+            }
         case .composite:
             set(index, kind: .composite)
             let body = evaluateBody(of: view, at: index)
@@ -576,11 +619,13 @@ final class ViewGraph: DependencyReader {
             set(index, kind: .forEach(ids: items.map(\.id)))
             let children = items.map { mount($0.view, parent: index, in: context, before: before) }
             nodes[index.raw]?.children = children
-        case .builtinModifier(let content, let classes, let disables):
+        case .builtinModifier(let content, let classes, let disables, let focus, let shortcut):
             set(index, kind: .modifier)
             var inner = context
             inner.classes += classes
             inner.isDisabled = inner.isDisabled || disables
+            inner.focus = focus ?? inner.focus
+            inner.shortcut = shortcut ?? inner.shortcut
             let child = mount(content, parent: index, in: inner, before: before)
             nodes[index.raw]?.children = [child]
         case .environmentModifier(let content, let writer):
@@ -708,7 +753,8 @@ final class ViewGraph: DependencyReader {
         let reasons = isDirty ? renderReasons.removeValue(forKey: ref) ?? [] : [.parent]
         if case .composite = node.kind, !isDirty, context.modifierContents.isEmpty,
             node.context.classes == context.classes,
-            node.context.isDisabled == context.isDisabled, valuesEqual(node.view, view)
+            node.context.isDisabled == context.isDisabled, context.focus == nil,
+            node.context.shortcut == context.shortcut, valuesEqual(node.view, view)
         {
             return
         }
@@ -729,6 +775,10 @@ final class ViewGraph: DependencyReader {
                 return
             }
             emitChanges(from: element.description, to: rendering.description, of: &element)
+            if element.shortcut != nil || rendering.shortcut != nil {
+                shortcutsChanged = true
+            }
+            element.shortcut = rendering.shortcut
             element.description = rendering.description
             if element.layout != rendering.layout {
                 element.layout = rendering.layout
@@ -736,9 +786,7 @@ final class ViewGraph: DependencyReader {
             }
             set(index, kind: .element(element))
             bindActions(rendering.actions, to: index)
-            var inner = context
-            inner.hostParent = element.host
-            inner.classes = []
+            let inner = innerContext(context, host: element.host, rendering: rendering)
             updateSingleChild(of: index, with: rendering.content, in: inner)
         case .composite:
             report(view, reasons)
@@ -760,10 +808,12 @@ final class ViewGraph: DependencyReader {
             updateSingleChild(of: index, with: wrapped, in: context)
         case .forEach(let items):
             updateForEach(index, with: items, in: context)
-        case .builtinModifier(let content, let classes, let disables):
+        case .builtinModifier(let content, let classes, let disables, let focus, let shortcut):
             var inner = context
             inner.classes += classes
             inner.isDisabled = inner.isDisabled || disables
+            inner.focus = focus ?? inner.focus
+            inner.shortcut = shortcut ?? inner.shortcut
             updateSingleChild(of: index, with: content, in: inner)
         case .environmentModifier(let content, let writer):
             if case .environment(let old) = node.kind {
@@ -880,6 +930,12 @@ final class ViewGraph: DependencyReader {
         if let value = new.inputValue, value != old.inputValue {
             builder.setInputValue(host, value: value, seq: element.inputSeq)
         }
+        // Focus moves only when Swift's wish changes, and never to echo what the user did.
+        if new.wantsFocus, !old.wantsFocus, !element.isFocused {
+            focusCalls.append((host, "focus"))
+        } else if !new.wantsFocus, old.wantsFocus, element.isFocused {
+            focusCalls.append((host, "blur"))
+        }
     }
 
     /// Diffs `ForEach` children by id: removes, then updates in place, then mounts and moves,
@@ -945,6 +1001,82 @@ final class ViewGraph: DependencyReader {
         }
         nodes[index.raw]?.children = newChildren.reversed()
         set(index, kind: .forEach(ids: items.map(\.id)))
+    }
+
+    // MARK: Focus and shortcuts
+
+    /// The context for an element's content: inside the element, with the classes used up, and
+    /// the focus binding and shortcut used up if the element took them.
+    private func innerContext(
+        _ context: Context, host: NodeID, rendering: ElementRendering
+    ) -> Context {
+        var inner = context
+        inner.hostParent = host
+        inner.classes = []
+        if rendering.takesFocus {
+            inner.focus = nil
+        }
+        if rendering.shortcut != nil {
+            inner.shortcut = nil
+        }
+        return inner
+    }
+
+    /// The enabled buttons' shortcuts, by name, in mount order; the first button with a
+    /// shortcut wins it.
+    private func activeShortcuts() -> [(name: String, button: NodeIndex)] {
+        var seen = Set<String>()
+        var shortcuts: [(name: String, button: NodeIndex)] = []
+        for (raw, node) in nodes.enumerated() {
+            guard case .element(let element)? = node?.kind, let shortcut = element.shortcut,
+                element.description.attributes["disabled"] != .bool(true)
+            else { continue }
+            let name = shortcutName(shortcut)
+            if seen.insert(name).inserted {
+                shortcuts.append((name, NodeIndex(raw: raw)))
+            }
+        }
+        return shortcuts.sorted { $0.button.raw < $1.button.raw }
+    }
+
+    /// Sends the frame's focus calls, for elements still mounted, after all its inserts.
+    func flushFocusCalls() {
+        for call in focusCalls where hostIndex[call.host] != nil {
+            builder.call(call.host, method: call.method)
+        }
+        focusCalls = []
+    }
+
+    /// Lists the active shortcuts on the root, and listens for keys there while there are any.
+    /// The renderer only sends the root the combinations listed.
+    func resolveShortcuts() {
+        guard shortcutsChanged else { return }
+        shortcutsChanged = false
+        let listed = activeShortcuts().map(\.name).joined(separator: " ")
+        guard listed != publishedShortcuts else { return }
+        publishedShortcuts = listed
+        builder.setProp(
+            .root, key: "data-spar-shortcuts", value: listed.isEmpty ? .null : .string(listed))
+        if !listed.isEmpty, rootKeyHandler == nil {
+            let handler = HandlerID(nextHandlerID)
+            nextHandlerID += 1
+            rootKeyHandler = handler
+            builder.listen(.root, event: "keydown", handler: handler)
+        } else if listed.isEmpty, rootKeyHandler != nil {
+            rootKeyHandler = nil
+            builder.unlisten(.root, event: "keydown")
+        }
+    }
+
+    /// Clicks the button whose shortcut a forwarded `keydown` matches.
+    private func runShortcut(_ event: EventPayload) {
+        guard event.kind == "keydown", let key = event.key else { return }
+        let name = shortcutName(key: key, mods: event.mods)
+        guard let button = activeShortcuts().first(where: { $0.name == name })?.button,
+            case .element(let element)? = nodes[button.raw]?.kind,
+            let click = element.actions["click"]
+        else { return }
+        click(EventPayload(kind: "click"))
     }
 
     // MARK: Lifecycle
@@ -1220,6 +1352,9 @@ final class ViewGraph: DependencyReader {
             }
             hostIndex[element.host] = nil
             layoutDirty.remove(element.host)
+            if element.shortcut != nil {
+                shortcutsChanged = true
+            }
         }
         node.runningTask?.cancel()
         if case .disappear(let action)? = node.lifecycle?.kind {

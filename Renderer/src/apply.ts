@@ -28,6 +28,49 @@ const ROOT_KIND = "#root";
 interface Listener {
   handler: number;
   listener: (event: Event) => void;
+  /** What the listener is attached to: the node, or the document for the root's key events. */
+  target: Pick<EventTarget, "removeEventListener">;
+}
+
+/**
+ * The name of a key combination, as Swift lists shortcuts in the root's `data-spar-shortcuts`:
+ * the held modifiers in the order alt, ctrl, meta, shift, then the key, joined with `+`. A
+ * single character is lowercased; Space is `space`, and other keys use their DOM `key` value,
+ * lowercased (`enter`, `escape`, `backspace`).
+ */
+export function shortcutName(event: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">): string {
+  const parts: string[] = [];
+  if (event.altKey) parts.push("alt");
+  if (event.ctrlKey) parts.push("ctrl");
+  if (event.metaKey) parts.push("meta");
+  if (event.shiftKey) parts.push("shift");
+  parts.push(event.key === " " ? "space" : event.key.toLowerCase());
+  return parts.join("+");
+}
+
+function isListedShortcut(root: Element, event: KeyboardEvent): boolean {
+  const listed = (root.getAttribute("data-spar-shortcuts") ?? "").split(" ");
+  return listed.includes(shortcutName(event));
+}
+
+/** Editing combinations a text field always keeps: select all, copy, cut, paste, undo, redo. */
+const EDITING_KEYS = new Set(["a", "c", "v", "x", "z", "y"]);
+
+/**
+ * Whether a focused text field needs this key itself: any key without Command, Control or
+ * Option, and the editing combinations.
+ */
+function fieldKeepsKey(event: KeyboardEvent): boolean {
+  const target = event.target as { localName?: string; isContentEditable?: boolean } | null;
+  const isTextField =
+    target?.localName === "input" || target?.localName === "textarea" || target?.isContentEditable === true;
+  if (!isTextField) {
+    return false;
+  }
+  if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+    return true;
+  }
+  return (event.metaKey || event.ctrlKey) && EDITING_KEYS.has(event.key.toLowerCase());
 }
 
 interface NodeRecord extends InputState {
@@ -169,13 +212,29 @@ export class Session {
         const kind = this.string(op.event);
         const existing = node.listeners.get(kind);
         if (existing) {
-          node.dom.removeEventListener(kind, existing.listener);
+          existing.target.removeEventListener(kind, existing.listener);
         }
         const handler = op.handler;
         const element = node.dom as Element;
+        if (op.node === ROOT_NODE && (kind === "keydown" || kind === "keyup")) {
+          // The app's keyboard shortcuts: heard from the whole document, so they work when
+          // nothing has focus, and forwarded only for the combinations Swift has listed.
+          const target = this.document;
+          const listener = (event: Event) => {
+            const keyboard = event as KeyboardEvent;
+            if (!isListedShortcut(element, keyboard) || fieldKeepsKey(keyboard)) {
+              return;
+            }
+            keyboard.preventDefault();
+            this.send(eventMessage(handler, kind, event, element, node));
+          };
+          target.addEventListener(kind, listener);
+          node.listeners.set(kind, { handler, listener, target });
+          return;
+        }
         const listener = (event: Event) => this.send(eventMessage(handler, kind, event, element, node));
         node.dom.addEventListener(kind, listener);
-        node.listeners.set(kind, { handler, listener });
+        node.listeners.set(kind, { handler, listener, target: node.dom });
         return;
       }
       case "unlisten": {
@@ -183,7 +242,7 @@ export class Session {
         const kind = this.string(op.event);
         const existing = node.listeners.get(kind);
         if (existing) {
-          node.dom.removeEventListener(kind, existing.listener);
+          existing.target.removeEventListener(kind, existing.listener);
           node.listeners.delete(kind);
         }
         return;

@@ -92,6 +92,7 @@ package protocol BuiltinModifier {}
 extension FontModifier: BuiltinModifier {}
 extension DisabledModifier: BuiltinModifier {}
 extension KeyboardShortcutModifier: BuiltinModifier {}
+extension FocusedModifier: BuiltinModifier {}
 
 /// A modifier that is applied only while it is active.
 @MainActor

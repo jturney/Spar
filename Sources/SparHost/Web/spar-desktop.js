@@ -79,6 +79,31 @@ var METHODS = /* @__PURE__ */ new Set(["focus", "blur", "scrollIntoView", "selec
 var TEXT_INPUT_KINDS = /* @__PURE__ */ new Set(["input", "textarea"]);
 var TEXT_KIND = "#text";
 var ROOT_KIND = "#root";
+function shortcutName(event) {
+  const parts = [];
+  if (event.altKey) parts.push("alt");
+  if (event.ctrlKey) parts.push("ctrl");
+  if (event.metaKey) parts.push("meta");
+  if (event.shiftKey) parts.push("shift");
+  parts.push(event.key === " " ? "space" : event.key.toLowerCase());
+  return parts.join("+");
+}
+function isListedShortcut(root2, event) {
+  const listed = (root2.getAttribute("data-spar-shortcuts") ?? "").split(" ");
+  return listed.includes(shortcutName(event));
+}
+var EDITING_KEYS = /* @__PURE__ */ new Set(["a", "c", "v", "x", "z", "y"]);
+function fieldKeepsKey(event) {
+  const target = event.target;
+  const isTextField = target?.localName === "input" || target?.localName === "textarea" || target?.isContentEditable === true;
+  if (!isTextField) {
+    return false;
+  }
+  if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+    return true;
+  }
+  return (event.metaKey || event.ctrlKey) && EDITING_KEYS.has(event.key.toLowerCase());
+}
 var Session = class {
   /** Records for nodes that exist; removed nodes are forgotten. */
   nodes = /* @__PURE__ */ new Map();
@@ -191,13 +216,27 @@ var Session = class {
         const kind = this.string(op.event);
         const existing = node.listeners.get(kind);
         if (existing) {
-          node.dom.removeEventListener(kind, existing.listener);
+          existing.target.removeEventListener(kind, existing.listener);
         }
         const handler = op.handler;
         const element = node.dom;
+        if (op.node === ROOT_NODE && (kind === "keydown" || kind === "keyup")) {
+          const target = this.document;
+          const listener2 = (event) => {
+            const keyboard = event;
+            if (!isListedShortcut(element, keyboard) || fieldKeepsKey(keyboard)) {
+              return;
+            }
+            keyboard.preventDefault();
+            this.send(eventMessage(handler, kind, event, element, node));
+          };
+          target.addEventListener(kind, listener2);
+          node.listeners.set(kind, { handler, listener: listener2, target });
+          return;
+        }
         const listener = (event) => this.send(eventMessage(handler, kind, event, element, node));
         node.dom.addEventListener(kind, listener);
-        node.listeners.set(kind, { handler, listener });
+        node.listeners.set(kind, { handler, listener, target: node.dom });
         return;
       }
       case "unlisten": {
@@ -205,7 +244,7 @@ var Session = class {
         const kind = this.string(op.event);
         const existing = node.listeners.get(kind);
         if (existing) {
-          node.dom.removeEventListener(kind, existing.listener);
+          existing.target.removeEventListener(kind, existing.listener);
           node.listeners.delete(kind);
         }
         return;

@@ -1,4 +1,4 @@
-// FormDemo: `TextField`, `Toggle`, conditional content and `ForEach`.
+// FormDemo: `TextField`, `Toggle`, conditional content, `ForEach`, focus and a keyboard shortcut.
 
 import SparUI
 
@@ -8,6 +8,9 @@ struct Item: Identifiable {
 }
 
 struct FormDemo: View {
+    enum Field: Hashable { case name, budget }
+
+    @FocusState private var focused: Field?
     @State private var name = ""
     @State private var budget = "1,250.00"
     @State private var subscribed = false
@@ -18,9 +21,11 @@ struct FormDemo: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Profile").font(.title)
             TextField("Name", text: $name)
+                .focused($focused, equals: .name)
             Text(name.isEmpty ? "Hello!" : "Hello, \(name)!")
             TextField("Monthly budget", text: $budget)
                 .font(.body.monospacedDigit())
+                .focused($focused, equals: .budget)
             Toggle("Subscribe to updates", isOn: $subscribed)
             if subscribed {
                 Text("You'll get a summary every month.")
@@ -30,6 +35,7 @@ struct FormDemo: View {
                     items.append(Item(id: nextID, label: "Item \(nextID)"))
                     nextID += 1
                 }
+                .keyboardShortcut(.return)
                 Button("Remove first") {
                     if !items.isEmpty {
                         items.removeFirst()
@@ -42,6 +48,7 @@ struct FormDemo: View {
         }
         .padding()
         .frame(maxWidth: 480, alignment: .leading)
+        .onAppear { focused = .name }
     }
 }
 

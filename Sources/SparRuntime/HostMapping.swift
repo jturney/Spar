@@ -6,7 +6,29 @@ import SparProtocol
 /// `extraClasses` are the classes built-in modifiers above the element pass down.
 @MainActor
 func elementRendering(
-    for view: any View, extraClasses: [String], isDisabled: Bool = false
+    for view: any View, extraClasses: [String], isDisabled: Bool = false,
+    focus: Binding<Bool>? = nil, shortcut: KeyboardShortcut? = nil
+) -> ElementRendering? {
+    guard
+        var rendering = baseRendering(for: view, extraClasses: extraClasses, isDisabled: isDisabled)
+    else { return nil }
+    let focusable = view is any ButtonProtocol || view is Toggle || view is TextField
+    if focusable, let focus {
+        rendering.takesFocus = true
+        rendering.description.wantsFocus = focus.wrappedValue
+        rendering.actions["focus"] = { _ in focus.wrappedValue = true }
+        rendering.actions["blur"] = { _ in focus.wrappedValue = false }
+    }
+    if view is any ButtonProtocol {
+        rendering.shortcut = shortcut
+    }
+    return rendering
+}
+
+/// The element for a primitive, before focus and shortcuts.
+@MainActor
+private func baseRendering(
+    for view: any View, extraClasses: [String], isDisabled: Bool
 ) -> ElementRendering? {
     let disabledAttribute: [String: PatchBatchBuilder.Value] =
         isDisabled ? ["disabled": .bool(true)] : [:]
@@ -244,6 +266,33 @@ func classes(for modifier: any ViewModifier) -> [String]? {
         return ["spar-font-\(style)"] + (font.font.monospacedDigits ? ["spar-tabular-nums"] : [])
     }
     return nil
+}
+
+/// The name of a shortcut, as the renderer names a key combination: the modifiers in the order
+/// alt, ctrl, meta, shift, then the key, joined with `+`.
+func shortcutName(_ shortcut: KeyboardShortcut) -> String {
+    var parts: [String] = []
+    if shortcut.modifiers.contains(.option) { parts.append("alt") }
+    if shortcut.modifiers.contains(.control) { parts.append("ctrl") }
+    if shortcut.modifiers.contains(.command) { parts.append("meta") }
+    if shortcut.modifiers.contains(.shift) { parts.append("shift") }
+    let key: String =
+        switch shortcut.key.character {
+        case "\r": "enter"
+        case "\u{1B}": "escape"
+        case "\u{08}": "backspace"
+        case " ": "space"
+        case let character: String(character).lowercased()
+        }
+    parts.append(key)
+    return parts.joined(separator: "+")
+}
+
+/// The name of a key combination from a `keydown` event's `key` and `mods`.
+package func shortcutName(key: String, mods: [String]) -> String {
+    let order = ["alt", "ctrl", "meta", "shift"]
+    let held = order.filter { mods.contains($0) }
+    return (held + [key == " " ? "space" : key.lowercased()]).joined(separator: "+")
 }
 
 /// A length in CSS pixels, without a trailing `.0` for whole numbers.

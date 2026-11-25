@@ -27,6 +27,20 @@
         }
     }
 
+    private struct Keyboard: View {
+        @State private var marks = 0
+        @FocusState private var searching: Bool
+
+        var body: some View {
+            VStack {
+                Text("marks \(marks)")
+                TextField("Search", text: .constant("")).focused($searching)
+                Button("Mark") { marks += 1 }.keyboardShortcut("k")
+                Button("Find") { searching = true }
+            }
+        }
+    }
+
     /// Integration tests: a real WKWebView, offscreen, with real IPC between Swift and the page.
     @MainActor
     @Suite(.serialized, .timeLimit(.minutes(1)))
@@ -120,6 +134,28 @@
             #expect(state?.first as? String == expected)
             #expect(
                 state?.dropFirst().compactMap { $0 as? Int } == [expected.count, expected.count])
+        }
+
+        @Test func shortcutsAndFocusWorkInTheDesktopPage() async throws {
+            let host = DesktopHost { Keyboard() }
+            host.load()
+            try await waitFor(host, "document.getElementById('app').innerText.includes('marks 0')")
+            let prevented =
+                try await run(
+                    host,
+                    """
+                    const event = new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true });
+                    document.body.dispatchEvent(event);
+                    return event.defaultPrevented;
+                    """) as? Bool
+            #expect(prevented == true, "the page's default for Command-K is taken")
+            try await waitFor(host, "document.getElementById('app').innerText.includes('marks 1')")
+
+            _ = try await run(
+                host,
+                "[...document.querySelectorAll('button')].find((b) => b.innerText === 'Find').click();"
+            )
+            try await waitFor(host, "document.activeElement === document.querySelector('input')")
         }
 
         @Test func navigationOutsideTheAppIsBlocked() async throws {

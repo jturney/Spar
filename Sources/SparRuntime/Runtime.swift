@@ -97,7 +97,9 @@ public final class Runtime {
     }
 
     private func flush() {
+        graph.resolveShortcuts()
         graph.resolveLayout()
+        graph.flushFocusCalls()
         let frame = graph.builder.takeFrame()
         if !frame.ops.isEmpty {
             sink(frame)

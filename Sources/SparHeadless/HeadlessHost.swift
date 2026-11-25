@@ -27,6 +27,8 @@ public final class HeadlessHost {
     private var runtime: Runtime?
     private let scheduler = ManualFrameScheduler()
     private var failure: HeadlessError?
+    /// Focus changes frames made, waiting to be reported to Swift.
+    private var focusMoves: [(NodeID?, NodeID?)] = []
     private let delivery: Delivery
     private var eventsInFlight: [(handler: HandlerID, event: EventPayload)] = []
     private var framesInFlight: [PatchFrame] = []
@@ -157,6 +159,53 @@ public final class HeadlessHost {
         try send(EventPayload(kind: "input", value: value, seq: seq), to: node)
     }
 
+    /// Moves keyboard focus to a node, as the user tabbing or clicking would: the old element
+    /// gets `blur` and the new one `focus`.
+    public func focus(_ node: HeadlessNode?) throws(HeadlessError) {
+        guard let node, tree.nodes[node.id] != nil else {
+            throw .unknownNode(node?.id ?? .null, op: -1)
+        }
+        let previous = tree.focused
+        tree.focused = node.id
+        try deliverFocusChange(from: previous, to: node.id)
+    }
+
+    /// Presses a key combination, as the renderer handles one: the app hears it only if it's
+    /// in the root's shortcut list, and not while a focused text field needs the key itself.
+    ///
+    /// - Parameters:
+    ///   - key: The DOM `key` value, such as `"s"` or `"Enter"`.
+    ///   - modifiers: The held modifiers: `"alt"`, `"ctrl"`, `"meta"`, `"shift"`.
+    /// - Returns: Whether the app heard it.
+    @discardableResult
+    public func press(_ key: String, modifiers: [String] = []) throws(HeadlessError) -> Bool {
+        let order = ["alt", "ctrl", "meta", "shift"]
+        let mods = order.filter { modifiers.contains($0) }
+        let listed: [String] =
+            if case .string(let names)? = tree.root.attributes["data-spar-shortcuts"] {
+                names.split(separator: " ").map(String.init)
+            } else {
+                []
+            }
+        guard listed.contains(shortcutName(key: key, mods: mods)) else { return false }
+        if let focused = tree.focused, let kind = tree.nodes[focused]?.kind,
+            kind == "input" || kind == "textarea"
+        {
+            let commandish = mods.contains("meta") || mods.contains("ctrl") || mods.contains("alt")
+            let editing =
+                (mods.contains("meta") || mods.contains("ctrl"))
+                && ["a", "c", "v", "x", "z", "y"].contains(key.lowercased())
+            if !commandish || editing {
+                return false
+            }
+        }
+        guard let handler = tree.root.listeners["keydown"] else { return false }
+        dispatch(handler: handler, event: EventPayload(kind: "keydown", key: key, mods: mods))
+        try deliverPendingFocus()
+        try check()
+        return true
+    }
+
     /// Sends an event to a node, bubbling up to the nearest ancestor that listens for it, as
     /// DOM events do; clicking a button's label clicks the button.
     public func send(_ event: EventPayload, to node: HeadlessNode?) throws(HeadlessError) {
@@ -204,6 +253,32 @@ public final class HeadlessHost {
         try check()
     }
 
+    /// Tells Swift about a focus change: `blur` to the old element and `focus` to the new, for
+    /// whichever listens.
+    private func deliverFocusChange(from previous: NodeID?, to next: NodeID?) throws(HeadlessError)
+    {
+        guard previous != next else { return }
+        // A browser fires both in the same task, so they share one update pass.
+        if let previous, let handler = tree.nodes[previous]?.listeners["blur"] {
+            runtime?.dispatch(handler: handler, event: EventPayload(kind: "blur"))
+        }
+        if let next, let handler = tree.nodes[next]?.listeners["focus"] {
+            runtime?.dispatch(handler: handler, event: EventPayload(kind: "focus"))
+        }
+        scheduler.runPendingFrames()
+        try deliverPendingFocus()
+        try check()
+    }
+
+    /// The focus a frame moved with `call focus` or `call blur`, reported back to Swift as a
+    /// browser would, once the frame is applied rather than in the middle of it.
+    private func deliverPendingFocus() throws(HeadlessError) {
+        while let (previous, next) = focusMoves.first {
+            focusMoves.removeFirst()
+            try deliverFocusChange(from: previous, to: next)
+        }
+    }
+
     private func dispatch(handler: HandlerID, event: EventPayload) {
         runtime?.dispatch(handler: handler, event: event)
         // The event's turn is over; the frame that follows applies what it changed.
@@ -229,10 +304,14 @@ public final class HeadlessHost {
             failure = .unencodable(error)
             return
         }
+        let focusedBefore = tree.focused
         do {
             try tree.apply(bytes)
         } catch {
             failure = error
+        }
+        if tree.focused != focusedBefore {
+            focusMoves.append((focusedBefore, tree.focused))
         }
     }
 
@@ -240,6 +319,9 @@ public final class HeadlessHost {
         if let failure {
             self.failure = nil
             throw failure
+        }
+        if !focusMoves.isEmpty {
+            try deliverPendingFocus()
         }
     }
 }
