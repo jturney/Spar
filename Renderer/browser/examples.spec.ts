@@ -515,3 +515,178 @@ test.describe("in German", () => {
     expect(problems).toEqual([]);
   });
 });
+
+/** The Ledger's grid, and its rendered rows' 1-based indices among all rows. */
+async function ledger(page: Page) {
+  const grid = page.getByRole("grid");
+  const rendered = () =>
+    page.locator("spar-datagrid-body > spar-datagrid-row").evaluateAll((rows) =>
+      rows.map((row) => Number(row.getAttribute("aria-rowindex")))
+    );
+  /** The data rows in view, by 1-based row index, from the scroll position. */
+  const inView = () =>
+    grid.evaluate((element) => {
+      const height = parseFloat(getComputedStyle(element).getPropertyValue("--datagrid-row-height"));
+      const header = (element.querySelector("spar-datagrid-row[header]") as HTMLElement).offsetHeight;
+      const first = Math.floor(element.scrollTop / height);
+      const end = Math.ceil((element.scrollTop + element.clientHeight - header) / height);
+      return { first: first + 2, last: end + 1, count: end - first };
+    });
+  return { grid, rendered, inView };
+}
+
+/** Every row in view is rendered, and no more than a screen of margin on each side. */
+async function expectOnlyViewRendered(page: Page): Promise<void> {
+  const { rendered, inView } = await ledger(page);
+  await expect.poll(async () => {
+    const rows = await rendered();
+    const view = await inView();
+    const covers = rows.includes(view.first) && rows.includes(Math.min(view.last, 10_001));
+    return covers && rows.length <= view.count * 3 + 2;
+  }).toBe(true);
+}
+
+test("Ledger: with 10,000 rows, only the rows in view and a margin are in the page, wherever it scrolls", async ({
+  page,
+}) => {
+  const problems = await open(page, "Ledger", "10,000 transactions");
+  const { grid, rendered } = await ledger(page);
+  await expect(grid).toHaveAttribute("aria-rowcount", "10001");
+  await expectOnlyViewRendered(page);
+  for (const top of [32 * 5_000, 32 * 4_990 + 7, 32 * 10_000]) {
+    await grid.evaluate((element, value) => (element.scrollTop = value), top);
+    await expectOnlyViewRendered(page);
+  }
+  // Scrolling by the wheel, a little at a time, keeps it true too.
+  await grid.evaluate((element) => (element.scrollTop = 0));
+  await grid.hover();
+  for (let step = 0; step < 20; step++) {
+    await page.mouse.wheel(0, 400);
+  }
+  await expectOnlyViewRendered(page);
+  expect((await rendered()).length).toBeLessThan(100);
+  expect(problems).toEqual([]);
+});
+
+test("Ledger: sorting is stable, and the selection stays with its row through a sort", async ({ page }) => {
+  const problems = await open(page, "Ledger", "10,000 transactions");
+  const rows = page.locator("spar-datagrid-body > spar-datagrid-row");
+  const texts = () => rows.evaluateAll((all) => all.map((row) => row.textContent ?? ""));
+  // The data's own order: the first rows paid to Books, in that order.
+  const books = (await texts()).filter((text) => text.includes("Books"));
+  expect(books.length).toBeGreaterThan(2);
+
+  await page.getByRole("columnheader", { name: "Payee" }).click();
+  await expect(page.getByRole("columnheader", { name: "Payee" })).toHaveAttribute("aria-sort", "ascending");
+  // Books sorts first, and equal payees keep their order in the data.
+  const sorted = await texts();
+  expect(sorted.slice(0, books.length)).toEqual(books);
+
+  // Select the smallest amount, sort by payee and back: it's still selected, and first.
+  const amount = page.getByRole("columnheader", { name: "Amount" });
+  await amount.click();
+  await amount.click();
+  await expect(amount).toHaveAttribute("aria-sort", "descending");
+  await amount.click();
+  await expect(amount).toHaveAttribute("aria-sort", "ascending");
+  const first = rows.first();
+  const chosen = await first.textContent();
+  await first.click();
+  await expect(first).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText(/^1 selected, totaling /)).toBeVisible();
+  // Shift-click extends the selection without selecting the text between the clicks.
+  await rows.nth(2).click({ modifiers: ["Shift"] });
+  await expect(page.getByText(/^3 selected, totaling /)).toBeVisible();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("");
+  await rows.first().click();
+  await expect(page.getByText(/^1 selected, totaling /)).toBeVisible();
+  await page.getByRole("columnheader", { name: "Payee" }).click();
+  await amount.click();
+  await expect(rows.first()).toHaveText(chosen ?? "");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText(/^1 selected, totaling /)).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("Ledger: amounts are right-aligned with tabular figures", async ({ page }) => {
+  const problems = await open(page, "Ledger", "10,000 transactions");
+  const header = page.getByRole("columnheader", { name: "Amount" });
+  const cell = page.locator('spar-datagrid-cell[aria-colindex="3"]').first();
+  // Right-aligned as drawn: the text's right edge is the cell's, less its padding. (Engines name
+  // the alignment differently: Chromium reports `flex-end` as `flow-end`.)
+  for (const element of [header, cell]) {
+    expect(await element.evaluate((node) => getComputedStyle(node).fontVariantNumeric)).toBe("tabular-nums");
+    const padding = await element.evaluate((node) => parseFloat(getComputedStyle(node).paddingRight));
+    const [box, text] = [await element.boundingBox(), await element.locator("span").boundingBox()];
+    expect(Math.abs(box!.x + box!.width - padding - (text!.x + text!.width))).toBeLessThan(1);
+  }
+  expect(problems).toEqual([]);
+});
+
+test("Ledger: the keyboard moves between cells, to rows not yet rendered, and selects", async ({ page }) => {
+  const problems = await open(page, "Ledger", "10,000 transactions");
+  const focused = () =>
+    page.evaluate(() => {
+      const cell = document.activeElement;
+      return [
+        Number(cell?.closest('[role="row"]')?.getAttribute("aria-rowindex")),
+        Number(cell?.getAttribute("aria-colindex")),
+        cell?.getAttribute("role"),
+      ];
+    });
+  // The grid is one Tab stop: its first cell.
+  await page.locator('spar-datagrid-cell[aria-colindex="1"]').first().click();
+  expect(await focused()).toEqual([2, 1, "gridcell"]);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
+  expect(await focused()).toEqual([3, 2, "gridcell"]);
+  await page.keyboard.press("End");
+  expect(await focused()).toEqual([3, 3, "gridcell"]);
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  expect(await focused()).toEqual([1, 3, "columnheader"]);
+
+  // Control-End goes to the last row, which isn't rendered until the grid scrolls there.
+  await page.keyboard.press("Control+End");
+  await expect.poll(focused).toEqual([10_001, 3, "gridcell"]);
+  await page.keyboard.press("PageUp");
+  await expect.poll(async () => (await focused())[0]).toBeLessThan(10_001);
+  await page.keyboard.press("Control+Home");
+  await expect.poll(focused).toEqual([1, 1, "columnheader"]);
+
+  // The first click selected row 2. Space adds row 3, and Shift-Down twice selects rows 3 to 5,
+  // extending from row 3. The top rows render again after the jump back, so the focus lands
+  // once they have.
+  await expect(page.getByText(/^1 selected/)).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(focused).toEqual([3, 1, "gridcell"]);
+  await page.keyboard.press("Space");
+  await expect(page.getByText(/^2 selected/)).toBeVisible();
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(page.getByText(/^3 selected/)).toBeVisible();
+  await expect(page.locator('spar-datagrid-row[aria-selected="true"]')).toHaveCount(3);
+  expect(await page.locator('spar-datagrid-row[aria-selected="true"]').evaluateAll((rows) =>
+    rows.map((row) => row.getAttribute("aria-rowindex"))
+  )).toEqual(["3", "4", "5"]);
+  // Enter on a header sorts by it.
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("columnheader", { name: "Date" })).toHaveAttribute("aria-sort", "ascending");
+  expect(problems).toEqual([]);
+});
+
+test("Ledger: the grid has the roles and positions assistive technology needs", async ({ page }) => {
+  const problems = await open(page, "Ledger", "10,000 transactions");
+  const grid = page.getByRole("grid");
+  await expect(grid).toHaveAttribute("aria-multiselectable", "true");
+  await expect(grid).toHaveAttribute("aria-colcount", "3");
+  await expect(page.getByRole("columnheader")).toHaveCount(3);
+  await expect(page.getByRole("rowgroup")).toHaveCount(1);
+  const row = page.getByRole("row").nth(1);
+  await expect(row).toHaveAttribute("aria-rowindex", "2");
+  await expect(row).toHaveAttribute("aria-selected", "false");
+  await expect(row.getByRole("gridcell")).toHaveCount(3);
+  expect(problems).toEqual([]);
+});

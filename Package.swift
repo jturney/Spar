@@ -10,10 +10,12 @@ let package = Package(
         .library(name: "SparHeadless", targets: ["SparHeadless"]),
         .library(name: "SparWasm", targets: ["SparWasm"]),
         .library(name: "SparForms", targets: ["SparForms"]),
+        .library(name: "SparDataGrid", targets: ["SparDataGrid"]),
         .executable(name: "Counter", targets: ["Counter"]),
         .executable(name: "FormDemo", targets: ["FormDemo"]),
         .executable(name: "Atlas", targets: ["Atlas"]),
         .executable(name: "Stamps", targets: ["Stamps"]),
+        .executable(name: "Ledger", targets: ["Ledger"]),
     ],
     dependencies: [
         // The Wasm bridge's only dependency: the browser event loop and JS interop.
@@ -39,6 +41,7 @@ let package = Package(
         .target(name: "SparHeadless", dependencies: ["SparRuntime", "SparProtocol"]),
         // Plugin modules: their Swift views, and renderers in Renderer/src/plugins/.
         .target(name: "SparForms", dependencies: ["SparCore", "SparRuntime"]),
+        .target(name: "SparDataGrid", dependencies: ["SparCore", "SparRuntime"]),
         .target(
             name: "SparWasm",
             dependencies: [
@@ -56,6 +59,8 @@ let package = Package(
         .executableTarget(
             name: "FormDemo", dependencies: ["SparUI", "SparForms"], path: "Examples/FormDemo"),
         .executableTarget(name: "Atlas", dependencies: ["SparUI"], path: "Examples/Atlas"),
+        .executableTarget(
+            name: "Ledger", dependencies: ["SparUI", "SparDataGrid"], path: "Examples/Ledger"),
         // An extension Atlas loads at run time.
         .executableTarget(name: "Stamps", dependencies: ["SparUI"], path: "Examples/Stamps"),
 
@@ -65,6 +70,11 @@ let package = Package(
             name: "SparRuntimeTests",
             dependencies: ["SparCore", "SparProtocol", "SparRuntime", "SparHeadless"]),
         .testTarget(name: "SparProtocolTests", dependencies: ["SparProtocol"]),
+        .testTarget(
+            name: "SparDataGridTests",
+            dependencies: [
+                "SparDataGrid", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol",
+            ]),
         .testTarget(
             name: "SparFormsTests",
             dependencies: ["SparForms", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol"]),

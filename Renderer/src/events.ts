@@ -42,12 +42,14 @@ export function eventMessage(
       const index = typeof state?.spar === "number" ? String(state.spar) : "";
       return JSON.stringify({ t: "event", h: handler, kind, value: index });
     }
-    case "spar-extension-status":
-    case "spar-extension-event":
-      // An extension slot's status, or an event its instance sent: the text in `detail`.
-      return JSON.stringify({ t: "event", h: handler, kind, value: String((event as CustomEvent).detail ?? "") });
-    default:
-      return JSON.stringify({ t: "event", h: handler, kind });
+    default: {
+      // A custom event, such as an extension slot's status or a plugin element's own event,
+      // carries its value as a string `detail`.
+      const detail = (event as Partial<CustomEvent>).detail;
+      return typeof detail === "string"
+        ? JSON.stringify({ t: "event", h: handler, kind, value: detail })
+        : JSON.stringify({ t: "event", h: handler, kind });
+    }
   }
 }
 

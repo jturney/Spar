@@ -317,6 +317,25 @@ private struct List: View {
     }
 }
 
+/// A window that shows a different page of rows on each refresh, as a scrolled or re-sorted
+/// table does: every item changes at once, legitimately.
+private struct Pages: View {
+    let marked: Bool
+    @State private var page = 0
+
+    var body: some View {
+        let rows = (0..<2).map { Row(id: page * 2 + $0, name: "row \(page * 2 + $0)") }
+        VStack {
+            if marked {
+                ForEach(rows) { row in Text(row.name) }.replacingItemsFreely()
+            } else {
+                ForEach(rows) { row in Text(row.name) }
+            }
+            Button("Refresh \(page)") { page += 1 }
+        }
+    }
+}
+
 @MainActor
 @Suite struct IdentityWarningTests {
     private func refresh(_ host: HeadlessHost, times: Int) throws {
@@ -338,6 +357,18 @@ private struct List: View {
             ])
         try refresh(host, times: 3)
         #expect(host.warnings.count == 1, "each ForEach is reported once")
+    }
+
+    @Test func aWindowThatSaysItReplacesItsItemsIsNotReported() throws {
+        let marked = HeadlessHost(diagnostics: .development)
+        try marked.mount(Pages(marked: true))
+        try refresh(marked, times: 4)
+        #expect(marked.warnings.isEmpty)
+        // The same window, unmarked, looks like unstable ids.
+        let unmarked = HeadlessHost(diagnostics: .development)
+        try unmarked.mount(Pages(marked: false))
+        try refresh(unmarked, times: 4)
+        #expect(unmarked.warnings.count == 1)
     }
 
     @Test func stableIDsAreNotReported() throws {

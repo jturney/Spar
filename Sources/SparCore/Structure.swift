@@ -55,6 +55,19 @@ package protocol ForEachProtocol {
     var identifiedViews: [(id: AnyHashable, view: any View)] { get }
     /// The ids alone, read again without building the views.
     var identifiers: [AnyHashable] { get }
+    /// Whether every item may be replaced at once in normal use.
+    var replacesItemsFreely: Bool { get }
+}
+
+extension ForEach {
+    /// Marks this `ForEach` as a window onto longer data, whose items may all change at once in
+    /// normal use, as when the window jumps or the data re-sorts; the runtime doesn't warn about
+    /// that as it would about unstable ids.
+    package func replacingItemsFreely() -> Self {
+        var copy = self
+        copy.replacesItemsFreely = true
+        return copy
+    }
 }
 
 extension ForEach: ForEachProtocol {

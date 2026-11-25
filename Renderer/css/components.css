@@ -295,6 +295,88 @@ spar-forms-number .spar-field-input {
   line-height: var(--spar-line-height-caption);
 }
 
+/* DataGrid plugin: a grid that scrolls inside the space it's given. Every row is one height,
+   so the renderer knows where each row is without measuring; the body is the full height of
+   all the rows, with the rendered ones offset to where they belong. */
+spar-datagrid-table {
+  --datagrid-row-height: var(--spar-table-row-height);
+  display: block;
+  position: relative;
+  overflow: auto;
+  contain: size layout;
+  min-width: 0;
+  min-height: 0;
+  border: var(--spar-border-width) solid var(--spar-color-divider);
+  border-radius: var(--spar-radius-md);
+  background-color: var(--spar-color-bg);
+}
+
+spar-datagrid-body {
+  display: block;
+  box-sizing: border-box;
+  padding-top: calc(var(--datagrid-first, 0) * var(--datagrid-row-height));
+  height: calc(var(--datagrid-count, 0) * var(--datagrid-row-height));
+}
+
+spar-datagrid-row {
+  display: grid;
+  grid-template-columns: var(--datagrid-columns);
+  box-sizing: border-box;
+  height: var(--datagrid-row-height);
+  border-bottom: var(--spar-border-width) solid var(--spar-color-divider);
+}
+
+/* The header stays at the top as the rows scroll under it. */
+spar-datagrid-row[header] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--spar-color-surface);
+  font-weight: var(--spar-font-weight-semibold);
+}
+
+spar-datagrid-row[aria-selected="true"] {
+  background-color: var(--spar-color-selection);
+}
+
+spar-datagrid-cell,
+spar-datagrid-header {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0 var(--spar-space-2);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* Numbers line up: right-aligned, every digit the same width. */
+:is(spar-datagrid-cell, spar-datagrid-header)[numeric] {
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+spar-datagrid-header[sortable] {
+  cursor: pointer;
+}
+
+spar-datagrid-header[aria-sort="ascending"]::after {
+  content: "\25B2";
+  margin-inline-start: var(--spar-space-1);
+  font-size: var(--spar-font-size-caption);
+}
+
+spar-datagrid-header[aria-sort="descending"]::after {
+  content: "\25BC";
+  margin-inline-start: var(--spar-space-1);
+  font-size: var(--spar-font-size-caption);
+}
+
+/* The focused cell's ring sits inside it, so the next cell can't cover it. */
+:is(spar-datagrid-cell, spar-datagrid-header):focus-visible {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: calc(-1 * var(--spar-focus-ring-width));
+}
+
 /* The layout overlay, a development aid: outlines on a canvas, and the element under the pointer
    highlighted and labelled. It never takes the pointer. Pink, so it can't be mistaken for the
    app's own colors. */

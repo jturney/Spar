@@ -8,7 +8,7 @@ Spar has two kinds of plugin.
   `docs/extensions.md` describes them.
 
 This page describes modules.
-`SparForms` is the first (`docs/forms.md`): a library product of its own, with its renderer in `Renderer/src/plugins/forms.ts`.
+`SparForms` (`docs/forms.md`) and `SparDataGrid` (`docs/datagrid.md`) are modules: each a library product of its own, with its renderer in `Renderer/src/plugins/`.
 An app that uses a module depends on its product and lists its plugin type in `App.plugins`; modules aren't switched on with package traits, since a trait can only gate dependencies and code, and a module with no dependencies of its own gains nothing from one.
 
 ## A module's Swift side
@@ -70,6 +70,7 @@ customElements.define("spar-charts-line", LineChart);
 ```
 
 The renderer creates a plugin's elements at once and applies every patch to them, then upgrades them in place when the module defines them, so nothing waits except calls to the element's own methods, which run in order once it's defined.
+An element can send Swift events of its own as `CustomEvent`s: a string `detail` arrives as the event's `value`.
 See "Plugin elements" in `docs/protocol.md`.
 
 ## Where renderers are served

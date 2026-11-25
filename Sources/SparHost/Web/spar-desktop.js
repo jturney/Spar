@@ -61,11 +61,10 @@ function eventMessage(handler, kind, event, element, state) {
       const index = typeof state2?.spar === "number" ? String(state2.spar) : "";
       return JSON.stringify({ t: "event", h: handler, kind, value: index });
     }
-    case "spar-extension-status":
-    case "spar-extension-event":
-      return JSON.stringify({ t: "event", h: handler, kind, value: String(event.detail ?? "") });
-    default:
-      return JSON.stringify({ t: "event", h: handler, kind });
+    default: {
+      const detail = event.detail;
+      return typeof detail === "string" ? JSON.stringify({ t: "event", h: handler, kind, value: detail }) : JSON.stringify({ t: "event", h: handler, kind });
+    }
   }
 }
 function valueOf(element) {

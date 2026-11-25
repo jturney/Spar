@@ -190,6 +190,9 @@ public struct ForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>
     package let id: KeyPath<Data.Element, ID>
     /// Builds the view for one element.
     package let content: @MainActor (Data.Element) -> Content
+    /// Whether every item may be replaced at once in normal use, as in a window onto a long
+    /// list that jumps or re-sorts, so the runtime doesn't take that for unstable ids.
+    package var replacesItemsFreely = false
 
     /// Creates views for a collection, identifying each element by the value at a key path.
     ///

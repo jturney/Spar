@@ -1014,7 +1014,8 @@ final class ViewGraph: DependencyReader {
     ) {
         guard let node = nodes[index.raw], case .forEach(let oldIDs) = node.kind else { return }
         let newIDs = Set(items.map(\.id))
-        if diagnostics == .development {
+        let replacesFreely = (node.view as? any ForEachProtocol)?.replacesItemsFreely == true
+        if diagnostics == .development, !replacesFreely {
             checkForChurn(index, oldIDs: oldIDs, newIDs: newIDs, count: items.count)
         }
 

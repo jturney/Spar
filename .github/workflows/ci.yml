@@ -128,6 +128,7 @@ jobs:
           npm run example -- Counter --release
           npm run example -- FormDemo --release
           npm run example -- Atlas --release
+          npm run example -- Ledger --release
 
       # The browser tests drive debug builds, which keep development tools such as the layout
       # overlay's shortcut; they replace the release builds in the same folders.
@@ -137,6 +138,7 @@ jobs:
           npm run example -- Counter
           npm run example -- FormDemo
           npm run example -- Atlas
+          npm run example -- Ledger
 
       - uses: actions/upload-artifact@v7
         with:

@@ -141,6 +141,7 @@ const textPairs: [string, string][] = [
   ["text-destructive", "bg"],
   ["text-destructive", "surface"],
   ["text-destructive", "elevated"],
+  ["text", "selection"],
   ["overlay-label-text", "overlay-label"],
 ];
 
@@ -149,6 +150,7 @@ const outlinePairs: [string, string][] = [
   ["border-field", "field"],
   ["border-field", "bg"],
   ["destructive", "field"],
+  ["focus-ring", "selection"],
   ["focus-ring", "bg"],
   ["focus-ring", "surface"],
   ["focus-ring", "elevated"],
