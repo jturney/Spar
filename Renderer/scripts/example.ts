@@ -14,6 +14,7 @@ import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync, constants as zlib } from "node:zlib";
 import { build } from "esbuild";
 
 const renderer = fileURLToPath(new URL("..", import.meta.url));
@@ -169,12 +170,25 @@ async function assemble(): Promise<void> {
   const size = statSync(join(web, `${product}.wasm`)).size;
   console.log(`example: ${product} built in ${web} (${(size / 1024).toFixed(0)} KiB of Wasm)`);
   if (release) {
-    checkBudget(size);
+    checkBudget(readFileSync(join(web, `${product}.wasm`)));
   }
 }
 
-/** Fails when a release build is larger than its recorded budget. */
-function checkBudget(size: number): void {
+/**
+ * The size a browser downloads: the module compressed with brotli at its highest quality, as a
+ * server would precompress it. Deterministic, so budgets can be exact.
+ */
+function compressedSize(module: Uint8Array): number {
+  return brotliCompressSync(module, {
+    params: {
+      [zlib.BROTLI_PARAM_QUALITY]: zlib.BROTLI_MAX_QUALITY,
+      [zlib.BROTLI_PARAM_SIZE_HINT]: module.length,
+    },
+  }).length;
+}
+
+/** Fails when a release build's compressed size is larger than its recorded budget. */
+function checkBudget(module: Uint8Array): void {
   const file = join(repository, "Examples", "wasm-size-budget.json");
   const budgets = (JSON.parse(readFileSync(file, "utf8")) as { budget: Record<string, number> })
     .budget;
@@ -182,10 +196,13 @@ function checkBudget(size: number): void {
   if (budget === undefined) {
     fail(`${product} has no size budget in Examples/wasm-size-budget.json`);
   }
+  const size = compressedSize(module);
   if (size > budget) {
-    fail(`${product}.wasm is ${size} bytes, over its budget of ${budget}`);
+    fail(`${product}.wasm is ${size} bytes compressed, over its budget of ${budget}`);
   }
-  console.log(`example: ${product}.wasm is ${size} bytes, within its budget of ${budget}`);
+  console.log(
+    `example: ${product}.wasm is ${size} bytes compressed (${module.length} raw), within its budget of ${budget}`,
+  );
 }
 
 const types: Record<string, string> = {

@@ -61,10 +61,11 @@ On other platforms, `App.main()` prints that the app needs the Wasm SDK.
 Release builds run Binaryen's `wasm-opt` (`-Os`, and stripping debug info).
 The script downloads the pinned version into `.build/tools/` and checks its SHA-256 before using it.
 
-`Examples/wasm-size-budget.json` records each example's measured size and its budget, the measured size plus 10%.
+`Examples/wasm-size-budget.json` budgets what a browser downloads: each example's release `.wasm` compressed with brotli at its highest quality, as a server would precompress it.
+It records each example's measured compressed size, its budget (the measured size plus 10%), and its raw size for reference.
 A release build over its budget fails, locally and in CI.
-Most of each binary is fixed cost (the Swift standard library, the runtime and JavaScriptKit): the two examples differ by about 9 KB.
-Raising a budget is a deliberate edit to that file.
+Most of each binary is fixed cost (the Swift standard library, the runtime and JavaScriptKit): the examples differ by a few KB compressed.
+Raising a budget is a deliberate edit to that file, and a commit that grows the binaries on purpose re-baselines them, giving the cause.
 
 ## Tests
 

@@ -120,7 +120,8 @@ jobs:
         working-directory: Renderer
         run: npm ci
 
-      # Release builds with the pinned wasm-opt; each fails if it is over its size budget.
+      # Release builds with the pinned wasm-opt; each fails if its brotli-compressed size is
+      # over its budget.
       - name: Build the examples and check their size budgets
         working-directory: Renderer
         run: |

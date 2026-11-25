@@ -1,13 +1,18 @@
 {
-  "description": "Upper limits, in bytes, for each example's release .wasm built with the pinned wasm-opt. Set at the measured size plus 10%; raising one is a deliberate change.",
+  "description": "Upper limits, in bytes, for each example's release .wasm built with the pinned wasm-opt, compressed with brotli at its highest quality, which is what a browser downloads. Set at the measured size plus 10%; raising one is a deliberate change, and a commit that grows a binary on purpose re-baselines it.",
   "measured": {
-    "Counter": 4236378,
-    "FormDemo": 4245568,
-    "Atlas": 4494401
+    "Counter": 1208615,
+    "FormDemo": 1210908,
+    "Atlas": 1210887
   },
   "budget": {
-    "Counter": 4660224,
-    "FormDemo": 4670464,
-    "Atlas": 4943872
+    "Counter": 1330176,
+    "FormDemo": 1332224,
+    "Atlas": 1332224
+  },
+  "raw": {
+    "Counter": 4544320,
+    "FormDemo": 4561012,
+    "Atlas": 4561774
   }
 }
