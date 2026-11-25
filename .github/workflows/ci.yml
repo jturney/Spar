@@ -129,6 +129,15 @@ jobs:
           npm run example -- FormDemo --release
           npm run example -- Atlas --release
 
+      # The browser tests drive debug builds, which keep development tools such as the layout
+      # overlay's shortcut; they replace the release builds in the same folders.
+      - name: Build the examples for the browser tests
+        working-directory: Renderer
+        run: |
+          npm run example -- Counter
+          npm run example -- FormDemo
+          npm run example -- Atlas
+
       - uses: actions/upload-artifact@v7
         with:
           name: examples

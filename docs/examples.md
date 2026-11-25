@@ -71,9 +71,9 @@ Raising a budget is a deliberate edit to that file, and a commit that grows the 
 
 ## Tests
 
-`Renderer/browser/examples.spec.ts` drives both examples in Chromium and WebKit: clicks, the toggle, adding and removing list items, and fast typing, checking the field's value and cursor.
-Build the examples first, then run `npm run test:browser`.
-In CI, the Wasm job builds them in release and checks their budgets, and the Browser job tests those builds.
+`Renderer/browser/examples.spec.ts` drives the examples in Chromium and WebKit: clicks, the toggle, adding and removing list items, and fast typing, checking the field's value and cursor.
+Build the examples first, in debug, then run `npm run test:browser`: the tests use development tools that release builds leave out, such as the layout overlay's shortcut.
+In CI, the Wasm job builds them in release and checks their budgets, then builds them in debug for the Browser job to test.
 
 In the Wasm build, an input event reaches Swift synchronously and frames follow on a microtask, so Swift never echoes stale text to a field and the typing test can't exercise the `seq` rule.
 The headless test with simulated latency covers that rule.
