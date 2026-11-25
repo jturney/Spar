@@ -29,6 +29,11 @@ public final class RendererConnection {
     private let diagnostics: RuntimeDiagnostics
     private let logRenders: Bool
     private let focusedValues: FocusedValueStore?
+    private let mirrorsHistory: Bool
+
+    /// The navigation history of this connection's window or page. It exists from the start,
+    /// so a host can show it before the renderer says `hello`.
+    public let history = NavigationHistory()
 
     /// Creates a connection.
     ///
@@ -50,18 +55,19 @@ public final class RendererConnection {
     ) {
         self.init(
             scheduler: scheduler, diagnostics: diagnostics, logRenders: logRenders,
-            focusedValues: nil, send: send, report: report, mount: mount)
+            focusedValues: nil, mirrorsHistory: true, send: send, report: report, mount: mount)
     }
 
     /// Creates a connection whose runtime publishes `.focusedSceneValue`s to a host's store.
     package init(
         scheduler: any FrameScheduler, diagnostics: RuntimeDiagnostics, logRenders: Bool,
-        focusedValues: FocusedValueStore?,
+        focusedValues: FocusedValueStore?, mirrorsHistory: Bool,
         send: @escaping @MainActor ([UInt8]) -> Void,
         report: @escaping @MainActor (Level, String) -> Void,
         mount: @escaping @MainActor (Runtime) -> Void
     ) {
         self.focusedValues = focusedValues
+        self.mirrorsHistory = mirrorsHistory
         self.scheduler = scheduler
         self.diagnostics = diagnostics
         self.logRenders = logRenders
@@ -80,7 +86,8 @@ public final class RendererConnection {
             return
         }
         switch message {
-        case .hello(let versions, _):
+        case .hello(let versions, _, let location):
+            history.initialFragment = location
             guard versions.contains(Int(FrameHeader.protocolVersion)) else {
                 report(
                     .error,
@@ -98,6 +105,8 @@ public final class RendererConnection {
                 sink: { [weak self] frame in self?.deliver(frame) },
                 diagnostics: diagnostics,
                 focusedValues: focusedValues,
+                history: history,
+                mirrorsHistory: mirrorsHistory,
                 onRender: onRender,
                 onWarning: { report(.warning, $0) })
             self.runtime = runtime

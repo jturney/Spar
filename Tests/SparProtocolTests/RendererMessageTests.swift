@@ -60,8 +60,12 @@ import Testing
     // The examples from "Messages (renderer → Swift)" in docs/protocol.md.
     @Test func decodesTheProtocolDocumentsExamples() throws {
         #expect(
-            try RendererMessage(json: #"{"t":"hello","protocol":[1,1],"plugins":["charts"]}"#)
-                == .hello(versions: 1...1, plugins: ["charts"]))
+            try RendererMessage(
+                json: ##"{"t":"hello","protocol":[2,2],"plugins":["charts"],"location":"#/[1]"}"##)
+                == .hello(versions: 2...2, plugins: ["charts"], location: "#/[1]"))
+        #expect(
+            try RendererMessage(json: #"{"t":"hello","protocol":[2,2]}"#)
+                == .hello(versions: 2...2, plugins: [], location: ""))
         #expect(
             try RendererMessage(json: #"{"t":"event","h":42,"kind":"click"}"#)
                 == .event(.init(handler: HandlerID(42), kind: "click")))

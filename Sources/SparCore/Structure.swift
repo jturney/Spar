@@ -93,6 +93,7 @@ extension FontModifier: BuiltinModifier {}
 extension DisabledModifier: BuiltinModifier {}
 extension KeyboardShortcutModifier: BuiltinModifier {}
 extension FocusedModifier: BuiltinModifier {}
+extension NavigationScreenModifier: BuiltinModifier {}
 
 /// A modifier that is applied only while it is active.
 @MainActor

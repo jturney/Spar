@@ -37,6 +37,11 @@ In the browser, which has no menu bar, `.focusedSceneValue` does nothing.
 The standard menus are always there: the app menu (About, Hide, Hide Others, Show All, Quit), File (Close, with the `.newItem` and `.saveItem` groups), Edit (Undo, Redo, Cut, Copy, Paste, Select All), Window (Minimize, Zoom, Bring All to Front), and Help when it has commands.
 The Edit commands work in text fields, and the Swift binding follows each one.
 
+## Navigation
+
+When the key window has a navigation stack, a Go menu offers Back (Command-[) and Forward (Command-]), enabled as its history allows.
+The window's title is its top screen's `.navigationTitle`, or the window group's title.
+
 ## File panels
 
 `@Environment(\.openPanel)` and `@Environment(\.savePanel)` show the system's open and save panels attached to the view's window, and return the chosen paths:

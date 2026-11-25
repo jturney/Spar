@@ -2,10 +2,12 @@
   "description": "Upper limits, in bytes, for each example's release .wasm built with the pinned wasm-opt. Set at the measured size plus 10%; raising one is a deliberate change.",
   "measured": {
     "Counter": 4236378,
-    "FormDemo": 4245568
+    "FormDemo": 4245568,
+    "Atlas": 4494401
   },
   "budget": {
     "Counter": 4660224,
-    "FormDemo": 4670464
+    "FormDemo": 4670464,
+    "Atlas": 4943872
   }
 }

@@ -37,6 +37,11 @@ export function eventMessage(
       const mods = MODIFIERS.filter(([, property]) => keyboard[property]).map(([name]) => name);
       return JSON.stringify({ t: "event", h: handler, kind, key: keyboard.key, mods });
     }
+    case "popstate": {
+      const state = (event as PopStateEvent).state as { spar?: unknown } | null;
+      const index = typeof state?.spar === "number" ? String(state.spar) : "";
+      return JSON.stringify({ t: "event", h: handler, kind, value: index });
+    }
     default:
       return JSON.stringify({ t: "event", h: handler, kind });
   }

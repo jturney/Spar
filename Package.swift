@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "SparWasm", targets: ["SparWasm"]),
         .executable(name: "Counter", targets: ["Counter"]),
         .executable(name: "FormDemo", targets: ["FormDemo"]),
+        .executable(name: "Atlas", targets: ["Atlas"]),
     ],
     dependencies: [
         // The Wasm bridge's only dependency: the browser event loop and JS interop.
@@ -49,6 +50,7 @@ let package = Package(
         // Examples.
         .executableTarget(name: "Counter", dependencies: ["SparUI"], path: "Examples/Counter"),
         .executableTarget(name: "FormDemo", dependencies: ["SparUI"], path: "Examples/FormDemo"),
+        .executableTarget(name: "Atlas", dependencies: ["SparUI"], path: "Examples/Atlas"),
 
         // Tests.
         .testTarget(name: "SparCoreTests", dependencies: ["SparCore"]),

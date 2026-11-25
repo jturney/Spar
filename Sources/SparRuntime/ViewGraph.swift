@@ -166,6 +166,8 @@ final class ViewGraph: DependencyReader {
         case appear(NodeRef)
         /// A task's id changed: start it again.
         case restart(NodeRef)
+        /// An `.onChange` value changed: run its action.
+        case changed(NodeRef)
         /// A lifecycle node was removed: its disappear action.
         case disappear(@MainActor () -> Void)
     }
@@ -178,6 +180,8 @@ final class ViewGraph: DependencyReader {
     private var publishedShortcuts = ""
     /// The handler of the root's `keydown` listener, while any shortcut exists.
     private var rootKeyHandler: HandlerID?
+    /// Other listeners on the root, such as `popstate`, by handler.
+    private var rootHandlers: [HandlerID: @MainActor (EventPayload) -> Void] = [:]
     /// `focus` and `blur` calls, sent at the end of the frame, once every element they name is
     /// in the page.
     private var focusCalls: [(host: NodeID, method: String)] = []
@@ -225,6 +229,10 @@ final class ViewGraph: DependencyReader {
     func dispatch(handler: HandlerID, event: EventPayload) {
         if handler == rootKeyHandler {
             runShortcut(event)
+            return
+        }
+        if let action = rootHandlers[handler] {
+            action(event)
             return
         }
         guard let target = handlers[handler], var node = nodes[target.node.raw],
@@ -832,6 +840,14 @@ final class ViewGraph: DependencyReader {
             inner.focus = focus ?? inner.focus
             inner.shortcut = shortcut ?? inner.shortcut
             updateSingleChild(of: index, with: content, in: inner)
+            if let old = (node.view as? any ModifiedContentProtocol)?.viewModifier
+                as? NavigationScreenModifier,
+                let new = (view as? any ModifiedContentProtocol)?.viewModifier
+                    as? NavigationScreenModifier,
+                old.isHidden != new.isHidden
+            {
+                screenVisibilityChanged(at: index)
+            }
         case .environmentModifier(let content, let writer):
             if case .environment(let old) = node.kind {
                 environmentChanged(at: index, from: old, to: writer)
@@ -848,6 +864,11 @@ final class ViewGraph: DependencyReader {
                 nodes[index.raw]?.runningTask?.cancel()
                 nodes[index.raw]?.runningTask = nil
                 lifecycleWork.append(.restart(ref))
+            }
+            if case .change(let oldValue, _, _)? = node.lifecycle?.kind,
+                case .change(let newValue, _, _) = modifier.kind, !valuesEqual(oldValue, newValue)
+            {
+                lifecycleWork.append(.changed(ref))
             }
             nodes[index.raw]?.lifecycle = modifier
             updateSingleChild(of: index, with: content, in: context)
@@ -1059,6 +1080,14 @@ final class ViewGraph: DependencyReader {
         return shortcuts.sorted { $0.button.raw < $1.button.raw }
     }
 
+    /// Listens on the root for an event, such as `popstate`, for as long as the graph lives.
+    func listenOnRoot(_ event: String, action: @escaping @MainActor (EventPayload) -> Void) {
+        let handler = HandlerID(nextHandlerID)
+        nextHandlerID += 1
+        rootHandlers[handler] = action
+        builder.listen(.root, event: event, handler: handler)
+    }
+
     /// Sends the frame's focus calls, for elements still mounted, after all its inserts.
     func flushFocusCalls() {
         for call in focusCalls where hostIndex[call.host] != nil {
@@ -1101,12 +1130,40 @@ final class ViewGraph: DependencyReader {
 
     // MARK: Focused values
 
-    /// Publishes what a `.focusedSceneValue` writes, owned by its node.
+    /// Publishes what a `.focusedSceneValue` writes, owned by its node, suspended while the node
+    /// is on a hidden screen of a navigation stack.
     private func publish(_ modifier: FocusedSceneValueModifier, for index: NodeIndex) {
         guard let focusedValues, let ref = ref(to: index) else { return }
         var written = FocusedValues()
         modifier.write(&written)
-        focusedValues.publish(written, by: ref)
+        focusedValues.publish(written, by: ref, isSuspended: isOnHiddenScreen(index))
+    }
+
+    /// Whether a node is inside a navigation stack's hidden screen.
+    private func isOnHiddenScreen(_ index: NodeIndex) -> Bool {
+        var current = nodes[index.raw]?.parent
+        while let ancestor = current, let node = nodes[ancestor.raw] {
+            if let modified = node.view as? any ModifiedContentProtocol,
+                let screen = modified.viewModifier as? NavigationScreenModifier, screen.isHidden
+            {
+                return true
+            }
+            current = node.parent
+        }
+        return false
+    }
+
+    /// After a screen is hidden or shown, suspends or resumes the values published inside it.
+    private func screenVisibilityChanged(at index: NodeIndex) {
+        guard let focusedValues else { return }
+        var pending = nodes[index.raw]?.children ?? []
+        while let next = pending.popLast() {
+            guard let node = nodes[next.raw] else { continue }
+            if case .focusedValue = node.kind, let ref = ref(to: next) {
+                focusedValues.setSuspended(isOnHiddenScreen(next), for: ref)
+            }
+            pending.append(contentsOf: node.children)
+        }
     }
 
     // MARK: Lifecycle
@@ -1118,6 +1175,12 @@ final class ViewGraph: DependencyReader {
         while !lifecycleWork.isEmpty {
             let work = lifecycleWork.removeFirst()
             switch work {
+            case .changed(let ref):
+                if let index = resolve(ref),
+                    case .change(_, _, let action)? = nodes[index.raw]?.lifecycle?.kind
+                {
+                    action()
+                }
             case .appear(let ref), .restart(let ref):
                 // A node mounted and removed in the same pass never appears.
                 guard let index = resolve(ref), let kind = nodes[index.raw]?.lifecycle?.kind
@@ -1131,6 +1194,10 @@ final class ViewGraph: DependencyReader {
                     nodes[index.raw]?.runningTask?.cancel()
                     nodes[index.raw]?.runningTask = Task(priority: priority) { @MainActor in
                         await action()
+                    }
+                case .change(_, let initial, let action):
+                    if case .appear = work, initial {
+                        action()
                     }
                 case .disappear:
                     break

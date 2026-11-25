@@ -213,23 +213,26 @@ extension FixtureCase {
 
     static let invalid: [FixtureCase] = [
         .invalid(
-            "error-truncated-header", "Fewer than eight bytes.", [0x55, 0x49, 0x01], .truncated,
+            "error-truncated-header", "Fewer than eight bytes.",
+            [0x55, 0x49, FrameHeader.protocolVersion], .truncated,
             at: 3),
         .invalid(
             "error-bad-magic", "The frame does not start with \"UI\".",
             [0x55, 0x4A, 0x01, 0x01, 0, 0, 0, 0], .badMagic, at: 0),
         .invalid(
-            "error-unsupported-version", "Protocol version 2.",
-            [0x55, 0x49, 0x02, 0x01, 0, 0, 0, 0], .unsupportedVersion, at: 2),
+            "error-unsupported-version", "Protocol version 1, which this version replaces.",
+            [0x55, 0x49, 0x01, 0x01, 0, 0, 0, 0], .unsupportedVersion, at: 2),
         .invalid(
             "error-unknown-frame-kind", "Frame kind 0x02.",
-            [0x55, 0x49, 0x01, 0x02, 0, 0, 0, 0], .unknownFrameKind, at: 3),
+            [0x55, 0x49, FrameHeader.protocolVersion, 0x02, 0, 0, 0, 0], .unknownFrameKind, at: 3),
         .invalid(
             "error-truncated-payload", "The header declares five payload bytes; three follow.",
-            [0x55, 0x49, 0x01, 0x01, 5, 0, 0, 0, 0x09, 0x02, 0x09], .truncated, at: 11),
+            [0x55, 0x49, FrameHeader.protocolVersion, 0x01, 5, 0, 0, 0, 0x09, 0x02, 0x09],
+            .truncated, at: 11),
         .invalid(
             "error-length-mismatch", "One byte follows the declared payload.",
-            [0x55, 0x49, 0x01, 0x01, 2, 0, 0, 0, 0x09, 0x02, 0x09], .lengthMismatch, at: 10),
+            [0x55, 0x49, FrameHeader.protocolVersion, 0x01, 2, 0, 0, 0, 0x09, 0x02, 0x09],
+            .lengthMismatch, at: 10),
         .invalid(
             "error-unknown-op", "Op code 0x1F after a valid remove.",
             frame([0x09, 0x02, 0x1F]), .unknownOp, at: 10),

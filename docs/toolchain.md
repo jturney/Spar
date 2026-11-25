@@ -20,6 +20,7 @@ CI fails if the Swift compiler it runs does not match `.swift-version`.
 | Inter | 4.1, the variable `woff2` (SIL Open Font License) | `Renderer/fonts/` |
 | Swift SDK for WebAssembly | 6.4.2, SHA-256 `83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5` | `.github/workflows/ci.yml` |
 | Binaryen `wasm-opt` | version_133, SHA-256 pinned per platform | `Renderer/scripts/example.ts` |
+| Wasm link settings | a 1 MB stack placed first in memory | `Examples/wasm-toolset.json`, passed with `--toolset` |
 
 ## Installing Swift
 

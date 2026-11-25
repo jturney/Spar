@@ -3,7 +3,7 @@
 /// Wraps a payload in a version 1 patch-batch header.
 func frame(_ payload: [UInt8]) -> [UInt8] {
     let length = UInt32(payload.count)
-    return [0x55, 0x49, 0x01, 0x01]
+    return [0x55, 0x49, FrameHeader.protocolVersion, 0x01]
         + (0..<4).map { UInt8(truncatingIfNeeded: length >> (8 * UInt32($0))) }
         + payload
 }

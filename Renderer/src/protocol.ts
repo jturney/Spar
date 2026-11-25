@@ -10,7 +10,7 @@ export const FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
   magic: [0x55, 0x49] as const,
   /** The patch protocol version this renderer speaks. */
-  protocolVersion: 1,
+  protocolVersion: 2,
   /** The frame kind of a patch batch, the only kind in version 1. */
   patchBatchKind: 0x01,
   /** The size of the frame header in bytes. */

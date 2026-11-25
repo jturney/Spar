@@ -18,6 +18,11 @@ function eventMessage(handler, kind, event, element, state) {
       const mods = MODIFIERS.filter(([, property]) => keyboard[property]).map(([name]) => name);
       return JSON.stringify({ t: "event", h: handler, kind, key: keyboard.key, mods });
     }
+    case "popstate": {
+      const state2 = event.state;
+      const index = typeof state2?.spar === "number" ? String(state2.spar) : "";
+      return JSON.stringify({ t: "event", h: handler, kind, value: index });
+    }
     default:
       return JSON.stringify({ t: "event", h: handler, kind });
   }
@@ -32,7 +37,7 @@ var FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
   magic: [85, 73],
   /** The patch protocol version this renderer speaks. */
-  protocolVersion: 1,
+  protocolVersion: 2,
   /** The frame kind of a patch batch, the only kind in version 1. */
   patchBatchKind: 1,
   /** The size of the frame header in bytes. */
@@ -75,7 +80,8 @@ var ATTRIBUTE_NAME = /^[A-Za-z_:][-A-Za-z0-9_:.]*$/;
 var PROPERTY_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 var FORBIDDEN_PROPERTIES = /* @__PURE__ */ new Set(["innerhtml", "outerhtml", "srcdoc"]);
 var URL_NAMES = /* @__PURE__ */ new Set(["href", "xlink:href", "src", "action", "formaction"]);
-var METHODS = /* @__PURE__ */ new Set(["focus", "blur", "scrollIntoView", "select"]);
+var METHODS = /* @__PURE__ */ new Set(["focus", "blur", "scrollIntoView", "select", "pushHistory", "replaceHistory"]);
+var ROOT_METHODS = /* @__PURE__ */ new Set(["pushHistory", "replaceHistory"]);
 var TEXT_INPUT_KINDS = /* @__PURE__ */ new Set(["input", "textarea"]);
 var TEXT_KIND = "#text";
 var ROOT_KIND = "#root";
@@ -220,6 +226,16 @@ var Session = class {
         }
         const handler = op.handler;
         const element = node.dom;
+        if (op.node === ROOT_NODE && kind === "popstate") {
+          const target = this.document.defaultView;
+          if (target === null) {
+            return;
+          }
+          const listener2 = (event) => this.send(eventMessage(handler, kind, event, element, node));
+          target.addEventListener(kind, listener2);
+          node.listeners.set(kind, { handler, listener: listener2, target });
+          return;
+        }
         if (op.node === ROOT_NODE && (kind === "keydown" || kind === "keyup")) {
           const target = this.document;
           const listener2 = (event) => {
@@ -265,6 +281,17 @@ var Session = class {
           case "select":
             element.select();
             return;
+          case "pushHistory":
+          case "replaceHistory": {
+            const [url, index] = args;
+            const history = this.document.defaultView?.history;
+            if (this.string(op.method) === "pushHistory") {
+              history?.pushState({ spar: index }, "", url);
+            } else {
+              history?.replaceState({ spar: index }, "", url);
+            }
+            return;
+          }
         }
         return;
       }
@@ -294,6 +321,9 @@ var Session = class {
       element.removeAttribute(key);
     } else {
       element.setAttribute(key, value === true ? "" : String(value));
+    }
+    if (key === "data-spar-title" && element === this.nodes.get(ROOT_NODE)?.dom && typeof value === "string") {
+      this.document.title = value;
     }
     return;
   }
@@ -412,6 +442,15 @@ var Stage = class {
         }
         if (method === "select" && !TEXT_INPUT_KINDS.has(node.kind)) {
           throw new ProtocolError("wrongNodeType", offset, `select on ${node.kind}`);
+        }
+        if (ROOT_METHODS.has(method) !== (op.node === ROOT_NODE)) {
+          throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+        }
+        if (ROOT_METHODS.has(method)) {
+          const [url, index] = op.args;
+          if (op.args.length !== 2 || url?.type !== "string" || index?.type !== "int") {
+            throw new ProtocolError("invalidValue", offset, `${method} takes a URL and an index`);
+          }
         }
         op.args.forEach((arg) => this.value(arg, offset));
         return;
@@ -753,16 +792,21 @@ var Renderer = class {
   send;
   registry;
   session;
+  root;
   constructor(options) {
     this.send = options.send;
     this.registry = options.registry ?? new PluginRegistry();
+    this.root = options.root;
     options.root.classList.add("spar-root");
     this.session = new Session(options.root, options.send, this.registry);
   }
   /** Sends the `hello` message Swift waits for before sending patches. */
   start() {
     const version = FrameHeader.protocolVersion;
-    this.send(JSON.stringify({ t: "hello", protocol: [version, version], plugins: this.registry.namespaces }));
+    const location = this.root.ownerDocument.defaultView?.location.hash ?? "";
+    this.send(
+      JSON.stringify({ t: "hello", protocol: [version, version], plugins: this.registry.namespaces, location })
+    );
   }
   /**
    * Applies one frame, all or nothing.

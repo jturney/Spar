@@ -26,10 +26,12 @@ export class Renderer {
   private readonly send: (message: string) => void;
   private readonly registry: PluginRegistry;
   private readonly session: Session;
+  private readonly root: Element;
 
   constructor(options: RendererOptions) {
     this.send = options.send;
     this.registry = options.registry ?? new PluginRegistry();
+    this.root = options.root;
     options.root.classList.add("spar-root");
     this.session = new Session(options.root, options.send, this.registry);
   }
@@ -37,7 +39,11 @@ export class Renderer {
   /** Sends the `hello` message Swift waits for before sending patches. */
   start(): void {
     const version = FrameHeader.protocolVersion;
-    this.send(JSON.stringify({ t: "hello", protocol: [version, version], plugins: this.registry.namespaces }));
+    // The location lets Swift start on a deep link: the path in the URL's fragment.
+    const location = this.root.ownerDocument.defaultView?.location.hash ?? "";
+    this.send(
+      JSON.stringify({ t: "hello", protocol: [version, version], plugins: this.registry.namespaces, location }),
+    );
   }
 
   /**

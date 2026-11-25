@@ -52,26 +52,55 @@ public final class HeadlessHost {
     ///   - diagnostics: Which development checks the runtime runs. By default, all of them in
     ///     debug builds and none in release builds.
     ///   - delivery: When events reach Swift and frames reach the tree.
+    ///   - location: The page's location fragment at load, as the renderer reports it in
+    ///     `hello`: a deep link such as `#/[...]`, or empty.
     public convenience init(
-        diagnostics: RuntimeDiagnostics = .forThisBuild, delivery: Delivery = .immediate
+        diagnostics: RuntimeDiagnostics = .forThisBuild, delivery: Delivery = .immediate,
+        location: String = ""
     ) {
-        self.init(diagnostics: diagnostics, delivery: delivery, focusedValues: nil)
+        self.init(
+            diagnostics: diagnostics, delivery: delivery, focusedValues: nil, location: location)
     }
 
     /// Creates a host whose views publish `.focusedSceneValue`s to a store, as a desktop
     /// window's do.
     package init(
         diagnostics: RuntimeDiagnostics = .forThisBuild, delivery: Delivery = .immediate,
-        focusedValues: FocusedValueStore?
+        focusedValues: FocusedValueStore?, location: String = ""
     ) {
         self.delivery = delivery
+        // Like the browser, the headless page keeps history entries of its own.
         runtime = Runtime(
             scheduler: scheduler,
             sink: { [weak self] frame in self?.receive(frame) },
             diagnostics: diagnostics,
             focusedValues: focusedValues,
+            history: nil, mirrorsHistory: true,
             onRender: { [weak self] record in self?.renders.append(record) },
             onWarning: { [weak self] warning in self?.warnings.append(warning) })
+        runtime?.navigationHistory.initialFragment = location
+        tree.location = location
+    }
+
+    /// The navigation history of the page.
+    public var navigationHistory: NavigationHistory? { runtime?.navigationHistory }
+
+    /// Goes back one page history entry, as the browser's back button does.
+    public func browserBack() throws(HeadlessError) {
+        try moveInPageHistory(by: -1)
+    }
+
+    /// Goes forward one page history entry, as the browser's forward button does.
+    public func browserForward() throws(HeadlessError) {
+        try moveInPageHistory(by: 1)
+    }
+
+    private func moveInPageHistory(by delta: Int) throws(HeadlessError) {
+        guard let index = tree.movePageHistory(by: delta),
+            let handler = tree.root.listeners["popstate"]
+        else { return }
+        dispatch(handler: handler, event: EventPayload(kind: "popstate", value: "\(index)"))
+        try check()
     }
 
     /// The number of update passes the runtime has run.

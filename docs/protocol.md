@@ -1,4 +1,4 @@
-# Patch protocol v1
+# Patch protocol v2
 
 This is the source of truth for the wire format between the Spar runtime and a renderer.
 Any new op or field means a protocol version bump and Jet's approval.
@@ -11,7 +11,7 @@ The same format is used in Wasm (shared memory) and on desktop (IPC); `docs/exam
 
 ```text
 bytes 0-1   magic 0x55 0x49 ("UI")
-byte  2     protocol version = 1
+byte  2     protocol version = 2
 byte  3     frame kind: 0x01 patch batch
 bytes 4-7   payload length, u32 little-endian
 payload     sequence of ops, applied in order
@@ -51,13 +51,13 @@ payload     sequence of ops, applied in order
 | `0x09` | remove | node | Remove and forget a node and its subtree |
 | `0x0A` | listen | node, event (sid), handler | Forward this DOM event to Swift with this handler id |
 | `0x0B` | unlisten | node, event (sid) | Stop forwarding |
-| `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select` |
+| `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select`; on the root, `pushHistory` and `replaceHistory` |
 | `0x0D` | setInputValue | node, value (sid), seq | Set a text input's value only if `seq` is newer than the last user edit the renderer reported |
 
 ## Messages (renderer → Swift), UTF-8 JSON
 
 ```text
-{"t":"hello","protocol":[1,1],"plugins":["charts"]}          sent once at start
+{"t":"hello","protocol":[2,2],"plugins":["charts"],"location":"#/[...]"}   sent once at start
 {"t":"event","h":42,"kind":"click"}
 {"t":"event","h":43,"kind":"input","value":"12,500","seq":7}
 {"t":"event","h":44,"kind":"keydown","key":"Enter","mods":["meta"]}
@@ -77,7 +77,10 @@ Some kinds carry more fields:
 | `input` | `value`: the element's value after the edit. `seq`: the count of `input` events reported for this node, starting at 1. |
 | `change` | `value`, and `seq`: the latest count reported, not incremented. |
 | `keydown`, `keyup` | `key`: the DOM `key` value. `mods`: the held modifiers, a subset of `["alt","ctrl","meta","shift"]` in that order. |
+| `popstate` | `value`: the index Swift gave the history entry now shown, as a string, or empty for an entry Swift didn't make. |
 | any other | none |
+
+`hello` also carries `location`: the page's location fragment when it loaded (`#/...`), or empty, so Swift can start on a deep link.
 
 The renderer calls `preventDefault` only for the keyboard shortcuts in "Keyboard shortcuts" below.
 
@@ -149,8 +152,14 @@ For those listeners only:
 - The renderer forwards only the combinations in that list, read when the key is pressed, and calls `preventDefault` for each one it forwards, so the browser's own action for it (such as Save for Command-S) doesn't run.
 - While focus is in a text field (`input`, `textarea`, or editable content), the renderer forwards nothing the field needs: no key without Command, Control or Option, and none of the editing combinations (Command or Control with A, C, V, X, Z or Y).
 
-**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select`; `select` only on `input` and `textarea`.
+**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; or `pushHistory` or `replaceHistory` on the root, node 1, and only there.
 Arguments are passed as plain JS values.
+
+**History.** `pushHistory(url, index)` and `replaceHistory(url, index)` take a string and an integer (`invalidValue` otherwise).
+They call `history.pushState` and `history.replaceState` with the URL and the state `{ spar: index }`.
+A `popstate` listener on the root is attached to the window, and forwards the state's index in `value`, so Swift restores its own record of that entry rather than reading the URL.
+
+**The title.** Setting `data-spar-title` on the root also sets `document.title` to its value.
 
 **`setInputValue`** applies only to `input` and `textarea`.
 The renderer counts the `input` events it reports for each node; that count is the `seq` in the event.
@@ -183,3 +192,6 @@ Its `README.md` describes the file format.
 The renderer rejects frames with a version it doesn't support and sends an `error` message.
 New ops or fields mean a version bump.
 Swift doesn't send patches until it has the `hello` message.
+
+**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`.
+v2 stays open through phase 2, collecting that phase's additions, and is frozen when phase 2 ends.

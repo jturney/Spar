@@ -109,9 +109,12 @@ async function wasmOptDirectory(): Promise<string> {
 
 /** Compiles the product to Wasm and generates its JavaScript loader. */
 function compile(wasmOpt: string): void {
-  // A scratch path of its own, so these builds never mix with native builds from Xcode.
+  // A scratch path of its own, so these builds never mix with native builds from Xcode. The
+  // toolset gives the Wasm link (and only it, not host tools such as macros) the stack every
+  // Spar app needs; see Examples/wasm-toolset.json and docs/examples.md.
   const [command, commandArgs] = swiftCommand([
     "package", "--scratch-path", join(repository, ".build", "wasm"), "--swift-sdk", sdk,
+    "--toolset", join(repository, "Examples", "wasm-toolset.json"),
     "--allow-writing-to-directory", output, "js", "--product", product, "--wasi-runtime", "uwasi", "-c", release ? "release" : "debug",
     "--output", packaged,
   ]);

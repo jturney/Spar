@@ -58,14 +58,22 @@ public struct FocusedValue<Value> {
 }
 
 /// One window's published values. When several views publish the same key, the most recently
-/// mounted one's value is current; when it goes, the one before comes back.
+/// mounted one's value is current; when it goes, the one before comes back. A publisher on a
+/// hidden screen of a navigation stack is suspended: kept, but not current until it shows.
 @MainActor
 @Observable
 package final class FocusedValueStore {
     /// The store commands read from while the host builds the menus.
     package static var current: FocusedValueStore?
 
-    private var stacks: [ObjectIdentifier: [(owner: AnyHashable, value: Any)]] = [:]
+    /// One publisher's value for a key.
+    private struct Entry {
+        let owner: AnyHashable
+        var value: Any
+        var isSuspended: Bool
+    }
+
+    private var stacks: [ObjectIdentifier: [Entry]] = [:]
 
     package init() {}
 
@@ -73,7 +81,7 @@ package final class FocusedValueStore {
     package var values: FocusedValues {
         var values = FocusedValues()
         for (key, stack) in stacks {
-            if let top = stack.last {
+            if let top = stack.last(where: { !$0.isSuspended }) {
                 values.storage[key] = top.value
             }
         }
@@ -82,18 +90,34 @@ package final class FocusedValueStore {
 
     /// Publishes the values a view writes, for its owner. An equal value changes nothing, so
     /// menus aren't rebuilt for it.
-    package func publish(_ written: FocusedValues, by owner: AnyHashable) {
+    package func publish(_ written: FocusedValues, by owner: AnyHashable, isSuspended: Bool = false)
+    {
         for (key, value) in written.storage {
             var stack = stacks[key] ?? []
             if let position = stack.firstIndex(where: { $0.owner == owner }) {
-                if valuesEqual(stack[position].value, value) {
+                if valuesEqual(stack[position].value, value),
+                    stack[position].isSuspended == isSuspended
+                {
                     continue
                 }
                 stack[position].value = value
+                stack[position].isSuspended = isSuspended
             } else {
-                stack.append((owner, value))
+                stack.append(Entry(owner: owner, value: value, isSuspended: isSuspended))
             }
             stacks[key] = stack
+        }
+    }
+
+    /// Suspends or resumes everything an owner published.
+    package func setSuspended(_ isSuspended: Bool, for owner: AnyHashable) {
+        for (key, stack) in stacks {
+            guard let position = stack.firstIndex(where: { $0.owner == owner }),
+                stack[position].isSuspended != isSuspended
+            else { continue }
+            var updated = stack
+            updated[position].isSuspended = isSuspended
+            stacks[key] = updated
         }
     }
 

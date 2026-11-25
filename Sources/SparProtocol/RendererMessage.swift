@@ -1,8 +1,9 @@
 /// A message from the renderer to Swift, as "Messages (renderer → Swift)" in `docs/protocol.md`
 /// describes.
 public enum RendererMessage: Equatable, Sendable {
-    /// The renderer is ready: the protocol versions it speaks, and its plugin namespaces.
-    case hello(versions: ClosedRange<Int>, plugins: [String])
+    /// The renderer is ready: the protocol versions it speaks, its plugin namespaces, and the
+    /// page's location fragment (`#/...`), empty where there is none.
+    case hello(versions: ClosedRange<Int>, plugins: [String], location: String)
     /// A forwarded DOM event.
     case event(Event)
     /// The renderer rejected a frame.
@@ -62,7 +63,9 @@ public enum RendererMessage: Equatable, Sendable {
                 guard case .string(let name) = value else { throw .invalidField("plugins") }
                 return name
             }
-            self = .hello(versions: low...high, plugins: plugins ?? [])
+            self = .hello(
+                versions: low...high, plugins: plugins ?? [],
+                location: try reader.optionalString("location") ?? "")
         case "event":
             let handler = try reader.integer("h", in: 1...Int64(WireLimits.maxUnsigned))
             let mods = try reader.optionalArray("mods")?.map { value throws(MessageError) in

@@ -7,6 +7,8 @@ public struct LifecycleModifier: ViewModifier {
         case disappear(@MainActor () -> Void)
         /// A task, and the id that restarts it when it changes; `nil` for a task without one.
         case task(id: (any Equatable)?, priority: TaskPriority, @MainActor () async -> Void)
+        /// An action run when a value changes, and also as the view appears when `initial`.
+        case change(value: any Equatable, initial: Bool, @MainActor () -> Void)
     }
 
     package let kind: Kind
@@ -30,6 +32,19 @@ extension View {
         perform action: @escaping @MainActor () -> Void
     ) -> ModifiedContent<Self, LifecycleModifier> {
         modifier(LifecycleModifier(kind: .disappear(action)))
+    }
+
+    /// Runs `action` after the frame in which `value` changed to one that isn't equal to the last,
+    /// and also as the view appears when `initial` is true.
+    ///
+    /// ```swift
+    /// RecordList(model: model)
+    ///     .onChange(of: model.selection) { model.loadDetail() }
+    /// ```
+    public func onChange<Value: Equatable>(
+        of value: Value, initial: Bool = false, _ action: @escaping @MainActor () -> Void
+    ) -> ModifiedContent<Self, LifecycleModifier> {
+        modifier(LifecycleModifier(kind: .change(value: value, initial: initial, action)))
     }
 
     /// Runs `action` as a task while this view is mounted: it starts when the view appears and

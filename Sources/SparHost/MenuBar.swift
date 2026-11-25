@@ -14,6 +14,8 @@
     package final class KeyWindowValues {
         /// The key window's store, or `nil` when no window of the app is key.
         package var store: FocusedValueStore?
+        /// The key window's navigation history.
+        package var history: NavigationHistory?
 
         package init() {}
     }
@@ -138,6 +140,19 @@
             for menu in commands.menus {
                 bar.addItem(submenu(menu.name, items(menu.items)))
             }
+            if let history = keyWindow.history, history.hasStack {
+                bar.addItem(
+                    submenu(
+                        "Go",
+                        [
+                            command("Back", "[", enabled: history.canGoBack, &actions) {
+                                history.back()
+                            },
+                            command("Forward", "]", enabled: history.canGoForward, &actions) {
+                                history.forward()
+                            },
+                        ]))
+            }
             bar.addItem(
                 submenu(
                     "Window",
@@ -176,6 +191,18 @@
                 apply(KeyboardShortcut(KeyEquivalent(key), modifiers: modifiers), to: item)
             }
             return item
+        }
+
+        /// A command of the host's own, such as Back.
+        private func command(
+            _ title: String, _ key: Character, enabled: Bool, _ actions: inout [MenuAction],
+            _ perform: @escaping @MainActor () -> Void
+        ) -> NSMenuItem {
+            item(
+                MenuItemDescription(
+                    kind: .action(perform), title: title,
+                    shortcut: KeyboardShortcut(KeyEquivalent(key)), isEnabled: enabled),
+                &actions)
         }
 
         private func item(

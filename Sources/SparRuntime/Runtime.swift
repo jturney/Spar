@@ -1,3 +1,4 @@
+import Observation
 import SparCore
 import SparProtocol
 
@@ -17,6 +18,13 @@ public final class Runtime {
     private let sink: @MainActor (PatchFrame) -> Void
     private let scheduler: any FrameScheduler
     private var frameRequested = false
+    /// Where views publish `.focusedSceneValue`s and titles.
+    private let focusedValues: FocusedValueStore
+    /// The title last written to the root.
+    private var publishedTitle: String?
+
+    /// The navigation history of this runtime's window or page.
+    public let navigationHistory: NavigationHistory
 
     /// The number of update passes run so far, for tests and diagnostics.
     public private(set) var passCount = 0
@@ -43,26 +51,77 @@ public final class Runtime {
     ) {
         self.init(
             scheduler: scheduler, sink: sink, diagnostics: diagnostics, focusedValues: nil,
-            onRender: onRender, onWarning: onWarning)
+            history: nil, mirrorsHistory: false, onRender: onRender, onWarning: onWarning)
     }
 
-    /// Creates a runtime that publishes `.focusedSceneValue`s to a host's store.
+    /// Creates a runtime for a host.
+    ///
+    /// - Parameters:
+    ///   - focusedValues: Where views publish `.focusedSceneValue`s; a store of its own if `nil`.
+    ///   - history: The window's or page's navigation history; one of its own if `nil`.
+    ///   - mirrorsHistory: Whether history steps become the page's history entries, with
+    ///     `pushHistory` and `replaceHistory`, and the page's back and forward buttons move
+    ///     through them, as in the browser.
     package init(
         scheduler: any FrameScheduler, sink: @escaping @MainActor (PatchFrame) -> Void,
         diagnostics: RuntimeDiagnostics, focusedValues: FocusedValueStore?,
+        history: NavigationHistory?, mirrorsHistory: Bool,
         onRender: (@MainActor (RenderRecord) -> Void)?,
         onWarning: @escaping @MainActor (String) -> Void
     ) {
         self.sink = sink
         self.scheduler = scheduler
+        let focusedValues = focusedValues ?? FocusedValueStore()
+        self.focusedValues = focusedValues
+        navigationHistory = history ?? NavigationHistory()
+        navigationHistory.coding = JSONPathCoding()
         graph = ViewGraph(diagnostics: diagnostics, focusedValues: focusedValues, warn: onWarning)
         graph.onRender = onRender
         graph.requestPass = { [weak self] in self?.requestFrame() }
+        if mirrorsHistory {
+            mirrorHistory()
+        }
+    }
+
+    /// Mirrors history steps into the page and listens for its back and forward buttons.
+    private func mirrorHistory() {
+        let history = navigationHistory
+        history.onPush = { [weak self] fragment, index in
+            self?.callRoot("pushHistory", fragment, index)
+        }
+        history.onReplace = { [weak self] fragment, index in
+            self?.callRoot("replaceHistory", fragment, index)
+        }
+        graph.listenOnRoot("popstate") { event in
+            if let index = event.value.flatMap({ Int($0) }) {
+                history.go(to: index)
+            }
+        }
+    }
+
+    private func callRoot(_ method: String, _ fragment: String, _ index: Int) {
+        graph.builder.call(.root, method: method, args: [.string(fragment), .int(Int64(index))])
+        requestFrame()
+    }
+
+    /// Writes the top title to the root's `data-spar-title` when it has changed. Titles change
+    /// only as views mount and unmount, so checking once per frame is enough.
+    private func publishTitle() {
+        let title = focusedValues.values.navigationTitle
+        guard title != publishedTitle else { return }
+        publishedTitle = title
+        graph.builder.setProp(
+            .root, key: "data-spar-title", value: title.map { .string($0) } ?? .null)
+    }
+
+    /// The root with the runtime's history in its environment.
+    private func withHistory<Root: View>(_ view: Root) -> some View {
+        view.environment(\.navigationHistory, navigationHistory)
     }
 
     /// Mounts a view as the root of the tree, replacing any previous root.
     public func mount<Root: View>(_ view: Root) {
-        graph.setRoot(view)
+        graph.setRoot(withHistory(view))
         finishTopDownUpdate()
     }
 
@@ -71,7 +130,7 @@ public final class Runtime {
     /// Views keep their identity, and so their state, wherever their position and type are
     /// unchanged. Only the ops for what changed are sent.
     public func update<Root: View>(_ view: Root) {
-        graph.setRoot(view)
+        graph.setRoot(withHistory(view))
         finishTopDownUpdate()
     }
 
@@ -102,13 +161,16 @@ public final class Runtime {
 
     private func runFrame() {
         frameRequested = false
-        guard graph.hasPendingUpdates else { return }
-        passCount += 1
-        graph.runPass()
+        if graph.hasPendingUpdates {
+            passCount += 1
+            graph.runPass()
+        }
+        // A frame can carry ops for the root, such as history calls, with no update at all.
         flush()
     }
 
     private func flush() {
+        publishTitle()
         graph.resolveShortcuts()
         graph.resolveLayout()
         graph.flushFocusCalls()

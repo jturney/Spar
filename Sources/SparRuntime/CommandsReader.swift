@@ -17,6 +17,13 @@ package struct MenuItemDescription {
     package var shortcut: KeyboardShortcut?
     package var isEnabled: Bool
 
+    package init(kind: Kind, title: String, shortcut: KeyboardShortcut?, isEnabled: Bool) {
+        self.kind = kind
+        self.title = title
+        self.shortcut = shortcut
+        self.isEnabled = isEnabled
+    }
+
     /// Whether the item shows a checkmark.
     package var isOn: Bool {
         if case .toggle(let binding) = kind {

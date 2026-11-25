@@ -126,6 +126,7 @@ jobs:
         run: |
           npm run example -- Counter --release
           npm run example -- FormDemo --release
+          npm run example -- Atlas --release
 
       - uses: actions/upload-artifact@v7
         with:

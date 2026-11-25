@@ -8,7 +8,7 @@ public enum FrameHeader {
     public static let magic: [UInt8] = [0x55, 0x49]
 
     /// The patch protocol version this build speaks.
-    public static let protocolVersion: UInt8 = 1
+    public static let protocolVersion: UInt8 = 2
 
     /// The frame kind of a patch batch, the only kind in version 1.
     public static let patchBatchKind: UInt8 = 0x01

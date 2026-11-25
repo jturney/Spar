@@ -4,6 +4,7 @@
 
 - **Counter**: one `@State` value, a `Button` and a `Text`.
 - **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, and a `ForEach` list.
+- **Atlas**: a `NavigationStack` with a typed path, links, titles, history and deep links.
 
 ## Running one
 
@@ -23,6 +24,12 @@ The script needs:
 - the Swift SDK for WebAssembly of the same version (`swift sdk install`; see `docs/toolchain.md`). Set `SPAR_WASM_SDK` to use another SDK id.
 
 It builds into `.build/wasm`, apart from native builds, and writes the page to `.build/examples/<Product>/web/`.
+
+### The Wasm stack
+
+Every Spar Wasm app needs a larger stack than wasm-ld's default of 64 KB, which has nothing below it: a deep view tree in a debug build overflowed it and silently corrupted the heap.
+`Examples/wasm-toolset.json` links with a 1 MB stack placed first in memory, so there's room, and any overflow traps at once instead of corrupting data.
+The script passes it with `--toolset`, which applies it to the Wasm link only, not to host tools such as macros; an app built another way needs the same toolset.
 
 ## How it fits together
 

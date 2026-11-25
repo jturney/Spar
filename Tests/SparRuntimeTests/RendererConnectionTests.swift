@@ -42,23 +42,23 @@ import Testing
     @Test func helloMountsTheAppOnce() {
         let harness = Harness()
         #expect(harness.connection.runtime == nil, "nothing happens before hello")
-        harness.connection.receive(#"{"t":"hello","protocol":[1,1]}"#)
-        harness.connection.receive(#"{"t":"hello","protocol":[1,1]}"#)
+        harness.connection.receive(#"{"t":"hello","protocol":[2,2]}"#)
+        harness.connection.receive(#"{"t":"hello","protocol":[2,2]}"#)
         #expect(harness.mounts == 1)
         #expect(harness.button.map { harness.tree.textContent(of: $0.id) } == "Count: 0")
     }
 
     @Test func aRendererThatDoesntSpeakThisVersionIsReportedAndNotMounted() {
         let harness = Harness()
-        harness.connection.receive(#"{"t":"hello","protocol":[2,3]}"#)
+        harness.connection.receive(#"{"t":"hello","protocol":[3,4]}"#)
         #expect(harness.mounts == 0)
         #expect(harness.reports.map(\.0) == [.error])
-        #expect(harness.reports.first?.1.contains("protocol 2...3") == true)
+        #expect(harness.reports.first?.1.contains("protocol 3...4") == true)
     }
 
     @Test func eventsRunTheirHandlers() throws {
         let harness = Harness()
-        harness.connection.receive(#"{"t":"hello","protocol":[1,1]}"#)
+        harness.connection.receive(#"{"t":"hello","protocol":[2,2]}"#)
         let handler = try #require(harness.button?.listeners["click"])
         harness.connection.receive(#"{"t":"event","h":\#(handler.rawValue),"kind":"click"}"#)
         harness.scheduler.runPendingFrames()
@@ -76,7 +76,7 @@ import Testing
     @Test func rendersAreReportedOnlyWhenAsked() throws {
         for logRenders in [false, true] {
             let harness = Harness(logRenders: logRenders)
-            harness.connection.receive(#"{"t":"hello","protocol":[1,1]}"#)
+            harness.connection.receive(#"{"t":"hello","protocol":[2,2]}"#)
             let handler = try #require(harness.button?.listeners["click"])
             harness.connection.receive(#"{"t":"event","h":\#(handler.rawValue),"kind":"click"}"#)
             harness.scheduler.runPendingFrames()

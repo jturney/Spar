@@ -20,7 +20,9 @@ const ATTRIBUTE_NAME = /^[A-Za-z_:][-A-Za-z0-9_:.]*$/;
 const PROPERTY_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const FORBIDDEN_PROPERTIES = new Set(["innerhtml", "outerhtml", "srcdoc"]);
 const URL_NAMES = new Set(["href", "xlink:href", "src", "action", "formaction"]);
-const METHODS = new Set(["focus", "blur", "scrollIntoView", "select"]);
+const METHODS = new Set(["focus", "blur", "scrollIntoView", "select", "pushHistory", "replaceHistory"]);
+/** Methods only the root takes: they act on the page's history, not on an element. */
+const ROOT_METHODS = new Set(["pushHistory", "replaceHistory"]);
 const TEXT_INPUT_KINDS = new Set(["input", "textarea"]);
 const TEXT_KIND = "#text";
 const ROOT_KIND = "#root";
@@ -216,6 +218,18 @@ export class Session {
         }
         const handler = op.handler;
         const element = node.dom as Element;
+        if (op.node === ROOT_NODE && kind === "popstate") {
+          // The browser's back and forward buttons: heard from the window, forwarding the
+          // index Swift gave the history entry.
+          const target = this.document.defaultView;
+          if (target === null) {
+            return;
+          }
+          const listener = (event: Event) => this.send(eventMessage(handler, kind, event, element, node));
+          target.addEventListener(kind, listener);
+          node.listeners.set(kind, { handler, listener, target });
+          return;
+        }
         if (op.node === ROOT_NODE && (kind === "keydown" || kind === "keyup")) {
           // The app's keyboard shortcuts: heard from the whole document, so they work when
           // nothing has focus, and forwarded only for the combinations Swift has listed.
@@ -263,6 +277,17 @@ export class Session {
           case "select":
             element.select();
             return;
+          case "pushHistory":
+          case "replaceHistory": {
+            const [url, index] = args as [string, number];
+            const history = this.document.defaultView?.history;
+            if (this.string(op.method) === "pushHistory") {
+              history?.pushState({ spar: index }, "", url);
+            } else {
+              history?.replaceState({ spar: index }, "", url);
+            }
+            return;
+          }
         }
         return;
       }
@@ -295,6 +320,10 @@ export class Session {
       element.removeAttribute(key);
     } else {
       element.setAttribute(key, value === true ? "" : String(value));
+    }
+    // The root's title attribute is the document's title.
+    if (key === "data-spar-title" && element === this.nodes.get(ROOT_NODE)?.dom && typeof value === "string") {
+      this.document.title = value;
     }
     return;
   }
@@ -423,6 +452,15 @@ class Stage {
         }
         if (method === "select" && !TEXT_INPUT_KINDS.has(node.kind)) {
           throw new ProtocolError("wrongNodeType", offset, `select on ${node.kind}`);
+        }
+        if (ROOT_METHODS.has(method) !== (op.node === ROOT_NODE)) {
+          throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+        }
+        if (ROOT_METHODS.has(method)) {
+          const [url, index] = op.args;
+          if (op.args.length !== 2 || url?.type !== "string" || index?.type !== "int") {
+            throw new ProtocolError("invalidValue", offset, `${method} takes a URL and an index`);
+          }
         }
         op.args.forEach((arg) => this.value(arg, offset));
         return;

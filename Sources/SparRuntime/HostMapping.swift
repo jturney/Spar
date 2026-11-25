@@ -257,6 +257,9 @@ private func validated(
 /// runtime knows.
 @MainActor
 func classes(for modifier: any ViewModifier) -> [String]? {
+    if let screen = modifier as? NavigationScreenModifier {
+        return screen.isHidden ? ["spar-screen-hidden"] : []
+    }
     if modifier is KeyboardShortcutModifier {
         // Shortcuts in the page come with keyboard handling; menus read them directly.
         return []

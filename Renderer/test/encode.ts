@@ -2,7 +2,7 @@
  * A test-only encoder, so tests can build frames from ops. `encode.test.ts` checks it against
  * every shared fixture, so it matches the Swift encoder byte for byte.
  */
-import { Opcode, type Op, type Value } from "../src/protocol.ts";
+import { FrameHeader, Opcode, type Op, type Value } from "../src/protocol.ts";
 
 export function encodeFrame(ops: readonly Op[]): Uint8Array {
   const payload: number[] = [];
@@ -77,7 +77,7 @@ export function encodeFrame(ops: readonly Op[]): Uint8Array {
       case "setInputValue": varint(op.node); varint(op.value); varint(op.seq); break;
     }
   }
-  const header = [0x55, 0x49, 0x01, 0x01, ...[0, 8, 16, 24].map((shift) => (payload.length >>> shift) & 0xff)];
+  const header = [0x55, 0x49, FrameHeader.protocolVersion, 0x01, ...[0, 8, 16, 24].map((shift) => (payload.length >>> shift) & 0xff)];
   return new Uint8Array([...header, ...payload]);
 }
 

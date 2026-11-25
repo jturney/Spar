@@ -156,7 +156,52 @@ export class FakeElement extends FakeNode {
 
 export const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 
+/** The part of `window` the renderer uses: history, the location's fragment, and popstate. */
+export class FakeWindow {
+  readonly entries: { state: unknown; url: string }[] = [{ state: null, url: "" }];
+  position = 0;
+  readonly location = { hash: "" };
+  private readonly listeners = new Map<string, Set<Listener>>();
+
+  readonly history = {
+    pushState: (state: unknown, _title: string, url: string) => {
+      this.entries.splice(this.position + 1, Infinity, { state, url });
+      this.position += 1;
+      this.location.hash = url;
+    },
+    replaceState: (state: unknown, _title: string, url: string) => {
+      this.entries[this.position] = { state, url };
+      this.location.hash = url;
+    },
+  };
+
+  addEventListener(type: string, listener: Listener): void {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(listener);
+  }
+
+  removeEventListener(type: string, listener: Listener): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  /** Moves through history as the back and forward buttons do, firing popstate. */
+  go(delta: number): void {
+    this.position += delta;
+    const entry = this.entries[this.position];
+    this.location.hash = entry?.url ?? "";
+    for (const listener of this.listeners.get("popstate") ?? []) {
+      listener(new FakeEvent("popstate", { state: entry?.state ?? null }));
+    }
+  }
+}
+
 export class FakeDocument {
+  readonly defaultView = new FakeWindow();
+  title = "";
   private readonly listeners = new Map<string, Set<Listener>>();
 
   addEventListener(type: string, listener: Listener): void {

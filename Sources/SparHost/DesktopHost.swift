@@ -89,6 +89,7 @@
                 diagnostics: .forThisBuild,
                 logRenders: logRenders,
                 focusedValues: focusedValues,
+                mirrorsHistory: false,
                 send: { [weak self] bytes in self?.enqueue(bytes) },
                 report: { [weak self] level, message in self?.report(level, message) },
                 mount: { runtime in runtime.mount(makeRoot()) })
@@ -106,6 +107,9 @@
                     source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             webView.evaluateJavaScript(script, completionHandler: nil)
         }
+
+        /// The navigation history of this host's page.
+        package var navigationHistory: NavigationHistory? { connection?.history }
 
         /// Loads the page; the app mounts when the renderer says `hello`.
         public func load() {

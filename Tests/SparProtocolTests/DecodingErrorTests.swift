@@ -6,7 +6,8 @@ import Testing
     @Test func truncatedHeader() {
         #expect(decodingError([]) == ProtocolError(.truncated, at: 0))
         #expect(
-            decodingError([0x55, 0x49, 0x01, 0x01, 0, 0, 0]) == ProtocolError(.truncated, at: 7))
+            decodingError([0x55, 0x49, FrameHeader.protocolVersion, 0x01, 0, 0, 0])
+                == ProtocolError(.truncated, at: 7))
     }
 
     @Test func badMagic() {
@@ -16,23 +17,30 @@ import Testing
 
     @Test func unsupportedVersion() {
         #expect(
-            decodingError([0x55, 0x49, 0x02, 0x01, 0, 0, 0, 0])
-                == ProtocolError(.unsupportedVersion, at: 2))
+            decodingError([0x55, 0x49, 0x01, 0x01, 0, 0, 0, 0])
+                == ProtocolError(.unsupportedVersion, at: 2), "version 1, which v2 replaces")
+        #expect(
+            decodingError([0x55, 0x49, FrameHeader.protocolVersion + 1, 0x01, 0, 0, 0, 0])
+                == ProtocolError(.unsupportedVersion, at: 2), "a version from the future")
     }
 
     @Test func unknownFrameKind() {
         #expect(
-            decodingError([0x55, 0x49, 0x01, 0x02, 0, 0, 0, 0])
+            decodingError([0x55, 0x49, FrameHeader.protocolVersion, 0x02, 0, 0, 0, 0])
                 == ProtocolError(.unknownFrameKind, at: 3))
     }
 
     @Test func payloadShorterThanDeclared() {
-        let bytes: [UInt8] = [0x55, 0x49, 0x01, 0x01, 5, 0, 0, 0, 0x09, 0x02, 0x09]
+        let bytes: [UInt8] = [
+            0x55, 0x49, FrameHeader.protocolVersion, 0x01, 5, 0, 0, 0, 0x09, 0x02, 0x09,
+        ]
         #expect(decodingError(bytes) == ProtocolError(.truncated, at: 11))
     }
 
     @Test func bytesPastTheDeclaredPayload() {
-        let bytes: [UInt8] = [0x55, 0x49, 0x01, 0x01, 2, 0, 0, 0, 0x09, 0x02, 0x09]
+        let bytes: [UInt8] = [
+            0x55, 0x49, FrameHeader.protocolVersion, 0x01, 2, 0, 0, 0, 0x09, 0x02, 0x09,
+        ]
         #expect(decodingError(bytes) == ProtocolError(.lengthMismatch, at: 10))
     }
 

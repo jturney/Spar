@@ -44,6 +44,7 @@ import Testing
         try host.mount(VStack { Text("a") })
         #expect(
             host.lastOps == [
+                "listen 1 \"popstate\"",
                 "create 2 \"div\"",
                 "create 3 \"span\"",
                 "createText 4 \"a\"",

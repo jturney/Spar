@@ -20,7 +20,7 @@ const types: Record<string, string> = {
 };
 
 /** Opens an example, serving its files from disk, and waits for its first render. */
-async function open(page: Page, product: string, firstText: string): Promise<string[]> {
+async function open(page: Page, product: string, firstText: string, fragment = ""): Promise<string[]> {
   const web = new URL(`${product}/web/`, examples);
   if (!existsSync(fileURLToPath(web))) {
     throw new Error(`${product} isn't built; run: npm run example -- ${product}`);
@@ -42,8 +42,8 @@ async function open(page: Page, product: string, firstText: string): Promise<str
     }
     await route.fulfill({ contentType: type, body: readFileSync(fileURLToPath(file)) });
   });
-  await page.goto("http://spar.test/");
-  await expect(page.getByText(firstText)).toBeVisible();
+  await page.goto(`http://spar.test/${fragment}`);
+  await expect(page.getByText(firstText, { exact: true })).toBeVisible();
   return problems;
 }
 
@@ -150,4 +150,44 @@ test("FormDemo: Command-Return adds an item, even from a field, which keeps plai
   await page.keyboard.press("Meta+Enter");
   await expect(page.getByText("Item 2", { exact: true })).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test("Atlas: links push screens, and the browser's buttons move back and forward through them", async ({ page }) => {
+  const problems = await open(page, "Atlas", "Cities");
+  await expect(page).toHaveTitle("Atlas");
+  await page.getByRole("button", { name: "Kyoto" }).click();
+  await expect(page.getByText("Visited 0 times")).toBeVisible();
+  await expect(page).toHaveTitle("Kyoto");
+  expect(new URL(page.url()).hash).toContain("Kyoto");
+
+  await page.getByRole("button", { name: "Visit" }).click();
+  await page.getByRole("button", { name: "Visit" }).click();
+  await page.getByRole("button", { name: "Notes" }).click();
+  await expect(page.getByText("Notes on Kyoto")).toBeVisible();
+  await expect(page).toHaveTitle("Notes on Kyoto");
+
+  await page.goBack();
+  await expect(page.getByText("Visited 2 times"), "still on the path, so kept").toBeVisible();
+  await page.goBack();
+  await expect(page.getByText("Cities", { exact: true })).toBeVisible();
+  await expect(page).toHaveTitle("Atlas");
+  await page.goForward();
+  await expect(page.getByText("Visited 0 times"), "it left the path, so it starts again").toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("Atlas: a deep link opens its screen, and reloading keeps it", async ({ page, context }) => {
+  const problems = await open(page, "Atlas", "Cities");
+  await page.getByRole("button", { name: "Quito" }).click();
+  await page.getByRole("button", { name: "Notes" }).click();
+  await expect(page.getByText("Notes on Quito")).toBeVisible();
+  const link = new URL(page.url()).hash;
+
+  const fresh = await context.newPage();
+  const freshProblems = await open(fresh, "Atlas", "Notes on Quito", link);
+  await expect(fresh).toHaveTitle("Notes on Quito");
+  await fresh.reload();
+  await expect(fresh.getByText("Notes on Quito")).toBeVisible();
+  expect(problems).toEqual([]);
+  expect(freshProblems).toEqual([]);
 });

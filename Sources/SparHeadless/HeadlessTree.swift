@@ -89,6 +89,13 @@ public struct HeadlessTree: Sendable {
     private var usedIDs: Set<NodeID> = [.null, .root]
     /// The element with keyboard focus, as `call focus` and `call blur` and the user leave it.
     public internal(set) var focused: NodeID?
+    /// The page's history entries, as `pushHistory` and `replaceHistory` leave them: the index
+    /// Swift gave each, and its location fragment.
+    public private(set) var pageHistory: [(index: Int, fragment: String)] = [(0, "")]
+    /// The entry the page shows.
+    public private(set) var pageHistoryPosition = 0
+    /// The page's location fragment.
+    public internal(set) var location = ""
 
     /// Creates a tree holding only the root.
     public init() {}
@@ -171,6 +178,18 @@ public struct HeadlessTree: Sendable {
                 focused = node
             } else if name == "blur", focused == node {
                 focused = nil
+            } else if name == "pushHistory" || name == "replaceHistory", args.count == 2,
+                case .string(let fragmentID) = args[0], case .int(let entry) = args[1]
+            {
+                let fragment = try string(fragmentID, index)
+                if name == "pushHistory" {
+                    pageHistory =
+                        Array(pageHistory[...pageHistoryPosition]) + [(Int(entry), fragment)]
+                    pageHistoryPosition += 1
+                } else {
+                    pageHistory[pageHistoryPosition] = (Int(entry), fragment)
+                }
+                location = fragment
             }
         case .setInputValue(let node, let value, let seq):
             var target = try element(node, index)
@@ -185,6 +204,16 @@ public struct HeadlessTree: Sendable {
             }
             nodes[node] = target
         }
+    }
+
+    /// Moves through the page's history as the browser's buttons do, and returns the index Swift
+    /// gave the entry now shown, or `nil` when there's no entry that way.
+    mutating func movePageHistory(by delta: Int) -> Int? {
+        let target = pageHistoryPosition + delta
+        guard pageHistory.indices.contains(target) else { return nil }
+        pageHistoryPosition = target
+        location = pageHistory[target].fragment
+        return pageHistory[target].index
     }
 
     /// Records a user edit of a text input, as the DOM and the renderer would before

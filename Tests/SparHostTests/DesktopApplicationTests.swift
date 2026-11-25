@@ -438,3 +438,78 @@
         }
     }
 #endif
+
+#if os(macOS)
+    // MARK: Navigation
+
+    private enum Place: Hashable, Codable {
+        case detail(Int)
+    }
+
+    private struct Places: View {
+        @State private var path: [Place] = []
+
+        var body: some View {
+            NavigationStack(path: $path) {
+                VStack {
+                    Text("places").navigationTitle("Places")
+                    NavigationLink("Open 4", value: Place.detail(4))
+                }
+            } destination: { place in
+                switch place {
+                case .detail(let id): Text("detail \(id)").navigationTitle("Detail \(id)")
+                }
+            }
+        }
+    }
+
+    private struct PlacesScene: Scene {
+        var body: some Scene {
+            WindowGroup("Atlas", id: "spar-test-places") { Places() }
+        }
+    }
+
+    @MainActor
+    @Suite(.serialized, .timeLimit(.minutes(1)))
+    struct NavigationMenuTests {
+        private func goItem(_ app: DesktopApplication, _ title: String) -> NSMenuItem? {
+            app.menuBar.menu.item(withTitle: "Go")?.submenu?.item(withTitle: title)
+        }
+
+        private func waitUntil(
+            _ condition: () -> Bool, _ what: String,
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) async throws {
+            for _ in 0..<400 where !condition() {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            if !condition() {
+                Issue.record("timed out waiting for \(what)", sourceLocation: sourceLocation)
+            }
+        }
+
+        @Test func theGoMenuAndTheWindowTitleFollowTheStack() async throws {
+            _ = NSApplication.shared
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: PlacesScene())
+            let window = try #require(app.openInitialWindow())
+            window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+            try await waitUntil({ goItem(app, "Back") != nil }, "the Go menu")
+            #expect(goItem(app, "Back")?.isEnabled == false)
+            #expect(goItem(app, "Back")?.keyEquivalent == "[")
+            try await waitUntil({ window.window.title == "Places" }, "the root's title")
+
+            _ = try await window.host.webView.callAsyncJavaScript(
+                "[...document.querySelectorAll('button')].find((b) => b.innerText === 'Open 4').click();",
+                arguments: [:], in: nil, contentWorld: .page)
+            try await waitUntil({ goItem(app, "Back")?.isEnabled == true }, "Back to be enabled")
+            try await waitUntil({ window.window.title == "Detail 4" }, "the pushed screen's title")
+
+            let go = try #require(app.menuBar.menu.item(withTitle: "Go")?.submenu)
+            go.performActionForItem(at: 0)
+            try await waitUntil({ window.window.title == "Places" }, "Back to show the root")
+            try await waitUntil(
+                { goItem(app, "Forward")?.isEnabled == true }, "Forward to be enabled")
+            window.close()
+        }
+    }
+#endif

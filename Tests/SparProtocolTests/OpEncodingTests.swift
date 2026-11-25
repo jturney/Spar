@@ -63,7 +63,10 @@ import Testing
     }
 
     @Test func emptyFrameIsJustTheHeader() throws {
-        #expect(try PatchFrame().encoded() == [0x55, 0x49, 0x01, 0x01, 0, 0, 0, 0])
+        #expect(
+            try PatchFrame().encoded() == [
+                0x55, 0x49, FrameHeader.protocolVersion, 0x01, 0, 0, 0, 0,
+            ])
         #expect(try PatchFrame(decoding: frame([])).ops == [])
     }
 

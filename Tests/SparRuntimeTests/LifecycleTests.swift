@@ -187,3 +187,45 @@ final class Journal {
         #expect(host.warnings.isEmpty, "no warning")
     }
 }
+
+@MainActor
+@Suite struct OnChangeTests {
+    struct Watcher: View {
+        let journal: Journal
+        let initial: Bool
+        @State private var value = 0
+        @State private var other = 0
+
+        var body: some View {
+            VStack {
+                Text("value \(value), other \(other)")
+                    .onChange(of: value, initial: initial) {
+                        journal.note(
+                            "changed to \(value), in tree: \(journal.probe("value \(value), other \(other)"))"
+                        )
+                    }
+                Button("Bump") { value += 1 }
+                Button("Other") { other += 1 }
+            }
+        }
+    }
+
+    @Test func runsAfterTheFrameWhenTheValueChanges() throws {
+        let journal = Journal()
+        let host = HeadlessHost()
+        journal.probe = { text in host.find(text: text) != nil }
+        try host.mount(Watcher(journal: journal, initial: false))
+        #expect(journal.entries.isEmpty, "not at appear without initial")
+        try host.click(host.find(text: "Other"))
+        #expect(journal.entries.isEmpty, "an unrelated change isn't a change of the value")
+        try host.click(host.find(text: "Bump"))
+        #expect(journal.entries == ["changed to 1, in tree: true"], "after the frame that shows it")
+    }
+
+    @Test func initialAlsoRunsAsTheViewAppears() throws {
+        let journal = Journal()
+        let host = HeadlessHost()
+        try host.mount(Watcher(journal: journal, initial: true))
+        #expect(journal.entries == ["changed to 0, in tree: false"])
+    }
+}

@@ -59,10 +59,10 @@ function rejects(context: ReturnType<typeof mounted>, ops: Op[], code: string) {
 }
 
 describe("hello", () => {
-  test("start sends hello with the protocol range and no plugins", () => {
+  test("start sends hello with the protocol range, no plugins, and the location", () => {
     const { renderer, messages } = makeRenderer();
     renderer.start();
-    assert.deepEqual(messages, [{ t: "hello", protocol: [1, 1], plugins: [] }]);
+    assert.deepEqual(messages, [{ t: "hello", protocol: [2, 2], plugins: [], location: "" }]);
   });
 });
 

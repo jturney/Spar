@@ -1,5 +1,6 @@
 #if os(macOS)
     import AppKit
+    import Observation
     import SparCore
     import SparRuntime
     import UniformTypeIdentifiers
@@ -105,6 +106,7 @@
         package let host: DesktopHost
         package let groupID: String
         package let value: AnyHashable?
+        private let groupTitle: String
         /// What this window's views publish with `.focusedSceneValue`.
         package let focusedValues = FocusedValueStore()
         private weak var application: DesktopApplication?
@@ -118,6 +120,7 @@
         ) {
             self.application = application
             groupID = group.groupID
+            groupTitle = group.groupTitle
             self.value = value
             window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
@@ -142,6 +145,7 @@
                 window.setFrameAutosaveName(Self.autosaveName(for: group.groupID))
             }
             actions.bind(to: self, application: application)
+            observeTitle()
         }
 
         fileprivate func show(onScreen: Bool) {
@@ -163,6 +167,7 @@
 
         package func windowDidBecomeKey(_ notification: Notification) {
             application?.keyWindow.store = focusedValues
+            application?.keyWindow.history = host.navigationHistory
         }
 
         package func windowDidResignKey(_ notification: Notification) {
@@ -172,7 +177,19 @@
         private func resignKey() {
             if application?.keyWindow.store === focusedValues {
                 application?.keyWindow.store = nil
+                application?.keyWindow.history = nil
             }
+        }
+
+        /// Titles the window from its top screen's `.navigationTitle`, or its group's title.
+        private func observeTitle() {
+            let store = focusedValues
+            let title = withObservationTracking {
+                store.values.navigationTitle
+            } onChange: { [weak self] in
+                Task { @MainActor in self?.observeTitle() }
+            }
+            window.title = title ?? groupTitle
         }
 
         package func windowDidResize(_ notification: Notification) {

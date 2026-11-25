@@ -180,6 +180,9 @@
   align-self: auto;
   height: 100%;
 }
+.spar-screen-hidden {
+  display: none;
+}
 .spar-divider {
   flex: 0 0 auto;
   align-self: stretch;

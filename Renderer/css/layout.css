@@ -110,6 +110,11 @@
   height: 100%;
 }
 
+/* A navigation stack's screens below the top one: mounted, but out of layout and out of reach. */
+.spar-screen-hidden {
+  display: none;
+}
+
 /* Dividers: a line across the stack they're in. */
 .spar-divider {
   flex: 0 0 auto;
