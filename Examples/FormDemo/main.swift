@@ -1,4 +1,5 @@
-// FormDemo: `TextField`, `Toggle`, conditional content, `ForEach`, focus and a keyboard shortcut.
+// FormDemo: `TextField`, `Toggle`, conditional content, `ForEach`, focus, a keyboard shortcut, a
+// sheet and a confirmation dialog.
 
 import SparUI
 
@@ -16,6 +17,8 @@ struct FormDemo: View {
     @State private var subscribed = false
     @State private var items: [Item] = []
     @State private var nextID = 1
+    @State private var editingName = false
+    @State private var confirmingClear = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -42,6 +45,10 @@ struct FormDemo: View {
                     }
                 }
             }
+            HStack {
+                Button("Edit name…") { editingName = true }
+                Button("Clear items…") { confirmingClear = true }
+            }
             ForEach(items) { item in
                 Text(item.label)
             }
@@ -49,6 +56,42 @@ struct FormDemo: View {
         .padding()
         .frame(maxWidth: 480, alignment: .leading)
         .onAppear { focused = .name }
+        .sheet(isPresented: $editingName) {
+            NameEditor(name: $name)
+        }
+        .confirmationDialog("Remove all items?", isPresented: $confirmingClear) {
+            Button("Remove All", role: .destructive) { items = [] }
+        } message: {
+            Text("The list starts over from empty.")
+        }
+    }
+}
+
+/// Edits a draft of the name; Escape can't close it while the draft has unsaved changes.
+struct NameEditor: View {
+    @Binding var name: String
+    @State private var draft: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(name: Binding<String>) {
+        _name = name
+        _draft = State(wrappedValue: name.wrappedValue)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Edit name").font(.title)
+            TextField("Name", text: $draft)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Save") {
+                    name = draft
+                    dismiss()
+                }
+            }
+        }
+        .interactiveDismissDisabled(draft != name)
     }
 }
 

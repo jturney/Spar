@@ -247,6 +247,22 @@ public final class HeadlessHost {
         return true
     }
 
+    /// The topmost open modal dialog, if any.
+    public var topDialog: HeadlessNode? {
+        tree.openDialogs.last.flatMap { tree.nodes[$0.dialog] }
+    }
+
+    /// Presses Escape as the renderer handles it: the topmost open dialog gets a `cancel` event,
+    /// and only Swift decides whether it closes.
+    ///
+    /// - Returns: Whether a dialog got the event.
+    @discardableResult
+    public func pressEscape() throws(HeadlessError) -> Bool {
+        guard let dialog = topDialog else { return false }
+        try send(EventPayload(kind: "cancel"), to: dialog)
+        return true
+    }
+
     /// Sends an event to a node, bubbling up to the nearest ancestor that listens for it, as
     /// DOM events do; clicking a button's label clicks the button.
     public func send(_ event: EventPayload, to node: HeadlessNode?) throws(HeadlessError) {
@@ -258,6 +274,9 @@ public final class HeadlessHost {
             target = tree.nodes[current.parent]
         }
         guard let handler = target?.listeners[event.kind] else { return }
+        if event.kind == "click" {
+            tree.lastClicked = target?.id
+        }
         switch delivery {
         case .immediate:
             dispatch(handler: handler, event: event)

@@ -3,7 +3,7 @@
 `Examples/` holds two apps that run in the browser from Swift compiled to WebAssembly:
 
 - **Counter**: one `@State` value, a `Button` and a `Text`.
-- **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, and a `ForEach` list.
+- **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, a `ForEach` list, an "Edit name…" sheet that Escape can't close while its draft has unsaved changes, and a confirmation dialog before clearing the list.
 - **Atlas**: a `NavigationSplitView` whose sidebar picks a city and whose detail is a `NavigationStack` with a typed path, links, titles, history and deep links.
 
 ## Running one

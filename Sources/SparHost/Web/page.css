@@ -34,3 +34,8 @@ html:has(.spar-split) body,
 .spar-split > .spar-split-detail {
   padding-top: var(--spar-safe-area-top, 0);
 }
+
+/* Sheets and alerts come down from just below the title bar, where macOS puts sheets. */
+:is(.spar-sheet, .spar-alert) {
+  margin-top: var(--spar-safe-area-top, 0);
+}

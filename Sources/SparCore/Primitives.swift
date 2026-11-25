@@ -110,9 +110,20 @@ public struct Button<Label: View>: View {
     package let label: Label
     /// What the button does.
     package let action: @MainActor () -> Void
+    /// The button's purpose, if it has a special one.
+    package let role: ButtonRole?
 
     /// Creates a button with a custom label.
-    public init(action: @escaping @MainActor () -> Void, @ViewBuilder label: () -> Label) {
+    ///
+    /// - Parameters:
+    ///   - role: The button's purpose, which sets how it looks; see ``ButtonRole``.
+    ///   - action: What the button does.
+    ///   - label: What the button shows.
+    public init(
+        role: ButtonRole? = nil, action: @escaping @MainActor () -> Void,
+        @ViewBuilder label: () -> Label
+    ) {
+        self.role = role
         self.action = action
         self.label = label()
     }
@@ -123,8 +134,10 @@ public struct Button<Label: View>: View {
 
 extension Button where Label == Text {
     /// Creates a button with a text label.
-    public init(_ title: String, action: @escaping @MainActor () -> Void) {
-        self.init(action: action) { Text(title) }
+    public init(
+        _ title: String, role: ButtonRole? = nil, action: @escaping @MainActor () -> Void
+    ) {
+        self.init(role: role, action: action) { Text(title) }
     }
 }
 

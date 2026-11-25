@@ -152,16 +152,49 @@ extension HStack: StackProtocol {
     package var stackContent: any View { content }
 }
 
-/// A ``Button`` of any label type.
+/// A ``Button`` of any label type, or an alert's button.
 @MainActor
 package protocol ButtonProtocol {
     var labelView: any View { get }
     var buttonAction: @MainActor () -> Void { get }
+    var buttonRole: ButtonRole? { get }
+    /// Whether the button has the focus when its dialog opens.
+    var isDefaultButton: Bool { get }
 }
 
 extension Button: ButtonProtocol {
     package var labelView: any View { label }
     package var buttonAction: @MainActor () -> Void { action }
+    package var buttonRole: ButtonRole? { role }
+    package var isDefaultButton: Bool { false }
+}
+
+extension AlertButton: ButtonProtocol {
+    package var labelView: any View { label }
+    package var buttonAction: @MainActor () -> Void { action }
+    package var buttonRole: ButtonRole? { role }
+    package var isDefaultButton: Bool { isDefault }
+}
+
+/// A ``PresentationDialog`` of any content type.
+@MainActor
+package protocol PresentationDialogProtocol {
+    var dialogKind: PresentationDialog<EmptyView>.Kind { get }
+    var dialogLabel: String? { get }
+    var cancelAction: @MainActor () -> Void { get }
+    var dialogContent: any View { get }
+}
+
+extension PresentationDialog: PresentationDialogProtocol {
+    package var dialogKind: PresentationDialog<EmptyView>.Kind {
+        switch kind {
+        case .sheet: .sheet
+        case .alert: .alert
+        }
+    }
+    package var dialogLabel: String? { label }
+    package var cancelAction: @MainActor () -> Void { onCancel }
+    package var dialogContent: any View { content }
 }
 
 // MARK: Scenes and commands

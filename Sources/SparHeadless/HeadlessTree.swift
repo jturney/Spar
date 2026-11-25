@@ -96,6 +96,12 @@ public struct HeadlessTree: Sendable {
     public private(set) var pageHistoryPosition = 0
     /// The page's location fragment.
     public internal(set) var location = ""
+    /// The open modal dialogs, oldest first, each with the element that had the focus before it
+    /// opened, which gets it back when the dialog closes.
+    public private(set) var openDialogs: [(dialog: NodeID, returnFocus: NodeID?)] = []
+    /// The element last clicked. As in the renderer, a dialog returns the focus to it when
+    /// nothing had the focus, since WebKit doesn't focus a button that is clicked.
+    var lastClicked: NodeID?
 
     /// Creates a tree holding only the root.
     public init() {}
@@ -174,7 +180,14 @@ public struct HeadlessTree: Sendable {
             for arg in args {
                 _ = try resolve(arg, index)
             }
-            if name == "focus" {
+            if name == "showModal" || name == "close" {
+                guard nodes[node]?.kind == "dialog" else { throw .wrongNodeType(node, op: index) }
+                if name == "showModal" {
+                    showModal(node)
+                } else {
+                    close(node)
+                }
+            } else if name == "focus" {
                 focused = node
             } else if name == "blur", focused == node {
                 focused = nil
@@ -265,11 +278,37 @@ public struct HeadlessTree: Sendable {
         nodes[node.id]?.parent = .null
     }
 
+    /// Opens a dialog as `showModal` does: the focus moves to its `autofocus` element, or else
+    /// its first control.
+    private mutating func showModal(_ dialog: NodeID) {
+        guard !openDialogs.contains(where: { $0.dialog == dialog }) else { return }
+        openDialogs.append((dialog, focused ?? lastClicked))
+        let controls = descendants(of: dialog).filter {
+            ["button", "input", "textarea"].contains(nodes[$0]?.kind)
+        }
+        focused =
+            controls.first { nodes[$0]?.attributes["autofocus"] == .bool(true) } ?? controls.first
+            ?? dialog
+    }
+
+    /// Closes a dialog as `close` does, returning the focus to where it was before it opened.
+    private mutating func close(_ dialog: NodeID) {
+        guard let position = openDialogs.firstIndex(where: { $0.dialog == dialog }) else { return }
+        let returnFocus = openDialogs.remove(at: position).returnFocus
+        focused = returnFocus.flatMap { nodes[$0] == nil ? nil : $0 }
+    }
+
+    /// A node's descendants, in document order.
+    private func descendants(of id: NodeID) -> [NodeID] {
+        (nodes[id]?.children ?? []).flatMap { [$0] + descendants(of: $0) }
+    }
+
     private mutating func forget(_ id: NodeID) {
         guard let node = nodes.removeValue(forKey: id) else { return }
         if focused == id {
             focused = nil
         }
+        openDialogs.removeAll { $0.dialog == id }
         for child in node.children {
             forget(child)
         }

@@ -77,12 +77,41 @@ private func baseRendering(
                 attributes: ["role": .string("separator")]),
             layout: .divider)
     }
-    if let button = view as? any ButtonProtocol {
-        let action = button.buttonAction
+    if let dialog = view as? any PresentationDialogProtocol {
+        let cancel = dialog.cancelAction
+        var attributes: [String: PatchBatchBuilder.Value] = [:]
+        if dialog.dialogKind == .alert {
+            attributes["role"] = .string("alertdialog")
+        }
+        if let label = dialog.dialogLabel {
+            attributes["aria-label"] = .string(label)
+        }
         return ElementRendering(
             description: ElementDescription(
-                kind: "button", classes: ["spar-button"] + extraClasses,
-                attributes: ["type": .string("button")].merging(disabledAttribute) { $1 }),
+                kind: "dialog",
+                classes: [dialog.dialogKind == .sheet ? "spar-sheet" : "spar-alert"]
+                    + extraClasses,
+                attributes: attributes),
+            actions: ["cancel": { _ in cancel() }],
+            content: dialog.dialogContent,
+            layout: .fixed([]))
+    }
+    if let button = view as? any ButtonProtocol {
+        let action = button.buttonAction
+        var attributes: [String: PatchBatchBuilder.Value] = ["type": .string("button")]
+        if button.isDefaultButton {
+            attributes["autofocus"] = .bool(true)
+        }
+        let roleClasses =
+            switch button.buttonRole {
+            case .cancel: ["spar-button-cancel"]
+            case .destructive: ["spar-button-destructive"]
+            case nil: [String]()
+            }
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "button", classes: ["spar-button"] + roleClasses + extraClasses,
+                attributes: attributes.merging(disabledAttribute) { $1 }),
             actions: ["click": { _ in action() }],
             content: button.labelView,
             layout: .wrapper(forces: [], blocks: []))

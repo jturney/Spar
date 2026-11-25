@@ -152,6 +152,108 @@ test("FormDemo: Command-Return adds an item, even from a field, which keeps plai
   expect(problems).toEqual([]);
 });
 
+/** Where the focus is: inside the open dialog, on the page behind it, or nowhere. */
+function focusPlace(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const active = document.activeElement;
+    if (active === null || active === document.body) {
+      return "nowhere";
+    }
+    const label = active.getAttribute("aria-label") ?? (active as HTMLElement).innerText;
+    return active.closest("dialog[open]") ? `dialog: ${label}` : `page: ${label}`;
+  });
+}
+
+test("FormDemo: a sheet takes the focus, keeps everything behind it out of reach, and gives the focus back", async ({
+  page,
+  browserName,
+}) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const opener = page.getByRole("button", { name: "Edit name…" });
+  await opener.click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toBeVisible();
+  expect(await focusPlace(page)).toBe("dialog: Name");
+
+  // Tab never reaches the page behind the sheet.
+  const tab = browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+  for (let step = 0; step < 6; step++) {
+    await page.keyboard.press(tab);
+    expect(await focusPlace(page)).not.toMatch(/^page/);
+  }
+
+  // The page behind is inert: to the mouse, to assistive technology, and to its shortcuts.
+  const add = page.getByRole("button", { name: "Add item", includeHidden: true });
+  const box = await add.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.click((box?.x ?? 0) + 4, (box?.y ?? 0) + 4);
+  await page.keyboard.press("Meta+Enter");
+  await expect(page.getByText(/^Item \d$/)).toHaveCount(0);
+  // Inert elements can't take the focus, in either engine.
+  expect(await add.evaluate((button: HTMLElement) => (button.focus(), document.activeElement === button))).toBe(false);
+  if (browserName === "chromium") {
+    // Playwright's own accessibility model ignores a modal dialog's inertness, so ask Chromium.
+    const cdp = await page.context().newCDPSession(page);
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    const named = (name: string) =>
+      nodes.filter((node) => !node.ignored && node.name?.value === name).length;
+    expect(named("Save")).toBeGreaterThan(0);
+    expect(named("Add item")).toBe(0);
+  }
+
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: unsaved changes hold the sheet open against Escape", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  await page.getByRole("button", { name: "Edit name…" }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByRole("textbox", { name: "Name" }).fill("Grace");
+  // Chromium closes a dialog on a second Escape unless the renderer stops the key itself.
+  for (let press = 0; press < 3; press++) {
+    await page.keyboard.press("Escape");
+  }
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByText("Hello, Grace!")).toBeVisible();
+
+  await page.getByRole("button", { name: "Edit name…" }).click();
+  await expect(sheet.getByRole("textbox", { name: "Name" })).toHaveValue("Grace");
+  await sheet.getByRole("textbox", { name: "Name" }).fill("Ada");
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByText("Hello, Grace!")).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: a confirmation dialog defaults to Cancel, and Escape cancels it", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const add = page.getByRole("button", { name: "Add item" });
+  await add.click();
+  await add.click();
+  const opener = page.getByRole("button", { name: "Clear items…" });
+  await opener.click();
+  const dialog = page.getByRole("alertdialog", { name: "Remove all items?" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("The list starts over from empty.")).toBeVisible();
+  expect(await focusPlace(page)).toBe("dialog: Cancel");
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await expect(page.getByText(/^Item \d$/)).toHaveCount(2);
+
+  await opener.click();
+  await dialog.getByRole("button", { name: "Remove All" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(/^Item \d$/)).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
 test("Atlas: links push screens, and the browser's buttons move back and forward through them", async ({ page }) => {
   const problems = await open(page, "Atlas", "Choose a city");
   await expect(page).toHaveTitle("Atlas");

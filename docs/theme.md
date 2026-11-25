@@ -10,13 +10,13 @@ Zero, unitless numbers and percentages are allowed.
 
 | Group | Tokens |
 | --- | --- |
-| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`), accent and its states, `border-field`, `focus-ring`, the switch, and `shadow` |
+| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`), accent and destructive and their states, `border-field`, `focus-ring`, the switch, `shadow`, and `backdrop` |
 | Type | `--spar-font-family` (Inter), weights, and a size, line height and letter spacing for each style |
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
-| Elevation | `--spar-shadow-1`, `--spar-shadow-2` |
+| Elevation | `--spar-shadow-1`, `--spar-shadow-2`, and `--spar-shadow-3` for dialogs |
 | Controls | control height and padding, field width, switch size, focus ring width and offset |
-| Layout | `--spar-sidebar-width`, a split view's sidebar |
+| Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-sheet-width` and `--spar-alert-width` |
 | Motion | `--spar-duration-fast` and `--spar-easing-standard`; durations are 0 when the OS asks for reduced motion |
 
 ## Color schemes
@@ -48,15 +48,19 @@ Inter is the decided face, as the Handoff's visual defaults record.
 ## Controls
 
 - **Button:** filled with the accent color, 32 px tall, with hover and pressed states.
+  A cancel button is text on the control color; a destructive button is filled with the destructive color.
 - **Toggle:** the title, then a switch drawn in CSS; `aria-checked` sets its state.
 - **Text field:** a bordered field, 32 px tall and at least 200 px wide, with a placeholder color that meets AA.
 - **Disabled controls:** secondary text on the control color; a disabled switch's track takes the control color too.
 - **Divider:** `--spar-color-divider`, a decorative color with no contrast pair.
+- **Sheets and alerts:** the elevated color, the large radius and the third shadow, over the page dimmed by `--spar-color-backdrop`, which is decorative like the divider.
+  The elevated color is white in light mode and lifted from the background in dark mode, and text, field borders and the focus ring are checked against it.
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
 
 ## Screenshots
 
 `Renderer/browser/theme.spec.ts` renders `Tests/VisualFixtures/gallery.bin`, every primitive in its usual states, in Chromium and WebKit, in light and dark, at rest and with keyboard focus on each kind of control.
+It also renders `sheet.bin` and `alert.bin`, a sheet and an alert over a page, shooting the whole viewport, since dialogs sit in the top layer.
 Baselines live in `Renderer/browser/__screenshots__/<platform>/`, since font rendering differs by platform.
 
 A change to how anything looks fails until its screenshots are reviewed and committed:

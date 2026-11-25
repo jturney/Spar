@@ -20,7 +20,13 @@ const ATTRIBUTE_NAME = /^[A-Za-z_:][-A-Za-z0-9_:.]*$/;
 const PROPERTY_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const FORBIDDEN_PROPERTIES = new Set(["innerhtml", "outerhtml", "srcdoc"]);
 const URL_NAMES = new Set(["href", "xlink:href", "src", "action", "formaction"]);
-const METHODS = new Set(["focus", "blur", "scrollIntoView", "select", "pushHistory", "replaceHistory"]);
+const METHODS = new Set([
+  "focus", "blur", "scrollIntoView", "select", "pushHistory", "replaceHistory", "showModal", "close",
+]);
+/** The controls that take the focus, for finding the one a click was on. */
+const FOCUSABLE = "button, input, textarea, select, a[href], [tabindex]";
+/** Methods only a `dialog` takes. */
+const DIALOG_METHODS = new Set(["showModal", "close"]);
 /** Methods only the root takes: they act on the page's history, not on an element. */
 const ROOT_METHODS = new Set(["pushHistory", "replaceHistory"]);
 const TEXT_INPUT_KINDS = new Set(["input", "textarea"]);
@@ -99,12 +105,23 @@ export class Session {
   private readonly document: Document;
   private readonly send: (message: string) => void;
   private readonly registry: PluginRegistry;
+  /** The element last clicked, a dialog's opener when nothing has the focus. */
+  private lastClicked: Element | null = null;
+  /** Where each open dialog returns the focus when it closes. */
+  private readonly openers = new WeakMap<Element, Element>();
 
   constructor(root: Element, send: (message: string) => void, registry: PluginRegistry) {
     this.document = root.ownerDocument;
     this.send = send;
     this.registry = registry;
     this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
+    // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
+    // return the focus; the clicked element stands in.
+    this.document.addEventListener("click", (event) => {
+      // The click lands on the label inside a button; the focusable control around it counts.
+      const target = event.target as Element | null;
+      this.lastClicked = target?.closest?.(FOCUSABLE) ?? target;
+    }, true);
   }
 
   /**
@@ -218,6 +235,33 @@ export class Session {
         }
         const handler = op.handler;
         const element = node.dom as Element;
+        if (kind === "cancel" && node.kind === "dialog") {
+          // Escape: the browser never closes a dialog by itself, so Swift decides every time.
+          // Both the key and the `cancel` event it would cause are stopped, since Chromium
+          // closes a dialog on a second Escape even when `cancel` is prevented; an inner
+          // dialog's Escape stops there, so the one behind doesn't see it.
+          const listener = (event: Event) => {
+            if (event.type === "keydown") {
+              const keyboard = event as KeyboardEvent;
+              if (keyboard.key !== "Escape" || keyboard.isComposing || keyboard.defaultPrevented) {
+                return;
+              }
+              keyboard.stopPropagation();
+            }
+            event.preventDefault();
+            this.send(eventMessage(handler, kind, event, element, node));
+          };
+          element.addEventListener("keydown", listener);
+          element.addEventListener("cancel", listener);
+          const target = {
+            removeEventListener: () => {
+              element.removeEventListener("keydown", listener);
+              element.removeEventListener("cancel", listener);
+            },
+          };
+          node.listeners.set(kind, { handler, listener, target });
+          return;
+        }
         if (op.node === ROOT_NODE && kind === "popstate") {
           // The browser's back and forward buttons: heard from the window, forwarding the
           // index Swift gave the history entry.
@@ -277,6 +321,33 @@ export class Session {
           case "select":
             element.select();
             return;
+          case "showModal": {
+            const dialog = element as unknown as HTMLDialogElement;
+            if (dialog.open) {
+              return;
+            }
+            const active = this.document.activeElement;
+            const opener = active !== null && active !== this.document.body ? active : this.lastClicked;
+            if (opener !== null) {
+              this.openers.set(dialog, opener);
+            }
+            dialog.showModal();
+            return;
+          }
+          case "close": {
+            const dialog = element as unknown as HTMLDialogElement;
+            dialog.close();
+            // The page returns the focus to what had it before the dialog opened; when that was
+            // nothing, as after a click in WebKit, the opener gets it.
+            const opener = this.openers.get(dialog) as HTMLElement | undefined;
+            this.openers.delete(dialog);
+            const active = this.document.activeElement;
+            const lost = active === null || active === this.document.body || dialog.contains(active);
+            if (opener !== undefined && opener.isConnected !== false && lost) {
+              opener.focus();
+            }
+            return;
+          }
           case "pushHistory":
           case "replaceHistory": {
             const [url, index] = args as [string, number];
@@ -452,6 +523,9 @@ class Stage {
         }
         if (method === "select" && !TEXT_INPUT_KINDS.has(node.kind)) {
           throw new ProtocolError("wrongNodeType", offset, `select on ${node.kind}`);
+        }
+        if (DIALOG_METHODS.has(method) && node.kind !== "dialog") {
+          throw new ProtocolError("wrongNodeType", offset, `${method} on ${node.kind}`);
         }
         if (ROOT_METHODS.has(method) !== (op.node === ROOT_NODE)) {
           throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);

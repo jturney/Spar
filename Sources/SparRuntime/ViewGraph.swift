@@ -185,6 +185,11 @@ final class ViewGraph: DependencyReader {
     /// `focus` and `blur` calls, sent at the end of the frame, once every element they name is
     /// in the page.
     private var focusCalls: [(host: NodeID, method: String)] = []
+    /// Dialogs mounted this frame, to open with `showModal` before any focus call, since opening
+    /// a dialog moves the focus into it.
+    private var openingDialogs: [NodeID] = []
+    /// The open dialogs, oldest first; the last is the topmost.
+    private var openDialogs: [NodeIndex] = []
 
     var builder = PatchBatchBuilder()
     let warn: @MainActor (String) -> Void
@@ -613,6 +618,11 @@ final class ViewGraph: DependencyReader {
             }
             builder.insert(host, into: context.hostParent, before: before)
             layoutDirty.insert(context.hostParent)
+            if rendering.description.kind == "dialog" {
+                openingDialogs.append(host)
+                openDialogs.append(index)
+                shortcutsChanged = true
+            }
             if rendering.description.wantsFocus {
                 focusCalls.append((host, "focus"))
             }
@@ -1064,20 +1074,37 @@ final class ViewGraph: DependencyReader {
     }
 
     /// The enabled buttons' shortcuts, by name, in mount order; the first button with a
-    /// shortcut wins it.
+    /// shortcut wins it. While a dialog is open, only the buttons in the topmost one count,
+    /// since everything behind it is out of reach.
     private func activeShortcuts() -> [(name: String, button: NodeIndex)] {
         var seen = Set<String>()
         var shortcuts: [(name: String, button: NodeIndex)] = []
+        let topmost = openDialogs.last
         for (raw, node) in nodes.enumerated() {
             guard case .element(let element)? = node?.kind, let shortcut = element.shortcut,
                 element.description.attributes["disabled"] != .bool(true)
             else { continue }
+            if let topmost, !isInside(NodeIndex(raw: raw), topmost) {
+                continue
+            }
             let name = shortcutName(shortcut)
             if seen.insert(name).inserted {
                 shortcuts.append((name, NodeIndex(raw: raw)))
             }
         }
         return shortcuts.sorted { $0.button.raw < $1.button.raw }
+    }
+
+    /// Whether a node is `ancestor` or below it.
+    private func isInside(_ index: NodeIndex, _ ancestor: NodeIndex) -> Bool {
+        var current: NodeIndex? = index
+        while let at = current, let node = nodes[at.raw] {
+            if at == ancestor {
+                return true
+            }
+            current = node.parent
+        }
+        return false
     }
 
     /// Listens on the root for an event, such as `popstate`, for as long as the graph lives.
@@ -1090,6 +1117,10 @@ final class ViewGraph: DependencyReader {
 
     /// Sends the frame's focus calls, for elements still mounted, after all its inserts.
     func flushFocusCalls() {
+        for dialog in openingDialogs where hostIndex[dialog] != nil {
+            builder.call(dialog, method: "showModal")
+        }
+        openingDialogs = []
         for call in focusCalls where hostIndex[call.host] != nil {
             builder.call(call.host, method: call.method)
         }
@@ -1428,6 +1459,13 @@ final class ViewGraph: DependencyReader {
 
     private func unmount(_ index: NodeIndex, removingHosts: Bool) {
         if removingHosts {
+            // An open dialog is closed before it goes, so the page returns the focus to where it
+            // was before the dialog opened.
+            for dialog in openDialogs.reversed() where isInside(dialog, index) {
+                if case .element(let element)? = nodes[dialog.raw]?.kind {
+                    builder.call(element.host, method: "close")
+                }
+            }
             let removed = hosts(of: index)
             for host in removed {
                 builder.remove(host)
@@ -1449,6 +1487,10 @@ final class ViewGraph: DependencyReader {
             }
             hostIndex[element.host] = nil
             layoutDirty.remove(element.host)
+            if element.description.kind == "dialog" {
+                openDialogs.removeAll { $0 == index }
+                shortcutsChanged = true
+            }
             if element.shortcut != nil {
                 shortcutsChanged = true
             }

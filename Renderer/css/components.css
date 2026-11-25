@@ -95,6 +95,31 @@
   background-color: var(--spar-color-accent-pressed);
 }
 
+/* A cancel button is quiet: text on the control color. */
+.spar-button-cancel {
+  background-color: var(--spar-color-control);
+  color: var(--spar-color-text);
+}
+
+.spar-button-cancel:hover,
+.spar-button-cancel:active {
+  background-color: var(--spar-color-control-hover);
+}
+
+/* A destructive button is in the destructive color. */
+.spar-button-destructive {
+  background-color: var(--spar-color-destructive);
+  color: var(--spar-color-text-on-destructive);
+}
+
+.spar-button-destructive:hover {
+  background-color: var(--spar-color-destructive-hover);
+}
+
+.spar-button-destructive:active {
+  background-color: var(--spar-color-destructive-pressed);
+}
+
 /* Disabled controls: secondary text on the control color, and no response to the pointer. */
 .spar-button:disabled {
   background-color: var(--spar-color-control);
@@ -125,6 +150,42 @@
 
 .spar-split-detail {
   background-color: var(--spar-color-bg);
+}
+
+/* Sheets, alerts and confirmation dialogs: modal dialogs on the elevated color over a dimmed
+   page, with their content laid out top to bottom. */
+.spar-sheet,
+.spar-alert {
+  box-sizing: border-box;
+  max-width: calc(100% - 2 * var(--spar-space-4));
+  max-height: calc(100% - 2 * var(--spar-space-4));
+  margin: auto;
+  padding: var(--spar-space-6);
+  border: none;
+  border-radius: var(--spar-radius-lg);
+  background-color: var(--spar-color-elevated);
+  box-shadow: var(--spar-shadow-3);
+  color: var(--spar-color-text);
+  overflow: auto;
+}
+
+.spar-sheet {
+  width: var(--spar-sheet-width);
+}
+
+.spar-alert {
+  width: var(--spar-alert-width);
+}
+
+.spar-sheet[open],
+.spar-alert[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+:is(.spar-sheet, .spar-alert)::backdrop {
+  background-color: var(--spar-color-backdrop);
 }
 
 /* Divider. */

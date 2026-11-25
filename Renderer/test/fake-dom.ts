@@ -140,8 +140,44 @@ export class FakeElement extends FakeNode {
     node.parentNode = this;
   }
 
+  /** Whether a dialog is open. */
+  open = false;
+
   focus(): void {
     this.calls.push("focus");
+    this.ownerDocument.activeElement = this;
+  }
+  showModal(): void {
+    this.calls.push("showModal");
+    this.open = true;
+  }
+  /** Closes a dialog. Like WebKit after a click, it leaves the focus where it was. */
+  close(): void {
+    this.calls.push("close");
+    this.open = false;
+  }
+  /** The nearest element, this one or an ancestor, matching a list of tag names or `tag[attribute]`. */
+  closest(selectors: string): FakeElement | null {
+    const matches = (element: FakeElement) =>
+      selectors.split(",").map((each) => each.trim()).some((selector) => {
+        const [, tag, attribute] = /^([a-z]*)(?:\[([a-z-]+)\])?$/.exec(selector) ?? [];
+        return (tag === "" || tag === element.localName) && (attribute === undefined || element.attributes.has(attribute));
+      });
+    for (let at: FakeElement | null = this; at !== null; at = at.parentNode) {
+      if (matches(at)) {
+        return at;
+      }
+    }
+    return null;
+  }
+
+  contains(node: FakeNode | null): boolean {
+    for (let at = node; at !== null; at = at.parentNode) {
+      if (at === this) {
+        return true;
+      }
+    }
+    return false;
   }
   blur(): void {
     this.calls.push("blur");
@@ -202,6 +238,8 @@ export class FakeWindow {
 export class FakeDocument {
   readonly defaultView = new FakeWindow();
   title = "";
+  readonly body = null;
+  activeElement: FakeElement | null = null;
   private readonly listeners = new Map<string, Set<Listener>>();
 
   addEventListener(type: string, listener: Listener): void {

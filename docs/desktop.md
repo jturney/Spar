@@ -42,6 +42,12 @@ The Edit commands work in text fields, and the Swift binding follows each one.
 When the key window has a navigation stack, a Go menu offers Back (Command-[) and Forward (Command-]), enabled as its history allows.
 The window's title is its top screen's `.navigationTitle`, or the window group's title.
 
+## Sheets and alerts
+
+Sheets and alerts are the page's own modal `<dialog>`, as in the browser, so they look and behave the same on both backends.
+On desktop they come down from just below the title bar, where macOS puts sheets, rather than sitting in the middle of the window.
+Menu commands stay enabled while one is open, as they do with native sheets; the page's keyboard shortcuts work only inside the topmost dialog.
+
 ## File panels
 
 `@Environment(\.openPanel)` and `@Environment(\.savePanel)` show the system's open and save panels attached to the view's window, and return the chosen paths:
@@ -115,6 +121,7 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 
 - menus: commands appear among the standard menus, follow their model, run their actions, and follow the key window's focused values, including a value going away with its view;
 - windows: groups open windows, a value finds its window, views open and close windows through their environment, a group's window reopens where it was, the title bar is unified with the page starting below it, and a split view's sidebar is clear over the window's vibrancy while its detail stays opaque;
+- a sheet opens as a modal dialog below the title bar, takes the focus, closes on Escape and gives the focus back;
 - the Edit menu's copy, cut, paste and undo in a text field, with the binding following (the test saves and restores the clipboard);
 
 - an app mounts and answers clicks;

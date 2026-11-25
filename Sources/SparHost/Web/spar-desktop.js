@@ -80,7 +80,18 @@ var ATTRIBUTE_NAME = /^[A-Za-z_:][-A-Za-z0-9_:.]*$/;
 var PROPERTY_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 var FORBIDDEN_PROPERTIES = /* @__PURE__ */ new Set(["innerhtml", "outerhtml", "srcdoc"]);
 var URL_NAMES = /* @__PURE__ */ new Set(["href", "xlink:href", "src", "action", "formaction"]);
-var METHODS = /* @__PURE__ */ new Set(["focus", "blur", "scrollIntoView", "select", "pushHistory", "replaceHistory"]);
+var METHODS = /* @__PURE__ */ new Set([
+  "focus",
+  "blur",
+  "scrollIntoView",
+  "select",
+  "pushHistory",
+  "replaceHistory",
+  "showModal",
+  "close"
+]);
+var FOCUSABLE = "button, input, textarea, select, a[href], [tabindex]";
+var DIALOG_METHODS = /* @__PURE__ */ new Set(["showModal", "close"]);
 var ROOT_METHODS = /* @__PURE__ */ new Set(["pushHistory", "replaceHistory"]);
 var TEXT_INPUT_KINDS = /* @__PURE__ */ new Set(["input", "textarea"]);
 var TEXT_KIND = "#text";
@@ -119,11 +130,19 @@ var Session = class {
   document;
   send;
   registry;
+  /** The element last clicked, a dialog's opener when nothing has the focus. */
+  lastClicked = null;
+  /** Where each open dialog returns the focus when it closes. */
+  openers = /* @__PURE__ */ new WeakMap();
   constructor(root2, send, registry) {
     this.document = root2.ownerDocument;
     this.send = send;
     this.registry = registry;
     this.nodes.set(ROOT_NODE, record(root2, ROOT_KIND));
+    this.document.addEventListener("click", (event) => {
+      const target = event.target;
+      this.lastClicked = target?.closest?.(FOCUSABLE) ?? target;
+    }, true);
   }
   /**
    * Validates a whole frame without changing anything.
@@ -226,6 +245,29 @@ var Session = class {
         }
         const handler = op.handler;
         const element = node.dom;
+        if (kind === "cancel" && node.kind === "dialog") {
+          const listener2 = (event) => {
+            if (event.type === "keydown") {
+              const keyboard = event;
+              if (keyboard.key !== "Escape" || keyboard.isComposing || keyboard.defaultPrevented) {
+                return;
+              }
+              keyboard.stopPropagation();
+            }
+            event.preventDefault();
+            this.send(eventMessage(handler, kind, event, element, node));
+          };
+          element.addEventListener("keydown", listener2);
+          element.addEventListener("cancel", listener2);
+          const target = {
+            removeEventListener: () => {
+              element.removeEventListener("keydown", listener2);
+              element.removeEventListener("cancel", listener2);
+            }
+          };
+          node.listeners.set(kind, { handler, listener: listener2, target });
+          return;
+        }
         if (op.node === ROOT_NODE && kind === "popstate") {
           const target = this.document.defaultView;
           if (target === null) {
@@ -281,6 +323,31 @@ var Session = class {
           case "select":
             element.select();
             return;
+          case "showModal": {
+            const dialog = element;
+            if (dialog.open) {
+              return;
+            }
+            const active = this.document.activeElement;
+            const opener = active !== null && active !== this.document.body ? active : this.lastClicked;
+            if (opener !== null) {
+              this.openers.set(dialog, opener);
+            }
+            dialog.showModal();
+            return;
+          }
+          case "close": {
+            const dialog = element;
+            dialog.close();
+            const opener = this.openers.get(dialog);
+            this.openers.delete(dialog);
+            const active = this.document.activeElement;
+            const lost = active === null || active === this.document.body || dialog.contains(active);
+            if (opener !== void 0 && opener.isConnected !== false && lost) {
+              opener.focus();
+            }
+            return;
+          }
           case "pushHistory":
           case "replaceHistory": {
             const [url, index] = args;
@@ -442,6 +509,9 @@ var Stage = class {
         }
         if (method === "select" && !TEXT_INPUT_KINDS.has(node.kind)) {
           throw new ProtocolError("wrongNodeType", offset, `select on ${node.kind}`);
+        }
+        if (DIALOG_METHODS.has(method) && node.kind !== "dialog") {
+          throw new ProtocolError("wrongNodeType", offset, `${method} on ${node.kind}`);
         }
         if (ROOT_METHODS.has(method) !== (op.node === ROOT_NODE)) {
           throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);

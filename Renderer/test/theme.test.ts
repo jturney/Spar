@@ -133,6 +133,11 @@ const textPairs: [string, string][] = [
   ["text-on-accent", "accent"],
   ["text-on-accent", "accent-hover"],
   ["text-on-accent", "accent-pressed"],
+  ["text", "elevated"],
+  ["text-secondary", "elevated"],
+  ["text-on-destructive", "destructive"],
+  ["text-on-destructive", "destructive-hover"],
+  ["text-on-destructive", "destructive-pressed"],
 ];
 
 /** A control's boundary or state against what is next to it: WCAG 1.4.11, 3:1. */
@@ -141,6 +146,8 @@ const outlinePairs: [string, string][] = [
   ["border-field", "bg"],
   ["focus-ring", "bg"],
   ["focus-ring", "surface"],
+  ["focus-ring", "elevated"],
+  ["border-field", "elevated"],
   ["switch-off", "bg"],
   ["switch-on", "bg"],
   ["switch-thumb", "switch-off"],
@@ -148,7 +155,7 @@ const outlinePairs: [string, string][] = [
 ];
 
 /** Colors that are neither text nor an outline, so have no pair. */
-const unpaired = new Set(["shadow", "divider"]);
+const unpaired = new Set(["shadow", "divider", "backdrop"]);
 
 describe("every color pair has enough contrast", () => {
   const css = read(tokensFile);

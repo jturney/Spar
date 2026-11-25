@@ -155,6 +155,23 @@
         }
     }
 
+    private struct SheetView: View {
+        @State private var isPresented = false
+
+        var body: some View {
+            Button("Edit") { isPresented = true }
+                .sheet(isPresented: $isPresented) {
+                    Button("Inside") {}
+                }
+        }
+    }
+
+    private struct SheetScene: Scene {
+        var body: some Scene {
+            WindowGroup("Sheet", id: "spar-test-sheet") { SheetView() }
+        }
+    }
+
     @MainActor
     @Suite(.serialized, .timeLimit(.minutes(1)))
     struct DesktopWindowTests {
@@ -248,6 +265,31 @@
                     "return getComputedStyle(document.getElementById('app')).paddingTop;")
                 as? String
             #expect(inset == "\(Int(titleBar))px")
+        }
+
+        @Test func aSheetIsAModalDialogThatEscapeCloses() async throws {
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: SheetScene())
+            let main = try #require(app.openInitialWindow())
+            try await waitFor(main.host, shows("Edit"))
+            try await click(main.host, "Edit")
+            try await waitFor(main.host, "document.querySelector('dialog:modal')")
+            try await waitFor(main.host, "document.activeElement?.innerText === 'Inside'")
+            let titleBar = Int(main.window.frame.height - main.window.contentLayoutRect.height)
+            let top =
+                try await run(
+                    main.host,
+                    "return getComputedStyle(document.querySelector('dialog')).marginTop;")
+                as? String
+            #expect(top == "\(titleBar)px", "the sheet comes down from below the title bar")
+
+            _ = try await run(
+                main.host,
+                """
+                document.activeElement.dispatchEvent(
+                  new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+                """)
+            try await waitFor(main.host, "document.querySelector('dialog') === null")
+            try await waitFor(main.host, "document.activeElement?.innerText === 'Edit'")
         }
 
         @Test func aSplitViewsSidebarShowsTheWindowsVibrancy() async throws {

@@ -51,7 +51,7 @@ payload     sequence of ops, applied in order
 | `0x09` | remove | node | Remove and forget a node and its subtree |
 | `0x0A` | listen | node, event (sid), handler | Forward this DOM event to Swift with this handler id |
 | `0x0B` | unlisten | node, event (sid) | Stop forwarding |
-| `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select`; on the root, `pushHistory` and `replaceHistory` |
+| `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select`; on a `dialog`, `showModal` and `close`; on the root, `pushHistory` and `replaceHistory` |
 | `0x0D` | setInputValue | node, value (sid), seq | Set a text input's value only if `seq` is newer than the last user edit the renderer reported |
 
 ## Messages (renderer → Swift), UTF-8 JSON
@@ -152,8 +152,15 @@ For those listeners only:
 - The renderer forwards only the combinations in that list, read when the key is pressed, and calls `preventDefault` for each one it forwards, so the browser's own action for it (such as Save for Command-S) doesn't run.
 - While focus is in a text field (`input`, `textarea`, or editable content), the renderer forwards nothing the field needs: no key without Command, Control or Option, and none of the editing combinations (Command or Control with A, C, V, X, Z or Y).
 
-**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; or `pushHistory` or `replaceHistory` on the root, node 1, and only there.
+**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; `showModal` or `close` on a `dialog`, and only there; or `pushHistory` or `replaceHistory` on the root, node 1, and only there.
 Arguments are passed as plain JS values.
+
+**Dialogs.** `showModal` opens a dialog in the page's top layer and makes the rest of the page inert; on a dialog that is already open it does nothing.
+It records the dialog's opener: the focused element, or, when nothing has the focus (WebKit doesn't focus a button that is clicked), the focusable element around the last click.
+`close` closes the dialog; if the focus is then nowhere or still inside the dialog, the opener gets it back.
+A `cancel` listener on a dialog takes over Escape: the renderer calls `preventDefault` on the dialog's Escape `keydown` (and stops it there, so a dialog behind doesn't see it) and on any `cancel` event, and forwards one `cancel` event for each.
+The browser therefore never closes a dialog by itself, even on a repeated Escape, which Chromium would otherwise honor; Swift decides, and calls `close`.
+An Escape that ends an input method's composition stays with the field.
 
 **History.** `pushHistory(url, index)` and `replaceHistory(url, index)` take a string and an integer (`invalidValue` otherwise).
 They call `history.pushState` and `history.replaceState` with the URL and the state `{ spar: index }`.
@@ -193,5 +200,5 @@ The renderer rejects frames with a version it doesn't support and sends an `erro
 New ops or fields mean a version bump.
 Swift doesn't send patches until it has the `hello` message.
 
-**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`.
+**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener.
 v2 stays open through phase 2, collecting that phase's additions, and is frozen when phase 2 ends.
