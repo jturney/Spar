@@ -123,7 +123,26 @@ export class FakeElement extends FakeNode {
       }
       this.attributes.set("class", names.join(" "));
     },
+    remove: (name: string): void => {
+      const names = (this.attributes.get("class") ?? "").split(" ").filter((each) => each !== "" && each !== name);
+      if (names.length === 0) {
+        this.attributes.delete("class");
+      } else {
+        this.attributes.set("class", names.join(" "));
+      }
+    },
   };
+
+  append(node: FakeNode): void {
+    this.insertBefore(node, null);
+  }
+
+  get className(): string {
+    return this.attributes.get("class") ?? "";
+  }
+  set className(value: string) {
+    this.attributes.set("class", value);
+  }
 
   insertBefore(node: FakeNode, before: FakeNode | null): void {
     for (let ancestor: FakeElement | null = this; ancestor; ancestor = ancestor.parentNode) {
@@ -198,7 +217,6 @@ export class FakeElement extends FakeNode {
 
 export const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 
-/** The part of `window` the renderer uses: history, the location's fragment, and popstate. */
 /** A `ResizeObserver` that reports only when a test calls `report`. */
 export class FakeResizeObserver {
   static instances: FakeResizeObserver[] = [];
@@ -211,6 +229,9 @@ export class FakeResizeObserver {
   }
   observe(element: FakeElement): void {
     this.observed.add(element);
+  }
+  disconnect(): void {
+    this.observed.clear();
   }
   unobserve(element: FakeElement): void {
     this.observed.delete(element);
@@ -246,6 +267,7 @@ export class FakeCustomElements {
   }
 }
 
+/** The part of `window` the renderer uses: history, the location's fragment, and popstate. */
 export class FakeWindow {
   readonly ResizeObserver = FakeResizeObserver;
   readonly customElements = new FakeCustomElements();
@@ -253,7 +275,7 @@ export class FakeWindow {
   readonly HTMLElement = { prototype: { remove() {}, focus() {}, insertAdjacentHTML() {} } };
   readonly entries: { state: unknown; url: string }[] = [{ state: null, url: "" }];
   position = 0;
-  readonly location = { hash: "" };
+  readonly location = { hash: "", origin: "https://spar.test" };
   private readonly listeners = new Map<string, Set<Listener>>();
 
   readonly history = {
@@ -281,6 +303,15 @@ export class FakeWindow {
     this.listeners.get(type)?.delete(listener);
   }
 
+  /** The listeners added and not removed, of every type. */
+  listenerCount(): number {
+    let count = 0;
+    for (const set of this.listeners.values()) {
+      count += set.size;
+    }
+    return count;
+  }
+
   /** Moves through history as the back and forward buttons do, firing popstate. */
   go(delta: number): void {
     this.position += delta;
@@ -294,6 +325,7 @@ export class FakeWindow {
 
 export class FakeDocument {
   readonly defaultView = new FakeWindow();
+  readonly baseURI = "https://spar.test/app/";
   title = "";
   readonly body = null;
   activeElement: FakeElement | null = null;
@@ -310,6 +342,15 @@ export class FakeDocument {
 
   removeEventListener(type: string, listener: Listener): void {
     this.listeners.get(type)?.delete(listener);
+  }
+
+  /** The listeners added and not removed, of every type. */
+  listenerCount(): number {
+    let count = 0;
+    for (const set of this.listeners.values()) {
+      count += set.size;
+    }
+    return count;
   }
 
   /** Delivers a key event as the page would: to the document, with `target` the focused node. */

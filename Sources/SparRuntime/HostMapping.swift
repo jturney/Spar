@@ -91,6 +91,22 @@ private func baseRendering(
             content: box.measuredContent,
             layout: .fixed([.horizontal, .vertical]))
     }
+    if let slot = view as? ExtensionSlot {
+        let onStatus = slot.onStatus
+        let onEvent = slot.onEvent
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div", classes: ["spar-extension"] + extraClasses,
+                attributes: [
+                    "data-spar-extension": .string(slot.element),
+                    "data-spar-input": .string(slot.input),
+                ]),
+            actions: [
+                "spar-extension-status": { event in onStatus(event.value ?? "") },
+                "spar-extension-event": { event in onEvent(event.value ?? "") },
+            ],
+            layout: .fixed([.horizontal, .vertical]))
+    }
     if let dialog = view as? any PresentationDialogProtocol {
         let cancel = dialog.cancelAction
         var attributes: [String: PatchBatchBuilder.Value] = [:]

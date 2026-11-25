@@ -29,8 +29,10 @@ const METHODS = new Set([
 const FOCUSABLE = "button, input, textarea, select, a[href], [tabindex]";
 /** Methods only a `dialog` takes. */
 const DIALOG_METHODS = new Set(["showModal", "close"]);
-/** Methods only the root takes: they act on the page's history, not on an element. */
+/** Methods only an app's root takes: they act on the page's history, not on an element. */
 const ROOT_METHODS = new Set(["pushHistory", "replaceHistory"]);
+/** The method only an extension instance's root takes: it sends an event to the app. */
+const EMIT_METHOD = "emitEvent";
 const TEXT_INPUT_KINDS = new Set(["input", "textarea"]);
 const TEXT_KIND = "#text";
 const ROOT_KIND = "#root";
@@ -103,7 +105,38 @@ interface NodeShape {
   readonly kind: string;
 }
 
-/** The renderer's side of a session: the node model and the string table. */
+/** A slot an app's frames made, as its attributes stand after a frame. */
+export interface SlotState {
+  readonly element: Element;
+  /** Its `data-spar-extension`, or `null` once the slot is gone: removed, or the attribute is. */
+  readonly name: string | null;
+  /** Its `data-spar-input`, the input's JSON text, or `null` if it has none. */
+  readonly input: string | null;
+}
+
+/** Hears about the extension slots in an app's session. */
+export interface SlotObserver {
+  /** Called after a frame that changed slots, with each changed slot's new state. */
+  update(slots: readonly SlotState[]): void;
+}
+
+/**
+ * What a session that renders an extension instance into a slot needs: where its root's
+ * `emitEvent` calls go.
+ */
+export interface Embedding {
+  /** Receives the JSON text of an event the instance emits. */
+  emit(json: string): void;
+}
+
+/**
+ * The renderer's side of a session: the node model and the string table.
+ *
+ * An app's session owns the page: its root's title, history and overlay act on the document,
+ * and its root's key listeners hear the whole document. An extension instance's session, with
+ * an `Embedding`, owns only its root: none of those reach the page, its root's key listeners
+ * hear only keys inside it, and its root takes `emitEvent` instead.
+ */
 export class Session {
   /** Records for nodes that exist; removed nodes are forgotten. */
   readonly nodes = new Map<number, NodeRecord>();
@@ -127,19 +160,75 @@ export class Session {
   private resizeObserver: ResizeObserver | null = null;
   /** The handler for each watched element. */
   private readonly resizeHandlers = new Map<Element, number>();
+  /** Set for an extension instance's session. */
+  private readonly embedding: Embedding | undefined;
+  /** Records the last click, for `showModal`. */
+  private readonly clickListener: (event: Event) => void;
+  /** Hears about extension slots, in an app's session. */
+  private readonly slots: SlotObserver | undefined;
+  /** Each element that has been a slot, by node id, and those a frame changed. */
+  private readonly slotNodes = new Map<Element, number>();
+  private readonly changedSlots = new Set<Element>();
+  /** The attributes and styles frames set on the root, removed when the session closes. */
+  private readonly rootAttributes = new Set<string>();
+  private readonly rootStyles = new Set<string>();
 
-  constructor(root: Element, send: (message: string) => void, registry: PluginRegistry) {
+  constructor(
+    root: Element,
+    send: (message: string) => void,
+    registry: PluginRegistry,
+    embedding?: Embedding,
+    slots?: SlotObserver,
+  ) {
     this.document = root.ownerDocument;
     this.send = send;
     this.registry = registry;
+    this.embedding = embedding;
+    this.slots = embedding === undefined ? slots : undefined;
     this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
     // return the focus; the clicked element stands in.
-    this.document.addEventListener("click", (event) => {
+    this.clickListener = (event) => {
       // The click lands on the label inside a button; the focusable control around it counts.
       const target = event.target as Element | null;
       this.lastClicked = target?.closest?.(FOCUSABLE) ?? target;
-    }, true);
+    };
+    this.document.addEventListener("click", this.clickListener, true);
+  }
+
+  /** Whether this session renders an extension instance rather than an app. */
+  get isEmbedded(): boolean {
+    return this.embedding !== undefined;
+  }
+
+  /**
+   * Ends the session: removes everything it rendered and every listener it added, so nothing
+   * of it is left on the page.
+   */
+  close(): void {
+    const root = this.nodes.get(ROOT_NODE);
+    if (root === undefined) {
+      return;
+    }
+    for (const child of root.children) {
+      this.nodes.get(child)?.dom.remove();
+    }
+    this.forget(ROOT_NODE);
+    const element = root.dom as Element;
+    for (const name of this.rootAttributes) {
+      element.removeAttribute(name);
+    }
+    for (const name of this.rootStyles) {
+      (element as HTMLElement).style.removeProperty(name);
+    }
+    if (this.rootStyles.size > 0 && element.getAttribute("style") === "") {
+      element.removeAttribute("style");
+    }
+    this.document.removeEventListener("click", this.clickListener, true);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.overlay?.remove();
+    this.overlay = null;
   }
 
   /**
@@ -169,7 +258,27 @@ export class Session {
         failures.push(failure);
       }
     });
+    this.reportSlots();
     return failures;
+  }
+
+  /** Tells the slot observer how each slot the frame changed stands now. */
+  private reportSlots(): void {
+    if (this.changedSlots.size === 0) {
+      return;
+    }
+    const states: SlotState[] = [];
+    for (const element of this.changedSlots) {
+      const id = this.slotNodes.get(element);
+      const exists = id !== undefined && this.nodes.get(id)?.dom === element;
+      const name = exists ? element.getAttribute("data-spar-extension") : null;
+      states.push({ element, name, input: name === null ? null : element.getAttribute("data-spar-input") });
+      if (name === null) {
+        this.slotNodes.delete(element);
+      }
+    }
+    this.changedSlots.clear();
+    this.slots?.update(states);
   }
 
   private string(sid: number): string {
@@ -305,11 +414,21 @@ export class Session {
       case "setText":
         (this.node(op.node).dom as Text).data = this.string(op.text);
         return;
-      case "setProp":
-        return this.setProp(this.element(op.node), this.string(op.key), this.jsValue(op.value), offset);
+      case "setProp": {
+        const key = this.string(op.key);
+        const element = this.element(op.node);
+        if (this.slots !== undefined && (key === "data-spar-extension" || key === "data-spar-input")) {
+          this.slotNodes.set(element, op.node);
+          this.changedSlots.add(element);
+        }
+        return this.setProp(element, key, this.jsValue(op.value), offset);
+      }
       case "setStyle": {
         const style = (this.element(op.node) as HTMLElement).style;
         const key = this.string(op.key);
+        if (op.node === ROOT_NODE) {
+          this.rootStyles.add(key);
+        }
         const value = this.jsValue(op.value);
         if (value === null) {
           style.removeProperty(key);
@@ -319,6 +438,9 @@ export class Session {
         return;
       }
       case "setClass":
+        if (op.node === ROOT_NODE) {
+          this.rootAttributes.add("class");
+        }
         this.element(op.node).setAttribute("class", this.string(op.classes));
         return;
       case "insert": {
@@ -381,7 +503,7 @@ export class Session {
           node.listeners.set(kind, { handler, listener, target });
           return;
         }
-        if (op.node === ROOT_NODE && kind === "popstate") {
+        if (op.node === ROOT_NODE && kind === "popstate" && !this.isEmbedded) {
           // The browser's back and forward buttons: heard from the window, forwarding the
           // index Swift gave the history entry.
           const target = this.document.defaultView;
@@ -395,8 +517,9 @@ export class Session {
         }
         if (op.node === ROOT_NODE && (kind === "keydown" || kind === "keyup")) {
           // The app's keyboard shortcuts: heard from the whole document, so they work when
-          // nothing has focus, and forwarded only for the combinations Swift has listed.
-          const target = this.document;
+          // nothing has focus, and forwarded only for the combinations Swift has listed. An
+          // extension instance hears only the keys pressed inside it.
+          const target: EventTarget = this.isEmbedded ? element : this.document;
           const listener = (event: Event) => {
             const keyboard = event as KeyboardEvent;
             if (!isListedShortcut(element, keyboard) || fieldKeepsKey(keyboard)) {
@@ -471,6 +594,9 @@ export class Session {
             }
             return;
           }
+          case EMIT_METHOD:
+            this.embedding?.emit(args[0] as string);
+            return;
           case "pushHistory":
           case "replaceHistory": {
             const [url, index] = args as [string, number];
@@ -510,17 +636,24 @@ export class Session {
       }
       return;
     }
+    if (element === this.nodes.get(ROOT_NODE)?.dom) {
+      this.rootAttributes.add(key);
+    }
     if (value === null || value === false) {
       element.removeAttribute(key);
     } else {
       element.setAttribute(key, value === true ? "" : String(value));
     }
+    // The rest is for an app's root, which owns the page.
+    if (element !== this.nodes.get(ROOT_NODE)?.dom || this.isEmbedded) {
+      return;
+    }
     // The root's title attribute is the document's title.
-    if (key === "data-spar-title" && element === this.nodes.get(ROOT_NODE)?.dom && typeof value === "string") {
+    if (key === "data-spar-title" && typeof value === "string") {
       this.document.title = value;
     }
     // The root's overlay attribute shows or hides the layout overlay.
-    if (key === "data-spar-overlay" && element === this.nodes.get(ROOT_NODE)?.dom) {
+    if (key === "data-spar-overlay") {
       if (value === "layout" && this.overlay === null) {
         this.overlay = new LayoutOverlay(element);
       } else if (value !== "layout" && this.overlay !== null) {
@@ -550,6 +683,9 @@ export class Session {
       return;
     }
     this.nodes.delete(id);
+    if (this.slotNodes.has(node.dom as Element)) {
+      this.changedSlots.add(node.dom as Element);
+    }
     // Listeners on the element go with it, but a watched size has to be unwatched.
     for (const [kind, listener] of node.listeners) {
       listener.target.removeEventListener(kind, listener.listener);
@@ -670,6 +806,19 @@ class Stage {
           op.args.forEach((arg) => this.value(arg, offset));
           return;
         }
+        if (method === EMIT_METHOD) {
+          if (!this.session.isEmbedded) {
+            throw new ProtocolError("unknownMethod", offset, `${method} is only for an extension instance's root`);
+          }
+          if (op.node !== ROOT_NODE) {
+            throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+          }
+          const [event] = op.args;
+          if (op.args.length !== 1 || event?.type !== "string" || !isJSON(this.string(event.sid, offset))) {
+            throw new ProtocolError("invalidValue", offset, `${method} takes the event's JSON text`);
+          }
+          return;
+        }
         if (!METHODS.has(method)) {
           throw new ProtocolError("unknownMethod", offset, `unknown method ${JSON.stringify(method)}`);
         }
@@ -681,6 +830,9 @@ class Stage {
         }
         if (ROOT_METHODS.has(method) !== (op.node === ROOT_NODE)) {
           throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+        }
+        if (ROOT_METHODS.has(method) && this.session.isEmbedded) {
+          throw new ProtocolError("unknownMethod", offset, `${method} isn't available to an extension instance`);
         }
         if (ROOT_METHODS.has(method)) {
           const [url, index] = op.args;
@@ -807,6 +959,16 @@ class Stage {
         throw new ProtocolError("invalidInsert", offset, `inserting ${childID} into ${parentID} makes a cycle`);
       }
     }
+  }
+}
+
+/** Whether text parses as JSON. */
+function isJSON(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
   }
 }
 

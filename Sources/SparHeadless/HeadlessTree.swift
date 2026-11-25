@@ -96,6 +96,9 @@ public struct HeadlessTree: Sendable {
     public private(set) var pageHistoryPosition = 0
     /// The page's location fragment.
     public internal(set) var location = ""
+    /// The JSON text of each event an extension instance's root sent with `emitEvent`, oldest
+    /// first.
+    public private(set) var emittedEvents: [String] = []
     /// The open modal dialogs, oldest first, each with the element that had the focus before it
     /// opened, which gets it back when the dialog closes.
     public private(set) var openDialogs: [(dialog: NodeID, returnFocus: NodeID?)] = []
@@ -203,6 +206,10 @@ public struct HeadlessTree: Sendable {
                     pageHistory[pageHistoryPosition] = (Int(entry), fragment)
                 }
                 location = fragment
+            } else if name == "emitEvent", node == .root, args.count == 1,
+                case .string(let event) = args[0]
+            {
+                emittedEvents.append(try string(event, index))
             }
         case .setInputValue(let node, let value, let seq):
             var target = try element(node, index)

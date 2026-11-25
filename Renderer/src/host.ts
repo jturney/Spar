@@ -1,3 +1,4 @@
+import { type ExtensionOptions, ExtensionLoader, Switchboard } from "./extensions.ts";
 import type { PluginRegistry } from "./registry.ts";
 import { Renderer } from "./renderer.ts";
 
@@ -13,6 +14,8 @@ export interface StartOptions {
   plugins?: Record<string, string>;
   /** Logs each view that re-renders, and why, to the console. Defaults to off. */
   logRenders?: boolean;
+  /** Where the page loads extensions from. Without it, every extension slot fails. */
+  extensions?: ExtensionOptions;
 }
 
 /** The object the Swift side finds at `globalThis.__sparHost`. */
@@ -61,9 +64,13 @@ export async function startSpar(options: StartOptions): Promise<Renderer> {
   if (send === undefined) {
     throw new Error("the app didn't connect to the host; is it a Spar App?");
   }
+  const loader = options.extensions === undefined
+    ? undefined
+    : new ExtensionLoader(options.extensions, options.root.ownerDocument);
   renderer = new Renderer({
     root: options.root,
     send,
+    slots: new Switchboard(loader),
     ...(options.registry === undefined ? {} : { registry: options.registry }),
     ...(options.plugins === undefined ? {} : { plugins: options.plugins }),
   });

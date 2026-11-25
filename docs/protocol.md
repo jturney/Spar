@@ -57,6 +57,9 @@ payload     sequence of ops, applied in order
 
 ```text
 {"t":"hello","protocol":[2,2],"plugins":["charts"],"location":"#/[...]"}   sent once at start
+{"t":"hello","protocol":[2,2],"plugins":[],"instance":"x1","element":"reports/summary"}
+{"t":"input","value":"{\"year\":2026}"}
+{"t":"end"}
 {"t":"event","h":42,"kind":"click"}
 {"t":"event","h":43,"kind":"input","value":"12,500","seq":7}
 {"t":"event","h":44,"kind":"keydown","key":"Enter","mods":["meta"]}
@@ -84,6 +87,31 @@ Some kinds carry more fields:
 | any other | none |
 
 `hello` also carries `location`: the page's location fragment when it loaded (`#/...`), or empty, so Swift can start on a deep link.
+
+### Extension instance sessions
+
+An extension instance runs its own Spar runtime and renders into a slot the app gave it, through a session of its own: its own renderer, node ids, string table and messages.
+Its `hello` carries `instance`, the instance's id, unique on the page, and `element`, the element it shows, `<extension id>/<element>`, both or neither, and no `location`.
+Only an instance's session sends these:
+
+- `input` carries the JSON text of a new input for the instance.
+- `end` says the instance's slot left the page; the instance ends, and the renderer ignores any later frame for it.
+
+An app's runtime ignores both, with a warning.
+
+### Extension slots
+
+An element of an app's session whose `data-spar-extension` attribute is `<extension id>/<element>` is a slot for an instance of that element.
+Its `data-spar-input` attribute is the JSON text of the instance's input.
+The page runs the instance as `docs/extensions.md` describes and reports on the slot with DOM events, which the app hears with ordinary `listen` ops:
+
+| Event | `value` in the event message |
+| --- | --- |
+| `spar-extension-status` | `loading` when the slot appears, then `ready` after the instance's first frame, or `failed: <reason>`; a crash can fail a ready slot, and nothing follows a failure |
+| `spar-extension-event` | The JSON text of an event the instance sent with `emitEvent` |
+
+A change to `data-spar-input` sends the instance an `input` message; removing the slot, or its `data-spar-extension`, ends the instance with `end`.
+The page dispatches these events, and acts on slot changes, in a microtask after the frame that caused them, so no Swift code is re-entered while it's handing over a frame.
 
 The renderer calls `preventDefault` only for the keyboard shortcuts in "Keyboard shortcuts" below.
 
@@ -156,7 +184,7 @@ For those listeners only:
 - The renderer forwards only the combinations in that list, read when the key is pressed, and calls `preventDefault` for each one it forwards, so the browser's own action for it (such as Save for Command-S) doesn't run.
 - While focus is in a text field (`input`, `textarea`, or editable content), the renderer forwards nothing the field needs: no key without Command, Control or Option, and none of the editing combinations (Command or Control with A, C, V, X, Z or Y).
 
-**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; `showModal` or `close` on a `dialog`, and only there; or `pushHistory` or `replaceHistory` on the root, node 1, and only there.
+**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; `showModal` or `close` on a `dialog`, and only there; `pushHistory` or `replaceHistory` on an app's root, node 1, and only there; or `emitEvent` on an extension instance's root, and only there.
 Arguments are passed as plain JS values.
 
 **Dialogs.** `showModal` opens a dialog in the page's top layer and makes the rest of the page inert; on a dialog that is already open it does nothing.
@@ -171,6 +199,14 @@ They call `history.pushState` and `history.replaceState` with the URL and the st
 A `popstate` listener on the root is attached to the window, and forwards the state's index in `value`, so Swift restores its own record of that entry rather than reading the URL.
 
 **The title.** Setting `data-spar-title` on the root also sets `document.title` to its value.
+
+**Extension instance sessions.** An instance's session owns only its root, not the page:
+
+- `pushHistory` and `replaceHistory` are `unknownMethod`, and a `popstate` listener on its root never fires.
+- `data-spar-title` and `data-spar-overlay` on its root are plain attributes.
+- Its root's `keydown` and `keyup` listeners hear only keys pressed inside the root, with the same shortcut rules.
+- `emitEvent(json)` on its root hands the app the JSON text of an event; it takes one string that parses as JSON (`invalidValue` otherwise), and on an app's root it is `unknownMethod`.
+- When the session ends, the renderer removes everything it rendered, every listener it added, and the attributes and styles frames set on its root.
 
 **Plugin elements.** A plugin kind `namespace/name` creates the custom element `spar-namespace-name` (`charts/line` is `<spar-charts-line>`).
 The first time an element of a namespace is created, the renderer imports that plugin's renderer module, once; the module defines the custom element, and the browser upgrades every such element in place.
@@ -205,7 +241,7 @@ It assigns the value only when it differs from the current one, so the cursor do
 | `invalidInsert` | Inserting or removing the root, a cycle, or a `before` that isn't another child of `parent` |
 | `forbiddenKind` | A forbidden kind, or one that matches no kind pattern |
 | `forbiddenProp` | A forbidden attribute or property, or a script URL |
-| `unknownMethod` | A `call` method outside the allowed four |
+| `unknownMethod` | A `call` method the node doesn't take |
 | `invalidValue` | A malformed key or event name, a bool style, or a property assignment that threw |
 | `unknownPlugin` | A plugin kind whose namespace has no renderer |
 | `pluginLoadFailed` | Sent on its own, with offset 0, when a plugin's renderer module fails to load |
@@ -221,5 +257,5 @@ The renderer rejects frames with a version it doesn't support and sends an `erro
 New ops or fields mean a version bump.
 Swift doesn't send patches until it has the `hello` message.
 
-**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`; then plugin elements as custom elements, calls to their own methods, the `pluginLoadFailed` error, and `hello`'s `plugins` as the loadable namespaces.
+**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`; then plugin elements as custom elements, calls to their own methods, the `pluginLoadFailed` error, and `hello`'s `plugins` as the loadable namespaces; then extension instance sessions: `hello`'s `instance` and `element`, the `input` and `end` messages, and `emitEvent`.
 v2 stays open through phase 2, collecting that phase's additions, and is frozen when phase 2 ends.

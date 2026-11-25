@@ -158,6 +158,18 @@
   min-width: 0;
   min-height: 0;
 }
+.spar-extension {
+  display: flex;
+  contain: size layout;
+  min-width: 0;
+  min-height: 0;
+}
+.spar-extension > .spar-extension-root {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+}
 .spar-fill-h,
 .spar-fill-v {
   box-sizing: border-box;

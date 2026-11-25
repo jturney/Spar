@@ -123,6 +123,13 @@ public final class Runtime {
         }
     }
 
+    /// Sends the app an event from the extension instance this runtime renders, as the JSON
+    /// text of its value.
+    package func emitEvent(_ json: String) {
+        graph.builder.call(.root, method: "emitEvent", args: [.string(json)])
+        requestFrame()
+    }
+
     private func callRoot(_ method: String, _ fragment: String, _ index: Int) {
         graph.builder.call(.root, method: method, args: [.string(fragment), .int(Int64(index))])
         requestFrame()

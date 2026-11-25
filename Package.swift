@@ -12,6 +12,7 @@ let package = Package(
         .executable(name: "Counter", targets: ["Counter"]),
         .executable(name: "FormDemo", targets: ["FormDemo"]),
         .executable(name: "Atlas", targets: ["Atlas"]),
+        .executable(name: "Stamps", targets: ["Stamps"]),
     ],
     dependencies: [
         // The Wasm bridge's only dependency: the browser event loop and JS interop.
@@ -51,6 +52,8 @@ let package = Package(
         .executableTarget(name: "Counter", dependencies: ["SparUI"], path: "Examples/Counter"),
         .executableTarget(name: "FormDemo", dependencies: ["SparUI"], path: "Examples/FormDemo"),
         .executableTarget(name: "Atlas", dependencies: ["SparUI"], path: "Examples/Atlas"),
+        // An extension Atlas loads at run time.
+        .executableTarget(name: "Stamps", dependencies: ["SparUI"], path: "Examples/Stamps"),
 
         // Tests.
         .testTarget(name: "SparCoreTests", dependencies: ["SparCore"]),

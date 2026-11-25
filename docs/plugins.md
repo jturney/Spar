@@ -5,7 +5,7 @@ Spar has two kinds of plugin.
 - **Modules** are Swift packages linked into the app, on both backends, whose views compose with the app's like any view, bindings included: forms, data grids and charts are modules.
   Their renderer code is a JavaScript module the page loads the first time one of their elements appears.
 - **Extensions** are loaded at runtime and isolated: each runs its own Spar runtime and renders into a slot the app gives it.
-  They are task F2.8a and aren't built yet.
+  `docs/extensions.md` describes them.
 
 This page describes modules.
 

@@ -5,7 +5,8 @@
  *
  * It compiles the product to Wasm with JavaScriptKit's PackageToJS plugin, bundles the
  * generated loader with the renderer and its WASI shim, and writes a page to
- * `.build/examples/<Product>/web/`.
+ * `.build/examples/<Product>/web/`. The extensions an example uses are compiled too, into
+ * `web/extensions/<id>/`, and listed with their SHA-256 in `web/extensions.json`.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -63,6 +64,12 @@ const output = join(repository, ".build", "examples", product);
 const packaged = join(output, "package");
 const web = join(output, "web");
 
+/** The extensions each example loads at run time: their products and ids. */
+const extensionsByExample: Record<string, { product: string; id: string }[]> = {
+  Atlas: [{ product: "Stamps", id: "stamps" }],
+};
+const extensions = extensionsByExample[product] ?? [];
+
 /** Binaryen's wasm-opt, pinned: PackageToJS uses it to strip debug info and optimize. */
 const binaryen = {
   version: "version_133",
@@ -109,16 +116,16 @@ async function wasmOptDirectory(): Promise<string> {
   return bin;
 }
 
-/** Compiles the product to Wasm and generates its JavaScript loader. */
-function compile(wasmOpt: string): void {
+/** Compiles a product to Wasm and generates its JavaScript loader in `destination`. */
+function compile(wasmOpt: string, name: string, destination: string): void {
   // A scratch path of its own, so these builds never mix with native builds from Xcode. The
   // toolset gives the Wasm link (and only it, not host tools such as macros) the stack every
   // Spar app needs; see Examples/wasm-toolset.json and docs/examples.md.
   const [command, commandArgs] = swiftCommand([
     "package", "--scratch-path", join(repository, ".build", "wasm"), "--swift-sdk", sdk,
     "--toolset", join(repository, "Examples", "wasm-toolset.json"),
-    "--allow-writing-to-directory", output, "js", "--product", product, "--wasi-runtime", "uwasi", "-c", release ? "release" : "debug",
-    "--output", packaged,
+    "--allow-writing-to-directory", output, "js", "--product", name, "--wasi-runtime", "uwasi", "-c", release ? "release" : "debug",
+    "--output", destination,
   ]);
   const swift = spawnSync(command, commandArgs, {
     cwd: repository,
@@ -126,7 +133,7 @@ function compile(wasmOpt: string): void {
     env: { ...process.env, PATH: `${wasmOpt}:${process.env["PATH"] ?? ""}` },
   });
   if (swift.status !== 0) {
-    fail(`swift package js failed for ${product}`);
+    fail(`swift package js failed for ${name}`);
   }
 }
 
@@ -147,7 +154,10 @@ async function assemble(): Promise<void> {
       contents: [
         `import { init } from ${JSON.stringify(join(packaged, "index.js"))};`,
         `import { startSpar } from ${JSON.stringify(join(renderer, "src", "index.ts"))};`,
-        `startSpar({ root: document.getElementById("app"), load: () => init(), logRenders: ${logRenders}, plugins: ${JSON.stringify(plugins)} })`,
+        `startSpar({ root: document.getElementById("app"), load: () => init(), logRenders: ${logRenders}, plugins: ${JSON.stringify(plugins)},`,
+        // The page's own loader instantiates each extension's module, once its hash checks out.
+        extensions.length === 0 ? "" : `  extensions: { index: "./extensions.json", instantiate: (module) => init({ module }) },`,
+        `})`,
         `  .catch((error) => console.error("[Spar]", error));`,
       ].join("\n"),
       resolveDir: renderer,
@@ -179,7 +189,24 @@ async function assemble(): Promise<void> {
   const size = statSync(join(web, `${product}.wasm`)).size;
   console.log(`example: ${product} built in ${web} (${(size / 1024).toFixed(0)} KiB of Wasm)`);
   if (release) {
-    checkBudget(readFileSync(join(web, `${product}.wasm`)));
+    checkBudget(product, readFileSync(join(web, `${product}.wasm`)));
+  }
+  const index: Record<string, { module: string; sha256: string }> = {};
+  for (const extension of extensions) {
+    const module = readFileSync(join(output, "extensions", extension.product, `${extension.product}.wasm`));
+    mkdirSync(join(web, "extensions", extension.id), { recursive: true });
+    writeFileSync(join(web, "extensions", extension.id, `${extension.product}.wasm`), module);
+    index[extension.id] = {
+      module: `extensions/${extension.id}/${extension.product}.wasm`,
+      sha256: createHash("sha256").update(module).digest("hex"),
+    };
+    console.log(`example: extension ${extension.id} (${extension.product}, ${(module.length / 1024).toFixed(0)} KiB of Wasm)`);
+    if (release) {
+      checkBudget(extension.product, module);
+    }
+  }
+  if (extensions.length > 0) {
+    writeFileSync(join(web, "extensions.json"), `${JSON.stringify(index, null, 2)}\n`);
   }
 }
 
@@ -197,7 +224,7 @@ function compressedSize(module: Uint8Array): number {
 }
 
 /** Fails when a release build's compressed size is larger than its recorded budget. */
-function checkBudget(module: Uint8Array): void {
+function checkBudget(product: string, module: Uint8Array): void {
   const file = join(repository, "Examples", "wasm-size-budget.json");
   const budgets = (JSON.parse(readFileSync(file, "utf8")) as { budget: Record<string, number> })
     .budget;
@@ -219,6 +246,7 @@ const types: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".wasm": "application/wasm",
+  ".json": "application/json",
   ".map": "application/json",
 };
 
@@ -243,7 +271,11 @@ function serve(): void {
   });
 }
 
-compile(await wasmOptDirectory());
+const wasmOpt = await wasmOptDirectory();
+compile(wasmOpt, product, packaged);
+for (const extension of extensions) {
+  compile(wasmOpt, extension.product, join(output, "extensions", extension.product));
+}
 await assemble();
 if (args.includes("--serve")) {
   serve();

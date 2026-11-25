@@ -101,6 +101,13 @@ The web view loads only `app://spar/`, which the host serves itself; nothing com
 - **Frames to the page** travel as binary over a fetch the renderer keeps open: it fetches `app://spar/frames`, the host holds the request until frames are ready, and answers with every ready frame back to back.
   The renderer splits them by the payload length in each header, applies them in order, and fetches again.
   There's never more than one fetch open; a second one ends the first with an empty answer, and an empty answer ends the stream.
+- **Extension instances' sessions** share the page with the app's.
+  Each instance's renderer posts its messages as `{ session, message }`, where `session` is the instance's id and `message` the JSON text, while the app's session posts its messages as they are.
+  Each holds its own fetch, `app://spar/frames/<session>`, with the same rules.
+  A session id is letters, digits, `-` and `_`; any other id is a 404.
+  The host relays them to and from the extension's helper; of an instance's messages it reads only the first, its `hello`, to learn which extension it belongs to, and it never reads frames.
+  Ending a session answers its open fetch, and every later one, with no frames, which ends the page's loop for it; when its extension failed, they're answered with status 500 and the reason instead.
+- **Extensions.** The page asks for one at `app://spar/extensions/<id>.json`; the host checks and launches its helper, as `docs/extensions.md` ("On the desktop") describes, and answers with what it is, or with status 403 or 404 and why it can't run.
 
 ### Why a held fetch
 

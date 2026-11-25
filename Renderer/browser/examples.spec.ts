@@ -17,6 +17,7 @@ const types: Record<string, string> = {
   ".wasm": "application/wasm",
   ".woff2": "font/woff2",
   ".map": "application/json",
+  ".json": "application/json",
 };
 
 /** Opens an example, serving its files from disk, and waits for its first render. */
@@ -32,7 +33,8 @@ async function open(page: Page, product: string, firstText: string, fragment = "
     }
   });
   page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
-  await page.route("http://spar.test/**", async (route) => {
+  // HTTPS, since only a secure context can check an extension's hash.
+  await page.route("https://spar.test/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const file = new URL(`.${path === "/" ? "/index.html" : path}`, web);
     const type = types[extname(file.pathname)];
@@ -42,7 +44,7 @@ async function open(page: Page, product: string, firstText: string, fragment = "
     }
     await route.fulfill({ contentType: type, body: readFileSync(fileURLToPath(file)) });
   });
-  await page.goto(`http://spar.test/${fragment}`);
+  await page.goto(`https://spar.test/${fragment}`);
   await expect(page.getByText(firstText, { exact: true })).toBeVisible();
   return problems;
 }
@@ -377,9 +379,24 @@ test("Atlas: the layout overlay toggles with its shortcut, labels what's under t
 
   // Clicks go through to the page.
   await visit.click();
-  await expect(page.getByText("Visited 1 times")).toBeVisible();
+  await expect(page.getByText("Visited once")).toBeVisible();
 
   await page.keyboard.press("Control+Alt+Meta+KeyL");
   await expect(overlay).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+test("Atlas: a city's screen shows a card from the Stamps extension, whose stamps reach the app", async ({ page }) => {
+  const problems = await open(page, "Atlas", "Choose a city");
+  await page.getByRole("button", { name: "Kyoto" }).click();
+  const card = page.locator(".spar-extension");
+  await expect(card).toContainText("Passport: Kyoto");
+  await expect(page.getByText("Not stamped yet")).toBeVisible();
+  // The slot is the 120 points its frame gives it, whatever the card shows.
+  expect((await card.boundingBox())?.height).toBe(120);
+
+  await card.getByRole("button", { name: "Stamp" }).click();
+  await expect(card).toContainText("Stamped once");
+  await expect(page.getByText("Stamped for Kyoto")).toBeVisible();
   expect(problems).toEqual([]);
 });

@@ -103,11 +103,16 @@ public final class RendererConnection {
             report(.warning, "ignoring a message that isn't valid: \(error)")
             return
         }
+        receive(message)
+    }
+
+    /// Handles one decoded message from the renderer.
+    package func receive(_ message: RendererMessage) {
         switch message {
-        case .hello(let versions, let rendererPlugins, let location):
-            history.initialFragment = location
-            for namespace in plugins.kinds.keys.sorted() where !rendererPlugins.contains(namespace)
-            {
+        case .hello(let hello):
+            let versions = hello.versions
+            history.initialFragment = hello.location
+            for namespace in plugins.kinds.keys.sorted() where !hello.plugins.contains(namespace) {
                 report(
                     .error,
                     "the page has no renderer for plugin \"\(namespace)\", which the app registers; "
@@ -156,6 +161,9 @@ public final class RendererConnection {
             }
         case .error(let code, let offset, let detail):
             report(.error, "the renderer rejected a frame: \(code) at \(offset): \(detail)")
+        case .input, .end:
+            // Only an extension instance's session sends these.
+            report(.warning, "ignoring an extension instance's message: this is an app's session")
         }
     }
 

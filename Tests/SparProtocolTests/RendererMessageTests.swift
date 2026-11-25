@@ -62,10 +62,20 @@ import Testing
         #expect(
             try RendererMessage(
                 json: ##"{"t":"hello","protocol":[2,2],"plugins":["charts"],"location":"#/[1]"}"##)
-                == .hello(versions: 2...2, plugins: ["charts"], location: "#/[1]"))
+                == .hello(.init(versions: 2...2, plugins: ["charts"], location: "#/[1]")))
         #expect(
             try RendererMessage(json: #"{"t":"hello","protocol":[2,2]}"#)
-                == .hello(versions: 2...2, plugins: [], location: ""))
+                == .hello(.init(versions: 2...2)))
+        #expect(
+            try RendererMessage(
+                json:
+                    #"{"t":"hello","protocol":[2,2],"instance":"x1","element":"reports/summary"}"#)
+                == .hello(
+                    .init(versions: 2...2, instance: .init(id: "x1", element: "reports/summary"))))
+        #expect(
+            try RendererMessage(json: #"{"t":"input","value":"{\"year\":2026}"}"#)
+                == .input(#"{"year":2026}"#))
+        #expect(try RendererMessage(json: #"{"t":"end"}"#) == .end)
         #expect(
             try RendererMessage(json: #"{"t":"event","h":42,"kind":"click"}"#)
                 == .event(.init(handler: HandlerID(42), kind: "click")))
@@ -106,6 +116,14 @@ import Testing
             (#"{"t":"event","h":1,"kind":"keydown","mods":["meta",1]}"#, .invalidField("mods")),
             (#"{"t":"hello","protocol":[2,1]}"#, .invalidField("protocol")),
             (#"{"t":"hello","protocol":[1]}"#, .invalidField("protocol")),
+            (#"{"t":"hello","protocol":[2,2],"instance":"x1"}"#, .missingField("element")),
+            (#"{"t":"hello","protocol":[2,2],"element":"a/b"}"#, .missingField("instance")),
+            (
+                #"{"t":"hello","protocol":[2,2],"instance":1,"element":"a/b"}"#,
+                .invalidField("instance")
+            ),
+            (#"{"t":"input"}"#, .missingField("value")),
+            (#"{"t":"input","value":{}}"#, .invalidField("value")),
             (#"{"t":"error","code":"x"}"#, .missingField("offset")),
             (#"{"t":"sizes"}"#, .missingField("sizes")),
             (#"{"t":"sizes","sizes":[3]}"#, .invalidField("sizes")),

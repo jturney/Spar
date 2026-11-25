@@ -141,7 +141,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: examples
-          path: .build/examples/*/web/
+          # The pages, and the generated loaders the extension tests instantiate modules with.
+          path: |
+            .build/examples/*/web/
+            .build/examples/*/package/
           if-no-files-found: error
 
   browser:

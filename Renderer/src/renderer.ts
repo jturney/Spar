@@ -1,4 +1,4 @@
-import { Session } from "./apply.ts";
+import { type SlotObserver, Session } from "./apply.ts";
 import { decodeFrame } from "./decode.ts";
 import { FrameHeader, ProtocolError } from "./protocol.ts";
 import { PluginRegistry } from "./registry.ts";
@@ -17,35 +17,85 @@ export interface RendererOptions {
   registry?: PluginRegistry;
   /** The module URL of each plugin's renderer, by namespace, when no `registry` is given. */
   plugins?: Record<string, string>;
+  /**
+   * Makes this renderer an extension instance's session, rendering into a slot the app gave it
+   * rather than owning the page. Defaults to an app's session.
+   */
+  instance?: InstanceOptions;
+  /** Runs the extension slots an app's frames make. Ignored for an extension instance's session. */
+  slots?: SlotObserver;
+}
+
+/** Which extension instance a session renders, and where its events go. */
+export interface InstanceOptions {
+  /** The instance's id, unique on the page. */
+  id: string;
+  /** The element it shows, `<extension id>/<element>`. */
+  element: string;
+  /** Receives the JSON text of each event the instance emits for the app. */
+  emit: (json: string) => void;
 }
 
 /**
  * Applies patch frames from Swift to the DOM and sends events and errors back.
  *
- * Call `start()` once to send `hello`, then `receive()` for each frame.
+ * Call `start()` once to send `hello`, then `receive()` for each frame. An extension
+ * instance's session also forwards new inputs with `sendInput()`, and `end()` finishes it.
  */
 export class Renderer {
   private readonly send: (message: string) => void;
   private readonly registry: PluginRegistry;
   private readonly session: Session;
   private readonly root: Element;
+  private readonly instance: InstanceOptions | undefined;
+  private ended = false;
 
   constructor(options: RendererOptions) {
     this.send = options.send;
     this.registry = options.registry ?? new PluginRegistry(options.plugins);
     this.root = options.root;
+    this.instance = options.instance;
     options.root.classList.add("spar-root");
-    this.session = new Session(options.root, options.send, this.registry);
+    const embedding = options.instance === undefined ? undefined : { emit: options.instance.emit };
+    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots);
   }
 
   /** Sends the `hello` message Swift waits for before sending patches. */
   start(): void {
     const version = FrameHeader.protocolVersion;
-    // The location lets Swift start on a deep link: the path in the URL's fragment.
-    const location = this.root.ownerDocument.defaultView?.location.hash ?? "";
-    this.send(
-      JSON.stringify({ t: "hello", protocol: [version, version], plugins: this.registry.namespaces, location }),
-    );
+    const hello: Record<string, unknown> = { t: "hello", protocol: [version, version], plugins: this.registry.namespaces };
+    if (this.instance === undefined) {
+      // The location lets Swift start on a deep link: the path in the URL's fragment.
+      hello["location"] = this.root.ownerDocument.defaultView?.location.hash ?? "";
+    } else {
+      hello["instance"] = this.instance.id;
+      hello["element"] = this.instance.element;
+    }
+    this.send(JSON.stringify(hello));
+  }
+
+  /** Sends an extension instance a new input, the JSON text of its value. */
+  sendInput(json: string): void {
+    if (this.instance !== undefined && !this.ended) {
+      this.send(JSON.stringify({ t: "input", value: json }));
+    }
+  }
+
+  /**
+   * Ends an extension instance's session: tells Swift, and removes everything the session
+   * rendered and every listener it added. Later frames are ignored.
+   */
+  end(): void {
+    if (this.instance === undefined || this.ended) {
+      return;
+    }
+    this.ended = true;
+    this.send(JSON.stringify({ t: "end" }));
+    this.session.close();
+    this.root.classList.remove("spar-root");
+    if (this.root.getAttribute("class") === "") {
+      this.root.removeAttribute("class");
+    }
   }
 
   /**
@@ -58,6 +108,9 @@ export class Renderer {
    * @returns the errors reported, empty when the frame applied cleanly.
    */
   receive(frame: Uint8Array): ProtocolError[] {
+    if (this.ended) {
+      return [];
+    }
     let errors: ProtocolError[];
     try {
       const { ops, offsets } = decodeFrame(frame);

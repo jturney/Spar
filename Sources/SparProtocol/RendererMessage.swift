@@ -1,15 +1,55 @@
 /// A message from the renderer to Swift, as "Messages (renderer → Swift)" in `docs/protocol.md`
 /// describes.
 public enum RendererMessage: Equatable, Sendable {
-    /// The renderer is ready: the protocol versions it speaks, its plugin namespaces, and the
-    /// page's location fragment (`#/...`), empty where there is none.
-    case hello(versions: ClosedRange<Int>, plugins: [String], location: String)
+    /// The renderer is ready.
+    case hello(Hello)
     /// A forwarded DOM event.
     case event(Event)
     /// The renderer rejected a frame.
     case error(code: String, offset: UInt64, detail: String)
     /// The new content-box sizes of watched elements, every one that changed in a frame.
     case sizes([SizeReport])
+    /// A new input for an extension instance: its JSON text.
+    case input(String)
+    /// The extension instance's slot left the page; the instance ends.
+    case end
+
+    /// The fields of a `hello` message.
+    public struct Hello: Equatable, Sendable {
+        /// The protocol versions the renderer speaks.
+        public var versions: ClosedRange<Int>
+        /// The plugin namespaces whose renderers the page can load.
+        public var plugins: [String]
+        /// The page's location fragment (`#/...`), empty where there is none.
+        public var location: String
+        /// The extension instance this session renders, or `nil` for an app's own session.
+        public var instance: Instance?
+
+        /// Creates the fields of a `hello` message.
+        public init(
+            versions: ClosedRange<Int>, plugins: [String] = [], location: String = "",
+            instance: Instance? = nil
+        ) {
+            self.versions = versions
+            self.plugins = plugins
+            self.location = location
+            self.instance = instance
+        }
+    }
+
+    /// The extension instance a session renders, from `hello`'s `instance` and `element`.
+    public struct Instance: Equatable, Sendable {
+        /// The instance's id, unique on its page.
+        public var id: String
+        /// The element it shows, `<extension id>/<element>`.
+        public var element: String
+
+        /// Creates an instance description.
+        public init(id: String, element: String) {
+            self.id = id
+            self.element = element
+        }
+    }
 
     /// One element's size in a `sizes` message.
     public struct SizeReport: Equatable, Sendable {
@@ -82,9 +122,18 @@ public enum RendererMessage: Equatable, Sendable {
                 guard case .string(let name) = value else { throw .invalidField("plugins") }
                 return name
             }
+            // An extension's session names both its instance and its element, or neither.
+            let instance: Instance?
+            switch (try reader.optionalString("instance"), try reader.optionalString("element")) {
+            case (nil, nil): instance = nil
+            case (let id?, let element?): instance = Instance(id: id, element: element)
+            case (nil, _): throw .missingField("instance")
+            case (_, nil): throw .missingField("element")
+            }
             self = .hello(
-                versions: low...high, plugins: plugins ?? [],
-                location: try reader.optionalString("location") ?? "")
+                Hello(
+                    versions: low...high, plugins: plugins ?? [],
+                    location: try reader.optionalString("location") ?? "", instance: instance))
         case "event":
             let handler = try reader.integer("h", in: 1...Int64(WireLimits.maxUnsigned))
             let mods = try reader.optionalArray("mods")?.map { value throws(MessageError) in
@@ -113,6 +162,10 @@ public enum RendererMessage: Equatable, Sendable {
                             UInt64(try fields.integer("h", in: 1...Int64(WireLimits.maxUnsigned)))),
                         width: try fields.length("width"), height: try fields.length("height"))
                 })
+        case "input":
+            self = .input(try reader.string("value"))
+        case "end":
+            self = .end
         case let other:
             throw .unknownType(other)
         }

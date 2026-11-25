@@ -135,6 +135,88 @@
             #expect(!host.reports.contains { $0.level == .error })
         }
 
+        @Test func extensionSessionsHaveTheirOwnMessagesAndFrameStreams() async throws {
+            let host = DesktopHost { Counter() }
+            var received: [(session: String, message: String)] = []
+            host.onInstanceMessage = { session, message in received.append((session, message)) }
+            host.load()
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+
+            // Two sessions post tagged messages and hold their own fetches, as the page does.
+            _ = try await run(
+                host,
+                """
+                const post = (session, t) => webkit.messageHandlers.spar.postMessage(
+                  { session, message: JSON.stringify({ t }) });
+                const read = (session) => fetch("app://spar/frames/" + session, { cache: "no-store" })
+                  .then((response) => response.arrayBuffer()).then((body) => [...new Uint8Array(body)]);
+                window.streams = {};
+                for (const session of ["x1", "x2"]) {
+                  post(session, "hello");
+                  read(session).then((bytes) => { window.streams[session] = bytes; });
+                }
+                """)
+            let deadline = Date().addingTimeInterval(5)
+            while received.count < 2, Date() < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(received.map(\.session).sorted() == ["x1", "x2"])
+            #expect(received.allSatisfy { $0.message == #"{"t":"hello"}"# })
+
+            host.send([2, 2], toSession: "x2")
+            host.send([1], toSession: "x1")
+            try await waitFor(
+                host, "JSON.stringify(window.streams) === JSON.stringify({ x2: [2, 2], x1: [1] })")
+
+            // The app's own session is untouched.
+            _ = try await run(host, "document.querySelector('button').click();")
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 1')")
+
+            // Ending a session answers its open fetch, and every later one, with no frames.
+            _ = try await run(
+                host,
+                """
+                window.ended = null;
+                fetch("app://spar/frames/x1", { cache: "no-store" })
+                  .then((response) => response.arrayBuffer()).then((body) => { window.ended = body.byteLength; });
+                """)
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(try await run(host, "return window.ended;") is NSNull)
+            host.closeSession("x1")
+            host.send([9], toSession: "x1")
+            try await waitFor(host, "window.ended === 0")
+            let later = try await run(
+                host,
+                """
+                const response = await fetch("app://spar/frames/x1", { cache: "no-store" });
+                return (await response.arrayBuffer()).byteLength;
+                """)
+            #expect(later as? Int == 0)
+            let badID = try await run(
+                host,
+                "return (await fetch('app://spar/frames/..%2Fx', { cache: 'no-store' })).status;")
+            #expect(badID as? Int == 404)
+            #expect(host.reports.filter { $0.level != .debug }.map(\.message) == [])
+        }
+
+        @Test func aMessageForASessionThatHasntSaidHelloIsReported() async throws {
+            let host = DesktopHost { Counter() }
+            host.load()
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+            _ = try await run(
+                host,
+                "webkit.messageHandlers.spar.postMessage({ session: 'x1', message: '{\"t\":\"hello\"}' });"
+            )
+            let deadline = Date().addingTimeInterval(5)
+            while host.reports.isEmpty, Date() < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(
+                host.reports.map(\.message) == [
+                    "ignoring a message for session x1, which hasn't said hello"
+                ])
+        }
+
         @Test func anAppMountsAndAnswersClicks() async throws {
             let host = DesktopHost { Counter() }
             host.load()

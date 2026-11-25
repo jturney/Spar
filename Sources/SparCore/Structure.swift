@@ -188,6 +188,31 @@ extension MeasuredBox: MeasuredBoxProtocol {
     package var measuredContent: any View { content }
 }
 
+/// The primitive behind `ExtensionView`: a slot for an instance of an extension's element,
+/// with its input as JSON text.
+package struct ExtensionSlot: View {
+    /// The element, `<extension id>/<element>`.
+    package let element: String
+    /// The input's JSON text.
+    package let input: String
+    /// Receives each status the page reports: `loading`, `ready`, or `failed: <reason>`.
+    package let onStatus: @MainActor (String) -> Void
+    /// Receives the JSON text of each event the instance sends.
+    package let onEvent: @MainActor (String) -> Void
+
+    package init(
+        element: String, input: String, onStatus: @escaping @MainActor (String) -> Void,
+        onEvent: @escaping @MainActor (String) -> Void
+    ) {
+        self.element = element
+        self.input = input
+        self.onStatus = onStatus
+        self.onEvent = onEvent
+    }
+
+    package var body: Never { primitiveBody(of: Self.self) }
+}
+
 /// A ``PresentationDialog`` of any content type.
 @MainActor
 package protocol PresentationDialogProtocol {

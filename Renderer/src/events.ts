@@ -42,6 +42,10 @@ export function eventMessage(
       const index = typeof state?.spar === "number" ? String(state.spar) : "";
       return JSON.stringify({ t: "event", h: handler, kind, value: index });
     }
+    case "spar-extension-status":
+    case "spar-extension-event":
+      // An extension slot's status, or an event its instance sent: the text in `detail`.
+      return JSON.stringify({ t: "event", h: handler, kind, value: String((event as CustomEvent).detail ?? "") });
     default:
       return JSON.stringify({ t: "event", h: handler, kind });
   }

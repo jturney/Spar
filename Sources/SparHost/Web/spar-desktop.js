@@ -1,37 +1,3 @@
-// src/events.ts
-var MODIFIERS = [
-  ["alt", "altKey"],
-  ["ctrl", "ctrlKey"],
-  ["meta", "metaKey"],
-  ["shift", "shiftKey"]
-];
-function eventMessage(handler, kind, event, element, state) {
-  switch (kind) {
-    case "input":
-      state.reportedSeq += 1;
-      return JSON.stringify({ t: "event", h: handler, kind, value: valueOf(element), seq: state.reportedSeq });
-    case "change":
-      return JSON.stringify({ t: "event", h: handler, kind, value: valueOf(element), seq: state.reportedSeq });
-    case "keydown":
-    case "keyup": {
-      const keyboard = event;
-      const mods = MODIFIERS.filter(([, property]) => keyboard[property]).map(([name]) => name);
-      return JSON.stringify({ t: "event", h: handler, kind, key: keyboard.key, mods });
-    }
-    case "popstate": {
-      const state2 = event.state;
-      const index = typeof state2?.spar === "number" ? String(state2.spar) : "";
-      return JSON.stringify({ t: "event", h: handler, kind, value: index });
-    }
-    default:
-      return JSON.stringify({ t: "event", h: handler, kind });
-  }
-}
-function valueOf(element) {
-  const value = element.value;
-  return typeof value === "string" ? value : "";
-}
-
 // src/protocol.ts
 var FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
@@ -69,6 +35,43 @@ var ProtocolError = class extends Error {
     this.offset = offset;
   }
 };
+
+// src/events.ts
+var MODIFIERS = [
+  ["alt", "altKey"],
+  ["ctrl", "ctrlKey"],
+  ["meta", "metaKey"],
+  ["shift", "shiftKey"]
+];
+function eventMessage(handler, kind, event, element, state) {
+  switch (kind) {
+    case "input":
+      state.reportedSeq += 1;
+      return JSON.stringify({ t: "event", h: handler, kind, value: valueOf(element), seq: state.reportedSeq });
+    case "change":
+      return JSON.stringify({ t: "event", h: handler, kind, value: valueOf(element), seq: state.reportedSeq });
+    case "keydown":
+    case "keyup": {
+      const keyboard = event;
+      const mods = MODIFIERS.filter(([, property]) => keyboard[property]).map(([name]) => name);
+      return JSON.stringify({ t: "event", h: handler, kind, key: keyboard.key, mods });
+    }
+    case "popstate": {
+      const state2 = event.state;
+      const index = typeof state2?.spar === "number" ? String(state2.spar) : "";
+      return JSON.stringify({ t: "event", h: handler, kind, value: index });
+    }
+    case "spar-extension-status":
+    case "spar-extension-event":
+      return JSON.stringify({ t: "event", h: handler, kind, value: String(event.detail ?? "") });
+    default:
+      return JSON.stringify({ t: "event", h: handler, kind });
+  }
+}
+function valueOf(element) {
+  const value = element.value;
+  return typeof value === "string" ? value : "";
+}
 
 // src/overlay.ts
 var NAMES = {
@@ -268,6 +271,7 @@ var METHODS = /* @__PURE__ */ new Set([
 var FOCUSABLE = "button, input, textarea, select, a[href], [tabindex]";
 var DIALOG_METHODS = /* @__PURE__ */ new Set(["showModal", "close"]);
 var ROOT_METHODS = /* @__PURE__ */ new Set(["pushHistory", "replaceHistory"]);
+var EMIT_METHOD = "emitEvent";
 var TEXT_INPUT_KINDS = /* @__PURE__ */ new Set(["input", "textarea"]);
 var TEXT_KIND = "#text";
 var ROOT_KIND = "#root";
@@ -321,15 +325,63 @@ var Session = class {
   resizeObserver = null;
   /** The handler for each watched element. */
   resizeHandlers = /* @__PURE__ */ new Map();
-  constructor(root2, send, registry) {
+  /** Set for an extension instance's session. */
+  embedding;
+  /** Records the last click, for `showModal`. */
+  clickListener;
+  /** Hears about extension slots, in an app's session. */
+  slots;
+  /** Each element that has been a slot, by node id, and those a frame changed. */
+  slotNodes = /* @__PURE__ */ new Map();
+  changedSlots = /* @__PURE__ */ new Set();
+  /** The attributes and styles frames set on the root, removed when the session closes. */
+  rootAttributes = /* @__PURE__ */ new Set();
+  rootStyles = /* @__PURE__ */ new Set();
+  constructor(root2, send, registry, embedding, slots) {
     this.document = root2.ownerDocument;
     this.send = send;
     this.registry = registry;
+    this.embedding = embedding;
+    this.slots = embedding === void 0 ? slots : void 0;
     this.nodes.set(ROOT_NODE, record(root2, ROOT_KIND));
-    this.document.addEventListener("click", (event) => {
+    this.clickListener = (event) => {
       const target = event.target;
       this.lastClicked = target?.closest?.(FOCUSABLE) ?? target;
-    }, true);
+    };
+    this.document.addEventListener("click", this.clickListener, true);
+  }
+  /** Whether this session renders an extension instance rather than an app. */
+  get isEmbedded() {
+    return this.embedding !== void 0;
+  }
+  /**
+   * Ends the session: removes everything it rendered and every listener it added, so nothing
+   * of it is left on the page.
+   */
+  close() {
+    const root2 = this.nodes.get(ROOT_NODE);
+    if (root2 === void 0) {
+      return;
+    }
+    for (const child of root2.children) {
+      this.nodes.get(child)?.dom.remove();
+    }
+    this.forget(ROOT_NODE);
+    const element = root2.dom;
+    for (const name of this.rootAttributes) {
+      element.removeAttribute(name);
+    }
+    for (const name of this.rootStyles) {
+      element.style.removeProperty(name);
+    }
+    if (this.rootStyles.size > 0 && element.getAttribute("style") === "") {
+      element.removeAttribute("style");
+    }
+    this.document.removeEventListener("click", this.clickListener, true);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.overlay?.remove();
+    this.overlay = null;
   }
   /**
    * Validates a whole frame without changing anything.
@@ -357,7 +409,26 @@ var Session = class {
         failures.push(failure);
       }
     });
+    this.reportSlots();
     return failures;
+  }
+  /** Tells the slot observer how each slot the frame changed stands now. */
+  reportSlots() {
+    if (this.changedSlots.size === 0) {
+      return;
+    }
+    const states = [];
+    for (const element of this.changedSlots) {
+      const id = this.slotNodes.get(element);
+      const exists = id !== void 0 && this.nodes.get(id)?.dom === element;
+      const name = exists ? element.getAttribute("data-spar-extension") : null;
+      states.push({ element, name, input: name === null ? null : element.getAttribute("data-spar-input") });
+      if (name === null) {
+        this.slotNodes.delete(element);
+      }
+    }
+    this.changedSlots.clear();
+    this.slots?.update(states);
   }
   string(sid) {
     return this.strings[sid - 1] ?? "";
@@ -477,11 +548,21 @@ var Session = class {
       case "setText":
         this.node(op.node).dom.data = this.string(op.text);
         return;
-      case "setProp":
-        return this.setProp(this.element(op.node), this.string(op.key), this.jsValue(op.value), offset);
+      case "setProp": {
+        const key = this.string(op.key);
+        const element = this.element(op.node);
+        if (this.slots !== void 0 && (key === "data-spar-extension" || key === "data-spar-input")) {
+          this.slotNodes.set(element, op.node);
+          this.changedSlots.add(element);
+        }
+        return this.setProp(element, key, this.jsValue(op.value), offset);
+      }
       case "setStyle": {
         const style = this.element(op.node).style;
         const key = this.string(op.key);
+        if (op.node === ROOT_NODE) {
+          this.rootStyles.add(key);
+        }
         const value = this.jsValue(op.value);
         if (value === null) {
           style.removeProperty(key);
@@ -491,6 +572,9 @@ var Session = class {
         return;
       }
       case "setClass":
+        if (op.node === ROOT_NODE) {
+          this.rootAttributes.add("class");
+        }
         this.element(op.node).setAttribute("class", this.string(op.classes));
         return;
       case "insert": {
@@ -549,7 +633,7 @@ var Session = class {
           node.listeners.set(kind, { handler, listener: listener2, target });
           return;
         }
-        if (op.node === ROOT_NODE && kind === "popstate") {
+        if (op.node === ROOT_NODE && kind === "popstate" && !this.isEmbedded) {
           const target = this.document.defaultView;
           if (target === null) {
             return;
@@ -560,7 +644,7 @@ var Session = class {
           return;
         }
         if (op.node === ROOT_NODE && (kind === "keydown" || kind === "keyup")) {
-          const target = this.document;
+          const target = this.isEmbedded ? element : this.document;
           const listener2 = (event) => {
             const keyboard = event;
             if (!isListedShortcut(element, keyboard) || fieldKeepsKey(keyboard)) {
@@ -633,6 +717,9 @@ var Session = class {
             }
             return;
           }
+          case EMIT_METHOD:
+            this.embedding?.emit(args[0]);
+            return;
           case "pushHistory":
           case "replaceHistory": {
             const [url, index] = args;
@@ -669,15 +756,21 @@ var Session = class {
       }
       return;
     }
+    if (element === this.nodes.get(ROOT_NODE)?.dom) {
+      this.rootAttributes.add(key);
+    }
     if (value === null || value === false) {
       element.removeAttribute(key);
     } else {
       element.setAttribute(key, value === true ? "" : String(value));
     }
-    if (key === "data-spar-title" && element === this.nodes.get(ROOT_NODE)?.dom && typeof value === "string") {
+    if (element !== this.nodes.get(ROOT_NODE)?.dom || this.isEmbedded) {
+      return;
+    }
+    if (key === "data-spar-title" && typeof value === "string") {
       this.document.title = value;
     }
-    if (key === "data-spar-overlay" && element === this.nodes.get(ROOT_NODE)?.dom) {
+    if (key === "data-spar-overlay") {
       if (value === "layout" && this.overlay === null) {
         this.overlay = new LayoutOverlay(element);
       } else if (value !== "layout" && this.overlay !== null) {
@@ -705,6 +798,9 @@ var Session = class {
       return;
     }
     this.nodes.delete(id);
+    if (this.slotNodes.has(node.dom)) {
+      this.changedSlots.add(node.dom);
+    }
     for (const [kind, listener] of node.listeners) {
       listener.target.removeEventListener(kind, listener.listener);
     }
@@ -813,6 +909,19 @@ var Stage = class {
           op.args.forEach((arg) => this.value(arg, offset));
           return;
         }
+        if (method === EMIT_METHOD) {
+          if (!this.session.isEmbedded) {
+            throw new ProtocolError("unknownMethod", offset, `${method} is only for an extension instance's root`);
+          }
+          if (op.node !== ROOT_NODE) {
+            throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+          }
+          const [event] = op.args;
+          if (op.args.length !== 1 || event?.type !== "string" || !isJSON(this.string(event.sid, offset))) {
+            throw new ProtocolError("invalidValue", offset, `${method} takes the event's JSON text`);
+          }
+          return;
+        }
         if (!METHODS.has(method)) {
           throw new ProtocolError("unknownMethod", offset, `unknown method ${JSON.stringify(method)}`);
         }
@@ -824,6 +933,9 @@ var Stage = class {
         }
         if (ROOT_METHODS.has(method) !== (op.node === ROOT_NODE)) {
           throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+        }
+        if (ROOT_METHODS.has(method) && this.session.isEmbedded) {
+          throw new ProtocolError("unknownMethod", offset, `${method} isn't available to an extension instance`);
         }
         if (ROOT_METHODS.has(method)) {
           const [url, index] = op.args;
@@ -939,6 +1051,14 @@ var Stage = class {
     }
   }
 };
+function isJSON(text) {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 function isScriptURL(url) {
   return url.replace(/[\x00-\x20]/g, "").toLowerCase().startsWith("javascript:");
 }
@@ -1162,20 +1282,50 @@ var Renderer = class {
   registry;
   session;
   root;
+  instance;
+  ended = false;
   constructor(options) {
     this.send = options.send;
     this.registry = options.registry ?? new PluginRegistry(options.plugins);
     this.root = options.root;
+    this.instance = options.instance;
     options.root.classList.add("spar-root");
-    this.session = new Session(options.root, options.send, this.registry);
+    const embedding = options.instance === void 0 ? void 0 : { emit: options.instance.emit };
+    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots);
   }
   /** Sends the `hello` message Swift waits for before sending patches. */
   start() {
     const version = FrameHeader.protocolVersion;
-    const location = this.root.ownerDocument.defaultView?.location.hash ?? "";
-    this.send(
-      JSON.stringify({ t: "hello", protocol: [version, version], plugins: this.registry.namespaces, location })
-    );
+    const hello = { t: "hello", protocol: [version, version], plugins: this.registry.namespaces };
+    if (this.instance === void 0) {
+      hello["location"] = this.root.ownerDocument.defaultView?.location.hash ?? "";
+    } else {
+      hello["instance"] = this.instance.id;
+      hello["element"] = this.instance.element;
+    }
+    this.send(JSON.stringify(hello));
+  }
+  /** Sends an extension instance a new input, the JSON text of its value. */
+  sendInput(json) {
+    if (this.instance !== void 0 && !this.ended) {
+      this.send(JSON.stringify({ t: "input", value: json }));
+    }
+  }
+  /**
+   * Ends an extension instance's session: tells Swift, and removes everything the session
+   * rendered and every listener it added. Later frames are ignored.
+   */
+  end() {
+    if (this.instance === void 0 || this.ended) {
+      return;
+    }
+    this.ended = true;
+    this.send(JSON.stringify({ t: "end" }));
+    this.session.close();
+    this.root.classList.remove("spar-root");
+    if (this.root.getAttribute("class") === "") {
+      this.root.removeAttribute("class");
+    }
   }
   /**
    * Applies one frame, all or nothing.
@@ -1187,6 +1337,9 @@ var Renderer = class {
    * @returns the errors reported, empty when the frame applied cleanly.
    */
   receive(frame) {
+    if (this.ended) {
+      return [];
+    }
     let errors;
     try {
       const { ops, offsets } = decodeFrame(frame);
@@ -1205,22 +1358,313 @@ var Renderer = class {
   }
 };
 
+// src/extensions.ts
+var LoadedExtension = class {
+  info;
+  deliver;
+  onOpen;
+  sessions = /* @__PURE__ */ new Map();
+  memory;
+  /** Why the extension stopped, once it has crashed. */
+  crashed;
+  /** Called once, if the extension crashes, with the reason. */
+  onCrash = () => {
+  };
+  /**
+   * @param deliver Sends an instance's message to the extension.
+   * @param onOpen Called as each instance's session opens, after its `hello`.
+   */
+  constructor(info, deliver, onOpen = () => {
+  }) {
+    this.info = info;
+    this.deliver = deliver;
+    this.onOpen = onOpen;
+  }
+  /** @internal */
+  attach(memory) {
+    this.memory = memory;
+  }
+  /** Applies a frame Swift handed over for an instance, in place in Wasm memory. */
+  receive(instance, pointer, length) {
+    if (this.memory !== void 0) {
+      this.receiveFrame(instance, new Uint8Array(this.memory.buffer, pointer, length));
+    }
+  }
+  /** Applies a frame for an instance. */
+  receiveFrame(instance, frame) {
+    const session = this.sessions.get(instance);
+    if (session === void 0) {
+      return;
+    }
+    session.renderer.receive(frame);
+    session.onFrame();
+  }
+  /** Marks the extension crashed, failing every slot that shows it; only the first reason counts. */
+  crash(reason) {
+    if (this.crashed === void 0) {
+      this.crashed = reason;
+      this.onCrash(reason);
+    }
+  }
+  /**
+   * Opens a session for an instance: a renderer rooted at `root`, whose messages go to the
+   * extension. `onFrame` is called after each frame the instance applies.
+   */
+  open(id, element, root2, emit, onFrame) {
+    const renderer = new Renderer({
+      root: root2,
+      send: (message) => this.send(id, message),
+      instance: { id, element, emit }
+    });
+    this.sessions.set(id, { renderer, onFrame });
+    renderer.start();
+    this.onOpen(id);
+    return renderer;
+  }
+  /** Ends an instance's session. */
+  close(id, renderer) {
+    renderer.end();
+    this.sessions.delete(id);
+  }
+  send(instance, message) {
+    if (this.crashed !== void 0) {
+      return;
+    }
+    try {
+      this.deliver(instance, message);
+    } catch (error) {
+      this.crash(`extension ${JSON.stringify(this.info.id)} crashed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var ExtensionError = class extends Error {
+  name = "ExtensionError";
+};
+function checkInfo(id, info, what) {
+  const name = JSON.stringify(id);
+  if (info.id !== id) {
+    throw new ExtensionError(`extension ${name}'s ${what} is extension ${JSON.stringify(info.id)}`);
+  }
+  const [low, high] = info.protocol;
+  const version = FrameHeader.protocolVersion;
+  if (version < low || version > high) {
+    throw new ExtensionError(`extension ${name} speaks protocol ${low}...${high}, but this app speaks ${version}`);
+  }
+}
+function parseInfo(text) {
+  const value = JSON.parse(text);
+  return {
+    id: typeof value.id === "string" ? value.id : "",
+    protocol: Array.isArray(value.protocol) && value.protocol.length === 2 ? value.protocol : [0, 0],
+    elements: Array.isArray(value.elements) ? value.elements.filter((element) => typeof element === "string") : []
+  };
+}
+var SLOT_NAME = /^([a-z][a-z0-9-]*)\/([a-z][a-z0-9-]*)$/;
+var Switchboard = class {
+  source;
+  slots = /* @__PURE__ */ new Map();
+  nextID = 1;
+  /** With no source, the page loads no extensions, and every slot fails. */
+  constructor(source) {
+    this.source = source;
+  }
+  update(states) {
+    queueMicrotask(() => {
+      for (const state of states) {
+        this.apply(state);
+      }
+    });
+  }
+  apply(state) {
+    const slot = this.slots.get(state.element);
+    if (slot !== void 0 && slot.name !== state.name) {
+      this.remove(state.element, slot);
+    }
+    if (state.name === null) {
+      return;
+    }
+    if (slot !== void 0 && slot.name === state.name) {
+      if (slot.input !== state.input) {
+        slot.input = state.input;
+        if (state.input !== null) {
+          slot.renderer?.sendInput(state.input);
+        }
+      }
+      return;
+    }
+    this.add(state.element, state.name, state.input);
+  }
+  add(element, name, input) {
+    const root2 = element.ownerDocument.createElement("div");
+    root2.className = "spar-extension-root";
+    element.append(root2);
+    const slot = { id: `x${this.nextID++}`, name, input, root: root2, status: "loading", gone: false };
+    this.slots.set(element, slot);
+    status(element, "loading");
+    const match = SLOT_NAME.exec(name);
+    if (match === null) {
+      this.fail(element, slot, `${JSON.stringify(name)} isn't an extension element: it must be <extension id>/<element>`);
+      return;
+    }
+    const [, id = "", elementName = ""] = match;
+    if (this.source === void 0) {
+      this.fail(element, slot, `this page loads no extensions, so it can't show ${JSON.stringify(name)}`);
+      return;
+    }
+    this.source.load(id).then(
+      (extension) => {
+        if (slot.gone) {
+          return;
+        }
+        if (extension.crashed !== void 0) {
+          this.fail(element, slot, extension.crashed);
+          return;
+        }
+        if (!extension.info.elements.includes(elementName)) {
+          this.fail(element, slot, `extension ${JSON.stringify(id)} has no element ${JSON.stringify(elementName)}`);
+          return;
+        }
+        this.watchCrash(extension);
+        slot.extension = extension;
+        slot.renderer = extension.open(
+          slot.id,
+          name,
+          root2,
+          (json) => queueMicrotask(() => element.dispatchEvent(new CustomEvent("spar-extension-event", { detail: json }))),
+          () => {
+            if (slot.status === "loading") {
+              slot.status = "ready";
+              status(element, "ready");
+            }
+          }
+        );
+        if (slot.input !== null) {
+          slot.renderer.sendInput(slot.input);
+        }
+      },
+      (error) => {
+        if (!slot.gone) {
+          this.fail(element, slot, error instanceof Error ? error.message : String(error));
+        }
+      }
+    );
+  }
+  /** Once per extension: a crash fails every slot that shows it. */
+  watched = /* @__PURE__ */ new WeakSet();
+  watchCrash(extension) {
+    if (this.watched.has(extension)) {
+      return;
+    }
+    this.watched.add(extension);
+    extension.onCrash = (reason) => {
+      for (const [element, slot] of this.slots) {
+        if (slot.extension === extension) {
+          this.fail(element, slot, reason);
+        }
+      }
+    };
+  }
+  fail(element, slot, reason) {
+    if (slot.status === "failed") {
+      return;
+    }
+    slot.status = "failed";
+    status(element, `failed: ${reason}`);
+  }
+  remove(element, slot) {
+    slot.gone = true;
+    this.slots.delete(element);
+    if (slot.extension !== void 0 && slot.renderer !== void 0) {
+      slot.extension.close(slot.id, slot.renderer);
+    }
+    slot.root.remove();
+  }
+};
+function status(element, value) {
+  queueMicrotask(() => element.dispatchEvent(new CustomEvent("spar-extension-status", { detail: value })));
+}
+
 // src/desktop.ts
+function webKitChannel() {
+  return globalThis.webkit?.messageHandlers?.spar;
+}
 async function startDesktop(options) {
-  const channel = globalThis.webkit?.messageHandlers?.spar;
+  const channel = webKitChannel();
   const send = options.send ?? (channel === void 0 ? void 0 : (message) => channel.postMessage(message));
   if (send === void 0) {
     throw new Error("no Spar host: this page must be loaded by the desktop host");
   }
-  const framesURL = options.framesURL ?? "app://spar/frames";
-  const fetchFrames = options.fetchFrames ?? defaultFetch;
   const plugins = options.plugins ?? await hostPlugins();
-  const renderer = new Renderer({ root: options.root, send, plugins });
+  const post = options.post ?? (channel === void 0 ? () => {
+  } : (session, message) => channel.postMessage({ session, message }));
+  const extensions = new DesktopExtensionSource({ post, ...options.fetch === void 0 ? {} : { fetch: options.fetch } });
+  const renderer = new Renderer({ root: options.root, send, plugins, slots: new Switchboard(extensions) });
   renderer.start();
+  await receiveFrames(renderer, options.framesURL ?? "app://spar/frames", options.fetchFrames ?? defaultFetch);
+}
+var DesktopExtensionSource = class {
+  post;
+  fetchFrames;
+  fetchInfo;
+  /** Each extension is asked for once, so all its slots share it, and a crash fails them all. */
+  loads = /* @__PURE__ */ new Map();
+  constructor(options) {
+    this.post = options.post;
+    const fetcher = options.fetch ?? ((url) => fetch(url, { cache: "no-store" }));
+    this.fetchFrames = fetcher;
+    this.fetchInfo = fetcher;
+  }
+  load(id) {
+    let load = this.loads.get(id);
+    if (load === void 0) {
+      load = this.start(id);
+      this.loads.set(id, load);
+    }
+    return load;
+  }
+  async start(id) {
+    const response = await this.fetchInfo(`app://spar/extensions/${encodeURIComponent(id)}.json`);
+    const text = await response.text();
+    if (!response.ok) {
+      throw new ExtensionError(text || `extension ${JSON.stringify(id)} didn't start: ${response.status}`);
+    }
+    const info = parseInfo(text);
+    checkInfo(id, info, "helper");
+    const extension = new LoadedExtension(
+      info,
+      (instance, message) => this.post(instance, message),
+      (instance) => void this.receive(extension, instance)
+    );
+    return extension;
+  }
+  /** Applies an instance's frames until its stream ends, failing the extension if it says so. */
+  async receive(extension, instance) {
+    for (; ; ) {
+      let response;
+      try {
+        response = await this.fetchFrames(`app://spar/frames/${instance}`);
+      } catch {
+        return;
+      }
+      if (!response.ok) {
+        extension.crash(await response.text());
+        return;
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.length === 0) {
+        return;
+      }
+      for (const frame of splitFrames(bytes)) {
+        extension.receiveFrame(instance, frame);
+      }
+    }
+  }
+};
+async function receiveFrames(renderer, url, fetchFrames) {
   for (; ; ) {
     let bytes;
     try {
-      bytes = await fetchFrames(framesURL);
+      bytes = await fetchFrames(url);
     } catch {
       return;
     }

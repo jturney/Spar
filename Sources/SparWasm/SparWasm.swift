@@ -54,7 +54,7 @@
             _ = host.connect.function?(this: host, onMessage)
         }
 
-        private static func report(_ level: RendererConnection.Level, _ message: String) {
+        fileprivate static func report(_ level: RendererConnection.Level, _ message: String) {
             let method =
                 switch level {
                 case .debug: "debug"
@@ -63,6 +63,54 @@
                 }
             _ = JSObject.global.console.object?[dynamicMember: method].function?(
                 "[Spar] \(message)")
+        }
+    }
+
+    /// Runs an extension in the page that loaded this Wasm module, for every instance of its
+    /// elements the page opens.
+    ///
+    /// The page's extension loader puts a host object at `globalThis.__sparHost` before it
+    /// instantiates the module. ``run(_:)`` tells it what the extension is, as the JSON of
+    /// ``ExtensionSessions/Info``, and registers a handler for each instance's messages. Each
+    /// frame is handed over with its instance's id, as a pointer and a length into Wasm memory.
+    @MainActor
+    public enum WasmExtensionHost {
+        private static var sessions: ExtensionSessions?
+        private static var onMessage: JSClosure?
+
+        /// Starts an extension.
+        public static func run(_ extension: any Extension.Type) {
+            JavaScriptEventLoop.installGlobalExecutor()
+            guard let host = JSObject.global.__sparHost.object,
+                host.connectExtension.function != nil
+            else {
+                WasmHost.report(
+                    .error, "no Spar extension host on the page; an extension is loaded by its app")
+                return
+            }
+            let sessions = ExtensionSessions(
+                `extension`,
+                send: { instance, bytes in
+                    bytes.withUnsafeBufferPointer { buffer in
+                        let address = UInt(bitPattern: buffer.baseAddress)
+                        _ = host.receive.function?(
+                            this: host, instance, Double(address), Double(buffer.count))
+                    }
+                },
+                report: WasmHost.report)
+            let onMessage = JSClosure { arguments in
+                MainActor.assumeIsolated {
+                    if arguments.count == 2, let instance = arguments[0].string,
+                        let text = arguments[1].string
+                    {
+                        sessions.receive(text, instance: instance)
+                    }
+                }
+                return .undefined
+            }
+            self.sessions = sessions
+            self.onMessage = onMessage
+            _ = host.connectExtension.function?(this: host, sessions.info.json, onMessage)
         }
     }
 #endif

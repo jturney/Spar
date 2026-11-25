@@ -15,6 +15,10 @@
     /// allows nothing else. Messages from the renderer arrive through WebKit's message channel.
     /// Frames go the other way as binary: the renderer keeps a fetch of `app://spar/frames` open,
     /// and the host answers it with every frame that is ready, back to back.
+    ///
+    /// The page can also hold extension instances' sessions, each with its own stream at
+    /// `app://spar/frames/<session>`, and messages that carry their session id. The host relays
+    /// those bytes and messages without reading them.
     @MainActor
     public final class DesktopHost {
         /// The web view the app renders into.
@@ -28,11 +32,22 @@
         private let messageHandler = MessageHandler()
         private let navigationGuard = NavigationGuard()
 
-        /// Frames encoded but not yet fetched by the renderer.
-        private var queued: [UInt8] = []
-        /// The renderer's open fetch for frames, if it has one.
-        private var waiting: (any WKURLSchemeTask)?
-        private var isAnswering = false
+        /// The app's own session's frames.
+        private let appStream = FrameStream()
+        /// Each extension instance's session's frames, by session id.
+        private var instanceStreams: [String: FrameStream] = [:]
+        /// Sessions that have ended, with the reason for those whose instance failed. A fetch for
+        /// one is answered empty, which ends its loop, or with the reason and status 500.
+        private var closedSessions: [String: String?] = [:]
+        /// The extensions the page can use, shared with the app's other windows.
+        private let extensions: DesktopExtensions
+        /// This host's page's number among those the extensions serve.
+        private var extensionPage = 0
+        /// The page's requests for extensions still starting; WebKit may stop one meanwhile.
+        private var pendingExtensionTasks: [any WKURLSchemeTask] = []
+
+        /// Receives each message an extension instance's session sends, with its session id.
+        package var onInstanceMessage: (@MainActor (_ session: String, _ message: String) -> Void)?
 
         /// How long the host waits before answering a fetch for frames: a stand-in for a slow
         /// connection, for tests. Frames that arrive meanwhile go out in the same answer.
@@ -72,9 +87,17 @@
             focusedValues: FocusedValueStore?,
             plugins: [any FrameworkPlugin.Type] = [],
             pluginDirectory: URL? = nil,
+            extensions: DesktopExtensions? = nil,
             makeRoot: @escaping @MainActor () -> any View
         ) {
             self.pluginDirectory = pluginDirectory
+            let reports = ReportBox()
+            self.extensions =
+                extensions
+                ?? DesktopExtensions(
+                    directories: [], requirement: nil,
+                    noRequirementReason: "this app has no extension directories",
+                    report: { level, message in reports.report?(level, message) })
             let configuration = WKWebViewConfiguration()
             configuration.setURLSchemeHandler(schemeHandler, forURLScheme: "app")
             configuration.userContentController.add(messageHandler, name: "spar")
@@ -99,6 +122,15 @@
                 send: { [weak self] bytes in self?.enqueue(bytes) },
                 report: { [weak self] level, message in self?.report(level, message) },
                 mount: { runtime in runtime.mount(makeRoot()) })
+            reports.report = { [weak self] level, message in self?.report(level, message) }
+            extensionPage = self.extensions.attach(
+                DesktopExtensions.Page(
+                    sendFrames: { [weak self] session, bytes in
+                        self?.send(bytes, toSession: session)
+                    },
+                    closeSession: { [weak self] session, failure in
+                        self?.closeSession(session, failure: failure)
+                    }))
         }
 
         /// Tells the page how much of its top the window's title bar covers, as the CSS variable
@@ -154,6 +186,14 @@
             connection?.receive(text)
         }
 
+        fileprivate func receive(_ text: String, session: String) {
+            guard let onInstanceMessage else {
+                extensions.receive(text, session: session, page: extensionPage)
+                return
+            }
+            onInstanceMessage(session, text)
+        }
+
         private func report(_ level: RendererConnection.Level, _ message: String) {
             reports.append((level, message))
             let label =
@@ -168,35 +208,97 @@
         // MARK: Frames
 
         private func enqueue(_ bytes: [UInt8]) {
-            queued.append(contentsOf: bytes)
-            answerIfReady()
+            appStream.queued.append(contentsOf: bytes)
+            answerIfReady(appStream)
         }
 
-        private func answerIfReady() {
-            guard let task = waiting, !queued.isEmpty, !isAnswering else { return }
-            isAnswering = true
+        /// Sends encoded frames to an extension instance's session, in order. Frames for a
+        /// session that has ended are dropped.
+        package func send(_ bytes: [UInt8], toSession session: String) {
+            guard let stream = instanceStream(session) else { return }
+            stream.queued.append(contentsOf: bytes)
+            answerIfReady(stream)
+        }
+
+        /// Ends an extension instance's session: its open fetch, and any later one, is answered
+        /// with no frames, which ends the page's loop for it, or, when the instance failed, with
+        /// status 500 and the reason. Frames not yet fetched are dropped.
+        package func closeSession(_ session: String, failure: String? = nil) {
+            closedSessions[session] = .some(failure)
+            guard let stream = instanceStreams.removeValue(forKey: session) else { return }
+            stream.queued = []
+            if let task = stream.waiting {
+                stream.waiting = nil
+                answerClosed(task, failure: failure)
+            }
+        }
+
+        private func answerClosed(_ task: any WKURLSchemeTask, failure: String?) {
+            if let failure {
+                respond(
+                    task, status: 500, type: "text/plain; charset=utf-8", body: Data(failure.utf8))
+            } else {
+                respond(task, status: 200, type: "application/octet-stream", body: Data())
+            }
+        }
+
+        /// How many extension helpers have been launched, for tests.
+        package var extensionLaunchCount: Int { extensions.launchCount }
+
+        /// The process id of an extension's running helper, for tests.
+        package func extensionProcessID(_ id: String) -> Int32? { extensions.helperProcessID(id) }
+
+        /// Ends this page's extension instances, as its window closes.
+        package func detachExtensions() { extensions.detach(extensionPage) }
+
+        /// The session's stream, made on first use; `nil` once the session has ended.
+        private func instanceStream(_ session: String) -> FrameStream? {
+            guard closedSessions[session] == nil else { return nil }
+            if let stream = instanceStreams[session] {
+                return stream
+            }
+            let stream = FrameStream()
+            instanceStreams[session] = stream
+            return stream
+        }
+
+        private func answerIfReady(_ stream: FrameStream) {
+            guard let task = stream.waiting, !stream.queued.isEmpty, !stream.isAnswering else {
+                return
+            }
+            stream.isAnswering = true
             if frameDelay == .zero {
-                answer(task)
+                answer(task, from: stream)
             } else {
                 let delay = frameDelay
                 Task { [weak self] in
                     try? await Task.sleep(for: delay)
-                    self?.answer(task)
+                    self?.answer(task, from: stream)
                 }
             }
         }
 
         /// Answers the open fetch with every queued frame, unless WebKit stopped it meanwhile.
-        private func answer(_ task: any WKURLSchemeTask) {
-            isAnswering = false
-            guard let current = waiting, current === task else {
-                answerIfReady()
+        private func answer(_ task: any WKURLSchemeTask, from stream: FrameStream) {
+            stream.isAnswering = false
+            guard let current = stream.waiting, current === task else {
+                answerIfReady(stream)
                 return
             }
-            let body = Data(queued)
-            queued = []
-            waiting = nil
+            let body = Data(stream.queued)
+            stream.queued = []
+            stream.waiting = nil
             respond(task, status: 200, type: "application/octet-stream", body: body)
+        }
+
+        /// Holds a fetch for a stream's frames, answering it at once if frames are waiting.
+        private func hold(_ task: any WKURLSchemeTask, for stream: FrameStream) {
+            if let previous = stream.waiting {
+                // One fetch at a time; a second one ends the first with no frames.
+                respond(previous, status: 200, type: "application/octet-stream", body: Data())
+            }
+            stream.waiting = task
+            answerIfReady(stream)
         }
 
         // MARK: The app:// scheme
@@ -207,12 +309,25 @@
                 return
             }
             if url.path == "/frames" {
-                if let previous = waiting {
-                    // One fetch at a time; a second one ends the first with no frames.
-                    respond(previous, status: 200, type: "application/octet-stream", body: Data())
+                hold(task, for: appStream)
+                return
+            }
+            if url.path.hasPrefix("/frames/") {
+                let session = String(url.path.dropFirst("/frames/".count))
+                guard Self.isSessionID(session) else {
+                    respond(task, status: 404, type: "text/plain", body: Data())
+                    return
                 }
-                waiting = task
-                answerIfReady()
+                if let stream = instanceStream(session) {
+                    hold(task, for: stream)
+                } else {
+                    answerClosed(task, failure: closedSessions[session] ?? nil)
+                }
+                return
+            }
+            if url.path.hasPrefix("/extensions/"), url.path.hasSuffix(".json") {
+                let id = String(url.path.dropFirst("/extensions/".count).dropLast(".json".count))
+                startExtension(id, for: task)
                 return
             }
             let name = String(url.path.dropFirst())
@@ -227,9 +342,35 @@
             respond(task, status: 200, type: Self.contentType(of: name), body: body)
         }
 
+        /// Answers the page's request for an extension once it's running, with what it said it
+        /// is, or with status 403 or 404 and why it can't run.
+        private func startExtension(_ id: String, for task: any WKURLSchemeTask) {
+            pendingExtensionTasks.append(task)
+            Task { [weak self] in
+                guard let self else { return }
+                let result = await extensions.start(id)
+                guard let index = pendingExtensionTasks.firstIndex(where: { $0 === task }) else {
+                    return
+                }
+                pendingExtensionTasks.remove(at: index)
+                switch result {
+                case .success(let info):
+                    respond(task, status: 200, type: "application/json", body: Data(info.utf8))
+                case .failure(let failure):
+                    let status = if case .notFound = failure { 404 } else { 403 }
+                    respond(
+                        task, status: status, type: "text/plain; charset=utf-8",
+                        body: Data(failure.reason.utf8))
+                }
+            }
+        }
+
         fileprivate func stop(_ task: any WKURLSchemeTask) {
-            if let current = waiting, current === task {
-                waiting = nil
+            pendingExtensionTasks.removeAll { $0 === task }
+            for stream in [appStream] + instanceStreams.values {
+                if let current = stream.waiting, current === task {
+                    stream.waiting = nil
+                }
             }
         }
 
@@ -247,7 +388,16 @@
             return FileManager.default.fileExists(atPath: file.path) ? file : nil
         }
 
-        private static func isPlainName(_ name: String) -> Bool {
+        /// Whether a session id is letters, digits, `-` and `_`, as the page makes them.
+        static func isSessionID(_ session: String) -> Bool {
+            !session.isEmpty
+                && session.unicodeScalars.allSatisfy {
+                    ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0)
+                        || $0 == "-" || $0 == "_"
+                }
+        }
+
+        nonisolated static func isPlainName(_ name: String) -> Bool {
             !name.isEmpty && !name.hasPrefix(".")
                 && name.unicodeScalars.allSatisfy {
                     CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)
@@ -314,6 +464,22 @@
         }
     }
 
+    /// Lets the extensions report through the host, which exists only after they do.
+    @MainActor
+    private final class ReportBox {
+        var report: (@MainActor (RendererConnection.Level, String) -> Void)?
+    }
+
+    /// One session's frames on their way to the page.
+    @MainActor
+    private final class FrameStream {
+        /// Frames encoded but not yet fetched by the renderer.
+        var queued: [UInt8] = []
+        /// The renderer's open fetch for frames, if it has one.
+        var waiting: (any WKURLSchemeTask)?
+        var isAnswering = false
+    }
+
     // WebKit keeps strong references to these, so each holds the host weakly.
 
     @MainActor
@@ -336,8 +502,15 @@
         func userContentController(
             _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
         ) {
+            // The app's session posts its messages as they are; an extension instance's session
+            // posts each with its session id.
             if let text = message.body as? String {
                 host?.receive(text)
+            } else if let tagged = message.body as? [String: Any],
+                let session = tagged["session"] as? String, DesktopHost.isSessionID(session),
+                let text = tagged["message"] as? String
+            {
+                host?.receive(text, session: session)
             }
         }
     }

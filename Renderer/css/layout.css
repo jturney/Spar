@@ -48,6 +48,22 @@
   min-height: 0;
 }
 
+/* An extension's slot is exactly the space it's offered, as a size reader is, so the extension
+   can't change the app's layout; the extension's own root fills it and lays out as a root does. */
+.spar-extension {
+  display: flex;
+  contain: size layout;
+  min-width: 0;
+  min-height: 0;
+}
+
+.spar-extension > .spar-extension-root {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+}
+
 .spar-fill-h,
 .spar-fill-v {
   box-sizing: border-box;

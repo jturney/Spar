@@ -1,5 +1,5 @@
 // Atlas: a NavigationSplitView with a NavigationStack whose path is plain data, with history,
-// deep links and titles.
+// deep links and titles. Each city's screen shows a card from the Stamps extension.
 
 import SparUI
 
@@ -23,14 +23,26 @@ struct CityList: View {
     }
 }
 
+/// What the Stamps extension's card takes, and what it sends back; the extension defines the
+/// same shapes.
+struct StampInput: Codable {
+    var city: String
+}
+
+enum StampEvent: Codable {
+    case stamped(city: String)
+}
+
 struct CityView: View {
     let name: String
     @State private var visits = 0
+    @State private var passport: ExtensionStatus = .loading
+    @State private var lastStamp: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(name).font(.title).navigationTitle(name)
-            Text("Visited \(visits) times")
+            Text(visits == 1 ? "Visited once" : "Visited \(visits) times")
             // A layout that adapts to the space the screen gives it: a row when there's room,
             // otherwise a column.
             SizeReader { size in
@@ -51,8 +63,28 @@ struct CityView: View {
                 Button("Visit") { visits += 1 }
                 NavigationLink("Notes", value: Place.notes(name))
             }
+            // An extension's card: it runs in its own runtime, and reports back by events.
+            ExtensionView(
+                "stamps/card", input: StampInput(city: name),
+                onStatus: { passport = $0 },
+                onEvent: { (event: StampEvent) in
+                    if case .stamped(let city) = event {
+                        lastStamp = city
+                    }
+                }
+            )
+            .frame(height: 120)
+            Text(passportLine).font(.caption)
         }
         .padding()
+    }
+
+    private var passportLine: String {
+        switch passport {
+        case .loading: "Opening the passport…"
+        case .ready: lastStamp.map { "Stamped for \($0)" } ?? "Not stamped yet"
+        case .failed(let reason): "The passport isn't available: \(reason)"
+        }
     }
 }
 

@@ -76,7 +76,7 @@ public struct PluginRegistry: Sendable {
     }
 
     /// Whether a namespace or name matches `[a-z][a-z0-9-]*`.
-    static func isName(_ name: some StringProtocol) -> Bool {
+    package static func isName(_ name: some StringProtocol) -> Bool {
         guard let first = name.unicodeScalars.first, ("a"..."z").contains(first) else {
             return false
         }

@@ -90,6 +90,18 @@ import Testing
         #expect(harness.reports.first?.1.contains("protocol 3...4") == true)
     }
 
+    @Test func anExtensionInstancesMessagesToAnAppsSessionAreIgnoredWithAWarning() {
+        let harness = Harness()
+        harness.connection.receive(#"{"t":"hello","protocol":[2,2]}"#)
+        harness.connection.receive(#"{"t":"input","value":"{}"}"#)
+        harness.connection.receive(#"{"t":"end"}"#)
+        #expect(harness.mounts == 1)
+        #expect(harness.reports.map(\.0) == [.warning, .warning])
+        #expect(
+            harness.reports.first?.1
+                == "ignoring an extension instance's message: this is an app's session")
+    }
+
     @Test func eventsRunTheirHandlers() throws {
         let harness = Harness()
         harness.connection.receive(#"{"t":"hello","protocol":[2,2]}"#)

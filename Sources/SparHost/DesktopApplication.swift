@@ -22,6 +22,8 @@
         private let showsWindows: Bool
         /// The plugin modules the app uses, registered by each window's runtime.
         package let plugins: [any FrameworkPlugin.Type]
+        /// The extensions every window's page can use, one helper each for the whole app.
+        package let extensions: DesktopExtensions
 
         /// Creates the app's state without running it.
         ///
@@ -29,12 +31,16 @@
         ///   - name: The app's name, for its menu.
         ///   - showsWindows: Whether windows appear on screen; tests keep them offscreen.
         ///   - plugins: The plugin modules the app uses.
+        ///   - extensions: The extensions its pages can use; by default, those in the app's
+        ///     `Contents/PlugIns` and in `~/Library/Application Support/<name>/Extensions`,
+        ///     signed by the app's own team.
         ///   - scene: The app's scenes.
         package init(
             name: String, showsWindows: Bool = true, plugins: [any FrameworkPlugin.Type] = [],
-            scene: any Scene
+            extensions: DesktopExtensions? = nil, scene: any Scene
         ) {
             self.plugins = plugins
+            self.extensions = extensions ?? Self.defaultExtensions(name: name)
             scenes = SceneContents(scene)
             menuBar = MenuBar(
                 appName: name, commandSources: scenes.commandSources, keyWindow: keyWindow)
@@ -101,7 +107,32 @@
         }
 
         fileprivate func didClose(_ window: DesktopWindow) {
+            window.host.detachExtensions()
             windows.removeAll { $0 === window }
+        }
+
+        /// The app's extensions: shipped in its bundle, or installed later, and signed by its
+        /// own team.
+        private static func defaultExtensions(name: String) -> DesktopExtensions {
+            var directories = [Bundle.main.builtInPlugInsURL].compactMap { $0 }
+            if let support = FileManager.default.urls(
+                for: .applicationSupportDirectory, in: .userDomainMask
+            ).first {
+                directories.append(
+                    support.appendingPathComponent(name).appendingPathComponent("Extensions"))
+            }
+            let team = DesktopExtensions.teamOfThisProcess()
+            return DesktopExtensions(
+                directories: directories,
+                requirement: team.map {
+                    "anchor apple generic and certificate leaf[subject.OU] = \"\($0)\""
+                },
+                noRequirementReason:
+                    "this app isn't signed by a team, so it can't check extensions",
+                report: { level, message in
+                    let label = level == .error ? "error" : "warning"
+                    FileHandle.standardError.write(Data("[Spar] \(label): \(message)\n".utf8))
+                })
         }
 
         private func report(_ message: String) {
@@ -138,7 +169,10 @@
                 backing: .buffered, defer: false)
             let actions = WindowEnvironment()
             let focusedValues = focusedValues
-            host = DesktopHost(focusedValues: focusedValues, plugins: application.plugins) {
+            host = DesktopHost(
+                focusedValues: focusedValues, plugins: application.plugins,
+                extensions: application.extensions
+            ) {
                 withWindowEnvironment(content, actions.values)
             }
             super.init()

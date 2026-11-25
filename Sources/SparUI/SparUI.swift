@@ -68,3 +68,22 @@ extension App {
         return name.hasSuffix("App") && name.count > 3 ? String(name.dropLast(3)) : name
     }
 }
+
+extension Extension {
+    /// Runs the extension on the current platform's backend.
+    ///
+    /// In WebAssembly, the module serves every instance of its elements that the page opens. On
+    /// macOS, it's the helper process the desktop host launches, serving the instances over its
+    /// standard input and output. Other platforms' hosts come later; there, `main()` prints how
+    /// to build the extension instead.
+    @MainActor public static func main() {
+        #if os(WASI)
+            WasmExtensionHost.run(Self.self)
+        #elseif os(macOS)
+            ExtensionHelper.run(Self.self)
+        #else
+            print(
+                "\(Self.self) is a Spar extension: its app loads it (see docs/extensions.md)")
+        #endif
+    }
+}
