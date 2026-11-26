@@ -83,6 +83,7 @@ public final class Runtime {
         graph = ViewGraph(diagnostics: diagnostics, focusedValues: focusedValues, warn: onWarning)
         let overlay = layoutOverlay ?? LayoutOverlay()
         self.layoutOverlay = overlay
+        self.onRender = onRender
         graph.onRender = onRender
         graph.plugins = plugins
         graph.requestPass = { [weak self] in self?.requestFrame() }
@@ -93,6 +94,77 @@ public final class Runtime {
         if overlayShortcut, diagnostics == .development {
             graph.builtinShortcuts["alt+ctrl+meta+l"] = { overlay.isShown.toggle() }
         }
+        if diagnostics == .development, let install = DevToolsHook.install {
+            install(self, overlayShortcut)
+        }
+    }
+
+    // MARK: Development tools
+
+    private let onRender: (@MainActor (RenderRecord) -> Void)?
+    private var renderObservers: [@MainActor (RenderRecord) -> Void] = []
+    private var frameObservers: [@MainActor () -> Void] = []
+    /// What the development tools installed in this runtime keep, such as the graph inspector.
+    package var tools: [AnyObject] = []
+
+    /// Receives every render record from now on, besides the host's own receiver, and starts
+    /// counting each node's renders.
+    package func observeRenders(_ observer: @escaping @MainActor (RenderRecord) -> Void) {
+        renderObservers.append(observer)
+        graph.tracksRenders = true
+        let onRender = onRender
+        let observers = renderObservers
+        graph.onRender = { record in
+            onRender?(record)
+            for observer in observers {
+                observer(record)
+            }
+        }
+    }
+
+    /// Runs `observer` just before each frame is sent, so it can add ops of its own.
+    package func beforeEachFrame(_ observer: @escaping @MainActor () -> Void) {
+        frameObservers.append(observer)
+    }
+
+    /// The view graph's tree, for the graph inspector.
+    package func inspectGraph() -> [InspectedNode] { graph.inspect() }
+
+    /// The current update pass's number.
+    package var currentPass: Int { graph.pass }
+
+    /// Starts each node's render count over.
+    package func resetRenderCounts() { graph.resetRenderCounts() }
+
+    /// Handles a shortcut on the page, whatever has the focus, named as in `data-spar-shortcuts`.
+    package func addShortcut(_ name: String, action: @escaping @MainActor () -> Void) {
+        graph.builtinShortcuts[name] = action
+        requestFrame()
+    }
+
+    /// Asks for a frame, for a tool whose own state changed.
+    package func requestToolFrame() { requestFrame() }
+
+    /// Creates an element outside the view tree, appended to the root.
+    package func createToolElement(kind: String) -> NodeID {
+        graph.createOwnedElement(kind: kind)
+    }
+
+    /// Sets a property of a tool's element.
+    package func setToolProperty(_ host: NodeID, key: String, value: PatchBatchBuilder.Value) {
+        graph.builder.setProp(host, key: key, value: value)
+    }
+
+    /// Forwards an event on a tool's element.
+    package func listenToTool(
+        _ host: NodeID, _ event: String, action: @escaping @MainActor (EventPayload) -> Void
+    ) {
+        graph.listen(toOwned: host, event, action: action)
+    }
+
+    /// Removes a tool's element.
+    package func removeToolElement(_ host: NodeID) {
+        graph.removeOwned(host)
     }
 
     /// Whether the page shows the layout overlay.
@@ -207,6 +279,9 @@ public final class Runtime {
     }
 
     private func flush() {
+        for observer in frameObservers {
+            observer()
+        }
         publishTitle()
         publishOverlay()
         graph.resolveShortcuts()
@@ -218,4 +293,13 @@ public final class Runtime {
         }
         graph.runLifecycleWork()
     }
+}
+
+/// Where the development tools install themselves: set, in debug builds, by the hosts before
+/// any runtime starts, and run for each runtime with development diagnostics.
+@MainActor
+package enum DevToolsHook {
+    /// Installs the tools in a runtime; the flag says whether the page handles the tools'
+    /// shortcuts itself, as a browser page with no Debug menu does.
+    package static var install: (@MainActor (Runtime, Bool) -> Void)?
 }

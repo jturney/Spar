@@ -632,6 +632,27 @@
             try await waitUntil(
                 { app.menuBar.menu.item(withTitle: "Debug")?.submenu?.items.first?.state == .on },
                 "the checkmark")
+
+            #if DEBUG
+                // The graph inspector, from the same menu, built again since the checkmark changed:
+                // its panel loads its plugin renderer.
+                let rebuilt = try #require(app.menuBar.menu.item(withTitle: "Debug")?.submenu)
+                let inspector = try #require(rebuilt.item(withTitle: "Show Graph Inspector"))
+                #expect(inspector.keyEquivalent == "i")
+                #expect(inspector.keyEquivalentModifierMask == [.control, .option, .command])
+                rebuilt.performActionForItem(at: 1)
+                try await waitUntil(
+                    { window.host.graphInspector?.isShown == true }, "the inspector")
+                var heading = ""
+                for _ in 0..<400 where heading.isEmpty {
+                    heading =
+                        try await run(
+                            "return document.querySelector('spar-devtools-inspector h2')?.textContent ?? '';"
+                        ) as? String ?? ""
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                #expect(heading == "Graph inspector")
+            #endif
             window.close()
         }
 

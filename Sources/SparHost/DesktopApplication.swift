@@ -225,6 +225,9 @@
             application?.keyWindow.store = focusedValues
             application?.keyWindow.history = host.navigationHistory
             application?.keyWindow.layoutOverlay = host.layoutOverlay
+            #if DEBUG
+                application?.keyWindow.graphInspector = { [weak host] in host?.graphInspector }
+            #endif
         }
 
         package func windowDidResignKey(_ notification: Notification) {
@@ -236,6 +239,9 @@
                 application?.keyWindow.store = nil
                 application?.keyWindow.history = nil
                 application?.keyWindow.layoutOverlay = nil
+                #if DEBUG
+                    application?.keyWindow.graphInspector = nil
+                #endif
             }
         }
 

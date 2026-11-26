@@ -145,6 +145,10 @@ async function assemble(): Promise<void> {
   // its elements appears.
   const plugins: Record<string, string> = {};
   for (const [name, contents] of await buildPlugins()) {
+    // The development tools are only for debug builds, whose Swift side installs them.
+    if (release && DEVELOPMENT_PLUGINS.has(name)) {
+      continue;
+    }
     mkdirSync(join(web, "plugins"), { recursive: true });
     writeFileSync(join(web, name), contents);
     plugins[name.slice("plugins/".length, -".js".length)] = `./${name}`;
@@ -189,7 +193,9 @@ async function assemble(): Promise<void> {
   const size = statSync(join(web, `${product}.wasm`)).size;
   console.log(`example: ${product} built in ${web} (${(size / 1024).toFixed(0)} KiB of Wasm)`);
   if (release) {
-    checkBudget(product, readFileSync(join(web, `${product}.wasm`)));
+    const module = readFileSync(join(web, `${product}.wasm`));
+    checkDevelopmentToolsLeftOut(product, module);
+    checkBudget(product, module);
   }
   const index: Record<string, { module: string; sha256: string }> = {};
   for (const extension of extensions) {
@@ -224,6 +230,19 @@ function compressedSize(module: Uint8Array): number {
 }
 
 /** Fails when a release build's compressed size is larger than its recorded budget. */
+/** The plugin renderers a release page leaves out. */
+const DEVELOPMENT_PLUGINS = new Set(["plugins/devtools.js"]);
+
+/**
+ * Fails if a release module contains the graph inspector, which only debug builds install:
+ * its element kind is a string nothing else has.
+ */
+function checkDevelopmentToolsLeftOut(product: string, module: Uint8Array): void {
+  if (Buffer.from(module).includes("devtools/inspector")) {
+    fail(`${product}.wasm is a release build but contains the graph inspector`);
+  }
+}
+
 function checkBudget(product: string, module: Uint8Array): void {
   const file = join(repository, "Examples", "wasm-size-budget.json");
   const budgets = (JSON.parse(readFileSync(file, "utf8")) as { budget: Record<string, number> })

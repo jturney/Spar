@@ -8,6 +8,10 @@
     import SparRuntime
     import WebKit
 
+    #if DEBUG
+        import SparDevTools
+    #endif
+
     /// Runs a Spar app in a native `WKWebView`, with Swift in this process.
     ///
     /// The web view loads only `app://spar/`, which this host serves: the page, the renderer and
@@ -106,6 +110,7 @@
             webView.uiDelegate = navigationGuard
             #if DEBUG
                 webView.isInspectable = true
+                DevTools.enable()
             #endif
             assets = Bundle.module.url(forResource: "Web", withExtension: nil)
 
@@ -198,6 +203,13 @@
 
         /// Whether this host's page shows the layout overlay.
         package var layoutOverlay: LayoutOverlay? { connection?.layoutOverlay }
+
+        #if DEBUG
+            /// The graph inspector of this host's page, once the app is running.
+            package var graphInspector: GraphInspector? {
+                connection?.runtime.flatMap(GraphInspector.of)
+            }
+        #endif
 
         /// Loads the page; the app mounts when the renderer says `hello`.
         public func load() {

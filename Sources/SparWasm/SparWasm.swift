@@ -7,6 +7,10 @@
     import SparCore
     import SparRuntime
 
+    #if DEBUG
+        import SparDevTools
+    #endif
+
     /// Runs a Spar app in the page that loaded this Wasm module.
     ///
     /// The page's `startSpar` (in the renderer bundle) puts a host object at
@@ -25,6 +29,9 @@
             _ makeRoot: @escaping @MainActor () -> any View
         ) {
             JavaScriptEventLoop.installGlobalExecutor()
+            #if DEBUG
+                DevTools.enable()
+            #endif
             guard let host = JSObject.global.__sparHost.object else {
                 report(.error, "no Spar host on the page; load the app with startSpar()")
                 return

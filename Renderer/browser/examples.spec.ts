@@ -59,6 +59,32 @@ test("Counter: each click increments the count", async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+test("Counter: the graph inspector opens with its shortcut and counts each view's re-renders", async ({ page }) => {
+  const problems = await open(page, "Counter", "Count: 0");
+  await page.keyboard.press("Control+Alt+Meta+KeyI");
+  const panel = page.getByRole("complementary", { name: "Graph inspector" });
+  await expect(panel).toBeVisible();
+  const increment = page.getByRole("button", { name: "Increment" });
+  for (let count = 0; count < 3; count++) {
+    await increment.click();
+  }
+  await expect(page.getByText("Count: 3")).toBeVisible();
+  const first = panel.locator(".spar-devtools-count").first();
+  await expect(first.locator(".spar-devtools-name")).toHaveText("Counter");
+  await expect(first.locator(".spar-devtools-number")).toHaveText("3");
+  await panel.getByRole("treeitem", { name: /^▾?Counter/ }).click();
+  const details = panel.locator(".spar-devtools-details");
+  await expect(details).toContainText("@State count changed");
+  await expect(details).toContainText("@State Counter.count");
+  await expect(panel.locator(".spar-devtools-log li").first()).toContainText("Counter: @State count changed");
+
+  await panel.getByRole("button", { name: "Reset counts" }).click();
+  await expect(panel.locator(".spar-devtools-count")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Close the graph inspector" }).click();
+  await expect(panel).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
 test("FormDemo: the toggle shows and hides its content", async ({ page }) => {
   const problems = await open(page, "FormDemo", "Profile");
   const toggle = page.getByRole("switch", { name: "Subscribe to updates" });

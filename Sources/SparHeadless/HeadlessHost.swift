@@ -24,7 +24,7 @@ public final class HeadlessHost {
     public private(set) var warnings: [String] = []
     /// Every `body` that ran in an update, and why, in order.
     public private(set) var renders: [RenderRecord] = []
-    private var runtime: Runtime?
+    package private(set) var runtime: Runtime?
     private let scheduler = ManualFrameScheduler()
     private var failure: HeadlessError?
     /// Focus changes frames made, waiting to be reported to Swift.

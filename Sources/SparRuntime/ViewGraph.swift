@@ -216,6 +216,8 @@ final class ViewGraph: DependencyReader {
     private var publishedShortcuts = ""
     /// The handler of the root's `keydown` listener, while any shortcut exists.
     private var rootKeyHandler: HandlerID?
+    /// The handlers of each runtime-owned element's listeners.
+    private var ownedHandlers: [NodeID: [HandlerID]] = [:]
     /// Other listeners on the root, such as `popstate`, by handler.
     private var rootHandlers: [HandlerID: @MainActor (EventPayload) -> Void] = [:]
     /// `focus` and `blur` calls, sent at the end of the frame, once every element they name is
@@ -235,6 +237,20 @@ final class ViewGraph: DependencyReader {
     private var openingDialogs: [NodeID] = []
     /// The open dialogs, oldest first; the last is the topmost.
     private var openDialogs: [NodeIndex] = []
+
+    /// The number of the current update pass: each pass, and each new root, starts another.
+    private(set) var pass = 0
+    /// Whether each node's renders are counted, for the graph inspector.
+    var tracksRenders = false
+    /// How often each node has rendered in an update, while ``tracksRenders`` is on.
+    struct RenderStats {
+        var count = 0
+        var lastPass = 0
+        var reasons: [RenderReason] = []
+    }
+    private var renderStats: [NodeRef: RenderStats] = [:]
+    /// The view or modifier type that owns each `@State` box, for the inspector.
+    private var stateOwners: [ObjectIdentifier: String] = [:]
 
     var builder = PatchBatchBuilder()
     let warn: @MainActor (String) -> Void
@@ -265,6 +281,7 @@ final class ViewGraph: DependencyReader {
     // MARK: Entry points
 
     func setRoot(_ view: any View) {
+        pass += 1
         let context = Context(hostParent: .root)
         if let root, let node = nodes[root.raw] {
             if type(of: node.view) == type(of: view) {
@@ -316,6 +333,7 @@ final class ViewGraph: DependencyReader {
     /// Re-renders every dirty node, parents first. Nodes invalidated by a body during the pass
     /// wait for the next one, so a body that writes state can't loop forever.
     func runPass() {
+        pass += 1
         isRunningPass = true
         dirty.formUnion(deferred)
         deferred = []
@@ -363,16 +381,25 @@ final class ViewGraph: DependencyReader {
 
     /// Records why a node was invalidated, for render records.
     private func note(_ reason: RenderReason, for ref: NodeRef) {
-        guard onRender != nil, resolve(ref) != nil else { return }
+        guard onRender != nil || tracksRenders, resolve(ref) != nil else { return }
         if renderReasons[ref]?.contains(reason) != true {
             renderReasons[ref, default: []].append(reason)
         }
     }
 
-    /// Reports a body about to run in an update.
-    private func report(_ subject: Any, _ reasons: [RenderReason]) {
+    /// Reports a body about to run in an update, and counts it while renders are tracked.
+    private func report(_ subject: Any, _ reasons: [RenderReason], _ ref: NodeRef) {
+        if tracksRenders {
+            var stats = renderStats[ref] ?? RenderStats()
+            stats.count += 1
+            stats.lastPass = pass
+            stats.reasons = reasons
+            renderStats[ref] = stats
+        }
         guard let onRender else { return }
-        onRender(RenderRecord(view: "\(type(of: subject))", reasons: reasons))
+        var record = RenderRecord(view: "\(type(of: subject))", reasons: reasons, pass: pass)
+        record.node = "\(ref.index).\(ref.generation)"
+        onRender(record)
     }
 
     /// Marks a node dirty and asks for a pass if one isn't coming. A node invalidated inside
@@ -444,6 +471,7 @@ final class ViewGraph: DependencyReader {
                     state.link(to: boxes[position])
                 } else {
                     adopt(state.erasedBox, for: index)
+                    stateOwners[ObjectIdentifier(state.erasedBox)] = typeName(of: subject)
                     let name = child.label.map { $0.hasPrefix("_") ? String($0.dropFirst()) : $0 }
                     stateNames[ObjectIdentifier(state.erasedBox)] = name
                 }
@@ -919,7 +947,7 @@ final class ViewGraph: DependencyReader {
             let inner = innerContext(context, host: element.host, rendering: rendering)
             updateSingleChild(of: index, with: rendering.content, in: inner)
         case .composite:
-            report(view, reasons)
+            report(view, reasons, ref)
             updateSingleChild(of: index, with: evaluateBody(of: view, at: index), in: context)
         case .tuple(let views):
             for (child, childView) in zip(node.children, views) {
@@ -995,7 +1023,7 @@ final class ViewGraph: DependencyReader {
             nodes[index.raw]?.lifecycle = modifier
             updateSingleChild(of: index, with: content, in: context)
         case .customModifier(let content, let modifier):
-            report(modifier, reasons)
+            report(modifier, reasons, ref)
             let body = evaluateBody(of: modifier, at: index)
             let inner = bodyContext(context, content: content, owner: nil)
             updateSingleChild(of: index, with: body, in: inner)
@@ -1007,7 +1035,7 @@ final class ViewGraph: DependencyReader {
             case (false, false):
                 updateSingleChild(of: index, with: content, in: context)
             case (true, true):
-                report(modifier, reasons)
+                report(modifier, reasons, ref)
                 let body = evaluateBody(of: modifier, at: index)
                 let inner = bodyContext(context, content: content, owner: ref)
                 updateSingleChild(of: index, with: body, in: inner)
@@ -1658,12 +1686,14 @@ final class ViewGraph: DependencyReader {
         for box in node.stateBoxes {
             (box as? any PersistentStateBox)?.onWrite = nil
             stateNames[ObjectIdentifier(box)] = nil
+            stateOwners[ObjectIdentifier(box)] = nil
         }
         forgetDependencies(of: index)
         if let ref = ref(to: index) {
             dirty.remove(ref)
             deferred.remove(ref)
             renderReasons[ref] = nil
+            renderStats[ref] = nil
         }
         for child in node.children {
             release(child)
@@ -1671,6 +1701,114 @@ final class ViewGraph: DependencyReader {
         nodes[index.raw] = nil
         generations[index.raw] &+= 1
         freeSlots.append(index.raw)
+    }
+
+    // MARK: Inspection
+
+    /// Starts the render counts over.
+    func resetRenderCounts() {
+        renderStats = [:]
+    }
+
+    /// The tree of views, custom modifiers and elements, with structural nodes (tuples,
+    /// conditionals, `ForEach`, built-in modifiers) folded into their parents.
+    func inspect() -> [InspectedNode] {
+        guard let root else { return [] }
+        return inspected(root)
+    }
+
+    private func inspected(_ index: NodeIndex) -> [InspectedNode] {
+        guard let node = nodes[index.raw] else { return [] }
+        let children = node.children.flatMap { inspected($0) }
+        let kind: InspectedNode.Kind
+        var element: UInt64?
+        switch node.kind {
+        case .composite:
+            kind = .view
+        case .conditionalModifier:
+            kind = .modifier
+        case .modifier where customModifier(of: node.view) != nil:
+            kind = .modifier
+        case .element(let described):
+            kind = .element
+            element = described.host.rawValue
+        default:
+            return children
+        }
+        let ref = ref(to: index)
+        let stats = ref.flatMap { renderStats[$0] } ?? RenderStats()
+        let name =
+            kind == .modifier
+            ? customModifier(of: node.view).map { typeName(of: $0) } ?? typeName(of: node.view)
+            : typeName(of: node.view)
+        return [
+            InspectedNode(
+                id: ref.map { "\($0.index).\($0.generation)" } ?? "",
+                name: name, kind: kind, element: element, renders: stats.count,
+                lastPass: stats.lastPass, reasons: stats.reasons,
+                states: node.readStates.compactMap { id in
+                    stateNames[id].map { "\(stateOwners[id] ?? "?").\($0)" }
+                }.sorted(),
+                environment: node.readKeys.map { environmentName($0) }.sorted(),
+                children: children)
+        ]
+    }
+
+    /// The modifier of a modified view, when it's one an app wrote, with a body of its own.
+    private func customModifier(of view: any View) -> (any ViewModifier)? {
+        guard var modifier = (view as? any ModifiedContentProtocol)?.viewModifier else {
+            return nil
+        }
+        while let conditional = modifier as? any ConditionalModifierProtocol {
+            modifier = conditional.wrappedModifier
+        }
+        let builtin =
+            modifier is any BuiltinModifier || modifier is any EnvironmentWriting
+            || modifier is LifecycleModifier || modifier is FocusedSceneValueModifier
+            || modifier is any AnimationModifierProtocol || modifier is TransitionModifier
+        return builtin ? nil : modifier
+    }
+
+    private func environmentName(_ keyPath: AnyKeyPath) -> String {
+        let text = "\(keyPath)"
+        return text.hasPrefix("\\EnvironmentValues.")
+            ? String(text.dropFirst("\\EnvironmentValues.".count)) : text
+    }
+
+    /// A type's name without its generic arguments: `Button`, not `Button<Text>`.
+    private func typeName(of value: Any) -> String {
+        let name = "\(type(of: value))"
+        return name.firstIndex(of: "<").map { String(name[..<$0]) } ?? name
+    }
+
+    // MARK: Runtime-owned elements
+
+    /// Creates an element the runtime itself owns, outside the view tree, and appends it to the
+    /// root; the graph inspector's panel is one.
+    func createOwnedElement(kind: String) -> NodeID {
+        let host = nextNode()
+        builder.create(host, kind: kind)
+        builder.insert(host, into: .root)
+        return host
+    }
+
+    /// Forwards an event on a runtime-owned element to `action`.
+    func listen(
+        toOwned host: NodeID, _ event: String, action: @escaping @MainActor (EventPayload) -> Void
+    ) {
+        let handler = HandlerID(nextHandlerID)
+        nextHandlerID += 1
+        rootHandlers[handler] = action
+        ownedHandlers[host, default: []].append(handler)
+        builder.listen(host, event: event, handler: handler)
+    }
+
+    /// Removes a runtime-owned element and forgets its listeners.
+    func removeOwned(_ host: NodeID) {
+        for handler in ownedHandlers.removeValue(forKey: host) ?? [] {
+            rootHandlers[handler] = nil
+        }
+        builder.remove(host)
     }
 
     // MARK: Animation

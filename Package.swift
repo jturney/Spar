@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "SparForms", targets: ["SparForms"]),
         .library(name: "SparDataGrid", targets: ["SparDataGrid"]),
         .library(name: "SparCharts", targets: ["SparCharts"]),
+        .library(name: "SparDevTools", targets: ["SparDevTools"]),
         .executable(name: "Counter", targets: ["Counter"]),
         .executable(name: "FormDemo", targets: ["FormDemo"]),
         .executable(name: "Atlas", targets: ["Atlas"]),
@@ -37,9 +38,12 @@ let package = Package(
         // The native desktop host; its code is macOS-only. Web/ holds the page and the
         // renderer assets that `npm run build` writes.
         .target(
-            name: "SparHost", dependencies: ["SparCore", "SparRuntime"],
+            name: "SparHost", dependencies: ["SparCore", "SparRuntime", "SparDevTools"],
             resources: [.copy("Web")]),
         .target(name: "SparHeadless", dependencies: ["SparRuntime", "SparProtocol"]),
+        // The graph inspector, which the hosts install in debug builds only; nothing references
+        // it in a release build, so it isn't linked there.
+        .target(name: "SparDevTools", dependencies: ["SparRuntime", "SparProtocol"]),
         // Plugin modules: their Swift views, and renderers in Renderer/src/plugins/.
         .target(name: "SparForms", dependencies: ["SparCore", "SparRuntime"]),
         .target(name: "SparDataGrid", dependencies: ["SparCore", "SparRuntime"]),
@@ -47,7 +51,7 @@ let package = Package(
         .target(
             name: "SparWasm",
             dependencies: [
-                "SparRuntime", "SparProtocol",
+                "SparRuntime", "SparProtocol", "SparDevTools",
                 .product(
                     name: "JavaScriptKit", package: "JavaScriptKit",
                     condition: .when(platforms: [.wasi])),
@@ -84,6 +88,11 @@ let package = Package(
         .testTarget(
             name: "SparFormsTests",
             dependencies: ["SparForms", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol"]),
+        .testTarget(
+            name: "SparDevToolsTests",
+            dependencies: [
+                "SparDevTools", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol",
+            ]),
         .testTarget(
             name: "SparHostTests", dependencies: ["SparCore", "SparRuntime", "SparHost"]),
     ],

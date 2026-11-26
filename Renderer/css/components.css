@@ -615,3 +615,177 @@ spar-charts-chart {
 :is(.spar-layout-overlay-highlight, .spar-layout-overlay-label)[hidden] {
   display: none;
 }
+
+/* DevTools plugin: the graph inspector, a panel docked to the right edge, above the app and
+   below the layout overlay, so the overlay can outline the panel too. */
+spar-devtools-inspector {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 2147483646;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spar-space-4);
+  width: var(--spar-devtools-width);
+  max-width: 100%;
+  overflow: auto;
+  padding: var(--spar-space-4);
+  border-left: var(--spar-border-width) solid var(--spar-color-divider);
+  background-color: var(--spar-color-surface);
+  box-shadow: var(--spar-shadow-3);
+  color: var(--spar-color-text);
+  font-family: var(--spar-font-family);
+  font-feature-settings: var(--spar-font-feature-settings);
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+}
+
+.spar-devtools-header {
+  display: flex;
+  align-items: center;
+  gap: var(--spar-space-2);
+}
+
+.spar-devtools-title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--spar-font-size-headline);
+  line-height: var(--spar-line-height-headline);
+  font-weight: var(--spar-font-weight-semibold);
+}
+
+.spar-devtools-heading {
+  margin: 0 0 var(--spar-space-2);
+  color: var(--spar-color-text-secondary);
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+  font-weight: var(--spar-font-weight-semibold);
+}
+
+.spar-devtools-counts,
+.spar-devtools-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The rows share one grid, so every bar starts and every count ends at the same place, and the
+   counts line up with the tree's. */
+.spar-devtools-counts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  column-gap: var(--spar-space-2);
+}
+
+.spar-devtools-count {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: var(--spar-space-1) var(--spar-space-2);
+}
+
+.spar-devtools-bar {
+  height: var(--spar-space-2);
+  border-radius: var(--spar-radius-full);
+  background: linear-gradient(
+    to right,
+    var(--spar-color-accent) calc(var(--share) * 100%),
+    var(--spar-color-control) calc(var(--share) * 100%)
+  );
+}
+
+.spar-devtools-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spar-devtools-number {
+  color: var(--spar-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.spar-devtools-tree {
+  display: flex;
+  flex-direction: column;
+}
+
+.spar-devtools-row {
+  display: grid;
+  grid-template-columns: var(--spar-space-4) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spar-space-1);
+  padding: var(--spar-space-1) var(--spar-space-2);
+  padding-inline-start: calc(var(--depth) * var(--spar-space-3) + var(--spar-space-1));
+  border-radius: var(--spar-radius-sm);
+  cursor: default;
+}
+
+.spar-devtools-row:hover {
+  background-color: var(--spar-color-control-hover);
+}
+
+.spar-devtools-row[aria-selected="true"] {
+  background-color: var(--spar-color-selection);
+}
+
+.spar-devtools-row:focus-visible {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: calc(-1 * var(--spar-focus-ring-width));
+}
+
+.spar-devtools-element .spar-devtools-name {
+  color: var(--spar-color-text-secondary);
+}
+
+.spar-devtools-view .spar-devtools-name {
+  font-weight: var(--spar-font-weight-medium);
+}
+
+.spar-devtools-disclosure {
+  color: var(--spar-color-text-secondary);
+  font-size: var(--spar-font-size-body);
+  text-align: center;
+}
+
+/* A view that rendered in the latest pass flashes once. */
+.spar-devtools-flash {
+  animation: spar-devtools-flash calc(var(--spar-duration-fast) * 8) var(--spar-easing-standard);
+}
+
+@keyframes spar-devtools-flash {
+  from {
+    background-color: var(--spar-color-overlay-highlight);
+  }
+}
+
+.spar-devtools-details dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--spar-space-1) var(--spar-space-3);
+  margin: 0;
+}
+
+.spar-devtools-details dt {
+  grid-column: 1;
+  color: var(--spar-color-text-secondary);
+}
+
+.spar-devtools-details dd {
+  grid-column: 2;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.spar-devtools-log li {
+  padding: var(--spar-space-1) 0;
+  border-bottom: var(--spar-border-width) solid var(--spar-color-divider);
+  overflow-wrap: anywhere;
+}
+
+.spar-devtools-empty {
+  margin: 0;
+  color: var(--spar-color-text-secondary);
+}

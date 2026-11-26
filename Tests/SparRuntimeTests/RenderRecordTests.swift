@@ -47,10 +47,10 @@ extension EnvironmentValues {
         #expect(host.renders.isEmpty, "mounting isn't re-rendering")
         try host.click(host.find(text: "Increment"))
         #expect(
-            host.renders == [
-                RenderRecord(view: "Counter", reasons: [.state("count")]),
-                RenderRecord(view: "Label", reasons: [.parent]),
+            host.renders.map(\.description) == [
+                "Counter: @State count changed", "Label: its parent re-rendered",
             ])
+        #expect(host.renders.map(\.pass) == [2, 2], "both in the pass after mounting")
         #expect(host.renders.first?.description == "Counter: @State count changed")
     }
 
@@ -98,7 +98,8 @@ extension EnvironmentValues {
         try host.mount(ScoreView(score: score))
         score.points = 3
         try await host.settle()
-        #expect(host.renders == [RenderRecord(view: "ScoreView", reasons: [.observable])])
+        #expect(host.renders.map(\.view) == ["ScoreView"])
+        #expect(host.renders.map(\.reasons) == [[.observable]])
     }
 
     @Test func nothingIsCollectedWithoutAReceiver() throws {

@@ -4,6 +4,10 @@
     import SparCore
     import SparRuntime
 
+    #if DEBUG
+        import SparDevTools
+    #endif
+
     /// The app's menu bar: the standard menus, with the app's commands placed among them.
     ///
     /// The commands are read under Observation tracking, so when a model they read changes the
@@ -18,6 +22,11 @@
         package var history: NavigationHistory?
         /// The key window's layout overlay.
         package var layoutOverlay: LayoutOverlay?
+        #if DEBUG
+            /// The key window's graph inspector, looked up when the menu needs it, since the
+            /// window's app starts after the window does.
+            package var graphInspector: (@MainActor () -> GraphInspector?)?
+        #endif
 
         package init() {}
     }
@@ -157,6 +166,7 @@
             }
             #if DEBUG
                 if let overlay = keyWindow.layoutOverlay {
+                    let inspector = keyWindow.graphInspector
                     bar.addItem(
                         submenu(
                             "Debug",
@@ -171,7 +181,18 @@
                                         shortcut: KeyboardShortcut(
                                             "l", modifiers: [.control, .option, .command]),
                                         isEnabled: true),
-                                    &actions)
+                                    &actions),
+                                item(
+                                    MenuItemDescription(
+                                        kind: .toggle(
+                                            Binding(
+                                                get: { inspector?()?.isShown ?? false },
+                                                set: { inspector?()?.isShown = $0 })),
+                                        title: "Show Graph Inspector",
+                                        shortcut: KeyboardShortcut(
+                                            "i", modifiers: [.control, .option, .command]),
+                                        isEnabled: true),
+                                    &actions),
                             ]))
                 }
             #endif
