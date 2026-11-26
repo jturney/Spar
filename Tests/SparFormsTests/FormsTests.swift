@@ -1,15 +1,11 @@
+import Foundation
+import Observation
 import SparCore
 import SparForms
 import SparHeadless
 import SparProtocol
 import SparRuntime
 import Testing
-
-#if canImport(FoundationEssentials)
-    import FoundationEssentials
-#else
-    import Foundation
-#endif
 
 /// What a test's form holds, read and changed from outside it.
 @MainActor
