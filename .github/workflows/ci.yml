@@ -23,7 +23,11 @@ jobs:
       - name: Install Swift with swiftly
         run: |
           curl -fsSLO https://download.swift.org/swiftly/darwin/swiftly.pkg
-          installer -pkg swiftly.pkg -target CurrentUserHomeFolder
+          # `installer -target CurrentUserHomeFolder` can't find the home volume on the hosted
+          # runner, so unpack the package and take swiftly from it.
+          pkgutil --expand-full swiftly.pkg "$RUNNER_TEMP/swiftly"
+          mkdir -p ~/.swiftly/bin
+          cp "$RUNNER_TEMP"/swiftly/swiftly-*.pkg/Payload/bin/swiftly ~/.swiftly/bin/
           ~/.swiftly/bin/swiftly init --assume-yes --quiet-shell-followup --skip-install
           ~/.swiftly/bin/swiftly install --assume-yes --use "$(cat .swift-version)"
           echo "$HOME/.swiftly/bin" >> "$GITHUB_PATH"
@@ -129,6 +133,7 @@ jobs:
           npm run example -- FormDemo --release
           npm run example -- Atlas --release
           npm run example -- Ledger --release
+          npm run example -- Workspace --release
 
       # The browser tests drive debug builds, which keep development tools such as the layout
       # overlay's shortcut; they replace the release builds in the same folders.
@@ -139,6 +144,7 @@ jobs:
           npm run example -- FormDemo
           npm run example -- Atlas
           npm run example -- Ledger
+          npm run example -- Workspace
 
       - uses: actions/upload-artifact@v7
         with:
@@ -181,6 +187,25 @@ jobs:
 
       - name: Test in Chromium and WebKit
         run: npm run test:browser
+
+      # A screenshot with no baseline for this platform is written by the run above, never
+      # accepted: the job fails and uploads the new images, which a person reviews and commits
+      # under browser/__screenshots__/linux/.
+      - name: Check every screenshot has a reviewed baseline
+        run: |
+          new=$(git status --porcelain --untracked-files=all -- browser/__screenshots__)
+          if [ -n "$new" ]; then
+            echo "::error::screenshots without a committed baseline:"
+            echo "$new"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: new-screenshot-baselines
+          path: Renderer/browser/__screenshots__/linux/
+          if-no-files-found: ignore
 
       # On a screenshot failure, the actual and diff images, so a reviewed change can be
       # committed as the new baseline under browser/__screenshots__/linux/.

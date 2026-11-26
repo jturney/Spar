@@ -2,9 +2,9 @@ import SparCore
 import SparProtocol
 
 // Charts take `Decimal` and `Date` values, so apps get them with the charts: from
-// `FoundationEssentials` where there is one, as in Wasm, which keeps the rest of Foundation out
-// of the binary.
-#if canImport(FoundationEssentials)
+// FoundationEssentials in Wasm, which keeps the rest of Foundation, and ICU's megabytes, out of
+// the binary; from all of Foundation elsewhere, Linux included.
+#if os(WASI)
     @_exported import FoundationEssentials
 #else
     @_exported import Foundation

@@ -1,6 +1,7 @@
 import SparProtocol
 
-#if canImport(FoundationEssentials)
+// FoundationEssentials in Wasm only, as in Chart.swift.
+#if os(WASI)
     import FoundationEssentials
 #else
     import Foundation

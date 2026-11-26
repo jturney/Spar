@@ -1,8 +1,8 @@
 // Foundation's `KeyPathComparator` is in FoundationInternationalization in Wasm, which brings
 // ICU: linking it takes a small app from about 1.2 MB to 11.9 MB compressed. So in Wasm the
 // DataGrid plugin has its own, on FoundationEssentials' `SortComparator`, with the same name,
-// initializer and members, and app code reads the same on every platform. On macOS, apps get
-// Foundation's.
+// initializer and members, and app code reads the same on every platform. Elsewhere, macOS
+// and Linux, apps get Foundation's.
 
 #if os(WASI)
     import FoundationEssentials

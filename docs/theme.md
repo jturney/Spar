@@ -72,5 +72,6 @@ npm run build
 npx playwright test browser/theme.spec.ts --update-snapshots
 ```
 
-CI runs on Linux and never writes baselines.
-When it fails on a screenshot, the Browser job uploads the actual and diff images as `browser-test-results`; after review, copy the actual images into `browser/__screenshots__/linux/`.
+CI runs on Linux and never accepts a baseline by itself.
+A screenshot with no Linux baseline yet is written by the run and then fails the job, which uploads the new images as `new-screenshot-baselines`; after review, commit them into `browser/__screenshots__/linux/`.
+A changed screenshot fails too, and the job uploads the actual and diff images as `browser-test-results`; after review, copy the actual images over the baselines.

@@ -7,9 +7,9 @@ export default defineConfig({
   reporter: process.env["CI"] ? "github" : "list",
   // Screenshots differ by platform (font rendering), so each platform keeps its own baselines.
   snapshotPathTemplate: "{testDir}/__screenshots__/{platform}/{projectName}/{arg}{ext}",
-  // CI never writes baselines: a missing or changed screenshot fails until one is reviewed and
-  // committed.
-  updateSnapshots: process.env["CI"] ? "none" : "missing",
+  // A missing baseline is written, here and in CI; CI then fails until a person has reviewed and
+  // committed it (see the Browser job). A changed screenshot always fails.
+  updateSnapshots: "missing",
   expect: {
     toHaveScreenshot: { animations: "disabled", caret: "hide", scale: "device" },
   },

@@ -1,9 +1,10 @@
 import SparCore
 
-// Sorting uses Foundation's `KeyPathComparator`, so apps get it with the table: from
-// `FoundationEssentials` where there is one, as in Wasm, which keeps the rest of Foundation out
-// of the binary.
-#if canImport(FoundationEssentials)
+// Sorting uses Foundation's types, so apps get them with the table: from FoundationEssentials in
+// Wasm, which keeps the rest of Foundation, and ICU's megabytes, out of the binary; from all of
+// Foundation elsewhere, Linux included, where FoundationEssentials alone lacks
+// `KeyPathComparator`.
+#if os(WASI)
     @_exported import FoundationEssentials
 #else
     @_exported import Foundation
