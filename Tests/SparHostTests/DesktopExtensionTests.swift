@@ -116,7 +116,8 @@
             try Data(information.utf8).write(to: contents.appendingPathComponent("Info.plist"))
             switch signing {
             case .adHoc: try Self.codesign(bundle, identity: "-")
-            case .development: try Self.codesign(bundle, identity: "Apple Development")
+            case .development:
+                try Self.codesign(bundle, identity: try Self.developmentIdentityHash())
             }
         }
 
@@ -167,6 +168,27 @@
             guard process.terminationStatus == 0 else {
                 throw TestFailure("codesign --sign \(identity) failed")
             }
+        }
+
+        /// The SHA-1 hash of the keychain's first Apple Development identity: a name can match
+        /// two, such as a renewed certificate, and codesign refuses an ambiguous one.
+        static func developmentIdentityHash() throws -> String {
+            let process = Process()
+            let output = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+            process.arguments = ["find-identity", "-v", "-p", "codesigning"]
+            process.standardOutput = output
+            try process.run()
+            process.waitUntilExit()
+            let text = String(
+                decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            for line in text.split(separator: "\n") where line.contains("\"Apple Development") {
+                let fields = line.split(separator: " ")
+                if fields.count > 1, fields[1].count == 40 {
+                    return String(fields[1])
+                }
+            }
+            throw TestFailure("no Apple Development identity in the keychain")
         }
 
         /// Whether the keychain holds an Apple Development identity to sign with.

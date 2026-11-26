@@ -67,14 +67,21 @@ if [[ -n $notarize_profile && $developer_id == false ]]; then
 fi
 
 # The identity: a Developer ID for distribution, else the Mac's Apple Development identity.
+# Each is named by its certificate's SHA-1 hash: a keychain can hold two with the same name,
+# such as a renewed certificate, and codesign refuses a name that matches both.
 identities=$(security find-identity -v -p codesigning)
+pick() {
+    grep "\"$1: " <<<"$identities" | head -1 | sed -E 's/^ *[0-9]+\) ([0-9A-F]{40}) "(.*)"$/\1 \2/' || true
+}
 if [[ $developer_id == true ]]; then
-    identity=$(grep -o '"Developer ID Application: [^"]*"' <<<"$identities" | head -1 | tr -d '"' || true)
-    [[ -n $identity ]] || fail "blocked: no Developer ID Application identity in the keychain; see docs/packaging.md"
+    picked=$(pick "Developer ID Application")
+    [[ -n $picked ]] || fail "blocked: no Developer ID Application identity in the keychain; see docs/packaging.md"
 else
-    identity=$(grep -o '"Apple Development: [^"]*"' <<<"$identities" | head -1 | tr -d '"' || true)
+    picked=$(pick "Apple Development")
 fi
-signing=${identity:--}
+hash=${picked%% *}
+identity=${picked#* }
+signing=${hash:--}
 [[ $signing == - ]] && echo "package: no Apple Development identity; signing ad hoc, so the app runs no extensions"
 
 echo "package: building $product in release"
