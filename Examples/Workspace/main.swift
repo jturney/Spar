@@ -3,7 +3,6 @@
 // of its days; an edit sheet; a Station menu with keyboard shortcuts; deep links; and animated
 // changes. The same code runs in the browser and as a macOS app.
 
-import Observation
 import SparCharts
 import SparDataGrid
 import SparForms

@@ -1,5 +1,8 @@
 // SparUI: the umbrella module apps import.
 
+// Observation too, so `@Observable` models need only `import SparUI`: on macOS Foundation
+// brings it in, but in Wasm and on Linux nothing does.
+@_exported import Observation
 @_exported import SparCore
 @_exported import SparRuntime
 

@@ -70,7 +70,7 @@ The runtime keeps a graph of mounted views and reconciles each new value against
 
 ## State and dependencies
 
-While the runtime evaluates a view, it records what the view reads: `@State` values (directly or through a `Binding`), `@Environment` values, and properties of `@Observable` models.
+While the runtime evaluates a view, it records what the view reads: `@State` values (directly or through a `Binding`), `@Environment` values, and properties of `@Observable` models. `SparUI` re-exports Observation, so a model needs only `import SparUI` on every platform; on macOS Foundation brings Observation in, but in Wasm and on Linux nothing does.
 Primitives' own reads count too; a `Toggle` bound to a parent's state depends on that state.
 
 - **Keeping state.** On a view's first render, the runtime keeps the boxes of its `@State` properties, found with `Mirror` in declaration order, as the view's storage. Later values of the view are linked to that storage before `body` runs. `@State` must be a stored property of the view or custom modifier itself; state inside a nested struct is not found.
