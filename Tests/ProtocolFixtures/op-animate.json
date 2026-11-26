@@ -1,0 +1,8 @@
+{
+  "description": "animate opens a segment with a spring, then with the motion tokens, then ends it.",
+  "ops": [
+    { "op": "animate", "scope": 1, "duration": { "type": "float", "bits": "3fd6666666666666" }, "bounce": { "type": "float", "bits": "3fc999999999999a" } },
+    { "op": "animate", "scope": 2, "duration": { "type": "null" }, "bounce": { "type": "null" } },
+    { "op": "animate", "scope": 0, "duration": { "type": "null" }, "bounce": { "type": "null" } }
+  ]
+}

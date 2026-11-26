@@ -103,6 +103,10 @@ extension PatchOp {
             return fits(node.rawValue) && fits(method.rawValue) && args.allSatisfy(fits)
         case .setInputValue(let node, let value, let seq):
             return fits(node.rawValue) && fits(value.rawValue) && fits(seq)
+        case .animate(let scope, let duration, let bounce):
+            return fits(scope.rawValue) && fits(duration) && fits(bounce)
+        case .leave(let node):
+            return fits(node.rawValue)
         }
     }
 }
@@ -170,6 +174,14 @@ extension ByteWriter {
             varint(node.rawValue)
             varint(value.rawValue)
             varint(seq)
+        case .animate(let scope, let duration, let bounce):
+            byte(Opcode.animate.rawValue)
+            varint(scope.rawValue)
+            value(duration)
+            value(bounce)
+        case .leave(let node):
+            byte(Opcode.leave.rawValue)
+            varint(node.rawValue)
         }
     }
 
@@ -239,6 +251,10 @@ extension ByteReader {
         case .setInputValue:
             return .setInputValue(
                 NodeID(try varint()), value: StringID(try varint()), seq: try varint())
+        case .animate:
+            return .animate(scope: NodeID(try varint()), duration: try value(), bounce: try value())
+        case .leave:
+            return .leave(NodeID(try varint()))
         }
     }
 

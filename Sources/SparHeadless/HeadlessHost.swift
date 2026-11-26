@@ -318,6 +318,16 @@ public final class HeadlessHost {
         try check()
     }
 
+    /// Reports every element that is leaving as having finished its exit transition, as the
+    /// renderer's `left` message does, so Swift frees them.
+    public func finishLeaving() throws(HeadlessError) {
+        let elements = tree.leaving
+        guard !elements.isEmpty else { return }
+        runtime?.finishLeaving(elements)
+        scheduler.runPendingFrames()
+        try check()
+    }
+
     /// The elements Swift watches for size changes, in document order.
     public var watchedForSize: [HeadlessNode] {
         findAll { $0.listeners["resize"] != nil }

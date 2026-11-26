@@ -75,6 +75,8 @@ export function encodeFrame(ops: readonly Op[]): Uint8Array {
       case "unlisten": varint(op.node); varint(op.event); break;
       case "call": varint(op.node); varint(op.method); varint(op.args.length); op.args.forEach(value); break;
       case "setInputValue": varint(op.node); varint(op.value); varint(op.seq); break;
+      case "animate": varint(op.scope); value(op.duration); value(op.bounce); break;
+      case "leave": varint(op.node); break;
     }
   }
   const header = [0x55, 0x49, FrameHeader.protocolVersion, 0x01, ...[0, 8, 16, 24].map((shift) => (payload.length >>> shift) & 0xff)];

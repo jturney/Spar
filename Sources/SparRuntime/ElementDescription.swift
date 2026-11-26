@@ -62,3 +62,11 @@ struct ElementRendering {
     /// The shortcut that clicks this element, for a button.
     var shortcut: KeyboardShortcut?
 }
+
+/// The rendering with the `data-spar-transition` a `.transition` above it sets, if any.
+func withTransition(_ rendering: ElementRendering, _ transition: String?) -> ElementRendering {
+    guard let transition else { return rendering }
+    var rendering = rendering
+    rendering.description.attributes["data-spar-transition"] = .string(transition)
+    return rendering
+}

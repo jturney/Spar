@@ -52,6 +52,8 @@ payload     sequence of ops, applied in order
 | `0x0B` | unlisten | node, event (sid) | Stop forwarding |
 | `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select`; on a `dialog`, `showModal` and `close`; on the root, `pushHistory` and `replaceHistory` |
 | `0x0D` | setInputValue | node, value (sid), seq | Set a text input's value only if `seq` is newer than the last user edit the renderer reported |
+| `0x0E` | animate | scope, duration, bounce | Animate the ops that follow, within `scope`'s subtree, with a spring; scope 0 ends animation |
+| `0x0F` | leave | node | Start an element leaving: it plays its exit and stays until Swift removes it |
 
 ## Messages (renderer → Swift), UTF-8 JSON
 
@@ -64,6 +66,7 @@ payload     sequence of ops, applied in order
 {"t":"event","h":43,"kind":"input","value":"12,500","seq":7}
 {"t":"event","h":44,"kind":"keydown","key":"Enter","mods":["meta"]}
 {"t":"sizes","sizes":[{"h":45,"width":320.5,"height":200}]}
+{"t":"left","nodes":[12,40]}
 {"t":"error","code":"unknownOp","offset":312,"detail":"unknown op 0x1F at offset 312"}
 ```
 
@@ -224,6 +227,25 @@ The overlay is a fixed layer, `div.spar-layout-overlay`, appended to the documen
 It outlines every element with a `spar-` class, and highlights and labels the one under the pointer: `Button 84×32 · offered 480×640 · fills —`, giving its border-box size, its parent's content-box size, and the axes it fills by its `spar-fill-h` and `spar-fill-v` classes.
 Dialogs in the top layer draw above it.
 
+**Motion.** `animate` opens an animated segment of the frame, which runs until the next `animate` or the frame's end.
+Its scope is an element, or 0 to end the open segment without opening another.
+Its duration (seconds, at least 0) and bounce are numbers, or both null to use the `--spar-motion-spring-duration` and `--spar-motion-spring-bounce` tokens (`invalidValue` otherwise).
+Within a frame:
+
+- When the renderer reaches `animate`, it measures the Swift-made elements in the scope's subtree that it hasn't measured in this frame, as they stand after the ops before it.
+- An element created in this frame and inserted, in a segment, into an element that wasn't, enters: it plays its transition in.
+- After the frame's last op, the renderer measures the elements again, and each whose box moved or changed size animates from its old box to its new one; a move is measured apart from its parent's.
+- The spring is the segment's that measured the element, or that the element entered or left in.
+
+`leave` starts an element leaving, outside any segment as well as in one: it becomes `inert` and `aria-hidden`, is held out of flow where it was, and plays its transition out.
+Its id stays valid: Swift removes it with `remove` after the renderer reports it in a `left` message, sent once its exit ends, with every element whose exit ended in the same turn.
+An `insert` of a leaving element brings it back: it is in flow again, its exit plays backwards from where it got to, and it isn't reported left.
+
+`data-spar-transition` on an element names its transition, as effects separated by spaces: `opacity`, `scale`, `move-top`, `move-bottom`, `move-leading`, `move-trailing` and `identity`.
+An effect prefixed `in:` applies only to entering and one prefixed `out:` only to leaving; without the attribute an element fades.
+
+With `prefers-reduced-motion: reduce`, or where the page can't animate, segments animate nothing, and a leaving element is hidden at once and reported left in the same turn.
+
 **`setInputValue`** applies only to `input` and `textarea`.
 The renderer counts the `input` events it reports for each node; that count is the `seq` in the event.
 `setInputValue` sets the value only if its `seq` is at least the latest count reported for that node, so Swift's answer to the latest edit applies and a late answer to an earlier edit does not.
@@ -237,8 +259,8 @@ It assigns the value only when it differs from the current one, so the cursor do
 | `duplicateNode` | `create` or `createText` uses an id used before, or 0 or 1 |
 | `unknownString` | A sid that hasn't been defined |
 | `stringOutOfOrder` | `defineString` with a sid that isn't the next one |
-| `wrongNodeType` | An op on the wrong kind of node: `setText` on an element, an element op on a text node, inserting into a text node, `select` or `setInputValue` on something other than `input` or `textarea` |
-| `invalidInsert` | Inserting or removing the root, a cycle, or a `before` that isn't another child of `parent` |
+| `wrongNodeType` | An op on the wrong kind of node: `setText` on an element, an element op (including `leave`, and `animate`'s scope) on a text node, inserting into a text node, `select` or `setInputValue` on something other than `input` or `textarea` |
+| `invalidInsert` | Inserting, removing or leaving the root, a cycle, or a `before` that isn't another child of `parent` |
 | `forbiddenKind` | A forbidden kind, or one that matches no kind pattern |
 | `forbiddenProp` | A forbidden attribute or property, or a script URL |
 | `unknownMethod` | A `call` method the node doesn't take |
@@ -257,5 +279,5 @@ The renderer rejects frames with a version it doesn't support and sends an `erro
 New ops or fields mean a version bump.
 Swift doesn't send patches until it has the `hello` message.
 
-**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`; then plugin elements as custom elements, calls to their own methods, the `pluginLoadFailed` error, and `hello`'s `plugins` as the loadable namespaces; then extension instance sessions: `hello`'s `instance` and `element`, the `input` and `end` messages, and `emitEvent`; then `value` for any custom event whose `detail` is a string.
+**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`; then plugin elements as custom elements, calls to their own methods, the `pluginLoadFailed` error, and `hello`'s `plugins` as the loadable namespaces; then extension instance sessions: `hello`'s `instance` and `element`, the `input` and `end` messages, and `emitEvent`; then `value` for any custom event whose `detail` is a string; then motion: the `animate` and `leave` ops, the `left` message, and `data-spar-transition`.
 v2 stays open through phase 2, collecting that phase's additions, and is frozen when phase 2 ends.

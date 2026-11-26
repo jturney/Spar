@@ -51,7 +51,7 @@ import Testing
     @Test func everyOpHasAFixture() {
         let opcodes = Set(
             FixtureCase.valid.flatMap { $0.bytes.dropFirst(8).isEmpty ? [] : opcodes(in: $0) })
-        #expect(opcodes == Set((0x01...0x0D).map { UInt8($0) }))
+        #expect(opcodes == Set((0x01...0x0F).map { UInt8($0) }))
     }
 
     @Test func directoryHoldsNoStaleFixtures() throws {

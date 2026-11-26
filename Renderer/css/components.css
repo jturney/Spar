@@ -485,7 +485,7 @@ spar-charts-chart {
 
 .spar-chart-area {
   fill: var(--chart-color);
-  fill-opacity: 0.2;
+  fill-opacity: var(--spar-chart-area-opacity);
 }
 
 .spar-chart-point {

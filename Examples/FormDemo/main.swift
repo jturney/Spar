@@ -1,5 +1,6 @@
 // FormDemo: `TextField`, `Toggle`, conditional content, `ForEach`, focus, a keyboard shortcut, a
-// sheet and a confirmation dialog, then a plan form with the Forms plugin's fields.
+// sheet and a confirmation dialog, animated list changes, then a plan form with the Forms plugin's
+// fields.
 
 import SparForms
 import SparUI
@@ -33,16 +34,27 @@ struct FormDemo: View {
             Toggle("Subscribe to updates", isOn: $subscribed)
             if subscribed {
                 Text("You'll get a summary every month.")
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
             HStack {
                 Button("Add item") {
-                    items.append(Item(id: nextID, label: "Item \(nextID)"))
+                    withAnimation {
+                        items.append(Item(id: nextID, label: "Item \(nextID)"))
+                    }
                     nextID += 1
                 }
                 .keyboardShortcut(.return)
                 Button("Remove first") {
                     if !items.isEmpty {
-                        items.removeFirst()
+                        withAnimation { _ = items.removeFirst() }
+                    }
+                }
+                Button("Move last to top") {
+                    if let last = items.last {
+                        withAnimation(.snappy) {
+                            items.removeLast()
+                            items.insert(last, at: 0)
+                        }
                     }
                 }
             }
@@ -52,9 +64,11 @@ struct FormDemo: View {
             }
             ForEach(items) { item in
                 Text(item.label)
+                    .transition(.slide.combined(with: .opacity))
             }
             PlanForm()
         }
+        .animation(.default, value: subscribed)
         .padding()
         .frame(maxWidth: 480, alignment: .leading)
         .onAppear { focused = .name }
@@ -91,7 +105,7 @@ struct PlanForm: View {
             }
             Button("Save plan") {
                 if isValid, let start {
-                    saved = "Plan saved, starting \(start)"
+                    withAnimation { saved = "Plan saved, starting \(start)" }
                 } else {
                     triedToSave = true
                 }

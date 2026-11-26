@@ -85,6 +85,45 @@ test("FormDemo: items are added and removed in order", async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+test("FormDemo: list changes animate, and a removed item stays until its exit ends", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const add = page.getByRole("button", { name: "Add item" });
+  for (let count = 0; count < 3; count++) {
+    await add.click();
+  }
+  const items = page.getByText(/^Item \d$/);
+  await expect(items).toHaveText(["Item 1", "Item 2", "Item 3"]);
+
+  await page.getByRole("button", { name: "Move last to top" }).click();
+  await expect(items).toHaveText(["Item 3", "Item 1", "Item 2"]);
+  // The rows that moved slide there: the page has animations running or just run.
+  const animated = await page.evaluate(() => document.getAnimations().length);
+  expect(animated).toBeGreaterThan(0);
+
+  await page.getByRole("button", { name: "Remove first" }).click();
+  const leaving = page.getByText("Item 3", { exact: true });
+  await expect(leaving).toHaveAttribute("aria-hidden", "true");
+  await expect(leaving).toHaveCount(0);
+  await expect(items).toHaveText(["Item 1", "Item 2"]);
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: with reduced motion, list changes are immediate", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const problems = await open(page, "FormDemo", "Profile");
+  const add = page.getByRole("button", { name: "Add item" });
+  await add.click();
+  await add.click();
+  await page.getByRole("button", { name: "Move last to top" }).click();
+  await expect(page.getByText(/^Item \d$/)).toHaveText(["Item 2", "Item 1"]);
+  await page.getByRole("button", { name: "Remove first" }).click();
+  await expect(page.getByText(/^Item \d$/)).toHaveText(["Item 1"]);
+  const running = await page.evaluate(() =>
+    document.getAnimations().filter((animation) => !(animation instanceof CSSTransition)).length);
+  expect(running).toBe(0);
+  expect(problems).toEqual([]);
+});
+
 test("FormDemo: fast typing keeps every character and the cursor", async ({ page }) => {
   const problems = await open(page, "FormDemo", "Profile");
   const field = page.getByRole("textbox", { name: "Name" });

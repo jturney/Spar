@@ -44,7 +44,7 @@ import Testing
         #expect(decodingError(bytes) == ProtocolError(.lengthMismatch, at: 10))
     }
 
-    @Test(arguments: [UInt8(0x00), 0x0E, 0x1F, 0xFF])
+    @Test(arguments: [UInt8(0x00), 0x10, 0x1F, 0xFF])
     func unknownOp(code: UInt8) {
         #expect(decodingError(frame([0x09, 0x02, code])) == ProtocolError(.unknownOp, at: 10))
     }

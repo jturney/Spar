@@ -13,6 +13,8 @@ public enum RendererMessage: Equatable, Sendable {
     case input(String)
     /// The extension instance's slot left the page; the instance ends.
     case end
+    /// Elements whose exit transitions finished, so Swift can remove them.
+    case left([NodeID])
 
     /// The fields of a `hello` message.
     public struct Hello: Equatable, Sendable {
@@ -166,6 +168,14 @@ public enum RendererMessage: Equatable, Sendable {
             self = .input(try reader.string("value"))
         case "end":
             self = .end
+        case "left":
+            self = .left(
+                try reader.array("nodes").map { value throws(MessageError) in
+                    NodeID(
+                        UInt64(
+                            try FieldReader.integer(
+                                value, field: "nodes", in: 2...Int64(WireLimits.maxUnsigned))))
+                })
         case let other:
             throw .unknownType(other)
         }

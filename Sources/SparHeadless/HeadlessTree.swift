@@ -24,6 +24,9 @@ public struct HeadlessNode: Hashable, Sendable {
     public internal(set) var children: [NodeID] = []
     /// The parent node, or ``NodeID/null`` when detached.
     public internal(set) var parent: NodeID = .null
+    /// Whether the element is leaving: `leave` started its exit, and it stays until a `remove`
+    /// frees it or an `insert` brings it back.
+    public internal(set) var isLeaving = false
 
     /// Whether this is a text node.
     public var isText: Bool { kind == "#text" }
@@ -105,6 +108,15 @@ public struct HeadlessTree: Sendable {
     /// The element last clicked. As in the renderer, a dialog returns the focus to it when
     /// nothing had the focus, since WebKit doesn't focus a button that is clicked.
     var lastClicked: NodeID?
+    /// The elements leaving, in the order `leave` started them, until the test reports them
+    /// left with ``HeadlessHost/finishLeaving()``.
+    public internal(set) var leaving: [NodeID] = []
+    /// The animation each op is applied in, as the latest `animate` set it in the frame: its
+    /// scope, or `nil` outside any segment.
+    public private(set) var animationScope: NodeID?
+    /// The scope of the animated segment each element was last inserted or left in, so tests
+    /// can tell which changes animate.
+    public private(set) var animatedChanges: [(op: String, node: NodeID, scope: NodeID)] = []
 
     /// Creates a tree holding only the root.
     public init() {}
@@ -125,9 +137,12 @@ public struct HeadlessTree: Sendable {
 
     /// Applies a frame's ops in order.
     public mutating func apply(_ frame: PatchFrame) throws(HeadlessError) {
+        animationScope = nil
+        animatedChanges = []
         for (index, op) in frame.ops.enumerated() {
             try apply(op, at: index)
         }
+        animationScope = nil
     }
 
     // swift-format-ignore: FunctionLength
@@ -164,11 +179,34 @@ public struct HeadlessTree: Sendable {
             nodes[node] = target
         case .insert(let parent, let child, let before):
             try insert(child, into: parent, before: before, at: index)
+            if nodes[child]?.isLeaving == true {
+                nodes[child]?.isLeaving = false
+                leaving.removeAll { $0 == child }
+            }
+            if let scope = animationScope {
+                animatedChanges.append(("insert", child, scope))
+            }
         case .remove(let node):
             let target = try existing(node, index)
             guard node != .root else { throw .invalidInsert(node, op: index) }
             detach(target)
             forget(node)
+        case .animate(let scope, _, _):
+            if scope != .null {
+                _ = try existing(scope, index)
+            }
+            animationScope = scope == .null ? nil : scope
+        case .leave(let node):
+            var target = try element(node, index)
+            guard node != .root else { throw .invalidInsert(node, op: index) }
+            if !target.isLeaving {
+                target.isLeaving = true
+                leaving.append(node)
+            }
+            nodes[node] = target
+            if let scope = animationScope {
+                animatedChanges.append(("leave", node, scope))
+            }
         case .listen(let node, let event, let handler):
             var target = try element(node, index)
             target.listeners[try string(event, index)] = handler
@@ -312,6 +350,7 @@ public struct HeadlessTree: Sendable {
 
     private mutating func forget(_ id: NodeID) {
         guard let node = nodes.removeValue(forKey: id) else { return }
+        leaving.removeAll { $0 == id }
         if focused == id {
             focused = nil
         }
@@ -442,6 +481,13 @@ public struct HeadlessTree: Sendable {
             case .call(let node, let method, _): "call \(node.rawValue) \(text(method))"
             case .setInputValue(let node, let v, let seq):
                 "setInputValue \(node.rawValue) \(text(v)) seq \(seq)"
+            case .animate(let scope, let duration, let bounce):
+                scope == .null
+                    ? "animate end"
+                    : duration == .null && bounce == .null
+                        ? "animate \(scope.rawValue)"
+                        : "animate \(scope.rawValue) \(value(duration)) \(value(bounce))"
+            case .leave(let node): "leave \(node.rawValue)"
             }
         }
     }

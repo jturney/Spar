@@ -3,7 +3,7 @@
 `Examples/` holds two apps that run in the browser from Swift compiled to WebAssembly:
 
 - **Counter**: one `@State` value, a `Button` and a `Text`.
-- **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, a `ForEach` list, an "Edit name…" sheet that Escape can't close while its draft has unsaved changes, and a confirmation dialog before clearing the list; then a plan form with the Forms plugin's currency, percent and date fields (`docs/forms.md`), which Save checks.
+- **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, a `ForEach` list whose items slide in, out and to the top with springs (`docs/motion.md`), an "Edit name…" sheet that Escape can't close while its draft has unsaved changes, and a confirmation dialog before clearing the list; then a plan form with the Forms plugin's currency, percent and date fields (`docs/forms.md`), which Save checks.
 - **Atlas**: a `NavigationSplitView` whose sidebar picks a city and whose detail is a `NavigationStack` with a typed path, links, titles, history and deep links; each city's screen lays out a few facts in a row or a column, by the width a `SizeReader` measures.
 - **Ledger**: 10,000 transactions in a `Table` from the DataGrid plugin (`docs/datagrid.md`), with sorting, multiple selection and keyboard navigation, rendering only the rows in view; above it, charts from the Charts plugin (`docs/charts.md`) of each month's money in and out, and the balance.
 - **Stamps**: an extension (`docs/extensions.md`): a card that shows the city it's given and stamps it on request, telling the app each time.

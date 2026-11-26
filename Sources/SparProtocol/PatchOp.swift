@@ -35,6 +35,14 @@ public enum PatchOp: Hashable, Sendable {
     /// Sets a text input's value, but only if `seq` is newer than the last user edit the renderer
     /// reported. Code `0x0D`.
     case setInputValue(NodeID, value: StringID, seq: UInt64)
+    /// Animates the ops that follow in the frame, within `scope`'s subtree, with a spring of the
+    /// given duration in seconds and bounce, until the next `animate` or the end of the frame.
+    /// A `scope` of ``NodeID/null`` ends animation; a ``PatchValue/null`` duration and bounce
+    /// use the motion tokens. Code `0x0E`.
+    case animate(scope: NodeID, duration: PatchValue, bounce: PatchValue)
+    /// Starts an element leaving: it plays its exit transition and stays until Swift removes it,
+    /// after the renderer reports it ``RendererMessage/left(_:)``. Code `0x0F`.
+    case leave(NodeID)
 }
 
 /// The one-byte codes that open each op on the wire.
@@ -52,6 +60,8 @@ enum Opcode: UInt8 {
     case unlisten = 0x0B
     case call = 0x0C
     case setInputValue = 0x0D
+    case animate = 0x0E
+    case leave = 0x0F
 }
 
 /// The tag bytes that open each value on the wire.

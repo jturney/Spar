@@ -32,6 +32,8 @@ export const Opcode = {
   unlisten: 0x0b,
   call: 0x0c,
   setInputValue: 0x0d,
+  animate: 0x0e,
+  leave: 0x0f,
 } as const;
 
 /** The largest unsigned varint and the largest integer magnitude, `2^53 - 1`. */
@@ -60,7 +62,9 @@ export type Op =
   | { op: "listen"; node: number; event: number; handler: number }
   | { op: "unlisten"; node: number; event: number }
   | { op: "call"; node: number; method: number; args: Value[] }
-  | { op: "setInputValue"; node: number; value: number; seq: number };
+  | { op: "setInputValue"; node: number; value: number; seq: number }
+  | { op: "animate"; scope: number; duration: Value; bounce: Value }
+  | { op: "leave"; node: number };
 
 /** Codes for frames that fail to decode. */
 export type DecodeErrorCode =

@@ -166,6 +166,17 @@ extension FixtureCase {
                     .defineString(s(2), "12,500"), .setInputValue(n(2), value: s(2), seq: 7),
                 ]),
             .valid(
+                "op-animate",
+                "animate opens a segment with a spring, then with the motion tokens, then ends it.",
+                [
+                    .animate(scope: n(1), duration: .float(0.35), bounce: .float(0.2)),
+                    .animate(scope: n(2), duration: .null, bounce: .null),
+                    .animate(scope: n(0), duration: .null, bounce: .null),
+                ]),
+            .valid(
+                "op-leave", "leave starts an element leaving; remove frees it later.",
+                [.leave(n(2)), .remove(n(2))]),
+            .valid(
                 "values", "Every value tag, with integer and float edge cases.",
                 [
                     .defineString(s(1), "data-x"), .defineString(s(2), "text"),

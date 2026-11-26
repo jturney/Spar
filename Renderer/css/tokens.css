@@ -102,6 +102,8 @@
   --spar-table-row-height: 32px;
   --spar-chart-line-width: 2px;
   --spar-chart-point-radius: 3px;
+  /* How strongly an area chart fills under its line. */
+  --spar-chart-area-opacity: 0.2;
   --spar-control-padding: var(--spar-space-3);
   --spar-field-min-width: 200px;
   --spar-sidebar-width: 240px;
@@ -116,6 +118,9 @@
   /* Motion. */
   --spar-duration-fast: 120ms;
   --spar-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  /* The spring of `Animation.default`: its duration and bounce. */
+  --spar-motion-spring-duration: 0.4s;
+  --spar-motion-spring-bounce: 0;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -152,6 +157,8 @@
     --spar-color-chart-4: #d55e00;
     --spar-color-chart-5: #56b4e9;
     --spar-color-chart-6: #cc79a7;
+    /* A dark background swallows a light tint, so the fill is stronger. */
+    --spar-chart-area-opacity: 0.4;
     --spar-color-shadow: rgb(0 0 0 / 0.4);
     --spar-color-backdrop: rgb(0 0 0 / 0.56);
     --spar-color-overlay-outline: rgb(244 114 182 / 0.5);
@@ -164,5 +171,6 @@
 @media (prefers-reduced-motion: reduce) {
   :root {
     --spar-duration-fast: 0ms;
+    --spar-motion-spring-duration: 0s;
   }
 }

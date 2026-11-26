@@ -130,6 +130,12 @@ extension FixtureJSON {
             self = object(
                 "setInputValue", ("node", .id(node.rawValue)), ("value", .id(value.rawValue)),
                 ("seq", .unsigned(seq)))
+        case .animate(let scope, let duration, let bounce):
+            self = object(
+                "animate", ("scope", .id(scope.rawValue)), ("duration", FixtureJSON(duration)),
+                ("bounce", FixtureJSON(bounce)))
+        case .leave(let node):
+            self = object("leave", ("node", .id(node.rawValue)))
         }
     }
 }

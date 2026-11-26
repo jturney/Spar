@@ -10,7 +10,7 @@ user is a separate private app. Nothing specific to one app belongs here.
 - This repo owns tasks **F1.x** in `docs/Handoff.md`.
 - Both are design specs kept as local, untracked files, not committed. A clone without them has the
   repo docs (`docs/protocol.md`, `layout.md`, `rendering.md`, `theme.md`, `desktop.md`,
-  `plugins.md`, `forms.md`, `datagrid.md`, `charts.md`, `extensions.md`, `examples.md`,
+  `plugins.md`, `forms.md`, `datagrid.md`, `charts.md`, `motion.md`, `extensions.md`, `examples.md`,
   `toolchain.md`), which record what was built.
 
 ## How to work

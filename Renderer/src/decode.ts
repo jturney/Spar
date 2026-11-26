@@ -99,6 +99,10 @@ class Reader {
       }
       case Opcode.setInputValue:
         return { op: "setInputValue", node: this.varint(), value: this.varint(), seq: this.varint() };
+      case Opcode.animate:
+        return { op: "animate", scope: this.varint(), duration: this.value(), bounce: this.value() };
+      case Opcode.leave:
+        return { op: "leave", node: this.varint() };
       default:
         throw new ProtocolError("unknownOp", start, `unknown op ${hexByte(code)}`);
     }

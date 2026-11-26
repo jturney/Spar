@@ -172,6 +172,12 @@ public final class Runtime {
         flush()
     }
 
+    /// Frees the elements the page reports have finished their exit transitions.
+    package func finishLeaving(_ elements: [NodeID]) {
+        graph.finishLeaving(elements)
+        flush()
+    }
+
     /// Whether a change is waiting for an update pass.
     public var hasPendingUpdates: Bool { graph.hasPendingUpdates }
 

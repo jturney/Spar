@@ -22,7 +22,9 @@ var Opcode = {
   listen: 10,
   unlisten: 11,
   call: 12,
-  setInputValue: 13
+  setInputValue: 13,
+  animate: 14,
+  leave: 15
 };
 var MAX_UNSIGNED = Number.MAX_SAFE_INTEGER;
 var ProtocolError = class extends Error {
@@ -70,6 +72,433 @@ function eventMessage(handler, kind, event, element, state) {
 function valueOf(element) {
   const value = element.value;
   return typeof value === "string" ? value : "";
+}
+
+// src/motion.ts
+function springTiming(duration, bounce) {
+  if (!(duration > 0)) {
+    return { duration: 0, easing: "linear" };
+  }
+  const stiffness = (2 * Math.PI / duration) ** 2;
+  const damping = bounce >= 0 ? 4 * Math.PI * (1 - bounce) / duration : 4 * Math.PI / (duration * (1 + bounce));
+  const step = 1 / 600;
+  let position = 0;
+  let velocity = 0;
+  const samples = [0];
+  let settled = 0;
+  for (let time = step; time < duration * 5; time += step) {
+    const acceleration = stiffness * (1 - position) - damping * velocity;
+    velocity += acceleration * step;
+    position += velocity * step;
+    samples.push(position);
+    if (Math.abs(1 - position) < 1e-3 && Math.abs(velocity) < 0.01) {
+      settled += 1;
+      if (settled > 6) {
+        break;
+      }
+    } else {
+      settled = 0;
+    }
+  }
+  samples[samples.length - 1] = 1;
+  const seconds2 = (samples.length - 1) * step;
+  const points = Math.max(8, Math.min(80, Math.round(seconds2 * 60)));
+  const values = [];
+  for (let index = 0; index <= points; index++) {
+    const sample = samples[Math.round(index / points * (samples.length - 1))] ?? 1;
+    values.push(String(Math.round(sample * 1e4) / 1e4));
+  }
+  return { duration: Math.round(seconds2 * 1e3), easing: `linear(${values.join(", ")})` };
+}
+function relativeChange(before, after, parentBefore, parentAfter) {
+  const carriedX = parentBefore && parentAfter ? parentAfter.x - parentBefore.x : 0;
+  const carriedY = parentBefore && parentAfter ? parentAfter.y - parentBefore.y : 0;
+  return {
+    dx: before.x - (after.x - carriedX),
+    dy: before.y - (after.y - carriedY),
+    width: before.width,
+    height: before.height
+  };
+}
+function transitionEffects(attribute, entering) {
+  if (attribute === null || attribute.trim() === "") {
+    return ["opacity"];
+  }
+  const effects = [];
+  for (const token of attribute.trim().split(/\s+/)) {
+    if (token.startsWith("in:")) {
+      if (entering) effects.push(token.slice(3));
+    } else if (token.startsWith("out:")) {
+      if (!entering) effects.push(token.slice(4));
+    } else {
+      effects.push(token);
+    }
+  }
+  return effects;
+}
+function hiddenKeyframe(effects, rightToLeft) {
+  const transforms = [];
+  let opacity;
+  for (const effect of effects) {
+    switch (effect) {
+      case "opacity":
+        opacity = 0;
+        break;
+      case "scale":
+        transforms.push("scale(0.85)");
+        opacity = 0;
+        break;
+      case "move-top":
+        transforms.push("translateY(-100%)");
+        break;
+      case "move-bottom":
+        transforms.push("translateY(100%)");
+        break;
+      case "move-leading":
+        transforms.push(`translateX(${rightToLeft ? "" : "-"}100%)`);
+        break;
+      case "move-trailing":
+        transforms.push(`translateX(${rightToLeft ? "-" : ""}100%)`);
+        break;
+      default:
+        break;
+    }
+  }
+  if (transforms.length === 0 && opacity === void 0) {
+    return null;
+  }
+  const frame = {};
+  if (transforms.length > 0) {
+    frame["transform"] = transforms.join(" ");
+  }
+  if (opacity !== void 0) {
+    frame["opacity"] = opacity;
+  }
+  return frame;
+}
+var MEASURE_LIMIT = 2e3;
+var OUT_OF_FLOW = ["position", "left", "top", "width", "height", "margin", "pointer-events", "z-index"];
+var Motion = class {
+  host;
+  window;
+  /** The open segment's timing, or `null` outside one. */
+  current = null;
+  /** Elements measured this frame, before the segments' changes. */
+  measured = /* @__PURE__ */ new Map();
+  /** Elements that enter this frame, with their timing. */
+  entering = /* @__PURE__ */ new Map();
+  /** Elements created this frame: a child inserted into one enters with it, not on its own. */
+  created = /* @__PURE__ */ new Set();
+  leaving = /* @__PURE__ */ new Map();
+  /** Leaving elements that come back this frame. */
+  returning = /* @__PURE__ */ new Map();
+  /** Elements the page reports left, sent together. */
+  leftQueue = [];
+  /** Our running move and resize animations, by element, so a new one replaces them. */
+  moves = /* @__PURE__ */ new WeakMap();
+  constructor(host, root2) {
+    this.host = host;
+    this.window = root2.ownerDocument.defaultView ?? null;
+  }
+  /** Whether changes animate: the page can animate, and the user hasn't asked for less motion. */
+  get animates() {
+    const window = this.window;
+    if (!window || typeof window.Element?.prototype?.animate !== "function") {
+      return false;
+    }
+    return !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  }
+  /** `create`: notes an element made this frame. */
+  noteCreated(element) {
+    this.created.add(element);
+  }
+  /**
+   * `animate`: opens a segment over `scope`, whose Swift-made elements are `elements`, or ends
+   * the open one when `scope` is `null`.
+   */
+  segment(scope, elements, spring) {
+    if (scope === null || !this.animates) {
+      this.current = null;
+      return;
+    }
+    const timing = this.timing(spring, scope);
+    this.current = timing;
+    const list = elements();
+    if (list.length > MEASURE_LIMIT) {
+      return;
+    }
+    for (const { element, parent } of list) {
+      if (!this.measured.has(element) && !this.created.has(element)) {
+        this.measured.set(element, { box: boxOf(element), timing, parent });
+      }
+    }
+  }
+  /** `insert`: an element made this frame enters; a leaving one comes back. */
+  inserted(element, parent) {
+    if (this.leaving.has(element)) {
+      this.returning.set(element, this.current);
+      return;
+    }
+    if (this.current !== null && this.created.has(element) && !this.created.has(parent)) {
+      this.entering.set(element, this.current);
+    }
+  }
+  /** `leave`: the element starts leaving, in the open segment's spring or the tokens'. */
+  leave(element, node) {
+    if (this.leaving.has(element)) {
+      this.returning.delete(element);
+      return;
+    }
+    const measured = this.measured.get(element);
+    const record2 = {
+      node,
+      box: this.animates ? measured?.box ?? boxOf(element) : null,
+      saved: null,
+      animation: null,
+      started: false
+    };
+    this.leaving.set(element, record2);
+    this.returning.delete(element);
+    if (this.current !== null) {
+      this.exitTiming.set(element, this.current);
+    }
+    element.setAttribute("inert", "");
+    element.setAttribute("aria-hidden", "true");
+    if (!this.animates) {
+      element.style?.setProperty("display", "none");
+      this.queueLeft(node);
+    }
+  }
+  /** `remove` or a removed ancestor: the element is gone. */
+  forget(element) {
+    const record2 = this.leaving.get(element);
+    if (record2) {
+      record2.animation?.cancel();
+      this.leaving.delete(element);
+    }
+    this.returning.delete(element);
+    this.entering.delete(element);
+  }
+  /** The frame's ops are applied: animate what the segments changed. */
+  finishFrame() {
+    this.current = null;
+    try {
+      this.settle();
+    } finally {
+      this.measured.clear();
+      this.entering.clear();
+      this.created.clear();
+      this.returning.clear();
+    }
+  }
+  settle() {
+    for (const [element, timing] of this.returning) {
+      this.comeBack(element, timing);
+    }
+    const starting = [...this.leaving].filter(([, record2]) => !record2.started);
+    if (this.measured.size === 0 && this.entering.size === 0 && starting.length === 0) {
+      return;
+    }
+    for (const [element, record2] of starting) {
+      this.takeOutOfFlow(element, record2);
+    }
+    for (const element of this.measured.keys()) {
+      this.moves.get(element)?.cancel();
+    }
+    const after = /* @__PURE__ */ new Map();
+    for (const element of this.measured.keys()) {
+      if (element.isConnected && !this.leaving.has(element)) {
+        after.set(element, boxOf(element));
+      }
+    }
+    for (const [element, { box, timing, parent }] of this.measured) {
+      const now = after.get(element);
+      if (now) {
+        this.flip(element, box, now, parent ? this.measured.get(parent)?.box : void 0, parent ? after.get(parent) : void 0, timing);
+      }
+    }
+    for (const [element, timing] of this.entering) {
+      if (element.isConnected) {
+        this.enter(element, timing);
+      }
+    }
+    for (const [element, record2] of starting) {
+      this.exit(element, record2);
+    }
+  }
+  flip(element, before, after, parentBefore, parentAfter, timing) {
+    if (timing.duration === 0 || isEmpty(before) || isEmpty(after)) {
+      return;
+    }
+    const change = relativeChange(before, after, parentBefore, parentAfter);
+    const moved = Math.abs(change.dx) >= 0.5 || Math.abs(change.dy) >= 0.5;
+    const resized = Math.abs(before.width - after.width) >= 0.5 || Math.abs(before.height - after.height) >= 0.5;
+    if (!moved && !resized) {
+      return;
+    }
+    const from = {};
+    const to = {};
+    if (moved) {
+      from["transform"] = `translate(${round(change.dx)}px, ${round(change.dy)}px)`;
+      to["transform"] = "translate(0px, 0px)";
+      from["composite"] = "add";
+      to["composite"] = "add";
+    }
+    if (resized) {
+      const style = this.window?.getComputedStyle(element);
+      const inset = style?.boxSizing === "border-box" ? { x: 0, y: 0 } : edges(style);
+      from["width"] = `${round(before.width - inset.x)}px`;
+      from["height"] = `${round(before.height - inset.y)}px`;
+      to["width"] = `${round(after.width - inset.x)}px`;
+      to["height"] = `${round(after.height - inset.y)}px`;
+      from["overflow"] = "clip";
+      to["overflow"] = "clip";
+    }
+    const animation = element.animate([from, to], { duration: timing.duration, easing: timing.easing });
+    this.moves.set(element, animation);
+    animation.addEventListener("finish", () => {
+      if (this.moves.get(element) === animation) {
+        this.moves.delete(element);
+      }
+    });
+  }
+  enter(element, timing) {
+    const hidden = hiddenKeyframe(transitionEffects(element.getAttribute("data-spar-transition"), true), this.isRightToLeft(element));
+    if (hidden === null || timing.duration === 0) {
+      return;
+    }
+    element.animate([hidden, {}], {
+      duration: timing.duration,
+      easing: timing.easing
+    });
+  }
+  takeOutOfFlow(element, record2) {
+    const html = element;
+    if (record2.box === null || !html.style) {
+      return;
+    }
+    record2.saved = new Map(OUT_OF_FLOW.map((name) => [name, html.style.getPropertyValue(name)]));
+    html.style.setProperty("position", "absolute");
+    html.style.setProperty("margin", "0");
+    html.style.setProperty("pointer-events", "none");
+    html.style.setProperty("width", `${record2.box.width}px`);
+    html.style.setProperty("height", `${record2.box.height}px`);
+    const container = html.offsetParent ?? element.ownerDocument.documentElement;
+    const origin = boxOf(container);
+    const left = record2.box.x - origin.x - container.clientLeft + container.scrollLeft;
+    const top = record2.box.y - origin.y - container.clientTop + container.scrollTop;
+    html.style.setProperty("left", `${round(left)}px`);
+    html.style.setProperty("top", `${round(top)}px`);
+  }
+  exit(element, record2) {
+    record2.started = true;
+    if (record2.box === null) {
+      return;
+    }
+    const timing = this.timing({ duration: null, bounce: null }, element, this.exitTiming.get(element));
+    const hidden = hiddenKeyframe(transitionEffects(element.getAttribute("data-spar-transition"), false), this.isRightToLeft(element));
+    if (hidden === null || timing.duration === 0) {
+      this.queueLeft(record2.node);
+      return;
+    }
+    const animation = element.animate([{}, hidden], { duration: timing.duration, easing: timing.easing, fill: "forwards" });
+    record2.animation = animation;
+    animation.finished.then(
+      () => {
+        if (this.leaving.get(element) === record2 && animation.playbackRate > 0) {
+          this.queueLeft(record2.node);
+        }
+      },
+      // Cancelled: it came back, or it was removed.
+      () => {
+      }
+    );
+  }
+  /** The timing each leaving element was given by the segment it left in. */
+  exitTiming = /* @__PURE__ */ new WeakMap();
+  comeBack(element, timing) {
+    const record2 = this.leaving.get(element);
+    if (!record2) {
+      return;
+    }
+    this.leaving.delete(element);
+    element.removeAttribute("inert");
+    element.removeAttribute("aria-hidden");
+    const html = element;
+    html.style?.removeProperty("display");
+    const box = record2.started && record2.box ? boxOf(element) : record2.box;
+    if (record2.saved) {
+      for (const [name, value] of record2.saved) {
+        if (value === "") {
+          html.style.removeProperty(name);
+        } else {
+          html.style.setProperty(name, value);
+        }
+      }
+    }
+    const animation = record2.animation;
+    if (animation && timing !== null) {
+      animation.updatePlaybackRate(-1);
+      animation.addEventListener("finish", () => animation.cancel(), { once: true });
+    } else {
+      animation?.cancel();
+    }
+    if (box && timing !== null && !this.measured.has(element)) {
+      this.measured.set(element, { box, timing, parent: element.parentElement });
+    }
+  }
+  queueLeft(node) {
+    if (this.leftQueue.length === 0) {
+      queueMicrotask(() => {
+        const nodes = this.leftQueue;
+        this.leftQueue = [];
+        if (nodes.length > 0) {
+          this.host.send(JSON.stringify({ t: "left", nodes }));
+        }
+      });
+    }
+    this.leftQueue.push(node);
+  }
+  timing(spring, element, fallback) {
+    if (spring.duration === null && spring.bounce === null && fallback) {
+      return fallback;
+    }
+    const style = this.window?.getComputedStyle(element.ownerDocument.documentElement);
+    const duration = spring.duration ?? seconds(style?.getPropertyValue("--spar-motion-spring-duration"), 0.4);
+    const bounce = spring.bounce ?? (Number.parseFloat(style?.getPropertyValue("--spar-motion-spring-bounce") ?? "") || 0);
+    return springTiming(duration, bounce);
+  }
+  isRightToLeft(element) {
+    return this.window?.getComputedStyle(element).direction === "rtl";
+  }
+};
+function boxOf(element) {
+  const rect = element.getBoundingClientRect?.();
+  return rect ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height } : { x: 0, y: 0, width: 0, height: 0 };
+}
+function isEmpty(box) {
+  return box.width === 0 && box.height === 0;
+}
+function edges(style) {
+  if (!style) {
+    return { x: 0, y: 0 };
+  }
+  const px = (name) => Number.parseFloat(style.getPropertyValue(name)) || 0;
+  return {
+    x: px("padding-left") + px("padding-right") + px("border-left-width") + px("border-right-width"),
+    y: px("padding-top") + px("padding-bottom") + px("border-top-width") + px("border-bottom-width")
+  };
+}
+function seconds(token, fallback) {
+  const text = token?.trim() ?? "";
+  const value = Number.parseFloat(text);
+  if (!Number.isFinite(value)) {
+    return fallback;
+  }
+  return text.endsWith("ms") ? value / 1e3 : value;
+}
+function round(value) {
+  return Math.round(value * 100) / 100;
 }
 
 // src/overlay.ts
@@ -336,6 +765,8 @@ var Session = class {
   /** The attributes and styles frames set on the root, removed when the session closes. */
   rootAttributes = /* @__PURE__ */ new Set();
   rootStyles = /* @__PURE__ */ new Set();
+  /** Animated segments, entering and leaving elements. */
+  motion;
   constructor(root2, send, registry, embedding, slots) {
     this.document = root2.ownerDocument;
     this.send = send;
@@ -343,6 +774,7 @@ var Session = class {
     this.embedding = embedding;
     this.slots = embedding === void 0 ? slots : void 0;
     this.nodes.set(ROOT_NODE, record(root2, ROOT_KIND));
+    this.motion = new Motion({ send }, root2);
     this.clickListener = (event) => {
       const target = event.target;
       this.lastClicked = target?.closest?.(FOCUSABLE) ?? target;
@@ -408,6 +840,7 @@ var Session = class {
         failures.push(failure);
       }
     });
+    this.motion.finishFrame();
     this.reportSlots();
     return failures;
   }
@@ -532,12 +965,14 @@ var Session = class {
           const element = this.document.createElement(pluginTag(kind));
           this.nodes.set(op.node, record(element, kind));
           this.usedIDs.add(op.node);
+          this.motion.noteCreated(element);
           this.loadPlugin(plugin[1] ?? "", pluginTag(kind));
           return;
         }
         const dom = kind === "svg" ? this.document.createElementNS(SVG_NAMESPACE, "svg") : kind.startsWith("svg:") ? this.document.createElementNS(SVG_NAMESPACE, kind.slice(4)) : this.document.createElement(kind);
         this.nodes.set(op.node, record(dom, kind));
         this.usedIDs.add(op.node);
+        this.motion.noteCreated(dom);
         return;
       }
       case "createText":
@@ -584,6 +1019,9 @@ var Session = class {
         this.nodes.get(child.parent)?.children.delete(op.child);
         parent.children.add(op.child);
         child.parent = op.parent;
+        if (child.kind !== TEXT_KIND) {
+          this.motion.inserted(child.dom, parent.dom);
+        }
         return;
       }
       case "remove": {
@@ -742,7 +1180,38 @@ var Session = class {
         }
         return;
       }
+      case "animate": {
+        const scope = op.scope === 0 ? null : this.element(op.scope);
+        this.motion.segment(scope, () => this.elementsIn(op.scope), {
+          duration: this.number(op.duration),
+          bounce: this.number(op.bounce)
+        });
+        return;
+      }
+      case "leave":
+        this.motion.leave(this.element(op.node), op.node);
+        return;
     }
+  }
+  /** The Swift-made elements in a node's subtree, the node first, each with its parent. */
+  elementsIn(id) {
+    const found = [];
+    const visit = (node, parent) => {
+      const record2 = this.nodes.get(node);
+      if (!record2 || record2.kind === TEXT_KIND) {
+        return;
+      }
+      const element = record2.dom;
+      found.push({ element, parent });
+      for (const child of record2.children) {
+        visit(child, element);
+      }
+    };
+    visit(id, null);
+    return found;
+  }
+  number(value) {
+    return value.type === "int" || value.type === "float" ? value.value : null;
   }
   setProp(element, key, value, offset) {
     if (key.startsWith(".")) {
@@ -797,6 +1266,9 @@ var Session = class {
       return;
     }
     this.nodes.delete(id);
+    if (node.kind !== TEXT_KIND) {
+      this.motion.forget(node.dom);
+    }
     if (this.slotNodes.has(node.dom)) {
       this.changedSlots.add(node.dom);
     }
@@ -950,6 +1422,24 @@ var Stage = class {
           throw new ProtocolError("wrongNodeType", offset, `setInputValue on node ${op.node}`);
         }
         this.string(op.value, offset);
+        return;
+      case "animate": {
+        if (op.scope !== 0) {
+          this.element(op.scope, offset);
+        }
+        const duration = this.value(op.duration, offset);
+        const bounce = this.value(op.bounce, offset);
+        const valid = duration === null && bounce === null || typeof duration === "number" && Number.isFinite(duration) && duration >= 0 && typeof bounce === "number" && Number.isFinite(bounce);
+        if (!valid) {
+          throw new ProtocolError("invalidValue", offset, "animate takes a duration of at least 0 and a bounce, or neither");
+        }
+        return;
+      }
+      case "leave":
+        this.element(op.node, offset);
+        if (op.node === ROOT_NODE) {
+          throw new ProtocolError("invalidInsert", offset, "the root cannot leave");
+        }
         return;
     }
   }
@@ -1143,6 +1633,10 @@ var Reader = class {
       }
       case Opcode.setInputValue:
         return { op: "setInputValue", node: this.varint(), value: this.varint(), seq: this.varint() };
+      case Opcode.animate:
+        return { op: "animate", scope: this.varint(), duration: this.value(), bounce: this.value() };
+      case Opcode.leave:
+        return { op: "leave", node: this.varint() };
       default:
         throw new ProtocolError("unknownOp", start, `unknown op ${hexByte(code)}`);
     }

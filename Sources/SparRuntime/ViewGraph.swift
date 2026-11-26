@@ -64,6 +64,8 @@ final class ViewGraph: DependencyReader {
         case lifecycle
         /// `.focusedSceneValue`: publishes to the window's focused values while mounted.
         case focusedValue
+        /// `.animation(_:value:)`, with the value as last rendered.
+        case animation(value: Any)
         case empty
     }
 
@@ -89,6 +91,8 @@ final class ViewGraph: DependencyReader {
         var shortcut: KeyboardShortcut?
         /// The content of each custom modifier being rendered, innermost last.
         var modifierContents: [ModifierContent] = []
+        /// The `data-spar-transition` for the next element down, from `.transition`.
+        var transition: String?
     }
 
     struct Node {
@@ -130,8 +134,40 @@ final class ViewGraph: DependencyReader {
         case customModifier(content: any View, modifier: any ViewModifier)
         case conditionalModifier(content: any View, modifier: any ViewModifier, isActive: Bool)
         case modifierContent
+        case animationModifier(content: any View, animation: Animation?, value: Any)
+        case transitionModifier(content: any View, transition: String)
         case empty
     }
+
+    /// An animated segment of the frame: the element whose subtree animates, and how.
+    private struct Segment: Equatable {
+        var scope: NodeID
+        var animation: Animation
+    }
+
+    /// Where a removed node stood, so it can come back there: its parent, and its branch, its
+    /// `ForEach` id, or its place as an only child.
+    private struct Slot: Hashable {
+        var parent: NodeRef
+        var key: AnyHashable
+    }
+
+    /// A node playing its exit transition: out of the tree, but not yet freed.
+    private struct Leaving {
+        var node: NodeIndex
+        var slot: Slot?
+        /// Its elements the page hasn't yet reported left.
+        var waiting: Set<NodeID>
+    }
+
+    /// The animated segment the ops being emitted belong to, or `nil` outside one.
+    private var segment: Segment?
+    /// The animation each node was invalidated with by ``withAnimation(_:_:)``.
+    private var animatedInvalidations: [NodeRef: Animation] = [:]
+    /// The nodes playing exit transitions, by their element ids.
+    private var leaving: [NodeID: NodeRef] = [:]
+    /// Each leaving node's record, by node.
+    private var leavingNodes: [NodeRef: Leaving] = [:]
 
     private(set) var nodes: [Node?] = []
     private var generations: [UInt32] = []
@@ -286,6 +322,11 @@ final class ViewGraph: DependencyReader {
         while let next = dirty.min(by: { depth(of: $0) < depth(of: $1) }) {
             dirty.remove(next)
             guard let index = resolve(next), let node = nodes[index.raw] else { continue }
+            // A leaving node is frozen as it was; if it comes back, it's rendered again then.
+            guard !isLeaving(index) else {
+                animatedInvalidations[next] = nil
+                continue
+            }
             update(index, with: node.view, in: node.context, forced: true)
         }
         isRunningPass = false
@@ -313,8 +354,9 @@ final class ViewGraph: DependencyReader {
         if current != nil {
             warn("state changed while a body was being evaluated; updating again next frame")
         }
+        let animation = Transaction.animation
         for reader in stateReaders[source] ?? [] {
-            invalidate(reader)
+            invalidate(reader, animation: animation)
             note(.state(stateNames[source] ?? "value"), for: reader)
         }
     }
@@ -333,9 +375,13 @@ final class ViewGraph: DependencyReader {
         onRender(RenderRecord(view: "\(type(of: subject))", reasons: reasons))
     }
 
-    /// Marks a node dirty and asks for a pass if one isn't coming.
-    func invalidate(_ ref: NodeRef) {
+    /// Marks a node dirty and asks for a pass if one isn't coming. A node invalidated inside
+    /// ``withAnimation(_:_:)`` re-renders in its animation.
+    func invalidate(_ ref: NodeRef, animation: Animation? = nil) {
         guard resolve(ref) != nil else { return }
+        if let animation {
+            animatedInvalidations[ref] = animation
+        }
         let needsPass = !hasPendingUpdates && !isRunningPass
         if current != nil {
             deferred.insert(ref)
@@ -377,9 +423,11 @@ final class ViewGraph: DependencyReader {
             Tracking.reader = previousReader
         }
         return withObservationTracking(work) { [weak self] in
+            // Called synchronously by the write, so the write's animation is still current.
+            let animation = Transaction.animation
             // Observation may call this on any thread; the graph lives on the main actor.
             Task { @MainActor in
-                self?.invalidate(ref)
+                self?.invalidate(ref, animation: animation)
                 self?.note(.observable, for: ref)
             }
         }
@@ -494,13 +542,15 @@ final class ViewGraph: DependencyReader {
                 }
                 return .empty
             }
-            return .element(pluginRendering(for: element, extraClasses: classes))
+            return .element(
+                withTransition(
+                    pluginRendering(for: element, extraClasses: classes), context.transition))
         }
         if let rendering = elementRendering(
             for: view, extraClasses: classes, isDisabled: context.isDisabled,
             focus: context.focus, shortcut: context.shortcut)
         {
-            return .element(rendering)
+            return .element(withTransition(rendering, context.transition))
         }
         if let tuple = view as? any TupleViewProtocol {
             return .tuple(tuple.childViews)
@@ -535,11 +585,21 @@ final class ViewGraph: DependencyReader {
             if let published = modifier as? FocusedSceneValueModifier {
                 return .focusedValue(content: content, modifier: published)
             }
+            if let animated = modifier as? any AnimationModifierProtocol {
+                return .animationModifier(
+                    content: content, animation: isActive ? animated.animation : nil,
+                    value: animated.watchedValue)
+            }
+            if let transition = modifier as? TransitionModifier {
+                return .transitionModifier(
+                    content: content,
+                    transition: isActive ? transition.transition.attributeValue : "")
+            }
             if let rendering = layoutRendering(
                 for: modifier, isActive: isActive, content: content, extraClasses: classes,
                 warn: warn)
             {
-                return .element(rendering)
+                return .element(withTransition(rendering, context.transition))
             }
             if let focused = modifier as? FocusedModifier {
                 return .builtinModifier(
@@ -685,6 +745,17 @@ final class ViewGraph: DependencyReader {
             publish(modifier, for: index)
             let child = mount(content, parent: index, in: context, before: before)
             nodes[index.raw]?.children = [child]
+        case .animationModifier(let content, _, let value):
+            // A view's first appearance isn't a change, so nothing animates.
+            set(index, kind: .animation(value: value))
+            let child = mount(content, parent: index, in: context, before: before)
+            nodes[index.raw]?.children = [child]
+        case .transitionModifier(let content, let transition):
+            set(index, kind: .modifier)
+            var inner = context
+            inner.transition = transition.isEmpty ? nil : transition
+            let child = mount(content, parent: index, in: inner, before: before)
+            nodes[index.raw]?.children = [child]
         case .lifecycle(let content, let modifier):
             set(index, kind: .lifecycle)
             nodes[index.raw]?.lifecycle = modifier
@@ -803,6 +874,12 @@ final class ViewGraph: DependencyReader {
             return
         }
         let isDirty = forced || dirty.contains(ref)
+        if isDirty, let animation = animatedInvalidations.removeValue(forKey: ref) {
+            animating(animation, scope: context.hostParent) {
+                update(index, with: view, in: context, forced: true)
+            }
+            return
+        }
         let reasons = isDirty ? renderReasons.removeValue(forKey: ref) ?? [] : [.parent]
         if case .composite = node.kind, !isDirty, context.modifierContents.isEmpty,
             node.context.classes == context.classes,
@@ -855,7 +932,7 @@ final class ViewGraph: DependencyReader {
                 update(child, with: branch, in: context)
             } else {
                 set(index, kind: .conditional(isTrue: isTrue))
-                replace(child, with: branch, in: context)
+                replace(child, with: branch, in: context, leavingAs: wasTrue, enteringAs: isTrue)
             }
         case .optional(let wrapped):
             updateSingleChild(of: index, with: wrapped, in: context)
@@ -885,6 +962,23 @@ final class ViewGraph: DependencyReader {
         case .focusedValue(let content, let modifier):
             publish(modifier, for: index)
             updateSingleChild(of: index, with: content, in: context)
+        case .animationModifier(let content, let animation, let value):
+            var changed = false
+            if case .animation(let old) = node.kind {
+                changed = !valuesEqual(old, value)
+            }
+            set(index, kind: .animation(value: value))
+            if changed, let animation {
+                animating(animation, scope: context.hostParent) {
+                    updateSingleChild(of: index, with: content, in: context)
+                }
+            } else {
+                updateSingleChild(of: index, with: content, in: context)
+            }
+        case .transitionModifier(let content, let transition):
+            var inner = context
+            inner.transition = transition.isEmpty ? nil : transition
+            updateSingleChild(of: index, with: content, in: inner)
         case .lifecycle(let content, let modifier):
             if case .task(let oldID?, _, _)? = node.lifecycle?.kind,
                 case .task(let newID?, _, _) = modifier.kind, !valuesEqual(oldID, newID)
@@ -936,27 +1030,44 @@ final class ViewGraph: DependencyReader {
         of index: NodeIndex, with view: (any View)?, in context: Context
     ) {
         let existing = nodes[index.raw]?.children.first
+        let slot = ref(to: index).map { Slot(parent: $0, key: "content") }
         switch (existing, view) {
         case (let child?, let view?):
             update(child, with: view, in: context)
         case (let child?, nil):
-            unmount(child, removingHosts: true)
+            unmount(child, removingHosts: true, slot: slot)
             nodes[index.raw]?.children = []
         case (nil, let view?):
             let before = nextHost(after: index, inside: true)
-            let child = mount(view, parent: index, in: context, before: before)
+            let child =
+                slot.flatMap { revive(view, slot: $0, parent: index, in: context, before: before) }
+                ?? mount(view, parent: index, in: context, before: before)
             nodes[index.raw]?.children = [child]
         case (nil, nil):
             break
         }
     }
 
-    /// Replaces a node with a newly mounted one in the same position.
-    private func replace(_ index: NodeIndex, with view: any View, in context: Context) {
+    /// Replaces a node with a newly mounted one in the same position. A conditional names the
+    /// branches, so a branch still leaving can come back.
+    private func replace(
+        _ index: NodeIndex, with view: any View, in context: Context,
+        leavingAs oldKey: AnyHashable? = nil, enteringAs newKey: AnyHashable? = nil
+    ) {
         guard let node = nodes[index.raw] else { return }
         let before = nextHost(after: index, inside: false)
-        unmount(index, removingHosts: true)
-        let replacement = mount(view, parent: node.parent, in: context, before: before)
+        let parentRef = node.parent.flatMap(ref(to:))
+        unmount(
+            index, removingHosts: true,
+            slot: parentRef.flatMap { parent in oldKey.map { Slot(parent: parent, key: $0) } })
+        var revived: NodeIndex?
+        if let parent = node.parent, let parentRef, let newKey {
+            revived = revive(
+                view, slot: Slot(parent: parentRef, key: newKey), parent: parent, in: context,
+                before: before)
+        }
+        let replacement =
+            revived ?? mount(view, parent: node.parent, in: context, before: before)
         if let parent = node.parent, let siblings = nodes[parent.raw]?.children {
             nodes[parent.raw]?.children = siblings.map { $0 == index ? replacement : $0 }
         } else {
@@ -1027,7 +1138,9 @@ final class ViewGraph: DependencyReader {
                 keptIDs.append(id)
                 keptChildren.append(child)
             } else {
-                unmount(child, removingHosts: true)
+                unmount(
+                    child, removingHosts: true,
+                    slot: ref(to: index).map { Slot(parent: $0, key: id) })
             }
         }
         nodes[index.raw]?.children = keptChildren
@@ -1062,7 +1175,12 @@ final class ViewGraph: DependencyReader {
                     }
                 }
             } else {
-                child = mount(item.view, parent: index, in: context, before: before)
+                child =
+                    ref(to: index).flatMap { parent in
+                        revive(
+                            item.view, slot: Slot(parent: parent, key: item.id), parent: index,
+                            in: context, before: before)
+                    } ?? mount(item.view, parent: index, in: context, before: before)
             }
             if let first = firstHost(of: child) {
                 before = first
@@ -1083,6 +1201,7 @@ final class ViewGraph: DependencyReader {
         var inner = context
         inner.hostParent = host
         inner.classes = []
+        inner.transition = nil
         if rendering.takesFocus {
             inner.focus = nil
         }
@@ -1482,7 +1601,10 @@ final class ViewGraph: DependencyReader {
 
     // MARK: Unmounting
 
-    private func unmount(_ index: NodeIndex, removingHosts: Bool) {
+    private func unmount(_ index: NodeIndex, removingHosts: Bool, slot: Slot? = nil) {
+        if removingHosts, segment != nil, startLeaving(index, slot: slot) {
+            return
+        }
         if removingHosts {
             // An open dialog is closed before it goes, so the page returns the focus to where it
             // was before the dialog opened.
@@ -1506,11 +1628,17 @@ final class ViewGraph: DependencyReader {
     /// descendants of a removed element by itself, so no ops are needed below the top.
     private func release(_ index: NodeIndex) {
         guard let node = nodes[index.raw] else { return }
+        if let ref = ref(to: index), let record = leavingNodes.removeValue(forKey: ref) {
+            for host in record.waiting {
+                leaving[host] = nil
+            }
+        }
         if case .element(let element) = node.kind {
             for handler in element.handlers.values {
                 handlers[handler] = nil
             }
             hostIndex[element.host] = nil
+            releaseLeaving(inside: element.host)
             layoutDirty.remove(element.host)
             if element.description.kind == "dialog" {
                 openDialogs.removeAll { $0 == index }
@@ -1543,6 +1671,130 @@ final class ViewGraph: DependencyReader {
         nodes[index.raw] = nil
         generations[index.raw] &+= 1
         freeSlots.append(index.raw)
+    }
+
+    // MARK: Animation
+
+    /// Emits the ops `work` causes in an animated segment of the frame, scoped to the
+    /// subtree of `scope`, then returns to the segment around it.
+    private func animating(_ animation: Animation, scope: NodeID, _ work: () -> Void) {
+        let previous = segment
+        let next = Segment(scope: scope, animation: animation)
+        if previous != next {
+            emit(next)
+        }
+        segment = next
+        work()
+        segment = previous
+        if previous != next {
+            emit(previous)
+        }
+    }
+
+    private func emit(_ segment: Segment?) {
+        builder.animate(
+            segment?.scope ?? .null, duration: segment?.animation.duration,
+            bounce: segment?.animation.bounce)
+    }
+
+    /// Starts a node leaving instead of removing it, in an animated segment: its elements play
+    /// their exit transitions, and the node is kept, frozen, until the page reports them left.
+    /// Returns `false` for a node that is removed at once.
+    private func startLeaving(_ index: NodeIndex, slot: Slot?) -> Bool {
+        let elements = hosts(of: index)
+        guard !elements.isEmpty, let ref = ref(to: index),
+            // A dialog in the page's top layer closes at once.
+            !openDialogs.contains(where: { isInside($0, index) })
+        else { return false }
+        for host in elements {
+            builder.leave(host)
+            leaving[host] = ref
+        }
+        leavingNodes[ref] = Leaving(node: index, slot: slot, waiting: Set(elements))
+        nodes[index.raw]?.parent = nil
+        if let hostParent = nodes[index.raw]?.context.hostParent {
+            layoutDirty.insert(hostParent)
+        }
+        return true
+    }
+
+    /// Whether a node is in a subtree that is leaving.
+    private func isLeaving(_ index: NodeIndex) -> Bool {
+        guard !leavingNodes.isEmpty else { return false }
+        var top = index
+        while let parent = nodes[top.raw]?.parent {
+            top = parent
+        }
+        return ref(to: top).map { leavingNodes[$0] != nil } ?? false
+    }
+
+    /// Brings back a node still leaving from `slot`, if one of the same type is, in place of
+    /// mounting `view`: its elements return to the page and the node renders `view`, keeping
+    /// its state.
+    private func revive(
+        _ view: any View, slot: Slot, parent: NodeIndex, in context: Context, before: NodeID
+    ) -> NodeIndex? {
+        guard
+            let (ref, record) = leavingNodes.first(where: { entry in
+                entry.value.slot == slot
+                    && nodes[entry.value.node.raw].map { type(of: $0.view) == type(of: view) }
+                        == true
+            })
+        else { return nil }
+        leavingNodes[ref] = nil
+        for host in hosts(of: record.node) {
+            leaving[host] = nil
+            builder.insert(host, into: context.hostParent, before: before)
+        }
+        attach(record.node, to: parent, hostParent: context.hostParent)
+        layoutDirty.insert(context.hostParent)
+        // It didn't follow its dependencies while it was leaving, so all of it renders again.
+        markDirty(record.node)
+        update(record.node, with: view, in: context, forced: true)
+        return record.node
+    }
+
+    private func markDirty(_ index: NodeIndex) {
+        guard let node = nodes[index.raw] else { return }
+        if let ref = ref(to: index) {
+            dirty.insert(ref)
+        }
+        for child in node.children {
+            markDirty(child)
+        }
+    }
+
+    /// Frees the nodes whose elements the page reports have finished leaving, once all of a
+    /// node's elements have.
+    func finishLeaving(_ elements: [NodeID]) {
+        for host in elements {
+            guard let ref = leaving.removeValue(forKey: host), var record = leavingNodes[ref]
+            else { continue }
+            record.waiting.remove(host)
+            guard record.waiting.isEmpty else {
+                leavingNodes[ref] = record
+                continue
+            }
+            leavingNodes[ref] = nil
+            for element in hosts(of: record.node) {
+                builder.remove(element)
+            }
+            if let hostParent = nodes[record.node.raw]?.context.hostParent {
+                layoutDirty.insert(hostParent)
+            }
+            release(record.node)
+        }
+    }
+
+    /// Frees the leaving nodes inside an element being freed: the page forgets them with it.
+    private func releaseLeaving(inside host: NodeID) {
+        guard !leavingNodes.isEmpty else { return }
+        let orphans = leavingNodes.values.filter {
+            nodes[$0.node.raw]?.context.hostParent == host
+        }
+        for orphan in orphans {
+            release(orphan.node)
+        }
     }
 
     // MARK: Positions

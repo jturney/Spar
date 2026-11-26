@@ -72,3 +72,23 @@ import Testing
         }
     }
 }
+
+@Suite struct AnimationSegmentTests {
+    @Test func segmentsThatChangeNothingAreLeftOut() {
+        var builder = PatchBatchBuilder()
+        builder.animate(NodeID(1), duration: 0.5, bounce: 0)
+        builder.animate(.null)
+        builder.remove(NodeID(2))
+        builder.animate(NodeID(1), duration: 0.5, bounce: 0)
+        builder.leave(NodeID(3))
+        builder.animate(NodeID(1), duration: 0.5, bounce: 0)
+        builder.leave(NodeID(4))
+        builder.animate(.null)
+        #expect(
+            builder.takeFrame().ops == [
+                .remove(NodeID(2)),
+                .animate(scope: NodeID(1), duration: .float(0.5), bounce: .float(0)),
+                .leave(NodeID(3)), .leave(NodeID(4)),
+            ])
+    }
+}

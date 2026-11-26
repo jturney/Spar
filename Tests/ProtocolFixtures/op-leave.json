@@ -1,0 +1,7 @@
+{
+  "description": "leave starts an element leaving; remove frees it later.",
+  "ops": [
+    { "op": "leave", "node": 2 },
+    { "op": "remove", "node": 2 }
+  ]
+}

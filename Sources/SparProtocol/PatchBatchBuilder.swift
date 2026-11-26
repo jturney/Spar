@@ -28,9 +28,36 @@ public struct PatchBatchBuilder: Sendable {
     public init() {}
 
     /// Returns the ops appended so far as a frame and starts the next one.
+    ///
+    /// An `animate` that changes nothing before the next one or the frame's end is left out,
+    /// as is one that repeats the segment already open.
     public mutating func takeFrame() -> PatchFrame {
         defer { ops = [] }
-        return PatchFrame(ops: ops)
+        var kept: [PatchOp] = []
+        kept.reserveCapacity(ops.count)
+        var pending: PatchOp?
+        var open: PatchOp?
+        for op in ops {
+            if case .animate = op {
+                pending = op
+                continue
+            }
+            if let segment = pending {
+                pending = nil
+                let closes: Bool
+                if case .animate(let scope, _, _) = segment {
+                    closes = scope == .null
+                } else {
+                    closes = false
+                }
+                if closes ? open != nil : segment != open {
+                    kept.append(segment)
+                    open = closes ? nil : segment
+                }
+            }
+            kept.append(op)
+        }
+        return PatchFrame(ops: kept)
     }
 
     /// Appends ``PatchOp/create(_:kind:)``.
@@ -95,6 +122,20 @@ public struct PatchBatchBuilder: Sendable {
     /// Appends ``PatchOp/setInputValue(_:value:seq:)``.
     public mutating func setInputValue(_ node: NodeID, value: String, seq: UInt64) {
         ops.append(.setInputValue(node, value: intern(value), seq: seq))
+    }
+
+    /// Appends ``PatchOp/animate(scope:duration:bounce:)``; `nil` duration and bounce use the
+    /// motion tokens, and a `scope` of ``NodeID/null`` ends animation.
+    public mutating func animate(_ scope: NodeID, duration: Double? = nil, bounce: Double? = nil) {
+        ops.append(
+            .animate(
+                scope: scope, duration: duration.map { .float($0) } ?? .null,
+                bounce: bounce.map { .float($0) } ?? .null))
+    }
+
+    /// Appends ``PatchOp/leave(_:)``.
+    public mutating func leave(_ node: NodeID) {
+        ops.append(.leave(node))
     }
 
     private mutating func intern(_ string: String) -> StringID {

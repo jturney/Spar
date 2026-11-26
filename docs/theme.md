@@ -15,9 +15,9 @@ Zero, unitless numbers and percentages are allowed.
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
 | Elevation | `--spar-shadow-1`, `--spar-shadow-2`, and `--spar-shadow-3` for dialogs |
-| Controls | control height and padding, field width, switch size, focus ring width and offset, `--spar-table-row-height`, and `--spar-chart-line-width` and `--spar-chart-point-radius` |
+| Controls | control height and padding, field width, switch size, focus ring width and offset, `--spar-table-row-height`, and `--spar-chart-line-width`, `--spar-chart-point-radius` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
 | Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-sheet-width` and `--spar-alert-width` |
-| Motion | `--spar-duration-fast` and `--spar-easing-standard`; durations are 0 when the OS asks for reduced motion |
+| Motion | `--spar-duration-fast` and `--spar-easing-standard`, and the spring of `Animation.default`, `--spar-motion-spring-duration` and `--spar-motion-spring-bounce` (`docs/motion.md`); durations are 0 when the OS asks for reduced motion |
 
 ## Color schemes
 

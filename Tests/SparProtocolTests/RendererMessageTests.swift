@@ -77,6 +77,12 @@ import Testing
                 == .input(#"{"year":2026}"#))
         #expect(try RendererMessage(json: #"{"t":"end"}"#) == .end)
         #expect(
+            try RendererMessage(json: #"{"t":"left","nodes":[12,40]}"#)
+                == .left([NodeID(12), NodeID(40)]))
+        #expect(throws: MessageError.invalidField("nodes")) {
+            try RendererMessage(json: #"{"t":"left","nodes":[1]}"#)
+        }
+        #expect(
             try RendererMessage(json: #"{"t":"event","h":42,"kind":"click"}"#)
                 == .event(.init(handler: HandlerID(42), kind: "click")))
         #expect(

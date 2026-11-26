@@ -7,6 +7,7 @@
  */
 import { eventMessage, type InputState } from "./events.ts";
 import { type Op, ProtocolError, type Value } from "./protocol.ts";
+import { Motion } from "./motion.ts";
 import { LayoutOverlay } from "./overlay.ts";
 import { type PluginRegistry, pluginTag } from "./registry.ts";
 
@@ -172,6 +173,8 @@ export class Session {
   /** The attributes and styles frames set on the root, removed when the session closes. */
   private readonly rootAttributes = new Set<string>();
   private readonly rootStyles = new Set<string>();
+  /** Animated segments, entering and leaving elements. */
+  private readonly motion: Motion;
 
   constructor(
     root: Element,
@@ -186,6 +189,7 @@ export class Session {
     this.embedding = embedding;
     this.slots = embedding === undefined ? slots : undefined;
     this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
+    this.motion = new Motion({ send }, root);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
     // return the focus; the clicked element stands in.
     this.clickListener = (event) => {
@@ -258,6 +262,7 @@ export class Session {
         failures.push(failure);
       }
     });
+    this.motion.finishFrame();
     this.reportSlots();
     return failures;
   }
@@ -395,6 +400,7 @@ export class Session {
           const element = this.document.createElement(pluginTag(kind));
           this.nodes.set(op.node, record(element, kind));
           this.usedIDs.add(op.node);
+          this.motion.noteCreated(element);
           this.loadPlugin(plugin[1] ?? "", pluginTag(kind));
           return;
         }
@@ -405,6 +411,7 @@ export class Session {
             : this.document.createElement(kind);
         this.nodes.set(op.node, record(dom, kind));
         this.usedIDs.add(op.node);
+        this.motion.noteCreated(dom);
         return;
       }
       case "createText":
@@ -451,6 +458,9 @@ export class Session {
         this.nodes.get(child.parent)?.children.delete(op.child);
         parent.children.add(op.child);
         child.parent = op.parent;
+        if (child.kind !== TEXT_KIND) {
+          this.motion.inserted(child.dom as Element, parent.dom as Element);
+        }
         return;
       }
       case "remove": {
@@ -622,7 +632,40 @@ export class Session {
         }
         return;
       }
+      case "animate": {
+        const scope = op.scope === 0 ? null : this.element(op.scope);
+        this.motion.segment(scope, () => this.elementsIn(op.scope), {
+          duration: this.number(op.duration),
+          bounce: this.number(op.bounce),
+        });
+        return;
+      }
+      case "leave":
+        this.motion.leave(this.element(op.node), op.node);
+        return;
     }
+  }
+
+  /** The Swift-made elements in a node's subtree, the node first, each with its parent. */
+  private elementsIn(id: number): { element: Element; parent: Element | null }[] {
+    const found: { element: Element; parent: Element | null }[] = [];
+    const visit = (node: number, parent: Element | null) => {
+      const record = this.nodes.get(node);
+      if (!record || record.kind === TEXT_KIND) {
+        return;
+      }
+      const element = record.dom as Element;
+      found.push({ element, parent });
+      for (const child of record.children) {
+        visit(child, element);
+      }
+    };
+    visit(id, null);
+    return found;
+  }
+
+  private number(value: Value): number | null {
+    return value.type === "int" || value.type === "float" ? value.value : null;
   }
 
   private setProp(element: Element, key: string, value: JSValue, offset: number): ProtocolError | undefined {
@@ -683,6 +726,9 @@ export class Session {
       return;
     }
     this.nodes.delete(id);
+    if (node.kind !== TEXT_KIND) {
+      this.motion.forget(node.dom as Element);
+    }
     if (this.slotNodes.has(node.dom as Element)) {
       this.changedSlots.add(node.dom as Element);
     }
@@ -848,6 +894,26 @@ class Stage {
           throw new ProtocolError("wrongNodeType", offset, `setInputValue on node ${op.node}`);
         }
         this.string(op.value, offset);
+        return;
+      case "animate": {
+        if (op.scope !== 0) {
+          this.element(op.scope, offset);
+        }
+        const duration = this.value(op.duration, offset);
+        const bounce = this.value(op.bounce, offset);
+        const valid = (duration === null && bounce === null)
+          || (typeof duration === "number" && Number.isFinite(duration) && duration >= 0
+            && typeof bounce === "number" && Number.isFinite(bounce));
+        if (!valid) {
+          throw new ProtocolError("invalidValue", offset, "animate takes a duration of at least 0 and a bounce, or neither");
+        }
+        return;
+      }
+      case "leave":
+        this.element(op.node, offset);
+        if (op.node === ROOT_NODE) {
+          throw new ProtocolError("invalidInsert", offset, "the root cannot leave");
+        }
         return;
     }
   }

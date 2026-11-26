@@ -159,6 +159,8 @@ public final class RendererConnection {
                     event: EventPayload(
                         kind: "resize", size: Size(width: report.width, height: report.height)))
             }
+        case .left(let nodes):
+            runtime?.finishLeaving(nodes)
         case .error(let code, let offset, let detail):
             report(.error, "the renderer rejected a frame: \(code) at \(offset): \(detail)")
         case .input, .end:
