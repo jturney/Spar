@@ -347,19 +347,40 @@ func classes(for modifier: any ViewModifier) -> [String]? {
     return nil
 }
 
-/// The name of a shortcut, as the renderer names a key combination: the modifiers in the order
-/// alt, ctrl, meta, shift, then the key, joined with `+`.
-func shortcutName(_ shortcut: KeyboardShortcut) -> String {
+/// The modifiers a shortcut means on a platform. `.command` is the platform's primary modifier:
+/// ⌘ on Apple's, Ctrl on the others, where a shortcut with both `.command` and `.control` adds
+/// Shift instead, so it stays apart from the one with Ctrl alone.
+package func resolvedModifiers(
+    _ modifiers: EventModifiers, on platform: RendererPlatform
+) -> EventModifiers {
+    guard platform == .other, modifiers.contains(.command) else { return modifiers }
+    var resolved = modifiers
+    resolved.remove(.command)
+    if modifiers.contains(.control) {
+        resolved.insert(.shift)
+    }
+    resolved.insert(.control)
+    return resolved
+}
+
+/// The name of a shortcut on a platform, as the renderer names a key combination: the modifiers
+/// in the order alt, ctrl, meta, shift, then the key, joined with `+`.
+package func shortcutName(_ shortcut: KeyboardShortcut, on platform: RendererPlatform) -> String {
+    let modifiers = resolvedModifiers(shortcut.modifiers, on: platform)
     var parts: [String] = []
-    if shortcut.modifiers.contains(.option) { parts.append("alt") }
-    if shortcut.modifiers.contains(.control) { parts.append("ctrl") }
-    if shortcut.modifiers.contains(.command) { parts.append("meta") }
-    if shortcut.modifiers.contains(.shift) { parts.append("shift") }
+    if modifiers.contains(.option) { parts.append("alt") }
+    if modifiers.contains(.control) { parts.append("ctrl") }
+    if modifiers.contains(.command) { parts.append("meta") }
+    if modifiers.contains(.shift) { parts.append("shift") }
     let key: String =
         switch shortcut.key.character {
         case "\r": "enter"
         case "\u{1B}": "escape"
         case "\u{08}": "backspace"
+        case "\u{F700}": "arrowup"
+        case "\u{F701}": "arrowdown"
+        case "\u{F702}": "arrowleft"
+        case "\u{F703}": "arrowright"
         case " ": "space"
         case let character: String(character).lowercased()
         }

@@ -17,6 +17,7 @@ jobs:
   native-macos:
     name: Native (macOS)
     runs-on: macos-26
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -48,11 +49,27 @@ jobs:
         run: swift format lint --strict --recursive --parallel Package.swift Sources Tests Examples
 
   native-linux:
-    name: Native (Ubuntu)
+    name: Native (Ubuntu, with the GTK host)
     runs-on: ubuntu-24.04
     container: swift:6.4.2-noble
+    timeout-minutes: 30
+    env:
+      # The container has no bubblewrap or GPU: WebKit's sandbox and accelerated drawing are off.
+      WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
+      WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      GDK_BACKEND: x11
+      # A GLib critical is a bug, so it stops the test.
+      G_DEBUG: fatal-criticals
     steps:
       - uses: actions/checkout@v7
+
+      - name: Install GTK 4, WebKitGTK and a virtual display
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libgtk-4-dev libwebkitgtk-6.0-dev pkg-config xvfb xauth dbus-x11 \
+            at-spi2-core fonts-dejavu-core imagemagick
 
       - name: Check toolchain matches .swift-version
         run: swift --version 2>&1 | tee /dev/stderr | grep -qF "version $(cat .swift-version) ("
@@ -60,8 +77,46 @@ jobs:
       - name: Build
         run: swift build --build-tests -Xswiftc -warnings-as-errors
 
-      - name: Test
-        run: swift test --skip-build
+      # Each GTK test runs as its own step, finishing in seconds, with a limit that stops a hang
+      # in time to name it; stdbuf keeps the runner's output flowing through a kill.
+      - name: "GTK: a page renders and answers clicks"
+        timeout-minutes: 3
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter aPageRendersItsViewAndAnswersClicks
+
+      - name: "GTK: the page navigates nowhere else"
+        timeout-minutes: 3
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter thePageNavigatesNowhereElse
+
+      - name: "GTK: a form takes typing, toggles, lists, sheets and its plugin's fields"
+        timeout-minutes: 3
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter aFormTakesTypingTogglesListsSheetsAndItsPluginsFields
+
+      - name: "GTK: the Counter app runs on GTK's main loop"
+        timeout-minutes: 3
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter theCounterAppRunsOnGTKsMainLoop
+
+      - name: "GTK: the menu bar"
+        timeout-minutes: 3
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkMenuTests
+
+      - name: "GTK: windows"
+        timeout-minutes: 3
+        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkWindowTests
+
+      - name: "GTK: screenshots of the examples"
+        timeout-minutes: 5
+        run: timeout 240 xvfb-run -a -s "-screen 0 1280x860x24 -br" dbus-run-session -- sh scripts/linux-screenshots.sh linux-screenshots
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-screenshots
+          path: linux-screenshots/*.png
+          if-no-files-found: ignore
+
+      - name: Test everything else
+        timeout-minutes: 10
+        run: swift test --skip-build --skip SparHostGTKTests --skip GtkMenuTests
 
       - name: Test release-build diagnostics
         run: swift test -c release --filter IdentityWarningTests
@@ -72,6 +127,7 @@ jobs:
   renderer:
     name: Renderer
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: Renderer
@@ -100,6 +156,7 @@ jobs:
   wasm:
     name: Wasm
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     container: swift:6.4.2-noble
     steps:
       - uses: actions/checkout@v7
@@ -158,6 +215,7 @@ jobs:
   browser:
     name: Browser
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     needs: wasm
     defaults:
       run:

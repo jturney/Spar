@@ -86,6 +86,12 @@
         /// Scripts run in every load of the page, by name, so one can be replaced alone.
         private var pageScripts: [String: String] = [:]
 
+        /// Whether the page has fetched its first frames: it said hello, the app mounted, and the
+        /// renderer has what it draws.
+        package private(set) var isReady = false
+        /// Runs once, when the page has fetched its first frames.
+        package var onReady: (@MainActor () -> Void)?
+
         /// Creates a server for the app whose root view `makeRoot` returns.
         package init(
             scheduler: any FrameScheduler = TaskFrameScheduler(),
@@ -191,7 +197,21 @@
 
         /// A message the app's own session posted.
         package func receive(_ text: String) {
+            if Self.traces, let kind = text.firstMatch(of: /"t":"([a-z]+)"/)?.1 {
+                Self.trace("message \(kind)")
+            }
             connection?.receive(text)
+        }
+
+        /// Whether `SPAR_TRACE` is set: then the server writes each request and message kind to
+        /// standard error, to see where a page that doesn't show stopped.
+        package static let traces = ProcessInfo.processInfo.environment["SPAR_TRACE"] != nil
+
+        /// Writes a line to standard error when `SPAR_TRACE` is set; hosts trace their own steps
+        /// with it too.
+        package static func trace(_ line: @autoclosure () -> String) {
+            guard traces else { return }
+            FileHandle.standardError.write(Data("[Spar] trace: \(line())\n".utf8))
         }
 
         /// A message an extension instance's session posted, with its session id.
@@ -303,6 +323,21 @@
             stream.queued = []
             stream.waiting = nil
             respond(request, status: 200, type: "application/octet-stream", body: body)
+            if stream === appStream, !isReady {
+                becomeReady()
+            }
+        }
+
+        /// Notes the page's first frames. With `SPAR_REPORT_READY` set in the environment, it also
+        /// writes `[Spar] ready` to standard error, so a script that launched the app knows it's
+        /// showing, which a window appearing doesn't tell it.
+        private func becomeReady() {
+            isReady = true
+            if ProcessInfo.processInfo.environment["SPAR_REPORT_READY"] != nil {
+                FileHandle.standardError.write(Data("[Spar] ready\n".utf8))
+            }
+            onReady?()
+            onReady = nil
         }
 
         /// Holds a fetch for a stream's frames, answering it at once if frames are waiting.
@@ -320,6 +355,9 @@
         /// Answers a request the page made of `app://`, now or, for the frames' fetch and an
         /// extension still starting, later.
         package func start(_ request: any SchemeRequest) {
+            if Self.traces {
+                Self.trace("request \(request.url?.absoluteString ?? "?")")
+            }
             guard let url = request.url, url.host == "spar" else {
                 respond(request, status: 404, type: "text/plain", body: Data())
                 return

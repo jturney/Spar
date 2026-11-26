@@ -140,6 +140,7 @@ public final class RendererConnection {
                 layoutOverlay: layoutOverlay,
                 // A browser page has no menus, so the page's own shortcut toggles the overlay.
                 overlayShortcut: mirrorsHistory,
+                platform: hello.platform,
                 plugins: plugins,
                 onRender: onRender,
                 onWarning: { report(.warning, $0) })

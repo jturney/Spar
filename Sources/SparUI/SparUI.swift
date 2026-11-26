@@ -11,6 +11,9 @@
 #elseif os(macOS)
     import SparHostAppKit
     import SparNative
+#elseif os(Linux)
+    import SparHostGTK
+    import SparNative
 #endif
 
 /// A Spar app: its scenes, and the entry point that runs them.
@@ -47,8 +50,9 @@ extension App {
     ///
     /// In WebAssembly, the page shows the first ``WindowGroup`` without a value type. On macOS,
     /// the app opens that group's window and the others on request, with the app's commands in
-    /// the menu bar. Other platforms' hosts come later; there, `main()` prints how to run the app
-    /// instead.
+    /// the menu bar. On Linux, it opens that group's window with GTK and WebKitGTK; menus and more
+    /// windows come later. Windows' host comes later too; there, `main()` prints how to run the
+    /// app instead.
     @MainActor public static func main() {
         #if os(WASI)
             let scenes = SceneContents(Self().body)
@@ -59,6 +63,8 @@ extension App {
             WasmHost.run(plugins: Self.plugins) { group.makeView(for: nil) ?? EmptyView() }
         #elseif os(macOS)
             DesktopApplication.run(name: Self.appName, plugins: Self.plugins) { Self().body }
+        #elseif os(Linux)
+            GtkApplicationHost.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #else
             print(
                 "\(Self.self) runs in the browser: build it with the Swift SDK for WebAssembly "
@@ -77,13 +83,13 @@ extension Extension {
     /// Runs the extension on the current platform's backend.
     ///
     /// In WebAssembly, the module serves every instance of its elements that the page opens. On
-    /// macOS, it's the helper process the desktop host launches, serving the instances over its
-    /// standard input and output. Other platforms' hosts come later; there, `main()` prints how
+    /// macOS and Linux, it's the helper process the desktop host launches, serving the instances
+    /// over its standard input and output. Windows' host comes later; there, `main()` prints how
     /// to build the extension instead.
     @MainActor public static func main() {
         #if os(WASI)
             WasmExtensionHost.run(Self.self)
-        #elseif os(macOS)
+        #elseif os(macOS) || os(Linux)
             ExtensionHelper.run(Self.self)
         #else
             print(

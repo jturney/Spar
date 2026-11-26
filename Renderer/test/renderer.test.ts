@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { Renderer } from "../src/renderer.ts";
+import { platformOf, Renderer } from "../src/renderer.ts";
 import type { Op } from "../src/protocol.ts";
 import { encodeFrame, FrameBuilder } from "./encode.ts";
 import { FakeElement, FakeEvent, serialize, setup } from "./fake-dom.ts";
@@ -62,7 +62,19 @@ describe("hello", () => {
   test("start sends hello with the protocol range, no plugins, and the location", () => {
     const { renderer, messages } = makeRenderer();
     renderer.start();
-    assert.deepEqual(messages, [{ t: "hello", protocol: [2, 2], plugins: [], location: "" }]);
+    assert.deepEqual(messages, [{ t: "hello", protocol: [2, 2], plugins: [], platform: "apple", location: "" }]);
+  });
+
+  test("hello names the platform, which decides what a shortcut's .command means", () => {
+    const window = (platform: string, userAgentData?: { platform: string }) =>
+      ({ navigator: { platform, userAgentData } }) as unknown as Window;
+    assert.equal(platformOf(window("MacIntel")), "apple");
+    assert.equal(platformOf(window("iPhone")), "apple");
+    assert.equal(platformOf(window("Linux x86_64")), "other");
+    assert.equal(platformOf(window("Win32")), "other");
+    assert.equal(platformOf(window("", { platform: "macOS" })), "apple");
+    assert.equal(platformOf(window("MacIntel", { platform: "Windows" })), "other", "userAgentData comes first");
+    assert.equal(platformOf(undefined), "apple", "a page that can't tell is taken to be Apple's");
   });
 });
 

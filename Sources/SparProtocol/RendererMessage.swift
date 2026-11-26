@@ -26,16 +26,19 @@ public enum RendererMessage: Equatable, Sendable {
         public var location: String
         /// The extension instance this session renders, or `nil` for an app's own session.
         public var instance: Instance?
+        /// The platform the page runs on, which decides the keys a shortcut's `.command` means.
+        public var platform: RendererPlatform
 
         /// Creates the fields of a `hello` message.
         public init(
             versions: ClosedRange<Int>, plugins: [String] = [], location: String = "",
-            instance: Instance? = nil
+            instance: Instance? = nil, platform: RendererPlatform = .apple
         ) {
             self.versions = versions
             self.plugins = plugins
             self.location = location
             self.instance = instance
+            self.platform = platform
         }
     }
 
@@ -132,10 +135,20 @@ public enum RendererMessage: Equatable, Sendable {
             case (nil, _): throw .missingField("instance")
             case (_, nil): throw .missingField("element")
             }
+            let platform: RendererPlatform
+            switch try reader.optionalString("platform") {
+            case nil: platform = .apple
+            case let name?:
+                guard let known = RendererPlatform(rawValue: name) else {
+                    throw .invalidField("platform")
+                }
+                platform = known
+            }
             self = .hello(
                 Hello(
                     versions: low...high, plugins: plugins ?? [],
-                    location: try reader.optionalString("location") ?? "", instance: instance))
+                    location: try reader.optionalString("location") ?? "", instance: instance,
+                    platform: platform))
         case "event":
             let handler = try reader.integer("h", in: 1...Int64(WireLimits.maxUnsigned))
             let mods = try reader.optionalArray("mods")?.map { value throws(MessageError) in
@@ -255,4 +268,13 @@ private struct FieldReader {
         else { throw .invalidField(field) }
         return Int64(number)
     }
+}
+
+/// The platform a page runs on, as `hello` names it: what a keyboard shortcut's `.command`
+/// means there.
+public enum RendererPlatform: String, Equatable, Sendable {
+    /// macOS or iOS, where `.command` is ⌘.
+    case apple
+    /// Every other platform, Linux and Windows among them, where `.command` is Ctrl.
+    case other
 }

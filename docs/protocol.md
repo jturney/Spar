@@ -58,7 +58,7 @@ payload     sequence of ops, applied in order
 ## Messages (renderer → Swift), UTF-8 JSON
 
 ```text
-{"t":"hello","protocol":[2,2],"plugins":["charts"],"location":"#/[...]"}   sent once at start
+{"t":"hello","protocol":[2,2],"plugins":["charts"],"platform":"apple","location":"#/[...]"}   sent once at start
 {"t":"hello","protocol":[2,2],"plugins":[],"instance":"x1","element":"reports/summary"}
 {"t":"input","value":"{\"year\":2026}"}
 {"t":"end"}
@@ -182,6 +182,8 @@ Events are forwarded as described in "Event messages".
 For those listeners only:
 
 - Swift lists the active shortcuts in the root's `data-spar-shortcuts` attribute, separated by spaces.
+  What a shortcut's `.command` modifier means comes from `hello`'s `platform`: `meta` (⌘) where it's `apple`, and `ctrl` where it's `other`, where a shortcut with both `.command` and `.control` takes `ctrl+shift` instead, so it stays apart from the one with Control alone.
+  The renderer names the platform from `navigator.userAgentData.platform`, or else `navigator.platform`: macOS and iOS are `apple`, everything else `other`; a page that can't tell, and a `hello` without the field, are `apple`.
   A combination is named by its held modifiers in the order `alt`, `ctrl`, `meta`, `shift`, then the key, joined with `+`: a single character lowercased, Space as `space`, and other keys by their DOM `key` value lowercased (`meta+s`, `meta+shift+n`, `enter`).
   With Option (`alt`) held, a letter or digit is named by the key pressed, from the DOM `code`, since macOS types another character for it (Option-L types `¬`, but the combination is `alt+ctrl+meta+l`).
 - The renderer forwards only the combinations in that list, read when the key is pressed, and calls `preventDefault` for each one it forwards, so the browser's own action for it (such as Save for Command-S) doesn't run.
@@ -279,5 +281,5 @@ The renderer rejects frames with a version it doesn't support and sends an `erro
 New ops or fields mean a version bump.
 Swift doesn't send patches until it has the `hello` message.
 
-**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`; then plugin elements as custom elements, calls to their own methods, the `pluginLoadFailed` error, and `hello`'s `plugins` as the loadable namespaces; then extension instance sessions: `hello`'s `instance` and `element`, the `input` and `end` messages, and `emitEvent`; then `value` for any custom event whose `detail` is a string; then motion: the `animate` and `leave` ops, the `left` message, and `data-spar-transition`.
+**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`; then plugin elements as custom elements, calls to their own methods, the `pluginLoadFailed` error, and `hello`'s `plugins` as the loadable namespaces; then extension instance sessions: `hello`'s `instance` and `element`, the `input` and `end` messages, and `emitEvent`; then `value` for any custom event whose `detail` is a string; then `hello`'s `platform`, which decides what a shortcut's `.command` means; then motion: the `animate` and `leave` ops, the `left` message, and `data-spar-transition`.
 v2 stays open through phase 2, collecting that phase's additions, and is frozen when phase 2 ends.

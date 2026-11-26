@@ -252,6 +252,9 @@ final class ViewGraph: DependencyReader {
     /// The view or modifier type that owns each `@State` box, for the inspector.
     private var stateOwners: [ObjectIdentifier: String] = [:]
 
+    /// The platform the page runs on, which decides what a shortcut's `.command` means.
+    var platform: RendererPlatform = .apple
+
     var builder = PatchBatchBuilder()
     let warn: @MainActor (String) -> Void
     let diagnostics: RuntimeDiagnostics
@@ -1253,7 +1256,7 @@ final class ViewGraph: DependencyReader {
             if let topmost, !isInside(NodeIndex(raw: raw), topmost) {
                 continue
             }
-            let name = shortcutName(shortcut)
+            let name = shortcutName(shortcut, on: platform)
             if seen.insert(name).inserted {
                 shortcuts.append((name, NodeIndex(raw: raw)))
             }

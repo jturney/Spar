@@ -41,6 +41,7 @@ let package = Package(
                 .target(
                     name: "SparNative", condition: .when(platforms: [.macOS, .linux, .windows])),
                 .target(name: "SparHostAppKit", condition: .when(platforms: [.macOS])),
+                .target(name: "SparHostGTK", condition: .when(platforms: [.linux])),
             ]),
         // Native hosts. SparNative is what every one does, whatever its toolkit: serving the page
         // from app://, the frames, the renderer connection, extensions; Web/ holds the page and
@@ -51,13 +52,23 @@ let package = Package(
             dependencies: ["SparCore", "SparRuntime", "SparProtocol", "SparDevTools"],
             resources: [.copy("Web")]),
         .target(name: "SparWebKit", dependencies: ["SparNative"]),
+        // The Linux host: GTK 4 and WebKitGTK 6.0, through a small C module that pkg-config finds.
+        .systemLibrary(
+            name: "CGtk", pkgConfig: "gtk4 webkitgtk-6.0 libsoup-3.0",
+            providers: [.apt(["libgtk-4-dev", "libwebkitgtk-6.0-dev"])]),
+        .target(
+            name: "SparHostGTK",
+            dependencies: [
+                "SparCore", "SparRuntime", "SparNative",
+                .target(name: "CGtk", condition: .when(platforms: [.linux])),
+            ]),
         .target(
             name: "SparHostAppKit",
             dependencies: ["SparCore", "SparRuntime", "SparNative", "SparWebKit", "SparDevTools"]),
         .target(name: "SparHeadless", dependencies: ["SparRuntime", "SparProtocol"]),
         // The graph inspector, which the hosts install in debug builds only; nothing references
         // it in a release build, so it isn't linked there.
-        .target(name: "SparDevTools", dependencies: ["SparRuntime", "SparProtocol"]),
+        .target(name: "SparDevTools", dependencies: ["SparCore", "SparRuntime", "SparProtocol"]),
         // Updates for packaged macOS apps, opt-in; empty commands elsewhere.
         .target(
             name: "SparUpdates",
@@ -118,6 +129,15 @@ let package = Package(
             name: "SparDevToolsTests",
             dependencies: [
                 "SparDevTools", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol",
+            ]),
+        .testTarget(
+            name: "SparNativeTests", dependencies: ["SparNative", "SparCore", "SparRuntime"]),
+        .testTarget(
+            name: "SparHostGTKTests",
+            dependencies: [
+                "SparCore", "SparRuntime", "SparNative", "SparForms",
+                .target(name: "SparHostGTK", condition: .when(platforms: [.linux])),
+                .target(name: "CGtk", condition: .when(platforms: [.linux])),
             ]),
         .testTarget(
             name: "SparUpdatesTests", dependencies: ["SparUpdates", "SparCore", "SparHostAppKit"]),

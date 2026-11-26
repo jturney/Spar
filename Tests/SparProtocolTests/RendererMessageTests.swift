@@ -77,6 +77,15 @@ import Testing
                 == .input(#"{"year":2026}"#))
         #expect(try RendererMessage(json: #"{"t":"end"}"#) == .end)
         #expect(
+            try RendererMessage(json: #"{"t":"hello","protocol":[2,2],"platform":"other"}"#)
+                == .hello(.init(versions: 2...2, platform: .other)))
+        #expect(
+            try RendererMessage(json: #"{"t":"hello","protocol":[2,2]}"#)
+                == .hello(.init(versions: 2...2, platform: .apple)), "no platform is Apple's")
+        #expect(throws: MessageError.invalidField("platform")) {
+            try RendererMessage(json: #"{"t":"hello","protocol":[2,2],"platform":"amiga"}"#)
+        }
+        #expect(
             try RendererMessage(json: #"{"t":"left","nodes":[12,40]}"#)
                 == .left([NodeID(12), NodeID(40)]))
         #expect(throws: MessageError.invalidField("nodes")) {

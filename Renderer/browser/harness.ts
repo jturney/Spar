@@ -123,3 +123,17 @@ export async function openExample(page: Page, product: string, firstText: string
   await expect(page.getByText(firstText, { exact: true })).toBeVisible();
   return problems;
 }
+
+/**
+ * Makes the pages a test opens report a platform, as `navigator.platform` and
+ * `navigator.userAgentData` do: a page's `hello` names it, and it decides what a shortcut's
+ * `.command` means (⌘ on a Mac, Ctrl elsewhere), so tests pin it rather than inherit the
+ * runner's. The last call before a page loads wins.
+ */
+export async function emulatePlatform(page: Page, platform: "MacIntel" | "Linux x86_64" | "Win32"): Promise<void> {
+  await page.addInitScript((platform) => {
+    Object.defineProperty(Navigator.prototype, "platform", { configurable: true, get: () => platform });
+    const name = platform === "MacIntel" ? "macOS" : platform === "Win32" ? "Windows" : "Linux";
+    Object.defineProperty(Navigator.prototype, "userAgentData", { configurable: true, get: () => ({ platform: name }) });
+  }, platform);
+}

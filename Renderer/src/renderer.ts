@@ -63,7 +63,12 @@ export class Renderer {
   /** Sends the `hello` message Swift waits for before sending patches. */
   start(): void {
     const version = FrameHeader.protocolVersion;
-    const hello: Record<string, unknown> = { t: "hello", protocol: [version, version], plugins: this.registry.namespaces };
+    const hello: Record<string, unknown> = {
+      t: "hello",
+      protocol: [version, version],
+      plugins: this.registry.namespaces,
+      platform: platformOf(this.root.ownerDocument.defaultView),
+    };
     if (this.instance === undefined) {
       // The location lets Swift start on a deep link: the path in the URL's fragment.
       hello["location"] = this.root.ownerDocument.defaultView?.location.hash ?? "";
@@ -127,4 +132,18 @@ export class Renderer {
     }
     return errors;
   }
+}
+
+/**
+ * The platform the page runs on, as `hello` names it: `apple` on macOS and iOS, where a
+ * shortcut's `.command` is ⌘, and `other` everywhere else, where it's Ctrl. A page that can't
+ * tell, such as one without a navigator, is taken to be Apple's, as before the field existed.
+ */
+export function platformOf(window: Window | null | undefined): "apple" | "other" {
+  const navigator = window?.navigator as (Navigator & { userAgentData?: { platform?: string } }) | undefined;
+  const name = navigator?.userAgentData?.platform || navigator?.platform || "";
+  if (name === "") {
+    return "apple";
+  }
+  return /mac|iphone|ipad|ipod|ios/i.test(name) ? "apple" : "other";
 }

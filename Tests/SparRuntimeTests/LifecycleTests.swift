@@ -15,6 +15,17 @@ final class Journal {
     }
 }
 
+/// Waits, up to five seconds, for what a task does on its own: `settle()` waits for frames,
+/// but a cancelled task's cleanup, say, comes when its executor gets to it, which can be later
+/// on a busy machine.
+@MainActor
+private func eventually(_ condition: () -> Bool) async {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !condition(), ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+}
+
 @MainActor
 @Suite struct LifecycleTests {
     struct Inner: View {
@@ -131,11 +142,13 @@ final class Journal {
         // in either order, so only what happened is checked, not its order.
         try host.click(host.find(text: "Next"))
         try await host.settle()
+        await eventually { journal.entries.count >= 3 }
         #expect(Set(journal.entries) == ["load 1", "cancel 1", "load 2"])
         #expect(journal.entries.count == 3)
 
         try host.click(host.find(text: "Hide"))
         try await host.settle()
+        await eventually { journal.entries.count >= 4 }
         #expect(Set(journal.entries) == ["load 1", "cancel 1", "load 2", "cancel 2"])
         #expect(journal.entries.count == 4)
     }
@@ -181,6 +194,7 @@ final class Journal {
 
         journal.gate?.resume()
         try await host.settle()
+        await eventually { !journal.entries.isEmpty }
         #expect(journal.entries == ["wrote"], "the task did write")
         #expect(host.frames.count == frames, "no frame")
         #expect(host.passCount == passes, "no pass")

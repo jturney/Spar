@@ -22,6 +22,7 @@ describe("history and the title (protocol v2)", () => {
       t: "hello",
       protocol: [2, 2],
       plugins: [],
+      platform: "apple",
       location: '#/[{"record":{"_0":7}}]',
     });
   });

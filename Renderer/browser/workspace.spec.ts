@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { openExample } from "./harness.ts";
+import { emulatePlatform, openExample } from "./harness.ts";
 
 /**
  * Walks the Workspace example, built by `npm run example -- Workspace`, as a user would: the
@@ -17,6 +17,13 @@ const temperatures = (page: Page) =>
   page.getByRole("grid").getByRole("row").locator("[role=gridcell]:nth-child(2)").allInnerTexts();
 
 const degrees = (text: string) => Number(text.replace(/[^\d.-]/g, ""));
+
+
+// Shortcuts are tested as on a Mac, whatever the runner: a page's platform decides whether a
+// shortcut's .command is ⌘ or Ctrl.
+test.beforeEach(async ({ page }) => {
+  await emulatePlatform(page, "MacIntel");
+});
 
 test("Workspace: the sidebar's search narrows the stations, and a station opens its screen", async ({ page }) => {
   const problems = await openExample(page, "Workspace", "Choose a station");

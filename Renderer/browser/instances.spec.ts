@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 import { FrameBuilder } from "../test/encode.ts";
+import { emulatePlatform } from "./harness.ts";
 
 /**
  * Extension instance sessions in a real browser: an app's renderer and an instance's renderer,
@@ -89,13 +90,20 @@ async function withInstance(browserPage: Page): Promise<{ app: FrameBuilder; ins
   return { app, instance };
 }
 
+
+// Shortcuts are tested as on a Mac, whatever the runner: a page's platform decides whether a
+// shortcut's .command is ⌘ or Ctrl.
+test.beforeEach(async ({ page }) => {
+  await emulatePlatform(page, "MacIntel");
+});
+
 test("an app and an instance render side by side, each into its own root", async ({ page: browserPage }) => {
   await withInstance(browserPage);
   await expect(browserPage.locator("#root > button")).toHaveText("App");
   await expect(browserPage.locator("[data-spar-extension] > #instance.spar-root > button")).toHaveText("Inside");
   expect((await sent(browserPage, "app")).map((message) => message.t)).toEqual(["hello"]);
   expect(await sent(browserPage, "instance")).toEqual([
-    { t: "hello", protocol: [2, 2], plugins: [], instance: "x1", element: "reports/summary" },
+    { t: "hello", protocol: [2, 2], plugins: [], platform: "apple", instance: "x1", element: "reports/summary" },
   ]);
 });
 

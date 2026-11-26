@@ -188,3 +188,48 @@ import Testing
         #expect(host.tree.root.listeners["keydown"] == nil)
     }
 }
+
+@MainActor
+@Suite struct PlatformShortcutTests {
+    struct Editor: View {
+        var body: some View {
+            VStack {
+                Button("Save") {}.keyboardShortcut("s")
+                Button("Export") {}.keyboardShortcut("e", modifiers: [.command, .shift])
+                Button("Reload") {}.keyboardShortcut("r", modifiers: [.command, .control])
+                Button("Find") {}.keyboardShortcut("f", modifiers: .control)
+            }
+        }
+    }
+
+    private func shortcuts(_ host: HeadlessHost) -> [String] {
+        guard case .string(let names)? = host.tree.root.attributes["data-spar-shortcuts"] else {
+            return []
+        }
+        return names.split(separator: " ").map(String.init)
+    }
+
+    @Test func commandIsCommandOnApplesPlatforms() throws {
+        let host = HeadlessHost(
+            diagnostics: .off, focusedValues: nil, overlayShortcut: false, platform: .apple)
+        try host.mount(Editor())
+        #expect(shortcuts(host) == ["meta+s", "meta+shift+e", "ctrl+meta+r", "ctrl+f"])
+    }
+
+    @Test func commandIsControlElsewhereAndStaysApartFromControlAlone() throws {
+        let host = HeadlessHost(
+            diagnostics: .off, focusedValues: nil, overlayShortcut: false, platform: .other)
+        try host.mount(Editor())
+        #expect(shortcuts(host) == ["ctrl+s", "ctrl+shift+e", "ctrl+shift+r", "ctrl+f"])
+        #expect(try host.press("s", modifiers: ["ctrl"]))
+    }
+
+    @Test func theOverlaysShortcutIsControlAltShiftLElsewhere() throws {
+        let host = HeadlessHost(
+            diagnostics: .development, focusedValues: nil, overlayShortcut: true,
+            platform: .other)
+        try host.mount(Editor())
+        #expect(shortcuts(host).contains("alt+ctrl+shift+l"))
+        #expect(!shortcuts(host).contains { $0.contains("meta") })
+    }
+}

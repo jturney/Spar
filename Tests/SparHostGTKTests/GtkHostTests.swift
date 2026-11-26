@@ -1,0 +1,259 @@
+#if os(Linux)
+    import CGtk
+    import Foundation
+    import SparCore
+    import SparForms
+    import SparRuntime
+    import Testing
+
+    @testable import SparHostGTK
+    @testable import SparNative
+
+    private struct Counter: View {
+        @State private var count = 0
+
+        var body: some View {
+            VStack {
+                Text("Count: \(count)")
+                Button("Increment") { count += 1 }
+            }
+        }
+    }
+
+    /// FormDemo's pieces, in a view of the test's own: linking an example's executable target
+    /// into the tests would bring its `@main` too, which on Linux starts GTK's main loop.
+    private struct Profile: View {
+        @State private var name = ""
+        @State private var subscribed = false
+        @State private var items: [String] = []
+        @State private var editing = false
+        @State private var amount: Decimal?
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Profile").font(.title)
+                TextField("Name", text: $name)
+                Text(name.isEmpty ? "Hello!" : "Hello, \(name)!")
+                Toggle("Subscribe to updates", isOn: $subscribed)
+                if subscribed {
+                    Text("You'll get a summary every month.")
+                }
+                Button("Add item") { items.append("Item \(items.count + 1)") }
+                ForEach(items, id: \.self) { Text($0) }
+                CurrencyField("Monthly savings", value: $amount, currency: "USD")
+                Button("Edit name…") { editing = true }
+            }
+            .sheet(isPresented: $editing) {
+                Text("Editing \(name)")
+            }
+        }
+    }
+
+    /// Drives a real WebKitGTK web view in a GTK window, under a virtual display in CI. The test
+    /// runner owns the main thread's loop here, so the tests pump GTK's events while they wait.
+    @MainActor
+    @Suite(.serialized, .timeLimit(.minutes(2)))
+    struct GtkHostTests {
+        init() {
+            gtk_init()
+        }
+
+        /// Runs GTK's events until `condition` holds, or fails after `seconds`.
+        private func pump(
+            _ what: String, seconds: Double = 30, sourceLocation: SourceLocation = #_sourceLocation,
+            until condition: () async -> Bool
+        ) async {
+            let deadline = Date().addingTimeInterval(seconds)
+            while Date() < deadline {
+                // A bounded number of events per pass: while the page animates, GTK always has
+                // another, and an unbounded loop would never get back to the condition.
+                for _ in 0..<200 where g_main_context_iteration(nil, 0) != 0 {}
+                if await condition() {
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            Issue.record("timed out waiting for \(what)", sourceLocation: sourceLocation)
+        }
+
+        /// Runs a script in the page and returns its result as text.
+        private func evaluate(_ page: GtkPage, _ script: String) async -> String? {
+            var result: String??
+            page.evaluate(script) { result = .some($0) }
+            await pump("the script \(script)", seconds: 10) { result != nil }
+            return result ?? nil
+        }
+
+        @Test func aPageRendersItsViewAndAnswersClicks() async throws {
+            let window = GtkAppWindow(
+                application: nil, title: "Counter", plugins: [], root: Counter())
+            defer { window.close() }
+            let page = window.page
+            await pump("the first render") {
+                await evaluate(page, "document.body.innerText")?.contains("Count: 0") == true
+            }
+            _ = await evaluate(
+                page,
+                "[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Increment').click(); 'ok'"
+            )
+            await pump("the click's update") {
+                await evaluate(page, "document.body.innerText")?.contains("Count: 1") == true
+            }
+            #expect(
+                page.server.reports.filter { $0.level != .debug }.isEmpty, "\(page.server.reports)")
+        }
+
+        /// Opens a window showing `root`, waits for its first render, and returns it.
+        private func open(
+            _ root: any View, plugins: [any FrameworkPlugin.Type] = [], showing text: String
+        ) async -> GtkAppWindow {
+            let window = GtkAppWindow(application: nil, title: "Test", plugins: plugins, root: root)
+            await pump("the first render") {
+                await evaluate(window.page, "document.body.innerText")?.contains(text) == true
+            }
+            return window
+        }
+
+        @Test func aFormTakesTypingTogglesListsSheetsAndItsPluginsFields() async throws {
+            let window = await open(Profile(), plugins: [FormsPlugin.self], showing: "Profile")
+            defer { window.close() }
+            let page = window.page
+            let text = { await evaluate(page, "document.body.innerText") ?? "" }
+
+            // Typing reaches Swift, and Swift's answer comes back.
+            _ = await evaluate(
+                page,
+                """
+                const field = document.querySelector('input[aria-label="Name"], input');
+                field.focus();
+                field.value = 'Ada';
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+                'ok'
+                """)
+            await pump("the greeting") { await text().contains("Hello, Ada!") }
+
+            _ = await evaluate(page, "document.querySelector('[role=switch]').click(); 'ok'")
+            await pump("the toggle's content") {
+                await text().contains("You'll get a summary every month.")
+            }
+
+            let click = { (label: String) in
+                _ = await evaluate(
+                    page,
+                    "[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === '\(label)').click(); 'ok'"
+                )
+            }
+            await click("Add item")
+            await click("Add item")
+            await pump("two items") {
+                let shown = await text()
+                return shown.contains("Item 1") && shown.contains("Item 2")
+            }
+
+            // The Forms plugin's renderer loads from app://spar/plugins/ and defines its fields.
+            await pump("the Forms plugin's fields") {
+                await evaluate(
+                    page, "String(customElements.get('spar-forms-number') !== undefined)")
+                    == "true"
+            }
+
+            await click("Edit name…")
+            await pump("the sheet") {
+                await evaluate(page, "String(document.querySelector('dialog[open]') !== null)")
+                    == "true"
+            }
+            #expect(
+                page.server.reports.filter { $0.level != .debug }.isEmpty, "\(page.server.reports)")
+        }
+
+        /// Runs the real Counter app, whose GTK main loop runs Swift's main actor, and waits for
+        /// the page to report it fetched its first frames.
+        @Test func theCounterAppRunsOnGTKsMainLoop() async throws {
+            let directory = URL(fileURLWithPath: CommandLine.arguments[0])
+                .deletingLastPathComponent()
+            let executable = directory.appendingPathComponent("Counter")
+            try #require(
+                FileManager.default.isExecutableFile(atPath: executable.path),
+                "Counter isn't built next to the tests: swift build")
+            let process = Process()
+            process.executableURL = executable
+            var environment = ProcessInfo.processInfo.environment
+            environment["SPAR_REPORT_READY"] = "1"
+            environment["SPAR_TRACE"] = "1"
+            process.environment = environment
+            // Standard error goes to a file the test reads: on Linux, a pipe's readability handler
+            // can stop after its first chunk, which lost the app's later lines.
+            let log = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-counter-\(UUID().uuidString).log")
+            _ = FileManager.default.createFile(atPath: log.path, contents: nil)
+            let errors = try FileHandle(forWritingTo: log)
+            process.standardError = errors
+            let output = OutputLog(log)
+            try process.run()
+            try errors.close()
+            defer {
+                // Asked to quit, then killed if it hasn't within five seconds: a hung app must
+                // not hang the tests.
+                process.terminate()
+                let quitBy = Date().addingTimeInterval(5)
+                while process.isRunning, Date() < quitBy {
+                    usleep(50_000)
+                }
+                if process.isRunning {
+                    kill(process.processIdentifier, SIGKILL)
+                }
+                try? FileManager.default.removeItem(at: log)
+            }
+            let deadline = Date().addingTimeInterval(30)
+            while Date() < deadline, process.isRunning, !output.text.contains("[Spar] ready") {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            if !output.text.contains("[Spar] ready") {
+                print(
+                    "[test] the Counter app never became ready; it said:\n\(output.text)"
+                )
+            }
+            #expect(output.text.contains("[Spar] ready"), "the app said: \(output.text)")
+            #expect(process.isRunning, "the app quit: \(output.text)")
+            #expect(!output.text.contains("[Spar] error"), "\(output.text)")
+
+            // Asked to quit, as a desktop session ending asks, it quits cleanly and promptly.
+            process.terminate()
+            let quitBy = Date().addingTimeInterval(3)
+            while process.isRunning, Date() < quitBy {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            #expect(!process.isRunning, "the app ignored SIGTERM")
+            if !process.isRunning {
+                #expect(process.terminationReason == .exit && process.terminationStatus == 0)
+            }
+        }
+
+        @Test func thePageNavigatesNowhereElse() async throws {
+            let window = GtkAppWindow(
+                application: nil, title: "Counter", plugins: [], root: Counter())
+            defer { window.close() }
+            let page = window.page
+            await pump("the first render") {
+                await evaluate(page, "document.body.innerText")?.contains("Count: 0") == true
+            }
+            _ = await evaluate(page, "location.href = 'https://example.com/'; 'ok'")
+            await pump("the refusal") {
+                page.server.blockedNavigations.map(\.absoluteString) == ["https://example.com/"]
+            }
+            #expect(await evaluate(page, "location.href") == "app://spar/index.html")
+        }
+    }
+    /// What a launched app has written to standard error so far, read from its log file.
+    private struct OutputLog {
+        let file: URL
+
+        init(_ file: URL) {
+            self.file = file
+        }
+
+        var text: String {
+            (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        }
+    }
+#endif

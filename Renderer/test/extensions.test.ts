@@ -84,7 +84,7 @@ describe("extension slots", () => {
     await settle();
     assert.deepEqual(events(20), ["loading"]);
     assert.deepEqual(module.messages, [
-      { instance: "x1", message: { t: "hello", protocol: [2, 2], plugins: [], instance: "x1", element: "stamps/card" } },
+      { instance: "x1", message: { t: "hello", protocol: [2, 2], plugins: [], platform: "apple", instance: "x1", element: "stamps/card" } },
       { instance: "x1", message: { t: "input", value: '{"city":"Kyoto"}' } },
     ]);
     const frame = new FrameBuilder().create(2, "p").text(3, "Passport: Kyoto").insert(2, 3).insert(1, 2).frame();

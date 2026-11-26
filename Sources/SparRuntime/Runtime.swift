@@ -66,11 +66,14 @@ public final class Runtime {
     ///   - layoutOverlay: Whether the page shows the layout overlay; one of its own if `nil`.
     ///   - overlayShortcut: Whether the page toggles the overlay with Control-Option-Command-L,
     ///     in debug builds; for a browser page, which has no Debug menu.
+    ///   - platform: The platform the page runs on, from its `hello`, which decides what a
+    ///     shortcut's `.command` means.
     package init(
         scheduler: any FrameScheduler, sink: @escaping @MainActor (PatchFrame) -> Void,
         diagnostics: RuntimeDiagnostics, focusedValues: FocusedValueStore?,
         history: NavigationHistory?, mirrorsHistory: Bool, layoutOverlay: LayoutOverlay?,
-        overlayShortcut: Bool, plugins: PluginRegistry = PluginRegistry(),
+        overlayShortcut: Bool, platform: RendererPlatform = .apple,
+        plugins: PluginRegistry = PluginRegistry(),
         onRender: (@MainActor (RenderRecord) -> Void)?,
         onWarning: @escaping @MainActor (String) -> Void
     ) {
@@ -81,6 +84,7 @@ public final class Runtime {
         navigationHistory = history ?? NavigationHistory()
         navigationHistory.coding = JSONPathCoding()
         graph = ViewGraph(diagnostics: diagnostics, focusedValues: focusedValues, warn: onWarning)
+        graph.platform = platform
         let overlay = layoutOverlay ?? LayoutOverlay()
         self.layoutOverlay = overlay
         self.onRender = onRender
@@ -92,7 +96,9 @@ public final class Runtime {
         }
         overlay.onChange = { [weak self] in self?.requestFrame() }
         if overlayShortcut, diagnostics == .development {
-            graph.builtinShortcuts["alt+ctrl+meta+l"] = { overlay.isShown.toggle() }
+            graph.builtinShortcuts[shortcutName(Self.overlayShortcut, on: platform)] = {
+                overlay.isShown.toggle()
+            }
         }
         if diagnostics == .development, let install = DevToolsHook.install {
             install(self, overlayShortcut)
@@ -137,10 +143,17 @@ public final class Runtime {
     package func resetRenderCounts() { graph.resetRenderCounts() }
 
     /// Handles a shortcut on the page, whatever has the focus, named as in `data-spar-shortcuts`.
-    package func addShortcut(_ name: String, action: @escaping @MainActor () -> Void) {
-        graph.builtinShortcuts[name] = action
+    package func addShortcut(
+        _ shortcut: KeyboardShortcut, action: @escaping @MainActor () -> Void
+    ) {
+        graph.builtinShortcuts[shortcutName(shortcut, on: graph.platform)] = action
         requestFrame()
     }
+
+    /// The layout overlay's shortcut: Control-Option-Command-L, which is Ctrl+Alt+Shift+L off
+    /// Apple's platforms.
+    package static let overlayShortcut = KeyboardShortcut(
+        "l", modifiers: [.control, .option, .command])
 
     /// Asks for a frame, for a tool whose own state changed.
     package func requestToolFrame() { requestFrame() }

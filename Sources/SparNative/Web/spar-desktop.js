@@ -1827,7 +1827,12 @@ var Renderer = class {
   /** Sends the `hello` message Swift waits for before sending patches. */
   start() {
     const version = FrameHeader.protocolVersion;
-    const hello = { t: "hello", protocol: [version, version], plugins: this.registry.namespaces };
+    const hello = {
+      t: "hello",
+      protocol: [version, version],
+      plugins: this.registry.namespaces,
+      platform: platformOf(this.root.ownerDocument.defaultView)
+    };
     if (this.instance === void 0) {
       hello["location"] = this.root.ownerDocument.defaultView?.location.hash ?? "";
     } else {
@@ -1888,6 +1893,14 @@ var Renderer = class {
     return errors;
   }
 };
+function platformOf(window) {
+  const navigator = window?.navigator;
+  const name = navigator?.userAgentData?.platform || navigator?.platform || "";
+  if (name === "") {
+    return "apple";
+  }
+  return /mac|iphone|ipad|ipod|ios/i.test(name) ? "apple" : "other";
+}
 
 // src/extensions.ts
 var LoadedExtension = class {

@@ -75,6 +75,25 @@ Each column then clears the title bar itself, instead of the page.
 WebKit has no public API for a clear web view.
 The host sets `drawsBackground` through key-value coding, which WebKit answers today as `_setDrawsBackground:`, after checking the web view responds to it; if a future WebKit doesn't, the host reports a warning and the sidebar stays opaque, rather than crashing.
 
+## On Linux
+
+On Linux, a Spar app runs on GTK 4 with WebKitGTK: `App.main()` runs `GtkApplicationHost`, and `swift run Counter` opens the same page in a GTK window.
+Scenes, windows, menus, panels and the Edit menu behave as on macOS, with Linux's conventions:
+
+- The menu bar has no app menu: Quit is in File, About in Help, and there's no Window menu.
+- Shortcuts use Ctrl where macOS uses ⌘: `.command` is Ctrl, and `.command` with `.control` is Ctrl-Shift.
+  Back and Forward are Alt-Left and Alt-Right.
+  The renderer's `hello` names its platform, so the page matches the keys the same way.
+- The menus are the application's menu bar, and each command is an action on the application, with its shortcut as the action's accelerator.
+- GTK 4 can't place a window, so a group's first window saves its size and whether it's maximized, not its position.
+  The sizes are in `windows.json`, in the app's directory under `$XDG_STATE_HOME` (by default `~/.local/state`).
+- The open and save panels are `GtkFileDialog`: the desktop's file chooser portal where there is one, and GTK's own chooser otherwise.
+- Launching the app again while it runs brings its window forward.
+- Windows have the system's title bar above the page, so the page has no safe area to pad and no vibrancy.
+
+Swift's main actor runs on GTK's main loop: a GLib source drains Dispatch's main queue whenever work is queued on it.
+The source reads the queue's eventfd before draining it, as CFRunLoop does; left unread, the eventfd stays readable and the source spins, starving the rest of the loop.
+
 ## Pieces
 
 Each native host is a thin layer over a core every platform shares:
@@ -85,7 +104,9 @@ Each native host is a thin layer over a core every platform shares:
 - **`WebKitPage`** (`SparWebKit`) is the `WKWebView` that shows the page where WebKit is the system's web view, on macOS and later iOS: the scheme handler, the message channel and the navigation guard.
 - **`DesktopHost`** (`SparHostAppKit`) is the macOS host's page, with the AppKit around it: `DesktopApplication`'s windows and menu bar, panels, and `CodeSigningTrust`, which checks extensions' signatures.
   `App.main()` runs `DesktopApplication` on macOS.
-  Linux and Windows hosts will be layers of the same kind, each with its own web view and windows.
+- **`GtkPage`** and **`GtkDesktopApplication`** (`SparHostGTK`) are the Linux host: a WebKitGTK web view, and the GTK windows, menu bar and file dialogs around it.
+  `App.main()` runs `GtkApplicationHost` on Linux.
+  A Windows host will be a layer of the same kind, with its own web view and windows.
 - **`RendererConnection`** (`SparRuntime`) is the transport-neutral half: it waits for `hello`, checks the protocol version, mounts the app, dispatches events, and reports renderer errors.
   The Wasm bridge uses the same connection, so the handshake can't differ between backends.
 - **`startDesktop`** (`Renderer/src/desktop.ts`) is the page side, bundled as `spar-desktop.js`.
@@ -150,3 +171,14 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 - the page runs under the policy: `eval`, network requests and path escapes fail.
 
 Removing the renderer's `seq` rule fails the typing test every time, so this is where the rule is guarded against real latency.
+
+`Tests/SparHostGTKTests` drives WebKitGTK in GTK windows under a virtual display in CI, each suite in a step of its own with a time limit, and a GLib critical fails the test:
+
+- a page renders and answers clicks, navigates nowhere else, and takes typing, toggles, lists, sheets and a plugin's fields;
+- the Counter app, started as its own process, becomes ready on GTK's main loop and quits on SIGTERM;
+- the menus follow Linux's conventions, enabled states and checkmarks follow the model, actions run the commands, and shortcuts become accelerators;
+- groups open windows, a value finds its window, views open and close windows through their environment, a group's first window reopens at its size, and the title and the Go menu follow the stack;
+- the open and save dialogs answer the view that asked, driven through GTK's chooser: choosing a file, cancelling, and saving under a new name;
+- the Edit menu's Select All, Cut, Paste, Undo and Redo act on a text field, with the binding following.
+
+`scripts/linux-screenshots.sh` captures the examples' windows in light and dark, and CI uploads them for review.

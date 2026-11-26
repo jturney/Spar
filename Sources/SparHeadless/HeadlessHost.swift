@@ -69,6 +69,7 @@ public final class HeadlessHost {
     package init(
         diagnostics: RuntimeDiagnostics = .forThisBuild, delivery: Delivery = .immediate,
         focusedValues: FocusedValueStore?, location: String = "", overlayShortcut: Bool = false,
+        platform: RendererPlatform = .apple,
         plugins: [any FrameworkPlugin.Type] = []
     ) {
         var registry = PluginRegistry()
@@ -88,7 +89,7 @@ public final class HeadlessHost {
             diagnostics: diagnostics,
             focusedValues: focusedValues,
             history: nil, mirrorsHistory: true, layoutOverlay: nil,
-            overlayShortcut: overlayShortcut, plugins: registry,
+            overlayShortcut: overlayShortcut, platform: platform, plugins: registry,
             onRender: { [weak self] record in self?.renders.append(record) },
             onWarning: { [weak self] warning in self?.warnings.append(warning) })
         runtime?.navigationHistory.initialFragment = location

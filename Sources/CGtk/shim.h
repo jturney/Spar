@@ -1,0 +1,579 @@
+// The GTK 4 and WebKitGTK 6.0 API SparHostGTK uses, with the casts and responses Swift can't
+// write directly: GObject's type-checking cast macros, and building a scheme response.
+
+#ifndef SPAR_CGTK_SHIM_H
+#define SPAR_CGTK_SHIM_H
+
+#include <gtk/gtk.h>
+#include <glib-unix.h>
+#include <pthread.h>
+#include <signal.h>
+#include <libsoup/soup.h>
+#include <webkit/webkit.h>
+
+
+/// Connects a signal handler, as the g_signal_connect macro does.
+static inline gulong spar_signal_connect(
+    gpointer instance, const char *signal, GCallback handler, gpointer data) {
+    return g_signal_connect_data(instance, signal, handler, data, NULL, (GConnectFlags)0);
+}
+
+// Everything below takes and returns plain pointers, so Swift never depends on whether a GObject
+// type imports as a struct or as an opaque pointer.
+
+/// The URI of a request of the app:// scheme.
+static inline const char *spar_request_uri(gpointer request) {
+    return webkit_uri_scheme_request_get_uri(WEBKIT_URI_SCHEME_REQUEST(request));
+}
+
+/// The web view that made a request of the app:// scheme.
+static inline gpointer spar_request_web_view(gpointer request) {
+    return webkit_uri_scheme_request_get_web_view(WEBKIT_URI_SCHEME_REQUEST(request));
+}
+
+/// Answers a request of the app:// scheme with a status, headers and a body.
+static inline void spar_finish_request(
+    gpointer request, int status, const char *const *names, const char *const *values,
+    int count, const void *body, gsize length) {
+    GBytes *bytes = g_bytes_new(body, length);
+    GInputStream *stream = g_memory_input_stream_new_from_bytes(bytes);
+    WebKitURISchemeResponse *response = webkit_uri_scheme_response_new(stream, (gint64)length);
+    webkit_uri_scheme_response_set_status(response, (guint)status, NULL);
+    SoupMessageHeaders *headers = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+    for (int index = 0; index < count; index++) {
+        soup_message_headers_append(headers, names[index], values[index]);
+        if (g_ascii_strcasecmp(names[index], "Content-Type") == 0) {
+            webkit_uri_scheme_response_set_content_type(response, values[index]);
+        }
+    }
+    webkit_uri_scheme_response_set_http_headers(response, headers);
+    webkit_uri_scheme_request_finish_with_response(WEBKIT_URI_SCHEME_REQUEST(request), response);
+    g_object_unref(response);
+    g_object_unref(stream);
+    g_bytes_unref(bytes);
+}
+
+/// Registers app:// with the default web context, as secure and CORS-enabled, answered by
+/// `handler`.
+static inline void spar_register_scheme(WebKitURISchemeRequestCallback handler) {
+    WebKitWebContext *context = webkit_web_context_get_default();
+    webkit_web_context_register_uri_scheme(context, "app", handler, NULL, NULL);
+    WebKitSecurityManager *security = webkit_web_context_get_security_manager(context);
+    webkit_security_manager_register_uri_scheme_as_secure(security, "app");
+    webkit_security_manager_register_uri_scheme_as_cors_enabled(security, "app");
+}
+
+/// Makes a web view, owned by the caller, with the "spar" message handler registered and, in
+/// debug builds, the Web Inspector enabled.
+static inline gpointer spar_web_view_new(gboolean inspectable) {
+    GtkWidget *widget = webkit_web_view_new();
+    g_object_ref_sink(widget);
+    WebKitWebView *view = WEBKIT_WEB_VIEW(widget);
+    webkit_user_content_manager_register_script_message_handler(
+        webkit_web_view_get_user_content_manager(view), "spar", NULL);
+    if (inspectable) {
+        webkit_settings_set_enable_developer_extras(webkit_web_view_get_settings(view), TRUE);
+    }
+    return view;
+}
+
+/// The web view's user content manager, whose "script-message-received::spar" signal brings
+/// the page's messages.
+static inline gpointer spar_web_view_content_manager(gpointer view) {
+    return webkit_web_view_get_user_content_manager(WEBKIT_WEB_VIEW(view));
+}
+
+static inline void spar_web_view_load(gpointer view, const char *uri) {
+    webkit_web_view_load_uri(WEBKIT_WEB_VIEW(view), uri);
+}
+
+/// Replaces the scripts run at the start of every load.
+static inline void spar_web_view_set_scripts(gpointer view, const char *const *scripts, int count) {
+    WebKitUserContentManager *manager = webkit_web_view_get_user_content_manager(WEBKIT_WEB_VIEW(view));
+    webkit_user_content_manager_remove_all_scripts(manager);
+    for (int index = 0; index < count; index++) {
+        WebKitUserScript *script = webkit_user_script_new(
+            scripts[index], WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, NULL, NULL);
+        webkit_user_content_manager_add_script(manager, script);
+        webkit_user_script_unref(script);
+    }
+}
+
+/// Runs a script in the page; `callback` gets the result through spar_evaluate_finish.
+static inline void spar_evaluate(
+    gpointer view, const char *script, GAsyncReadyCallback callback, gpointer data) {
+    webkit_web_view_evaluate_javascript(
+        WEBKIT_WEB_VIEW(view), script, -1, NULL, NULL, NULL, callback, data);
+}
+
+/// A script's result as text, which the caller frees with g_free, or NULL when it threw or was
+/// null or undefined.
+static inline char *spar_evaluate_finish(gpointer view, gpointer result) {
+    JSCValue *value = webkit_web_view_evaluate_javascript_finish(
+        WEBKIT_WEB_VIEW(view), G_ASYNC_RESULT(result), NULL);
+    if (value == NULL) {
+        return NULL;
+    }
+    char *text = NULL;
+    if (!jsc_value_is_undefined(value) && !jsc_value_is_null(value)) {
+        text = jsc_value_to_string(value);
+    }
+    g_object_unref(value);
+    return text;
+}
+
+/// A message's text, which the caller frees with g_free, or NULL when it isn't a string.
+static inline char *spar_js_string(gpointer value) {
+    return jsc_value_is_string(JSC_VALUE(value)) ? jsc_value_to_string(JSC_VALUE(value)) : NULL;
+}
+
+/// A string property of a message that's an object, which the caller frees with g_free, or NULL.
+static inline char *spar_js_string_property(gpointer value, const char *name) {
+    if (!jsc_value_is_object(JSC_VALUE(value))) {
+        return NULL;
+    }
+    JSCValue *property = jsc_value_object_get_property(JSC_VALUE(value), name);
+    char *text = jsc_value_is_string(property) ? jsc_value_to_string(property) : NULL;
+    g_object_unref(property);
+    return text;
+}
+
+/// The URI a policy decision's navigation is for, or NULL for other decisions.
+static inline const char *spar_decision_uri(gpointer decision, int type) {
+    if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION
+        && type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+        return NULL;
+    }
+    WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(
+        WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+    return webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+}
+
+/// Whether a policy decision is for a navigation in the web view itself, rather than a new
+/// window.
+static inline gboolean spar_decision_is_navigation(int type) {
+    return type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION;
+}
+
+/// Allows or refuses a policy decision.
+static inline void spar_decide(gpointer decision, gboolean allow) {
+    if (allow) {
+        webkit_policy_decision_use(WEBKIT_POLICY_DECISION(decision));
+    } else {
+        webkit_policy_decision_ignore(WEBKIT_POLICY_DECISION(decision));
+    }
+}
+
+/// A GtkApplication's window, or a plain window when there's no application.
+static inline gpointer spar_window_new(gpointer application) {
+    return application ? gtk_application_window_new(GTK_APPLICATION(application)) : gtk_window_new();
+}
+
+/// Shows `child` as the window's content, titled and sized, and presents the window.
+static inline void spar_window_show(
+    gpointer window, gpointer child, const char *title, int width, int height) {
+    gtk_window_set_title(GTK_WINDOW(window), title);
+    gtk_window_set_default_size(GTK_WINDOW(window), width, height);
+    gtk_window_set_child(GTK_WINDOW(window), GTK_WIDGET(child));
+    gtk_window_present(GTK_WINDOW(window));
+}
+
+static inline void spar_window_destroy(gpointer window) {
+    gtk_window_destroy(GTK_WINDOW(window));
+}
+
+static inline void spar_window_present(gpointer window) { gtk_window_present(GTK_WINDOW(window)); }
+
+static inline void spar_window_set_title(gpointer window, const char *title) {
+    gtk_window_set_title(GTK_WINDOW(window), title);
+}
+
+static inline const char *spar_window_title(gpointer window) {
+    return gtk_window_get_title(GTK_WINDOW(window));
+}
+
+static inline gboolean spar_window_is_active(gpointer window) {
+    return gtk_window_is_active(GTK_WINDOW(window));
+}
+
+static inline gboolean spar_window_is_maximized(gpointer window) {
+    return gtk_window_is_maximized(GTK_WINDOW(window));
+}
+
+static inline void spar_window_maximize(gpointer window) { gtk_window_maximize(GTK_WINDOW(window)); }
+
+/// The size the window opens at, which GTK keeps as the window's size while it's not maximized.
+static inline void spar_window_default_size(gpointer window, int *width, int *height) {
+    gtk_window_get_default_size(GTK_WINDOW(window), width, height);
+}
+
+static inline void spar_window_set_default_size(gpointer window, int width, int height) {
+    gtk_window_set_default_size(GTK_WINDOW(window), width, height);
+}
+
+static gboolean spar_quit_on_signal(gpointer application) {
+    g_application_quit(G_APPLICATION(application));
+    return G_SOURCE_CONTINUE;
+}
+
+/// Runs a GtkApplication whose "activate" signal calls `activate`, and returns its exit status.
+/// SIGTERM and SIGINT quit it through its main loop, as a desktop session ending or ^C asks.
+static inline int spar_application_run(const char *identifier, GCallback activate) {
+    GtkApplication *application = gtk_application_new(identifier, G_APPLICATION_DEFAULT_FLAGS);
+    g_signal_connect_data(application, "activate", activate, NULL, NULL, (GConnectFlags)0);
+    // A process inherits its parent's signal mask, and a launcher may have left these blocked,
+    // which would make the app ignore them.
+    sigset_t quitting;
+    sigemptyset(&quitting);
+    sigaddset(&quitting, SIGTERM);
+    sigaddset(&quitting, SIGINT);
+    sigaddset(&quitting, SIGQUIT);
+    pthread_sigmask(SIG_UNBLOCK, &quitting, NULL);
+    g_unix_signal_add(SIGTERM, spar_quit_on_signal, application);
+    g_unix_signal_add(SIGINT, spar_quit_on_signal, application);
+    int status = g_application_run(G_APPLICATION(application), 0, NULL);
+    g_object_unref(application);
+    return status;
+}
+
+/// A load event's name, for tracing: "started", "redirected", "committed" or "finished".
+static inline const char *spar_load_event_name(int event) {
+    switch (event) {
+    case WEBKIT_LOAD_STARTED: return "started";
+    case WEBKIT_LOAD_REDIRECTED: return "redirected";
+    case WEBKIT_LOAD_COMMITTED: return "committed";
+    case WEBKIT_LOAD_FINISHED: return "finished";
+    default: return "unknown";
+    }
+}
+
+/// Why a web process ended, for tracing.
+static inline const char *spar_termination_reason(int reason) {
+    switch (reason) {
+    case WEBKIT_WEB_PROCESS_CRASHED: return "crashed";
+    case WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT: return "exceeded its memory limit";
+    case WEBKIT_WEB_PROCESS_TERMINATED_BY_API: return "terminated by the API";
+    default: return "unknown";
+    }
+}
+
+/// A GError's message.
+static inline const char *spar_error_message(gpointer error) {
+    return error ? ((GError *)error)->message : "";
+}
+
+// Menus: a GMenu model, actions on the application, and accelerators.
+
+static inline gpointer spar_menu_new(void) { return g_menu_new(); }
+
+static inline void spar_menu_append(gpointer menu, const char *label, const char *action) {
+    g_menu_append(G_MENU(menu), label, action);
+}
+
+static inline void spar_menu_append_section(gpointer menu, gpointer section) {
+    g_menu_append_section(G_MENU(menu), NULL, G_MENU_MODEL(section));
+}
+
+static inline void spar_menu_append_submenu(gpointer menu, const char *label, gpointer submenu) {
+    g_menu_append_submenu(G_MENU(menu), label, G_MENU_MODEL(submenu));
+}
+
+static inline void spar_object_unref(gpointer object) { g_object_unref(object); }
+
+/// A new action named `name`; a stateful one carries a checkmark, on or off.
+static inline gpointer spar_action_new(const char *name, gboolean stateful, gboolean on) {
+    return stateful ? g_simple_action_new_stateful(name, NULL, g_variant_new_boolean(on))
+                    : g_simple_action_new(name, NULL);
+}
+
+static inline void spar_action_set_enabled(gpointer action, gboolean enabled) {
+    g_simple_action_set_enabled(G_SIMPLE_ACTION(action), enabled);
+}
+
+static inline void spar_application_add_action(gpointer application, gpointer action) {
+    g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
+}
+
+static inline void spar_application_remove_action(gpointer application, const char *name) {
+    g_action_map_remove_action(G_ACTION_MAP(application), name);
+}
+
+/// Sets an action's accelerator, such as "<Control>s", or none when `accelerator` is NULL.
+static inline void spar_application_set_accelerator(
+    gpointer application, const char *detailed_action, const char *accelerator) {
+    const char *accelerators[] = {accelerator, NULL};
+    gtk_application_set_accels_for_action(
+        GTK_APPLICATION(application), detailed_action, accelerators);
+}
+
+static inline void spar_application_set_menubar(gpointer application, gpointer model) {
+    gtk_application_set_menubar(GTK_APPLICATION(application), G_MENU_MODEL(model));
+}
+
+/// The name GTK gives the key that types a character, such as "s" or "bracketleft".
+static inline const char *spar_key_name(guint32 character) {
+    return gdk_keyval_name(gdk_unicode_to_keyval(character));
+}
+
+static inline gpointer spar_application_new(const char *identifier) {
+    return gtk_application_new(identifier, G_APPLICATION_DEFAULT_FLAGS);
+}
+
+/// Registers an application that isn't running yet, as tests need before using its actions.
+static inline gboolean spar_application_register(gpointer application) {
+    return g_application_register(G_APPLICATION(application), NULL, NULL);
+}
+
+/// Names the app for GLib: `name` for people, in dialogs and recent files, and `program` as the
+/// program name, which recent files record as the command that opens them and X11 as the
+/// window class. GApplication would take the program name from argv, which the host doesn't
+/// pass it. GLib allows naming once per process, so later calls do nothing.
+static inline void spar_set_application_name(const char *name, const char *program) {
+    static gboolean named = FALSE;
+    if (!named) {
+        if (!g_get_prgname()) {
+            g_set_prgname(program);
+        }
+        g_set_application_name(name);
+        named = TRUE;
+    }
+}
+
+static inline void spar_application_quit(gpointer application) {
+    g_application_quit(G_APPLICATION(application));
+}
+
+static inline gpointer spar_application_active_window(gpointer application) {
+    return gtk_application_get_active_window(GTK_APPLICATION(application));
+}
+
+static inline void spar_window_close(gpointer window) { gtk_window_close(GTK_WINDOW(window)); }
+
+/// Shows the application's menu bar in the window, when it's an application window.
+static inline void spar_window_show_menubar(gpointer window) {
+    if (GTK_IS_APPLICATION_WINDOW(window)) {
+        gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(window), TRUE);
+    }
+}
+
+// MARK: File dialogs
+
+/// A modal file dialog that allows the files whose names end in one of `suffixes`, under a
+/// filter named `filter_name`, or any file when there are none, and suggests `initial_name`
+/// when saving.
+static inline gpointer spar_file_dialog_new(
+    const char *const *suffixes, int count, const char *filter_name, const char *initial_name) {
+    GtkFileDialog *dialog = gtk_file_dialog_new();
+    gtk_file_dialog_set_modal(dialog, TRUE);
+    if (count > 0) {
+        GtkFileFilter *filter = gtk_file_filter_new();
+        gtk_file_filter_set_name(filter, filter_name);
+        for (int i = 0; i < count; i++) {
+            gtk_file_filter_add_suffix(filter, suffixes[i]);
+        }
+        GListStore *filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+        g_list_store_append(filters, filter);
+        gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
+        gtk_file_dialog_set_default_filter(dialog, filter);
+        g_object_unref(filters);
+        g_object_unref(filter);
+    }
+    if (initial_name && *initial_name) {
+        gtk_file_dialog_set_initial_name(dialog, initial_name);
+    }
+    return dialog;
+}
+
+/// What a file dialog asks for.
+enum { SPAR_DIALOG_OPEN = 0, SPAR_DIALOG_OPEN_MULTIPLE = 1, SPAR_DIALOG_SAVE = 2 };
+
+/// Shows the dialog over `parent`; `done` is a GAsyncReadyCallback, called with `data`.
+static inline void spar_file_dialog_show(
+    gpointer dialog, gpointer parent, int kind, GCallback done, gpointer data) {
+    GtkWindow *window = parent ? GTK_WINDOW(parent) : NULL;
+    GAsyncReadyCallback callback = (GAsyncReadyCallback)done;
+    switch (kind) {
+    case SPAR_DIALOG_OPEN_MULTIPLE:
+        gtk_file_dialog_open_multiple(GTK_FILE_DIALOG(dialog), window, NULL, callback, data);
+        break;
+    case SPAR_DIALOG_SAVE:
+        gtk_file_dialog_save(GTK_FILE_DIALOG(dialog), window, NULL, callback, data);
+        break;
+    default:
+        gtk_file_dialog_open(GTK_FILE_DIALOG(dialog), window, NULL, callback, data);
+        break;
+    }
+}
+
+/// The paths the user chose, NULL-terminated, or NULL when they cancelled; free with
+/// g_strfreev.
+static inline char **spar_file_dialog_finish(gpointer dialog, gpointer result, int kind) {
+    GError *error = NULL;
+    GPtrArray *paths = g_ptr_array_new();
+    if (kind == SPAR_DIALOG_OPEN_MULTIPLE) {
+        GListModel *files =
+            gtk_file_dialog_open_multiple_finish(GTK_FILE_DIALOG(dialog), result, &error);
+        if (files) {
+            for (guint i = 0; i < g_list_model_get_n_items(files); i++) {
+                GFile *file = g_list_model_get_item(files, i);
+                char *path = g_file_get_path(file);
+                if (path) {
+                    g_ptr_array_add(paths, path);
+                }
+                g_object_unref(file);
+            }
+            g_object_unref(files);
+        }
+    } else {
+        GFile *file = kind == SPAR_DIALOG_SAVE
+            ? gtk_file_dialog_save_finish(GTK_FILE_DIALOG(dialog), result, &error)
+            : gtk_file_dialog_open_finish(GTK_FILE_DIALOG(dialog), result, &error);
+        if (file) {
+            char *path = g_file_get_path(file);
+            if (path) {
+                g_ptr_array_add(paths, path);
+            }
+            g_object_unref(file);
+        }
+    }
+    if (error) {
+        g_error_free(error);
+    }
+    if (paths->len == 0) {
+        g_ptr_array_free(paths, TRUE);
+        return NULL;
+    }
+    g_ptr_array_add(paths, NULL);
+    return (char **)g_ptr_array_free(paths, FALSE);
+}
+
+static inline int spar_strv_length(char **strings) { return strings ? (int)g_strv_length(strings) : 0; }
+
+static inline void spar_strv_free(char **strings) { g_strfreev(strings); }
+
+static inline void spar_show_about(gpointer parent, const char *name) {
+    gtk_show_about_dialog(parent ? GTK_WINDOW(parent) : NULL, "program-name", name, NULL);
+}
+
+/// Runs a WebKit editing command, such as "Cut" or "Undo", in the page.
+static inline void spar_web_view_edit(gpointer view, const char *command) {
+    webkit_web_view_execute_editing_command(WEBKIT_WEB_VIEW(view), command);
+}
+
+// For tests: reading the menu model and the application's actions.
+
+static inline int spar_menu_model_count(gpointer model) {
+    return g_menu_model_get_n_items(G_MENU_MODEL(model));
+}
+
+/// An item's string attribute, such as "label" or "action", which the caller frees, or NULL.
+static inline char *spar_menu_model_string(gpointer model, int index, const char *attribute) {
+    char *value = NULL;
+    if (!g_menu_model_get_item_attribute(G_MENU_MODEL(model), index, attribute, "s", &value)) {
+        return NULL;
+    }
+    return value;
+}
+
+/// An item's "submenu" or "section" link, which the caller unrefs, or NULL.
+static inline gpointer spar_menu_model_link(gpointer model, int index, const char *link) {
+    return g_menu_model_get_item_link(G_MENU_MODEL(model), index, link);
+}
+
+static inline gpointer spar_application_menubar(gpointer application) {
+    return gtk_application_get_menubar(GTK_APPLICATION(application));
+}
+
+static inline gboolean spar_application_action_enabled(gpointer application, const char *name) {
+    return g_action_group_get_action_enabled(G_ACTION_GROUP(application), name);
+}
+
+/// Whether a stateful action's checkmark is on.
+static inline gboolean spar_application_action_on(gpointer application, const char *name) {
+    GVariant *state = g_action_group_get_action_state(G_ACTION_GROUP(application), name);
+    if (state == NULL) {
+        return FALSE;
+    }
+    gboolean on = g_variant_get_boolean(state);
+    g_variant_unref(state);
+    return on;
+}
+
+static inline void spar_application_activate_action(gpointer application, const char *name) {
+    g_action_group_activate_action(G_ACTION_GROUP(application), name, NULL);
+}
+
+/// An action's first accelerator, which the caller frees, or NULL.
+static inline char *spar_application_accelerator(gpointer application, const char *detailed_action) {
+    char **accelerators = gtk_application_get_accels_for_action(
+        GTK_APPLICATION(application), detailed_action);
+    char *first = accelerators && accelerators[0] ? g_strdup(accelerators[0]) : NULL;
+    g_strfreev(accelerators);
+    return first;
+}
+
+// MARK: For tests: GTK's own file chooser, which a file dialog shows when there's no portal
+
+G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+
+/// The file chooser window that's showing, if any.
+static inline gpointer spar_test_file_chooser(void) {
+    GList *windows = gtk_window_list_toplevels();
+    gpointer found = NULL;
+    for (GList *each = windows; each; each = each->next) {
+        if (GTK_IS_FILE_CHOOSER(each->data) && gtk_widget_get_visible(GTK_WIDGET(each->data))) {
+            found = each->data;
+            break;
+        }
+    }
+    g_list_free(windows);
+    return found;
+}
+
+/// The chooser's filter's name, or NULL; free with g_free.
+static inline char *spar_test_chooser_filter_name(gpointer chooser) {
+    GtkFileFilter *filter = gtk_file_chooser_get_filter(GTK_FILE_CHOOSER(chooser));
+    const char *name = filter ? gtk_file_filter_get_name(filter) : NULL;
+    return name ? g_strdup(name) : NULL;
+}
+
+/// The name typed in a save chooser; free with g_free.
+static inline char *spar_test_chooser_current_name(gpointer chooser) {
+    return gtk_file_chooser_get_current_name(GTK_FILE_CHOOSER(chooser));
+}
+
+/// Selects a file, which the chooser does once it has listed the file's folder.
+static inline void spar_test_chooser_select(gpointer chooser, const char *path) {
+    GFile *file = g_file_new_for_path(path);
+    gtk_file_chooser_set_file(GTK_FILE_CHOOSER(chooser), file, NULL);
+    g_object_unref(file);
+}
+
+/// Sets a save chooser's folder and name.
+static inline void spar_test_chooser_save_as(gpointer chooser, const char *folder, const char *name) {
+    GFile *directory = g_file_new_for_path(folder);
+    gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(chooser), directory, NULL);
+    gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(chooser), name);
+    g_object_unref(directory);
+}
+
+/// The path the chooser would answer with now, or NULL; free with g_free.
+static inline char *spar_test_chooser_path(gpointer chooser) {
+    GFile *file = gtk_file_chooser_get_file(GTK_FILE_CHOOSER(chooser));
+    if (!file) {
+        return NULL;
+    }
+    char *path = g_file_get_path(file);
+    g_object_unref(file);
+    return path;
+}
+
+/// Answers the chooser, as its Open or Save button would, or its Cancel button.
+static inline void spar_test_chooser_respond(gpointer chooser, gboolean accept) {
+    gtk_dialog_response(GTK_DIALOG(chooser), accept ? GTK_RESPONSE_ACCEPT : GTK_RESPONSE_CANCEL);
+}
+
+G_GNUC_END_IGNORE_DEPRECATIONS
+
+#endif

@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { openExample } from "./harness.ts";
+import { emulatePlatform, openExample } from "./harness.ts";
 
 /**
  * Runs the Wasm examples, built by `npm run example -- <Product>` into
@@ -7,6 +7,12 @@ import { openExample } from "./harness.ts";
  */
 
 const open = openExample;
+
+// The examples' shortcuts are tested as on a Mac, whatever the runner; the test after Command-Return
+// checks Ctrl elsewhere.
+test.beforeEach(async ({ page }) => {
+  await emulatePlatform(page, "MacIntel");
+});
 
 test("Counter: each click increments the count", async ({ page }) => {
   const problems = await open(page, "Counter", "Count: 0");
@@ -175,6 +181,17 @@ test("FormDemo: Command-Return adds an item, even from a field, which keeps plai
   await name.blur();
   await page.keyboard.press("Meta+Enter");
   await expect(page.getByText("Item 2", { exact: true })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: off Apple's platforms, the same shortcut is Ctrl-Return", async ({ page }) => {
+  await emulatePlatform(page, "Linux x86_64");
+  const problems = await open(page, "FormDemo", "Profile");
+  await page.getByRole("textbox", { name: "Name" }).blur();
+  await page.keyboard.press("Meta+Enter");
+  await expect(page.getByText(/^Item \d$/)).toHaveCount(0);
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByText("Item 1", { exact: true })).toBeVisible();
   expect(problems).toEqual([]);
 });
 

@@ -5,6 +5,7 @@
 
 #if DEBUG
     import Observation
+    import SparCore
     import SparProtocol
     import SparRuntime
 
@@ -28,8 +29,10 @@
     @MainActor
     @Observable
     package final class GraphInspector {
-        /// The page's shortcut for the panel, as the browser names it.
-        package static let shortcut = "alt+ctrl+meta+i"
+        /// The page's shortcut for the panel: Control-Option-Command-I, which is Ctrl+Alt+Shift+I
+        /// off Apple's platforms.
+        package static let shortcut = KeyboardShortcut(
+            "i", modifiers: [.control, .option, .command])
         /// The panel's element kind: the marker a release build must not contain.
         package static let elementKind = "devtools/inspector"
         /// How many render records the panel lists.

@@ -39,6 +39,14 @@ public struct KeyEquivalent: Hashable, Sendable, ExpressibleByExtendedGraphemeCl
     public static let escape = KeyEquivalent("\u{1B}")
     /// Delete, the key that deletes backward.
     public static let delete = KeyEquivalent("\u{08}")
+    /// The up arrow key.
+    public static let upArrow = KeyEquivalent("\u{F700}")
+    /// The down arrow key.
+    public static let downArrow = KeyEquivalent("\u{F701}")
+    /// The left arrow key.
+    public static let leftArrow = KeyEquivalent("\u{F702}")
+    /// The right arrow key.
+    public static let rightArrow = KeyEquivalent("\u{F703}")
 }
 
 /// Modifier keys held with a key.
