@@ -682,11 +682,28 @@ test("Ledger: the grid has the roles and positions assistive technology needs", 
   const grid = page.getByRole("grid");
   await expect(grid).toHaveAttribute("aria-multiselectable", "true");
   await expect(grid).toHaveAttribute("aria-colcount", "3");
-  await expect(page.getByRole("columnheader")).toHaveCount(3);
-  await expect(page.getByRole("rowgroup")).toHaveCount(1);
-  const row = page.getByRole("row").nth(1);
+  // Within the grid: the charts' data tables have headers and row groups of their own.
+  await expect(grid.getByRole("columnheader")).toHaveCount(3);
+  await expect(grid.getByRole("rowgroup")).toHaveCount(1);
+  const row = grid.getByRole("row").nth(1);
   await expect(row).toHaveAttribute("aria-rowindex", "2");
   await expect(row).toHaveAttribute("aria-selected", "false");
   await expect(row.getByRole("gridcell")).toHaveCount(3);
+  expect(problems).toEqual([]);
+});
+
+test("Ledger: its charts show each month's money and the balance, with tables of their data", async ({ page }) => {
+  const problems = await open(page, "Ledger", "10,000 transactions");
+  const flows = page.getByRole("figure", { name: "Money in and out" });
+  await expect(flows).toBeVisible();
+  await expect(page.getByRole("figure", { name: "Balance at month end" })).toBeVisible();
+  await expect(flows.locator(".spar-chart-marks rect")).toHaveCount(24);
+  const table = page.getByRole("table", { name: "Money in and out" });
+  await expect(table.locator("tbody tr")).toHaveCount(12);
+  await expect(table.locator("thead th")).toHaveText(["Month", "Earned", "Spent"]);
+  // The keyboard reads a month.
+  await flows.locator(".spar-chart-plot").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(flows.locator("[aria-live]")).toHaveText(/^Jan: Earned \$[\d,]+\.\d\d, Spent \$[\d,]+\.\d\d$/);
   expect(problems).toEqual([]);
 });

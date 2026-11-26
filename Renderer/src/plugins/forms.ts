@@ -8,17 +8,10 @@
  * describes the fields.
  */
 import { EMPTY, NumberFormat, type Typed } from "../forms/number-format.ts";
+import { localeOf } from "../locale.ts";
 import { SparElement } from "../plugin.ts";
 
 let nextID = 1;
-
-/** The locale a field formats for: its own, the host's, or the page's language. */
-function localeOf(element: Element): string {
-  return element.getAttribute("locale")
-    ?? element.ownerDocument.documentElement.getAttribute("data-spar-locale")
-    ?? element.ownerDocument.defaultView?.navigator.language
-    ?? "en-US";
-}
 
 /** A label, an input and a message, with the message describing the input when there is one. */
 abstract class Field extends SparElement {

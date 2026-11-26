@@ -164,6 +164,11 @@ function shiftDecimal(value, places) {
   return rest === "" ? whole : `${whole}.${rest}`;
 }
 
+// src/locale.ts
+function localeOf(element) {
+  return element.getAttribute("locale") ?? element.ownerDocument.documentElement.getAttribute("data-spar-locale") ?? element.ownerDocument.defaultView?.navigator.language ?? "en-US";
+}
+
 // src/plugin.ts
 var SparElement = class extends HTMLElement {
   /** Re-sets properties assigned before the element was defined, so the class's setters see them. */
@@ -180,9 +185,6 @@ var SparElement = class extends HTMLElement {
 
 // src/plugins/forms.ts
 var nextID = 1;
-function localeOf(element) {
-  return element.getAttribute("locale") ?? element.ownerDocument.documentElement.getAttribute("data-spar-locale") ?? element.ownerDocument.defaultView?.navigator.language ?? "en-US";
-}
 var Field = class extends SparElement {
   static observedAttributes = ["label", "message"];
   input;

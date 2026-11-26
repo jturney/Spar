@@ -44,6 +44,12 @@
   --spar-color-switch-thumb: #ffffff;
   --spar-color-divider: #e2e5ea;
   --spar-color-selection: #dbe6fd;
+  --spar-color-chart-1: #0072b2;
+  --spar-color-chart-2: #bd8300;
+  --spar-color-chart-3: #009e73;
+  --spar-color-chart-4: #d55e00;
+  --spar-color-chart-5: #1d96db;
+  --spar-color-chart-6: #c972a2;
   --spar-color-shadow: rgb(16 24 40 / 0.1);
   --spar-color-backdrop: rgb(16 24 40 / 0.32);
   --spar-color-overlay-outline: rgb(219 39 119 / 0.45);
@@ -94,6 +100,8 @@
   /* Controls. */
   --spar-control-height: 32px;
   --spar-table-row-height: 32px;
+  --spar-chart-line-width: 2px;
+  --spar-chart-point-radius: 3px;
   --spar-control-padding: var(--spar-space-3);
   --spar-field-min-width: 200px;
   --spar-sidebar-width: 240px;
@@ -138,6 +146,12 @@
     --spar-color-switch-thumb: #ffffff;
     --spar-color-divider: #2a2f38;
     --spar-color-selection: #1f3a66;
+    --spar-color-chart-1: #0072b2;
+    --spar-color-chart-2: #e69f00;
+    --spar-color-chart-3: #009e73;
+    --spar-color-chart-4: #d55e00;
+    --spar-color-chart-5: #56b4e9;
+    --spar-color-chart-6: #cc79a7;
     --spar-color-shadow: rgb(0 0 0 / 0.4);
     --spar-color-backdrop: rgb(0 0 0 / 0.56);
     --spar-color-overlay-outline: rgb(244 114 182 / 0.5);

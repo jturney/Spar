@@ -1,0 +1,109 @@
+import SparCharts
+import SparCore
+import SparHeadless
+import SparProtocol
+import SparRuntime
+import Testing
+
+private struct Month {
+    let name: String
+    let kind: String
+    let spent: Decimal
+}
+
+private let months = [
+    Month(name: "Jan", kind: "Food", spent: Decimal(string: "120.10")!),
+    Month(name: "Jan", kind: "Rent", spent: 900),
+    Month(name: "Feb", kind: "Food", spent: Decimal(string: "0.1")!),
+]
+
+@MainActor
+@Suite struct ChartTests {
+    /// The spec the chart's element carries, parsed.
+    private func spec(of view: some View) throws -> [String: JSONValue] {
+        let host = HeadlessHost(plugins: [ChartsPlugin.self])
+        try host.mount(view)
+        #expect(host.warnings.isEmpty)
+        let element = try #require(host.find(kind: "charts/chart"))
+        guard case .string(let text)? = element.attributes[".spec"],
+            case .object(let fields) = try JSONValue(parsing: text)
+        else {
+            Issue.record("no spec")
+            return [:]
+        }
+        return fields
+    }
+
+    @Test func barsSplitIntoSeriesInTheOrderTheyAppear() throws {
+        let fields = try spec(
+            of: Chart(months) { month in
+                BarMark(x: .value("Month", month.name), y: .value("Spent", month.spent))
+                    .foregroundStyle(by: .value("Kind", month.kind))
+            }
+            .chartTitle("Spending")
+            .chartValueFormat(.currency("USD")))
+        #expect(fields["title"] == .string("Spending"))
+        #expect(fields["series"] == .array([.string("Food"), .string("Rent")]))
+        #expect(fields["x"] == .object(["label": .string("Month"), "kind": .string("category")]))
+        #expect(fields["y"] == .object(["label": .string("Spent")]))
+        #expect(
+            fields["format"] == .object(["style": .string("currency"), "currency": .string("USD")]))
+        #expect(
+            fields["marks"]
+                == .array([
+                    .object([
+                        "type": .string("bar"), "series": .number(0), "x": .string("Jan"),
+                        "y": .string("120.1"),
+                    ]),
+                    .object([
+                        "type": .string("bar"), "series": .number(1), "x": .string("Jan"),
+                        "y": .string("900"),
+                    ]),
+                    .object([
+                        "type": .string("bar"), "series": .number(0), "x": .string("Feb"),
+                        "y": .string("0.1"),
+                    ]),
+                ]))
+    }
+
+    @Test func linesAndAreasTakeNumbersAndDates() throws {
+        let start = Date(timeIntervalSince1970: 1_767_225_600)  // 2026-01-01T00:00:00Z
+        let fields = try spec(
+            of: Chart {
+                for day in 0..<2 {
+                    LineMark(
+                        x: .value("Day", start.addingTimeInterval(Double(day) * 86_400)),
+                        y: .value("Balance", 10 * day))
+                }
+                AreaMark(x: .value("Day", start), y: .value("Balance", 2.5))
+                    .foregroundStyle(by: .value("Kind", "Savings"))
+            }
+            .chartValueFormat(.percent))
+        #expect(fields["x"] == .object(["label": .string("Day"), "kind": .string("date")]))
+        #expect(fields["series"] == .array([.string(""), .string("Savings")]))
+        #expect(fields["format"] == .object(["style": .string("percent")]))
+        guard case .array(let marks)? = fields["marks"] else {
+            Issue.record("no marks")
+            return
+        }
+        #expect(
+            marks.first
+                == .object([
+                    "type": .string("line"), "series": .number(0), "x": .number(1_767_225_600_000),
+                    "y": .string("0"),
+                ]))
+        #expect(
+            marks.last
+                == .object([
+                    "type": .string("area"), "series": .number(1), "x": .number(1_767_225_600_000),
+                    "y": .string("2.5"),
+                ]))
+    }
+
+    @Test func aChartFillsItsSpace() throws {
+        let host = HeadlessHost(plugins: [ChartsPlugin.self])
+        try host.mount(Chart { BarMark(x: .value("A", "a"), y: .value("B", 1)) })
+        let element = try #require(host.find(kind: "charts/chart"))
+        #expect(element.classes.contains("spar-fill-h") && element.classes.contains("spar-fill-v"))
+    }
+}

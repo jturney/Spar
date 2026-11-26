@@ -8,7 +8,7 @@ Spar has two kinds of plugin.
   `docs/extensions.md` describes them.
 
 This page describes modules.
-`SparForms` (`docs/forms.md`) and `SparDataGrid` (`docs/datagrid.md`) are modules: each a library product of its own, with its renderer in `Renderer/src/plugins/`.
+`SparForms` (`docs/forms.md`), `SparDataGrid` (`docs/datagrid.md`) and `SparCharts` (`docs/charts.md`) are modules: each a library product of its own, with its renderer in `Renderer/src/plugins/`.
 An app that uses a module depends on its product and lists its plugin type in `App.plugins`; modules aren't switched on with package traits, since a trait can only gate dependencies and code, and a module with no dependencies of its own gains nothing from one.
 
 ## A module's Swift side

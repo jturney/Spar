@@ -1,0 +1,212 @@
+/**
+ * The Charts plugin's geometry, apart from the DOM so it can be tested exactly: what a chart
+ * holds, its scales and ticks, and the shapes of its marks.
+ */
+
+/** A chart as Swift sends it, in the element's `spec` property. */
+export interface ChartSpec {
+  title?: string;
+  /** How values are formatted: `number`, `percent` (of a fraction), or `currency` with a code. */
+  format?: { style: "number" | "percent" | "currency"; currency?: string };
+  x: { label: string; kind: "category" | "number" | "date" };
+  y: { label: string };
+  /** The series' names, in order; one unnamed series when the marks aren't split. */
+  series: string[];
+  marks: ChartMark[];
+}
+
+export interface ChartMark {
+  type: "line" | "area" | "bar";
+  /** The index of the mark's series. */
+  series: number;
+  /** A category's name, a number as text, or a date in milliseconds since 1970. */
+  x: string | number;
+  /** The value, as exact decimal text: money never becomes a binary float until it's drawn. */
+  y: string;
+}
+
+/** The chart's x positions, in order: its categories, or its numbers or dates sorted. */
+export function xValues(spec: ChartSpec): (string | number)[] {
+  const seen = new Map<string, string | number>();
+  for (const mark of spec.marks) {
+    seen.set(String(mark.x), mark.x);
+  }
+  const values = [...seen.values()];
+  if (spec.x.kind !== "category") {
+    values.sort((a, b) => Number(a) - Number(b));
+  }
+  return values;
+}
+
+/**
+ * Ticks at round values covering `low` to `high`: steps of 1, 2 or 5 times a power of 10,
+ * about `count` of them.
+ */
+export function niceTicks(low: number, high: number, count = 5): number[] {
+  if (!Number.isFinite(low) || !Number.isFinite(high)) {
+    return [0];
+  }
+  if (low === high) {
+    if (low === 0) {
+      return [0, 1];
+    }
+    [low, high] = low > 0 ? [0, low] : [low, 0];
+  }
+  const step = niceStep((high - low) / Math.max(1, count));
+  const first = Math.floor(low / step + 1e-9) * step;
+  const last = Math.ceil(high / step - 1e-9) * step;
+  const ticks: number[] = [];
+  for (let value = first; value <= last + step / 2; value += step) {
+    // Round away the float error that accumulates, at the step's precision.
+    ticks.push(Number(value.toPrecision(12)));
+  }
+  return ticks;
+}
+
+/** The round step, 1, 2 or 5 times a power of 10, nearest above `rough`. */
+export function niceStep(rough: number): number {
+  if (!(rough > 0)) {
+    return 1;
+  }
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const fraction = rough / power;
+  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
+  return nice * power;
+}
+
+/** The y axis's ticks: bars and areas always include zero, so their size means what it shows. */
+export function yTicks(spec: ChartSpec): number[] {
+  const values = spec.marks.map((mark) => Number(mark.y)).filter(Number.isFinite);
+  if (values.length === 0) {
+    return [0, 1];
+  }
+  let low = Math.min(...values);
+  let high = Math.max(...values);
+  if (spec.marks.some((mark) => mark.type !== "line")) {
+    low = Math.min(low, 0);
+    high = Math.max(high, 0);
+  }
+  return niceTicks(low, high);
+}
+
+/** A linear map from a domain to a range of pixels. */
+export function linear(domain: [number, number], range: [number, number]): (value: number) => number {
+  const [d0, d1] = domain;
+  const [r0, r1] = range;
+  const span = d1 - d0 || 1;
+  return (value) => r0 + ((value - d0) / span) * (r1 - r0);
+}
+
+/** Where the plot is in the chart, in pixels. */
+export interface Plot {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** The x positions of a chart's values: each category's band, or each number's or date's point. */
+export interface XScale {
+  /** The center of a value. */
+  center(value: string | number): number;
+  /** The width of a category's band, for bars; for numbers and dates, a share of the plot. */
+  band: number;
+}
+
+export function xScale(spec: ChartSpec, plot: Plot): XScale {
+  const values = xValues(spec);
+  if (spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar")) {
+    const band = plot.width / Math.max(1, values.length);
+    const index = new Map(values.map((value, position) => [String(value), position]));
+    return { band, center: (value) => plot.left + band * ((index.get(String(value)) ?? 0) + 0.5) };
+  }
+  const numbers = values.map(Number);
+  const low = Math.min(...numbers);
+  const high = Math.max(...numbers);
+  const map = linear([low, high === low ? low + 1 : high], [plot.left, plot.left + plot.width]);
+  return { band: plot.width / Math.max(1, values.length), center: (value) => map(Number(value)) };
+}
+
+/** A series' points, in x order, with their pixel positions. */
+export function seriesPoints(
+  spec: ChartSpec,
+  series: number,
+  type: ChartMark["type"],
+  x: XScale,
+  y: (value: number) => number,
+): { x: number; y: number; mark: ChartMark }[] {
+  const order = new Map(xValues(spec).map((value, index) => [String(value), index]));
+  return spec.marks
+    .filter((mark) => mark.series === series && mark.type === type)
+    .sort((a, b) => (order.get(String(a.x)) ?? 0) - (order.get(String(b.x)) ?? 0))
+    .map((mark) => ({ x: x.center(mark.x), y: y(Number(mark.y)), mark }));
+}
+
+/** An SVG path through points, in order. */
+export function linePath(points: readonly { x: number; y: number }[]): string {
+  return points.map((point, index) => `${index === 0 ? "M" : "L"}${round(point.x)},${round(point.y)}`).join("");
+}
+
+/** An SVG path filling from a line down (or up) to the baseline. */
+export function areaPath(points: readonly { x: number; y: number }[], baseline: number): string {
+  if (points.length === 0) {
+    return "";
+  }
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  return `${linePath(points)}L${round(last.x)},${round(baseline)}L${round(first.x)},${round(baseline)}Z`;
+}
+
+/** A bar's rectangle: series side by side within the category's band, from the baseline. */
+export function barRect(
+  center: number,
+  band: number,
+  series: number,
+  seriesCount: number,
+  value: number,
+  baseline: number,
+): { x: number; y: number; width: number; height: number } {
+  const inner = band * 0.8;
+  const width = inner / Math.max(1, seriesCount);
+  const x = center - inner / 2 + width * series;
+  return {
+    x: round(x + width * 0.05),
+    y: round(Math.min(value, baseline)),
+    width: round(width * 0.9),
+    height: round(Math.abs(baseline - value)),
+  };
+}
+
+/** The x value nearest a pixel position. */
+export function nearestX(spec: ChartSpec, x: XScale, pixel: number): string | number | undefined {
+  let best: string | number | undefined;
+  let distance = Infinity;
+  for (const value of xValues(spec)) {
+    const gap = Math.abs(x.center(value) - pixel);
+    if (gap < distance) {
+      distance = gap;
+      best = value;
+    }
+  }
+  return best;
+}
+
+/** The dash pattern that tells a line's series apart without its color. */
+export function dash(series: number): string {
+  return ["", "6 3", "2 3", "8 3 2 3", "1 3", "10 4"][series % 6] ?? "";
+}
+
+/** The data as a table: one row per x value, one column per series, empty where none. */
+export function tableRows(spec: ChartSpec): { x: string | number; values: (string | null)[] }[] {
+  return xValues(spec).map((value) => ({
+    x: value,
+    values: spec.series.map((_, series) => {
+      const mark = spec.marks.find((each) => each.series === series && String(each.x) === String(value));
+      return mark?.y ?? null;
+    }),
+  }));
+}
+
+function round(value: number): number {
+  return Math.round(value * 100) / 100;
+}

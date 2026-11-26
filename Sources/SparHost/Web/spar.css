@@ -33,6 +33,12 @@
   --spar-color-switch-thumb: #ffffff;
   --spar-color-divider: #e2e5ea;
   --spar-color-selection: #dbe6fd;
+  --spar-color-chart-1: #0072b2;
+  --spar-color-chart-2: #bd8300;
+  --spar-color-chart-3: #009e73;
+  --spar-color-chart-4: #d55e00;
+  --spar-color-chart-5: #1d96db;
+  --spar-color-chart-6: #c972a2;
   --spar-color-shadow: rgb(16 24 40 / 0.1);
   --spar-color-backdrop: rgb(16 24 40 / 0.32);
   --spar-color-overlay-outline: rgb(219 39 119 / 0.45);
@@ -76,6 +82,8 @@
   --spar-shadow-3: 0 12px 32px var(--spar-color-shadow), 0 2px 6px var(--spar-color-shadow);
   --spar-control-height: 32px;
   --spar-table-row-height: 32px;
+  --spar-chart-line-width: 2px;
+  --spar-chart-point-radius: 3px;
   --spar-control-padding: var(--spar-space-3);
   --spar-field-min-width: 200px;
   --spar-sidebar-width: 240px;
@@ -116,6 +124,12 @@
     --spar-color-switch-thumb: #ffffff;
     --spar-color-divider: #2a2f38;
     --spar-color-selection: #1f3a66;
+    --spar-color-chart-1: #0072b2;
+    --spar-color-chart-2: #e69f00;
+    --spar-color-chart-3: #009e73;
+    --spar-color-chart-4: #d55e00;
+    --spar-color-chart-5: #56b4e9;
+    --spar-color-chart-6: #cc79a7;
     --spar-color-shadow: rgb(0 0 0 / 0.4);
     --spar-color-backdrop: rgb(0 0 0 / 0.56);
     --spar-color-overlay-outline: rgb(244 114 182 / 0.5);
@@ -575,6 +589,166 @@ spar-datagrid-header[aria-sort=descending]::after {
 :is(spar-datagrid-cell, spar-datagrid-header):focus-visible {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
   outline-offset: calc(-1 * var(--spar-focus-ring-width));
+}
+spar-charts-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spar-space-2);
+  contain: size layout;
+  min-width: 0;
+  min-height: 0;
+}
+.spar-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spar-space-1) var(--spar-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--spar-color-text-secondary);
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+}
+.spar-chart-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--spar-space-1);
+}
+.spar-chart-swatch {
+  width: var(--spar-space-4);
+  height: var(--spar-space-2);
+}
+.spar-chart-plot {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: var(--spar-radius-md);
+}
+.spar-chart-plot:focus-visible {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-offset);
+}
+.spar-chart-plot > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.spar-chart-grid line {
+  stroke: var(--spar-color-divider);
+  stroke-width: var(--spar-border-width);
+}
+.spar-chart-axis {
+  stroke: var(--spar-color-border-field);
+  stroke-width: var(--spar-border-width);
+}
+.spar-chart-tick {
+  fill: var(--spar-color-text-secondary);
+  font-size: var(--spar-font-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+.spar-chart-series-1 {
+  --chart-color: var(--spar-color-chart-1);
+}
+.spar-chart-series-2 {
+  --chart-color: var(--spar-color-chart-2);
+}
+.spar-chart-series-3 {
+  --chart-color: var(--spar-color-chart-3);
+}
+.spar-chart-series-4 {
+  --chart-color: var(--spar-color-chart-4);
+}
+.spar-chart-series-5 {
+  --chart-color: var(--spar-color-chart-5);
+}
+.spar-chart-series-6 {
+  --chart-color: var(--spar-color-chart-6);
+}
+.spar-chart-bar {
+  fill: var(--chart-color);
+}
+.spar-chart-line {
+  fill: none;
+  stroke: var(--chart-color);
+  stroke-width: var(--spar-chart-line-width);
+  stroke-linejoin: round;
+}
+.spar-chart-area {
+  fill: var(--chart-color);
+  fill-opacity: 0.2;
+}
+.spar-chart-point {
+  r: var(--spar-chart-point-radius);
+  fill: var(--chart-color);
+  stroke: var(--spar-color-bg);
+  stroke-width: var(--spar-border-width);
+}
+.spar-chart-guide {
+  stroke: var(--spar-color-border-field);
+  stroke-width: var(--spar-border-width);
+}
+.spar-chart-tooltip {
+  position: absolute;
+  z-index: 1;
+  padding: var(--spar-space-2) var(--spar-space-3);
+  border-radius: var(--spar-radius-md);
+  background-color: var(--spar-color-elevated);
+  box-shadow: var(--spar-shadow-2);
+  color: var(--spar-color-text);
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.spar-chart-tooltip[hidden] {
+  display: none;
+}
+.spar-chart-tooltip-title {
+  font-weight: var(--spar-font-weight-semibold);
+}
+.spar-chart-tooltip-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spar-space-1);
+}
+.spar-chart-tooltip-swatch {
+  width: var(--spar-space-2);
+  height: var(--spar-space-2);
+  border-radius: var(--spar-radius-md);
+  background-color: var(--chart-color);
+}
+.spar-chart-toggle {
+  align-self: flex-start;
+}
+.spar-chart-table {
+  border-collapse: collapse;
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+  font-variant-numeric: tabular-nums;
+}
+.spar-chart-table caption {
+  text-align: start;
+  font-weight: var(--spar-font-weight-semibold);
+}
+.spar-chart-table :is(th, td) {
+  padding: var(--spar-space-1) var(--spar-space-2);
+  border-bottom: var(--spar-border-width) solid var(--spar-color-divider);
+  text-align: end;
+}
+.spar-chart-table th[scope=row],
+.spar-chart-table thead th:first-child {
+  text-align: start;
+}
+.spar-chart-hidden {
+  position: absolute;
+  width: var(--spar-border-width);
+  height: var(--spar-border-width);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .spar-layout-overlay {
   position: fixed;

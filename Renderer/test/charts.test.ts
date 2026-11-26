@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import { dateTicks, tickFormatter, valueFormatter, xFormatter } from "../src/charts/format.ts";
+import {
+  areaPath,
+  barRect,
+  type ChartSpec,
+  dash,
+  linePath,
+  nearestX,
+  niceStep,
+  niceTicks,
+  seriesPoints,
+  tableRows,
+  xScale,
+  xValues,
+  yTicks,
+} from "../src/charts/geometry.ts";
+
+const spending: ChartSpec = {
+  title: "Spending",
+  format: { style: "currency", currency: "USD" },
+  x: { label: "Month", kind: "category" },
+  y: { label: "Spent" },
+  series: ["Food", "Rent"],
+  marks: [
+    { type: "bar", series: 0, x: "Jan", y: "120.10" },
+    { type: "bar", series: 1, x: "Jan", y: "900" },
+    { type: "bar", series: 0, x: "Feb", y: "95.5" },
+    { type: "bar", series: 1, x: "Feb", y: "900" },
+    { type: "bar", series: 0, x: "Mar", y: "130" },
+  ],
+};
+
+const plot = { left: 50, top: 10, width: 300, height: 200 };
+
+describe("chart geometry", () => {
+  test("ticks step by 1, 2 or 5 times a power of 10 and cover the data", () => {
+    assert.deepEqual(niceTicks(0, 900), [0, 200, 400, 600, 800, 1000]);
+    assert.deepEqual(niceTicks(-37, 142), [-50, 0, 50, 100, 150]);
+    assert.deepEqual(niceTicks(0.01, 0.087), [0, 0.02, 0.04, 0.06, 0.08, 0.1]);
+    assert.deepEqual(niceTicks(5, 5), [0, 1, 2, 3, 4, 5]);
+    assert.deepEqual([niceStep(0.3), niceStep(1.5), niceStep(4), niceStep(7)], [0.5, 2, 5, 10]);
+  });
+
+  test("bars and areas start at zero; lines fit their data", () => {
+    assert.equal(yTicks(spending)[0], 0);
+    const line: ChartSpec = { ...spending, marks: spending.marks.map((mark) => ({ ...mark, type: "line" as const, y: String(Number(mark.y) + 1000) })) };
+    assert.ok((yTicks(line)[0] ?? 0) >= 1000);
+  });
+
+  test("categories keep their order; numbers and dates are sorted", () => {
+    assert.deepEqual(xValues(spending), ["Jan", "Feb", "Mar"]);
+    const numbers: ChartSpec = {
+      ...spending,
+      x: { label: "Year", kind: "number" },
+      marks: [
+        { type: "line", series: 0, x: 2030, y: "1" },
+        { type: "line", series: 0, x: 2026, y: "2" },
+      ],
+    };
+    assert.deepEqual(xValues(numbers), [2026, 2030]);
+  });
+
+  test("grouped bars sit side by side in their category's band, from the baseline", () => {
+    const x = xScale(spending, plot);
+    assert.equal(x.band, 100);
+    assert.equal(x.center("Feb"), 200);
+    const food = barRect(x.center("Jan"), x.band, 0, 2, 60, 210);
+    const rent = barRect(x.center("Jan"), x.band, 1, 2, 20, 210);
+    assert.deepEqual(food, { x: 62, y: 60, width: 36, height: 150 });
+    assert.deepEqual(rent, { x: 102, y: 20, width: 36, height: 190 });
+    // A negative value hangs below the baseline.
+    assert.deepEqual(barRect(100, 100, 0, 1, 250, 210), { x: 64, y: 210, width: 72, height: 40 });
+  });
+
+  test("lines and areas pass through their points in order", () => {
+    const points = [{ x: 0, y: 10 }, { x: 5.123, y: 20 }];
+    assert.equal(linePath(points), "M0,10L5.12,20");
+    assert.equal(areaPath(points, 30), "M0,10L5.12,20L5.12,30L0,30Z");
+    assert.equal(areaPath([], 30), "");
+    const line = seriesPoints(spending, 0, "bar", xScale(spending, plot), (value) => value);
+    assert.deepEqual(line.map((point) => point.mark.x), ["Jan", "Feb", "Mar"]);
+  });
+
+  test("the pointer reads the nearest x value", () => {
+    const x = xScale(spending, plot);
+    assert.equal(nearestX(spending, x, 60), "Jan");
+    assert.equal(nearestX(spending, x, 251), "Mar");
+  });
+
+  test("the table has a row per x value and a column per series, empty where there's none", () => {
+    assert.deepEqual(tableRows(spending), [
+      { x: "Jan", values: ["120.10", "900"] },
+      { x: "Feb", values: ["95.5", "900"] },
+      { x: "Mar", values: ["130", null] },
+    ]);
+  });
+
+  test("each series' line has its own dash", () => {
+    assert.equal(new Set([0, 1, 2, 3, 4, 5].map(dash)).size, 6);
+  });
+});
+
+describe("chart formatting", () => {
+  test("values are formatted exactly, in the user's locale", () => {
+    assert.equal(valueFormatter(spending, "en-US")("120.10"), "$120.10");
+    assert.equal(valueFormatter(spending, "de-DE")("1234.5"), "1.234,50 $");
+    // Decimal text stays exact: no binary rounding.
+    assert.equal(valueFormatter({ ...spending, format: { style: "number" } }, "en-US")("0.1"), "0.1");
+    assert.equal(valueFormatter({ ...spending, format: { style: "percent" } }, "en-US")("0.0525"), "5.25%");
+  });
+
+  test("ticks show only the decimals their step needs", () => {
+    assert.equal(tickFormatter(spending, "en-US", [0, 200])(400), "$400");
+    const fractions = { ...spending, format: { style: "number" as const } };
+    assert.equal(tickFormatter(fractions, "en-US", [0, 0.02])(0.04), "0.04");
+    const percent = { ...spending, format: { style: "percent" as const } };
+    assert.equal(tickFormatter(percent, "en-US", [0, 0.05])(0.1), "10%");
+  });
+
+  test("date ticks fall on whole days, months or years in the user's time zone", () => {
+    const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime();
+    const days = dateTicks(day(2026, 1, 1), day(2026, 1, 20));
+    assert.equal(days.unit, "day");
+    assert.ok(days.ticks.every((time) => new Date(time).getHours() === 0));
+    const months = dateTicks(day(2026, 1, 15), day(2026, 12, 15));
+    assert.equal(months.unit, "month");
+    assert.ok(months.ticks.every((time) => new Date(time).getDate() === 1));
+    assert.ok(months.ticks.length >= 3 && months.ticks.length <= 6);
+    const years = dateTicks(day(2000, 1, 1), day(2030, 1, 1));
+    assert.equal(years.unit, "year");
+    assert.ok(years.ticks.every((time) => new Date(time).getMonth() === 0));
+    const numbers = xFormatter({ ...spending, x: { label: "Year", kind: "number" } }, "en-US");
+    assert.equal(numbers(2026), "2026", "a year isn't grouped");
+    assert.equal(numbers(12345), "12,345");
+    const label = xFormatter({ ...spending, x: { label: "When", kind: "date" } }, "en-US", "month");
+    assert.equal(label(day(2026, 3, 1)), "Mar 2026");
+  });
+});

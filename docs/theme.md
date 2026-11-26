@@ -10,12 +10,12 @@ Zero, unitless numbers and percentages are allowed.
 
 | Group | Tokens |
 | --- | --- |
-| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`, and `text-destructive` for error messages), accent and destructive and their states, `selection` for selected rows, `border-field`, `focus-ring`, the switch, `shadow`, `backdrop`, and the layout overlay's `overlay-outline`, `overlay-highlight`, `overlay-label` and `overlay-label-text` |
+| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`, and `text-destructive` for error messages), accent and destructive and their states, `selection` for selected rows, `chart-1` to `chart-6` for charts' series, `border-field`, `focus-ring`, the switch, `shadow`, `backdrop`, and the layout overlay's `overlay-outline`, `overlay-highlight`, `overlay-label` and `overlay-label-text` |
 | Type | `--spar-font-family` (Inter), weights, and a size, line height and letter spacing for each style |
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
 | Elevation | `--spar-shadow-1`, `--spar-shadow-2`, and `--spar-shadow-3` for dialogs |
-| Controls | control height and padding, field width, switch size, focus ring width and offset, and `--spar-table-row-height` |
+| Controls | control height and padding, field width, switch size, focus ring width and offset, `--spar-table-row-height`, and `--spar-chart-line-width` and `--spar-chart-point-radius` |
 | Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-sheet-width` and `--spar-alert-width` |
 | Motion | `--spar-duration-fast` and `--spar-easing-standard`; durations are 0 when the OS asks for reduced motion |
 

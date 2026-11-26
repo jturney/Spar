@@ -1,0 +1,180 @@
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { expect, type Page, test } from "@playwright/test";
+import { build } from "esbuild";
+
+/**
+ * The Charts plugin's renderer in real browsers: a gallery of a line, an area and a grouped bar
+ * chart, drawn from specs as Swift sends them, with no Swift at all, so anything they do, such
+ * as redrawing on resize, happens in the page.
+ */
+
+const css = new URL("../../Sources/SparHost/Web/", import.meta.url);
+
+const specs = {
+  bars: {
+    title: "Spending",
+    format: { style: "currency", currency: "USD" },
+    x: { label: "Month", kind: "category" },
+    y: { label: "Spent" },
+    series: ["Food", "Rent", "Travel"],
+    marks: ["Jan", "Feb", "Mar", "Apr"].flatMap((month, index) => [
+      { type: "bar", series: 0, x: month, y: String(400 + index * 35.5) },
+      { type: "bar", series: 1, x: month, y: "1200" },
+      { type: "bar", series: 2, x: month, y: String(150 * (index + 1)) },
+    ]),
+  },
+  lines: {
+    title: "Balance",
+    format: { style: "currency", currency: "USD" },
+    x: { label: "Month", kind: "date" },
+    y: { label: "Balance" },
+    series: ["Checking", "Savings"],
+    marks: [0, 1, 2, 3, 4, 5].flatMap((month) => [
+      { type: "line", series: 0, x: new Date(2026, month, 1).getTime(), y: String(2000 + month * 300) },
+      { type: "line", series: 1, x: new Date(2026, month, 1).getTime(), y: String(5000 + month * 150) },
+    ]),
+  },
+  area: {
+    title: "Savings rate",
+    format: { style: "percent" },
+    x: { label: "Year", kind: "number" },
+    y: { label: "Rate" },
+    series: [""],
+    marks: [2022, 2023, 2024, 2025, 2026].map((year, index) => ({
+      type: "area", series: 0, x: year, y: String(0.05 + index * 0.025),
+    })),
+  },
+};
+
+const page = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="/spar.css">
+<style>
+  body { margin: 0; background: var(--spar-color-bg); color: var(--spar-color-text); font-family: var(--spar-font-family); }
+  #gallery { display: grid; grid-template-columns: repeat(3, 320px); gap: 24px; padding: 16px; }
+  spar-charts-chart { height: 240px; }
+</style></head>
+<body>
+  <div id="gallery">
+    <spar-charts-chart id="bars"></spar-charts-chart>
+    <spar-charts-chart id="lines"></spar-charts-chart>
+    <spar-charts-chart id="area"></spar-charts-chart>
+  </div>
+  <script type="module">
+    import "/charts.js";
+    const specs = ${JSON.stringify(specs)};
+    for (const [id, spec] of Object.entries(specs)) {
+      document.getElementById(id).spec = JSON.stringify(spec);
+    }
+    window.ready = true;
+  </script>
+</body></html>`;
+
+async function renderer(): Promise<string> {
+  const result = await build({
+    entryPoints: [fileURLToPath(new URL("../src/plugins/charts.ts", import.meta.url))],
+    bundle: true,
+    write: false,
+    format: "esm",
+    target: "es2022",
+  });
+  return result.outputFiles[0]?.text ?? "";
+}
+
+async function open(browserPage: Page): Promise<string[]> {
+  const script = await renderer();
+  const problems: string[] = [];
+  browserPage.on("pageerror", (error) => problems.push(error.message));
+  browserPage.on("console", (message) => {
+    if (message.type() === "error" || message.type() === "warning") {
+      problems.push(message.text());
+    }
+  });
+  await browserPage.route("https://spar.test/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/") {
+      await route.fulfill({ contentType: "text/html", body: page });
+    } else if (path === "/charts.js") {
+      await route.fulfill({ contentType: "text/javascript", body: script });
+    } else if (existsSync(fileURLToPath(new URL(`.${path}`, css)))) {
+      await route.fulfill({ path: fileURLToPath(new URL(`.${path}`, css)) });
+    } else {
+      await route.fulfill({ status: 404 });
+    }
+  });
+  await browserPage.goto("https://spar.test/");
+  await browserPage.waitForFunction(() => "ready" in window);
+  await browserPage.evaluate(() => document.fonts.ready);
+  await expect(browserPage.locator("#bars .spar-chart-marks rect")).toHaveCount(12);
+  return problems;
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`the gallery's line, area and bar charts, ${scheme}`, async ({ page: browserPage }) => {
+    await browserPage.emulateMedia({ colorScheme: scheme });
+    await browserPage.setViewportSize({ width: 1060, height: 300 });
+    const problems = await open(browserPage);
+    await expect(browserPage.locator("#gallery")).toHaveScreenshot(`charts-${scheme}.png`);
+    expect(problems).toEqual([]);
+  });
+}
+
+test("the pointer and the keyboard read every series' value at an x position", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const plot = browserPage.locator("#bars .spar-chart-plot");
+  const tooltip = browserPage.locator("#bars .spar-chart-tooltip");
+  await expect(tooltip).toBeHidden();
+  const box = (await plot.boundingBox())!;
+  // Over the third month's bars: the plot's band for March is the third quarter.
+  const label = await browserPage.locator("#bars .spar-chart-ticks text").first().evaluate((text) => text.getBoundingClientRect().right);
+  await browserPage.mouse.move(label + 12 + (box.x + box.width - 12 - label - 12) * 0.625, box.y + box.height / 2);
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveText("MarFood: $471.00Rent: $1,200.00Travel: $450.00");
+  await browserPage.mouse.move(0, 0);
+  await expect(tooltip).toBeHidden();
+
+  await plot.focus();
+  await browserPage.keyboard.press("ArrowRight");
+  const live = browserPage.locator("#bars [aria-live]");
+  await expect(live).toHaveText("Jan: Food $400.00, Rent $1,200.00, Travel $150.00");
+  await browserPage.keyboard.press("End");
+  await expect(live).toHaveText("Apr: Food $506.50, Rent $1,200.00, Travel $600.00");
+  await expect(tooltip).toBeVisible();
+  await browserPage.keyboard.press("Escape");
+  await expect(tooltip).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+test("each chart's data is a table, which Show data shows", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  await expect(browserPage.getByRole("figure", { name: "Spending" })).toBeVisible();
+  const table = browserPage.getByRole("table", { name: "Spending" });
+  await expect(table).toHaveCount(1);
+  expect(await table.locator("tr").evaluateAll((rows) => rows.map((row) => row.textContent))).toEqual([
+    "MonthFoodRentTravel",
+    "Jan$400.00$1,200.00$150.00",
+    "Feb$435.50$1,200.00$300.00",
+    "Mar$471.00$1,200.00$450.00",
+    "Apr$506.50$1,200.00$600.00",
+  ]);
+  // Hidden on screen, but there for assistive technology, until Show data.
+  expect(await table.evaluate((element) => element.parentElement!.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
+  const toggle = browserPage.locator("#bars").getByRole("button", { name: "Show data" });
+  await toggle.click();
+  await expect(browserPage.locator("#bars").getByRole("button", { name: "Hide data" })).toHaveAttribute("aria-expanded", "true");
+  expect((await table.boundingBox())!.width).toBeGreaterThan(100);
+  // A single unnamed series is labeled by its value's name, and percents and years read as such.
+  expect(await browserPage.getByRole("table", { name: "Savings rate" }).locator("tr").nth(1).textContent()).toBe("20225%");
+  expect(problems).toEqual([]);
+});
+
+test("a chart redraws itself when its size changes", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const width = () => browserPage.locator("#lines .spar-chart-plot > svg").evaluate((svg) => (svg as SVGSVGElement).viewBox.baseVal.width);
+  const before = await width();
+  await browserPage.locator("#gallery").evaluate((gallery) => {
+    (gallery as HTMLElement).style.gridTemplateColumns = "320px 520px 320px";
+  });
+  await expect.poll(width).toBeGreaterThan(before + 150);
+  expect(problems).toEqual([]);
+});

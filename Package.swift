@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "SparWasm", targets: ["SparWasm"]),
         .library(name: "SparForms", targets: ["SparForms"]),
         .library(name: "SparDataGrid", targets: ["SparDataGrid"]),
+        .library(name: "SparCharts", targets: ["SparCharts"]),
         .executable(name: "Counter", targets: ["Counter"]),
         .executable(name: "FormDemo", targets: ["FormDemo"]),
         .executable(name: "Atlas", targets: ["Atlas"]),
@@ -42,6 +43,7 @@ let package = Package(
         // Plugin modules: their Swift views, and renderers in Renderer/src/plugins/.
         .target(name: "SparForms", dependencies: ["SparCore", "SparRuntime"]),
         .target(name: "SparDataGrid", dependencies: ["SparCore", "SparRuntime"]),
+        .target(name: "SparCharts", dependencies: ["SparCore", "SparRuntime", "SparProtocol"]),
         .target(
             name: "SparWasm",
             dependencies: [
@@ -60,7 +62,8 @@ let package = Package(
             name: "FormDemo", dependencies: ["SparUI", "SparForms"], path: "Examples/FormDemo"),
         .executableTarget(name: "Atlas", dependencies: ["SparUI"], path: "Examples/Atlas"),
         .executableTarget(
-            name: "Ledger", dependencies: ["SparUI", "SparDataGrid"], path: "Examples/Ledger"),
+            name: "Ledger", dependencies: ["SparUI", "SparDataGrid", "SparCharts"],
+            path: "Examples/Ledger"),
         // An extension Atlas loads at run time.
         .executableTarget(name: "Stamps", dependencies: ["SparUI"], path: "Examples/Stamps"),
 
@@ -70,6 +73,9 @@ let package = Package(
             name: "SparRuntimeTests",
             dependencies: ["SparCore", "SparProtocol", "SparRuntime", "SparHeadless"]),
         .testTarget(name: "SparProtocolTests", dependencies: ["SparProtocol"]),
+        .testTarget(
+            name: "SparChartsTests",
+            dependencies: ["SparCharts", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol"]),
         .testTarget(
             name: "SparDataGridTests",
             dependencies: [

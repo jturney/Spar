@@ -1,0 +1,609 @@
+// src/charts/format.ts
+function valueFormatter(spec, locale) {
+  const style = spec.format?.style ?? "number";
+  const format = new Intl.NumberFormat(locale, {
+    numberingSystem: "latn",
+    ...style === "currency" ? { style: "currency", currency: spec.format?.currency ?? "USD" } : style === "percent" ? { style: "percent", maximumFractionDigits: 2 } : { maximumFractionDigits: 6 }
+  });
+  return (value) => format.format(value);
+}
+function tickFormatter(spec, locale, ticks) {
+  const step = ticks.length > 1 ? Math.abs((ticks[1] ?? 0) - (ticks[0] ?? 0)) : 1;
+  const style = spec.format?.style ?? "number";
+  const scaled = style === "percent" ? step * 100 : step;
+  const decimals = scaled >= 1 || scaled === 0 ? 0 : Math.min(6, Math.ceil(-Math.log10(scaled)));
+  const format = new Intl.NumberFormat(locale, {
+    numberingSystem: "latn",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: decimals,
+    ...style === "currency" ? { style: "currency", currency: spec.format?.currency ?? "USD" } : style === "percent" ? { style: "percent" } : {}
+  });
+  return (value) => format.format(value);
+}
+function dateTicks(low, high, count = 5) {
+  const day = 864e5;
+  const span = Math.max(high - low, day);
+  if (span <= day * 62) {
+    const step2 = Math.max(1, Math.ceil(span / day / count));
+    const start = new Date(low);
+    const ticks2 = [];
+    for (let offset = 0; ; offset += step2) {
+      const time = new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset).getTime();
+      if (time > high) break;
+      if (time >= low) ticks2.push(time);
+    }
+    return { ticks: ticks2, unit: "day" };
+  }
+  const months = span / (day * 30.44);
+  const useYears = months > count * 12;
+  const step = useYears ? Math.max(1, Math.ceil(months / 12 / count)) : [1, 2, 3, 6, 12].find((each) => months / each <= count) ?? 12;
+  const first = new Date(low);
+  let year = first.getFullYear();
+  let month = useYears ? 0 : first.getMonth();
+  const ticks = [];
+  for (; ; ) {
+    const time = new Date(year, month, 1).getTime();
+    if (time > high) break;
+    if (time >= low) ticks.push(time);
+    if (useYears) {
+      year += step;
+    } else {
+      month += step;
+      year += Math.floor(month / 12);
+      month %= 12;
+    }
+  }
+  return { ticks, unit: useYears ? "year" : "month" };
+}
+function xFormatter(spec, locale, unit = "day") {
+  if (spec.x.kind === "category") {
+    return (value) => String(value);
+  }
+  if (spec.x.kind === "number") {
+    const format2 = new Intl.NumberFormat(locale, {
+      numberingSystem: "latn",
+      maximumFractionDigits: 6,
+      useGrouping: "min2"
+      // TypeScript's library predates the string values of `useGrouping`.
+    });
+    return (value) => format2.format(Number(value));
+  }
+  const options = unit === "year" ? { year: "numeric" } : unit === "month" ? { year: "numeric", month: "short" } : { month: "short", day: "numeric" };
+  const format = new Intl.DateTimeFormat(locale, options);
+  return (value) => format.format(new Date(Number(value)));
+}
+
+// src/charts/geometry.ts
+function xValues(spec) {
+  const seen = /* @__PURE__ */ new Map();
+  for (const mark of spec.marks) {
+    seen.set(String(mark.x), mark.x);
+  }
+  const values = [...seen.values()];
+  if (spec.x.kind !== "category") {
+    values.sort((a, b) => Number(a) - Number(b));
+  }
+  return values;
+}
+function niceTicks(low, high, count = 5) {
+  if (!Number.isFinite(low) || !Number.isFinite(high)) {
+    return [0];
+  }
+  if (low === high) {
+    if (low === 0) {
+      return [0, 1];
+    }
+    [low, high] = low > 0 ? [0, low] : [low, 0];
+  }
+  const step = niceStep((high - low) / Math.max(1, count));
+  const first = Math.floor(low / step + 1e-9) * step;
+  const last = Math.ceil(high / step - 1e-9) * step;
+  const ticks = [];
+  for (let value = first; value <= last + step / 2; value += step) {
+    ticks.push(Number(value.toPrecision(12)));
+  }
+  return ticks;
+}
+function niceStep(rough) {
+  if (!(rough > 0)) {
+    return 1;
+  }
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const fraction = rough / power;
+  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
+  return nice * power;
+}
+function yTicks(spec) {
+  const values = spec.marks.map((mark) => Number(mark.y)).filter(Number.isFinite);
+  if (values.length === 0) {
+    return [0, 1];
+  }
+  let low = Math.min(...values);
+  let high = Math.max(...values);
+  if (spec.marks.some((mark) => mark.type !== "line")) {
+    low = Math.min(low, 0);
+    high = Math.max(high, 0);
+  }
+  return niceTicks(low, high);
+}
+function linear(domain, range) {
+  const [d0, d1] = domain;
+  const [r0, r1] = range;
+  const span = d1 - d0 || 1;
+  return (value) => r0 + (value - d0) / span * (r1 - r0);
+}
+function xScale(spec, plot) {
+  const values = xValues(spec);
+  if (spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar")) {
+    const band = plot.width / Math.max(1, values.length);
+    const index = new Map(values.map((value, position) => [String(value), position]));
+    return { band, center: (value) => plot.left + band * ((index.get(String(value)) ?? 0) + 0.5) };
+  }
+  const numbers = values.map(Number);
+  const low = Math.min(...numbers);
+  const high = Math.max(...numbers);
+  const map = linear([low, high === low ? low + 1 : high], [plot.left, plot.left + plot.width]);
+  return { band: plot.width / Math.max(1, values.length), center: (value) => map(Number(value)) };
+}
+function seriesPoints(spec, series, type, x, y) {
+  const order = new Map(xValues(spec).map((value, index) => [String(value), index]));
+  return spec.marks.filter((mark) => mark.series === series && mark.type === type).sort((a, b) => (order.get(String(a.x)) ?? 0) - (order.get(String(b.x)) ?? 0)).map((mark) => ({ x: x.center(mark.x), y: y(Number(mark.y)), mark }));
+}
+function linePath(points) {
+  return points.map((point, index) => `${index === 0 ? "M" : "L"}${round(point.x)},${round(point.y)}`).join("");
+}
+function areaPath(points, baseline) {
+  if (points.length === 0) {
+    return "";
+  }
+  const first = points[0];
+  const last = points[points.length - 1];
+  return `${linePath(points)}L${round(last.x)},${round(baseline)}L${round(first.x)},${round(baseline)}Z`;
+}
+function barRect(center, band, series, seriesCount, value, baseline) {
+  const inner = band * 0.8;
+  const width = inner / Math.max(1, seriesCount);
+  const x = center - inner / 2 + width * series;
+  return {
+    x: round(x + width * 0.05),
+    y: round(Math.min(value, baseline)),
+    width: round(width * 0.9),
+    height: round(Math.abs(baseline - value))
+  };
+}
+function nearestX(spec, x, pixel) {
+  let best;
+  let distance = Infinity;
+  for (const value of xValues(spec)) {
+    const gap = Math.abs(x.center(value) - pixel);
+    if (gap < distance) {
+      distance = gap;
+      best = value;
+    }
+  }
+  return best;
+}
+function dash(series) {
+  return ["", "6 3", "2 3", "8 3 2 3", "1 3", "10 4"][series % 6] ?? "";
+}
+function tableRows(spec) {
+  return xValues(spec).map((value) => ({
+    x: value,
+    values: spec.series.map((_, series) => {
+      const mark = spec.marks.find((each) => each.series === series && String(each.x) === String(value));
+      return mark?.y ?? null;
+    })
+  }));
+}
+function round(value) {
+  return Math.round(value * 100) / 100;
+}
+
+// src/locale.ts
+function localeOf(element) {
+  return element.getAttribute("locale") ?? element.ownerDocument.documentElement.getAttribute("data-spar-locale") ?? element.ownerDocument.defaultView?.navigator.language ?? "en-US";
+}
+
+// src/plugin.ts
+var SparElement = class extends HTMLElement {
+  /** Re-sets properties assigned before the element was defined, so the class's setters see them. */
+  adoptProperties(...names) {
+    for (const name of names) {
+      if (Object.hasOwn(this, name)) {
+        const value = this[name];
+        delete this[name];
+        this[name] = value;
+      }
+    }
+  }
+};
+
+// src/plugins/charts.ts
+var SVG = "http://www.w3.org/2000/svg";
+var EMPTY = { x: { label: "", kind: "category" }, y: { label: "" }, series: [], marks: [] };
+var nextID = 1;
+function svg(document, name, attributes) {
+  const element = document.createElementNS(SVG, name);
+  for (const [key, value] of Object.entries(attributes)) {
+    element.setAttribute(key, String(value));
+  }
+  return element;
+}
+var Chart = class extends SparElement {
+  parsed = EMPTY;
+  specText = "";
+  legend;
+  plotElement;
+  svgElement;
+  tooltip;
+  live;
+  toggle;
+  table;
+  /** Holds the table, hidden on screen until "Show data": a table can't be narrower than its content. */
+  tableHolder;
+  drawn;
+  /** The x position the keyboard is reading, by index. */
+  reading = -1;
+  frameRequested = false;
+  resizeObserver;
+  constructor() {
+    super();
+    const document = this.ownerDocument;
+    const id = `spar-chart-${nextID++}`;
+    this.legend = document.createElement("ul");
+    this.legend.className = "spar-chart-legend";
+    this.plotElement = document.createElement("div");
+    this.plotElement.className = "spar-chart-plot";
+    this.plotElement.tabIndex = 0;
+    this.svgElement = svg(document, "svg", { "aria-hidden": "true" });
+    this.tooltip = document.createElement("div");
+    this.tooltip.className = "spar-chart-tooltip";
+    this.tooltip.hidden = true;
+    this.tooltip.setAttribute("aria-hidden", "true");
+    this.plotElement.append(this.svgElement, this.tooltip);
+    this.live = document.createElement("div");
+    this.live.className = "spar-chart-hidden";
+    this.live.setAttribute("aria-live", "polite");
+    this.toggle = document.createElement("button");
+    this.toggle.type = "button";
+    this.toggle.className = "spar-button spar-button-cancel spar-chart-toggle";
+    this.toggle.textContent = "Show data";
+    this.toggle.setAttribute("aria-expanded", "false");
+    this.toggle.setAttribute("aria-controls", `${id}-table`);
+    this.table = document.createElement("table");
+    this.table.className = "spar-chart-table";
+    this.tableHolder = document.createElement("div");
+    this.tableHolder.id = `${id}-table`;
+    this.tableHolder.className = "spar-chart-hidden";
+    this.tableHolder.append(this.table);
+    this.toggle.addEventListener("click", () => {
+      const shown = this.toggle.getAttribute("aria-expanded") !== "true";
+      this.toggle.setAttribute("aria-expanded", String(shown));
+      this.toggle.textContent = shown ? "Hide data" : "Show data";
+      this.tableHolder.classList.toggle("spar-chart-hidden", !shown);
+    });
+    this.plotElement.addEventListener("pointermove", (event) => {
+      const bounds = this.plotElement.getBoundingClientRect();
+      this.showAt(event.clientX - bounds.left);
+    });
+    this.plotElement.addEventListener("pointerleave", () => this.hideTooltip());
+    this.plotElement.addEventListener("keydown", (event) => this.onKey(event));
+    this.plotElement.addEventListener("blur", () => this.hideTooltip());
+  }
+  /** The chart, as JSON text. */
+  get spec() {
+    return this.specText;
+  }
+  set spec(value) {
+    this.specText = String(value ?? "");
+    try {
+      this.parsed = { ...EMPTY, ...JSON.parse(this.specText) };
+    } catch {
+      this.parsed = EMPTY;
+    }
+    this.reading = -1;
+    this.build();
+  }
+  connectedCallback() {
+    if (this.plotElement.parentNode === null) {
+      this.append(this.legend, this.plotElement, this.live, this.toggle, this.tableHolder);
+    }
+    this.adoptProperties("spec");
+    const Observer = this.ownerDocument.defaultView?.ResizeObserver;
+    if (Observer !== void 0 && this.resizeObserver === void 0) {
+      this.resizeObserver = new Observer(() => this.scheduleDraw());
+      this.resizeObserver.observe(this.plotElement);
+    }
+    this.ownerDocument.fonts?.addEventListener("loadingdone", this.fontsLoaded);
+    void this.ownerDocument.fonts?.ready.then(this.fontsLoaded);
+    this.build();
+  }
+  disconnectedCallback() {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = void 0;
+    this.ownerDocument.fonts?.removeEventListener("loadingdone", this.fontsLoaded);
+  }
+  fontsLoaded = () => this.scheduleDraw();
+  get locale() {
+    return localeOf(this);
+  }
+  /** A length token's value in pixels, read from the theme, so the plot's spacing follows it. */
+  token(name) {
+    return parseFloat(getComputedStyle(this).getPropertyValue(name)) || 0;
+  }
+  /** Everything but the plot: the label, the legend and the table. Then the plot. */
+  build() {
+    if (!this.isConnected) {
+      return;
+    }
+    const spec = this.parsed;
+    const title = spec.title ?? "";
+    this.setAttribute("role", "figure");
+    if (title === "") {
+      this.removeAttribute("aria-label");
+    } else {
+      this.setAttribute("aria-label", title);
+    }
+    this.plotElement.setAttribute(
+      "aria-label",
+      `${title || "Chart"}: the arrow keys read its values`
+    );
+    this.buildLegend(spec);
+    this.buildTable(spec);
+    this.scheduleDraw();
+  }
+  buildLegend(spec) {
+    const document = this.ownerDocument;
+    this.legend.replaceChildren();
+    const named = spec.series.length > 1 || (spec.series[0] ?? "") !== "";
+    this.legend.hidden = !named;
+    if (!named) {
+      return;
+    }
+    spec.series.forEach((name, series) => {
+      const item = document.createElement("li");
+      const type = spec.marks.find((mark) => mark.series === series)?.type ?? "bar";
+      const swatch = svg(document, "svg", { class: `spar-chart-swatch spar-chart-series-${series % 6 + 1}`, "aria-hidden": "true", viewBox: "0 0 16 8" });
+      swatch.append(
+        type === "line" ? svg(document, "line", { class: "spar-chart-line", x1: 0, y1: 4, x2: 16, y2: 4, "stroke-dasharray": dash(series) }) : svg(document, "rect", { class: "spar-chart-bar", x: 0, y: 0, width: 16, height: 8 })
+      );
+      item.append(swatch, document.createTextNode(name));
+      this.legend.append(item);
+    });
+  }
+  buildTable(spec) {
+    const document = this.ownerDocument;
+    const value = valueFormatter(spec, this.locale);
+    const x = xFormatter(spec, this.locale);
+    const caption = document.createElement("caption");
+    caption.textContent = spec.title ?? "";
+    const head = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    const columns = spec.series.length === 1 && spec.series[0] === "" ? [spec.y.label] : spec.series;
+    for (const label of [spec.x.label, ...columns]) {
+      const cell = document.createElement("th");
+      cell.scope = "col";
+      cell.textContent = label;
+      headRow.append(cell);
+    }
+    head.append(headRow);
+    const body = document.createElement("tbody");
+    for (const row of tableRows(spec)) {
+      const tr = document.createElement("tr");
+      const th = document.createElement("th");
+      th.scope = "row";
+      th.textContent = x(row.x);
+      tr.append(th);
+      for (const each of row.values) {
+        const td = document.createElement("td");
+        td.textContent = each === null ? "" : value(each);
+        tr.append(td);
+      }
+      body.append(tr);
+    }
+    this.table.replaceChildren(caption, head, body);
+  }
+  scheduleDraw() {
+    if (this.frameRequested) {
+      return;
+    }
+    this.frameRequested = true;
+    requestAnimationFrame(() => {
+      this.frameRequested = false;
+      this.draw();
+    });
+  }
+  /** Draws the plot at its current size: gridlines, axes, ticks and marks. */
+  draw() {
+    const spec = this.parsed;
+    const document = this.ownerDocument;
+    const width = this.plotElement.clientWidth;
+    const height = this.plotElement.clientHeight;
+    this.svgElement.replaceChildren();
+    this.svgElement.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    if (width === 0 || height === 0 || spec.marks.length === 0) {
+      this.drawn = void 0;
+      return;
+    }
+    const ticks = yTicks(spec);
+    const tickText = tickFormatter(spec, this.locale, ticks);
+    const labels = svg(document, "g", { class: "spar-chart-ticks" });
+    this.svgElement.append(labels);
+    let labelWidth = 0;
+    const yLabels = ticks.map((tick) => {
+      const text = svg(document, "text", { class: "spar-chart-tick", "text-anchor": "end", "dominant-baseline": "middle" });
+      text.textContent = tickText(tick);
+      labels.append(text);
+      labelWidth = Math.max(labelWidth, text.getComputedTextLength?.() ?? 0);
+      return text;
+    });
+    const [gap, margin, line] = ["--spar-space-2", "--spar-space-3", "--spar-line-height-caption"].map((name) => this.token(name));
+    const plot = { left: Math.ceil(labelWidth) + margin, top: gap, width: 0, height: 0 };
+    plot.width = Math.max(1, width - plot.left - margin);
+    plot.height = Math.max(1, height - plot.top - line - margin);
+    const low = ticks[0] ?? 0;
+    const high = ticks[ticks.length - 1] ?? 1;
+    const y = linear([low, high], [plot.top + plot.height, plot.top]);
+    const baseline = y(Math.min(Math.max(0, low), high));
+    const x = xScale(spec, plot);
+    this.drawn = { plot, x, y };
+    const grid = svg(document, "g", { class: "spar-chart-grid" });
+    ticks.forEach((tick, index) => {
+      const at = Math.round(y(tick)) + 0.5;
+      grid.append(svg(document, "line", { x1: plot.left, x2: plot.left + plot.width, y1: at, y2: at }));
+      yLabels[index]?.setAttribute("x", String(plot.left - gap));
+      yLabels[index]?.setAttribute("y", String(at));
+    });
+    this.svgElement.insertBefore(grid, labels);
+    this.drawXAxis(spec, plot, x, line, gap);
+    const marks = svg(document, "g", { class: "spar-chart-marks" });
+    spec.series.forEach((_, series) => {
+      const group = svg(document, "g", { class: `spar-chart-series-${series % 6 + 1}` });
+      const bars = seriesPoints(spec, series, "bar", x, y);
+      for (const bar of bars) {
+        group.append(svg(document, "rect", { class: "spar-chart-bar", ...barRect(bar.x, x.band, series, spec.series.length, bar.y, baseline) }));
+      }
+      const areas = seriesPoints(spec, series, "area", x, y);
+      if (areas.length > 0) {
+        group.append(svg(document, "path", { class: "spar-chart-area", d: areaPath(areas, baseline) }));
+        group.append(svg(document, "path", { class: "spar-chart-line", d: linePath(areas), "stroke-dasharray": dash(series) }));
+      }
+      const lines = seriesPoints(spec, series, "line", x, y);
+      if (lines.length > 0) {
+        group.append(svg(document, "path", { class: "spar-chart-line", d: linePath(lines), "stroke-dasharray": dash(series) }));
+        for (const point of lines) {
+          group.append(svg(document, "circle", { class: "spar-chart-point", cx: point.x, cy: point.y }));
+        }
+      }
+      marks.append(group);
+    });
+    this.svgElement.append(marks);
+    this.svgElement.append(svg(document, "line", { class: "spar-chart-axis", x1: plot.left, x2: plot.left + plot.width, y1: Math.round(baseline) + 0.5, y2: Math.round(baseline) + 0.5 }));
+    if (this.reading >= 0) {
+      this.showIndex(this.reading);
+    }
+  }
+  drawXAxis(spec, plot, x, line, gap) {
+    const document = this.ownerDocument;
+    const group = svg(document, "g", { class: "spar-chart-ticks" });
+    let positions;
+    let unit = "day";
+    if (spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar")) {
+      positions = xValues(spec);
+    } else if (spec.x.kind === "date") {
+      const values = xValues(spec).map(Number);
+      const dates = dateTicks(Math.min(...values), Math.max(...values));
+      positions = dates.ticks;
+      unit = dates.unit;
+    } else {
+      const values = xValues(spec).map(Number);
+      positions = niceTicks(Math.min(...values), Math.max(...values)).filter((tick) => tick >= Math.min(...values) && tick <= Math.max(...values));
+    }
+    const label = xFormatter(spec, this.locale, unit);
+    const texts = positions.map((position) => {
+      const text = svg(document, "text", { class: "spar-chart-tick", x: x.center(position), y: plot.top + plot.height + gap, "text-anchor": "middle", "dominant-baseline": "hanging" });
+      text.textContent = label(position);
+      group.append(text);
+      return text;
+    });
+    this.svgElement.append(group);
+    const widest = Math.max(1, ...texts.map((text) => text.getComputedTextLength?.() ?? 0));
+    const room = plot.width / Math.max(1, positions.length);
+    const every = Math.max(1, Math.ceil((widest + gap) / room));
+    texts.forEach((text, index) => {
+      if (index % every !== 0) {
+        text.remove();
+      }
+    });
+  }
+  // MARK: Reading values
+  showAt(pixel) {
+    if (this.drawn === void 0) {
+      return;
+    }
+    const value = nearestX(this.parsed, this.drawn.x, pixel);
+    const index = xValues(this.parsed).findIndex((each) => String(each) === String(value));
+    this.showIndex(index);
+  }
+  /** Shows the tooltip at an x position: its label and each series' value there. */
+  showIndex(index) {
+    const spec = this.parsed;
+    const values = xValues(spec);
+    const position = values[index];
+    if (this.drawn === void 0 || position === void 0) {
+      this.hideTooltip();
+      return "";
+    }
+    const document = this.ownerDocument;
+    const row = tableRows(spec)[index];
+    const format = valueFormatter(spec, this.locale);
+    const unit = spec.x.kind === "date" ? dateTicks(Number(values[0]), Number(values[values.length - 1])).unit : "day";
+    const heading = xFormatter(spec, this.locale, unit === "year" || unit === "month" ? unit : "day")(position);
+    const lines = [];
+    const title = document.createElement("div");
+    title.className = "spar-chart-tooltip-title";
+    title.textContent = heading;
+    const items = (row?.values ?? []).flatMap((value, series) => {
+      if (value === null) {
+        return [];
+      }
+      const name = spec.series[series] || spec.y.label;
+      lines.push(`${name} ${format(value)}`);
+      const item = document.createElement("div");
+      item.className = `spar-chart-tooltip-item spar-chart-series-${series % 6 + 1}`;
+      const swatch = document.createElement("span");
+      swatch.className = "spar-chart-tooltip-swatch";
+      item.append(swatch, document.createTextNode(`${name}: ${format(value)}`));
+      return [item];
+    });
+    this.tooltip.replaceChildren(title, ...items);
+    this.tooltip.hidden = false;
+    const { plot, x } = this.drawn;
+    const center = x.center(position);
+    const tooltipWidth = this.tooltip.offsetWidth;
+    const offset = this.token("--spar-space-3");
+    const left = center + offset + tooltipWidth > plot.left + plot.width ? center - offset - tooltipWidth : center + offset;
+    this.tooltip.style.left = `${Math.max(0, left)}px`;
+    this.tooltip.style.top = `${plot.top}px`;
+    this.svgElement.querySelector(".spar-chart-guide")?.remove();
+    this.svgElement.append(svg(document, "line", { class: "spar-chart-guide", x1: center, x2: center, y1: plot.top, y2: plot.top + plot.height }));
+    return `${heading}: ${lines.join(", ")}`;
+  }
+  hideTooltip() {
+    this.tooltip.hidden = true;
+    this.svgElement.querySelector(".spar-chart-guide")?.remove();
+  }
+  onKey(event) {
+    const count = xValues(this.parsed).length;
+    if (count === 0) {
+      return;
+    }
+    let next = this.reading;
+    switch (event.key) {
+      case "ArrowRight":
+      case "ArrowDown":
+        next = Math.min(count - 1, this.reading + 1);
+        break;
+      case "ArrowLeft":
+      case "ArrowUp":
+        next = Math.max(0, this.reading < 0 ? 0 : this.reading - 1);
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = count - 1;
+        break;
+      case "Escape":
+        this.reading = -1;
+        this.hideTooltip();
+        return;
+      default:
+        return;
+    }
+    event.preventDefault();
+    this.reading = next;
+    this.live.textContent = this.showIndex(next);
+  }
+};
+customElements.define("spar-charts-chart", Chart);

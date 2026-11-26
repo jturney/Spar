@@ -377,6 +377,203 @@ spar-datagrid-header[aria-sort="descending"]::after {
   outline-offset: calc(-1 * var(--spar-focus-ring-width));
 }
 
+/* Charts plugin: a chart fills the space it's given, as a size reader does, and draws its plot
+   in what the legend and the "Show data" button leave. The palette is the six chart colors, and
+   each series' line has its own dash as well, so series don't rely on color alone. */
+spar-charts-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spar-space-2);
+  contain: size layout;
+  min-width: 0;
+  min-height: 0;
+}
+
+.spar-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spar-space-1) var(--spar-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--spar-color-text-secondary);
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+}
+
+.spar-chart-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--spar-space-1);
+}
+
+.spar-chart-swatch {
+  width: var(--spar-space-4);
+  height: var(--spar-space-2);
+}
+
+.spar-chart-plot {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: var(--spar-radius-md);
+}
+
+.spar-chart-plot:focus-visible {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-offset);
+}
+
+.spar-chart-plot > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.spar-chart-grid line {
+  stroke: var(--spar-color-divider);
+  stroke-width: var(--spar-border-width);
+}
+
+.spar-chart-axis {
+  stroke: var(--spar-color-border-field);
+  stroke-width: var(--spar-border-width);
+}
+
+.spar-chart-tick {
+  fill: var(--spar-color-text-secondary);
+  font-size: var(--spar-font-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.spar-chart-series-1 {
+  --chart-color: var(--spar-color-chart-1);
+}
+
+.spar-chart-series-2 {
+  --chart-color: var(--spar-color-chart-2);
+}
+
+.spar-chart-series-3 {
+  --chart-color: var(--spar-color-chart-3);
+}
+
+.spar-chart-series-4 {
+  --chart-color: var(--spar-color-chart-4);
+}
+
+.spar-chart-series-5 {
+  --chart-color: var(--spar-color-chart-5);
+}
+
+.spar-chart-series-6 {
+  --chart-color: var(--spar-color-chart-6);
+}
+
+.spar-chart-bar {
+  fill: var(--chart-color);
+}
+
+.spar-chart-line {
+  fill: none;
+  stroke: var(--chart-color);
+  stroke-width: var(--spar-chart-line-width);
+  stroke-linejoin: round;
+}
+
+.spar-chart-area {
+  fill: var(--chart-color);
+  fill-opacity: 0.2;
+}
+
+.spar-chart-point {
+  r: var(--spar-chart-point-radius);
+  fill: var(--chart-color);
+  stroke: var(--spar-color-bg);
+  stroke-width: var(--spar-border-width);
+}
+
+.spar-chart-guide {
+  stroke: var(--spar-color-border-field);
+  stroke-width: var(--spar-border-width);
+}
+
+.spar-chart-tooltip {
+  position: absolute;
+  z-index: 1;
+  padding: var(--spar-space-2) var(--spar-space-3);
+  border-radius: var(--spar-radius-md);
+  background-color: var(--spar-color-elevated);
+  box-shadow: var(--spar-shadow-2);
+  color: var(--spar-color-text);
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.spar-chart-tooltip[hidden] {
+  display: none;
+}
+
+.spar-chart-tooltip-title {
+  font-weight: var(--spar-font-weight-semibold);
+}
+
+.spar-chart-tooltip-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spar-space-1);
+}
+
+.spar-chart-tooltip-swatch {
+  width: var(--spar-space-2);
+  height: var(--spar-space-2);
+  border-radius: var(--spar-radius-md);
+  background-color: var(--chart-color);
+}
+
+.spar-chart-toggle {
+  align-self: flex-start;
+}
+
+.spar-chart-table {
+  border-collapse: collapse;
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.spar-chart-table caption {
+  text-align: start;
+  font-weight: var(--spar-font-weight-semibold);
+}
+
+.spar-chart-table :is(th, td) {
+  padding: var(--spar-space-1) var(--spar-space-2);
+  border-bottom: var(--spar-border-width) solid var(--spar-color-divider);
+  text-align: end;
+}
+
+.spar-chart-table th[scope="row"],
+.spar-chart-table thead th:first-child {
+  text-align: start;
+}
+
+/* Read by assistive technology, not shown: the table until "Show data", and the keyboard's
+   readings. */
+.spar-chart-hidden {
+  position: absolute;
+  width: var(--spar-border-width);
+  height: var(--spar-border-width);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* The layout overlay, a development aid: outlines on a canvas, and the element under the pointer
    highlighted and labelled. It never takes the pointer. Pink, so it can't be mistaken for the
    app's own colors. */

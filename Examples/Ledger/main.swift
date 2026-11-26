@@ -1,6 +1,8 @@
 // Ledger: a table of 10,000 transactions from the DataGrid plugin, with sorting, selection and
-// keyboard navigation, that renders only the rows in view.
+// keyboard navigation, that renders only the rows in view; above it, charts from the Charts
+// plugin of each month's money in and out, and the balance.
 
+import SparCharts
 import SparDataGrid
 import SparUI
 
@@ -25,7 +27,9 @@ let transactions: [Transaction] = {
         let day = Int(next() % 365)
         let month = min(12, day / 31 + 1)
         let payee = payees[Int(next() % UInt64(payees.count))]
-        let cents = (payee == "Salary" ? 1 : -1) * Int(next() % 250_000 + 100)
+        // Pay comes in larger amounts than spending goes out, so the balance wanders.
+        let cents =
+            payee == "Salary" ? Int(next() % 1_500_000 + 500_000) : -Int(next() % 250_000 + 100)
         return Transaction(
             id: index, date: "2026-\(pad(month))-\(pad(day % 28 + 1))", payee: payee, cents: cents)
     }
@@ -52,6 +56,50 @@ func dollars(_ cents: Int) -> String {
     "\(cents < 0 ? "\u{2212}" : "")$\(grouped(abs(cents) / 100)).\(pad(abs(cents) % 100))"
 }
 
+/// One month's totals, in exact dollars.
+struct MonthTotal {
+    let month: String
+    let kind: String
+    let dollars: Decimal
+}
+
+let monthNames = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+]
+
+/// Money in and out each month.
+let monthlyFlows: [MonthTotal] = {
+    var earned = Array(repeating: 0, count: 12)
+    var spent = Array(repeating: 0, count: 12)
+    for transaction in transactions {
+        let month = (Int(transaction.date.dropFirst(5).prefix(2)) ?? 1) - 1
+        if transaction.cents > 0 {
+            earned[month] += transaction.cents
+        } else {
+            spent[month] -= transaction.cents
+        }
+    }
+    return monthNames.indices.flatMap { month in
+        [
+            MonthTotal(
+                month: monthNames[month], kind: "Earned", dollars: Decimal(earned[month]) / 100),
+            MonthTotal(
+                month: monthNames[month], kind: "Spent", dollars: Decimal(spent[month]) / 100),
+        ]
+    }
+}()
+
+/// The balance at the end of each month, from zero at the start of the year.
+let monthlyBalance: [MonthTotal] = {
+    var balance = Decimal(0)
+    return monthNames.indices.map { month in
+        for flow in monthlyFlows where flow.month == monthNames[month] {
+            balance += flow.kind == "Earned" ? flow.dollars : -flow.dollars
+        }
+        return MonthTotal(month: monthNames[month], kind: "Balance", dollars: balance)
+    }
+}()
+
 struct Ledger: View {
     @State private var selected = Set<Int>()
     @State private var sortOrder: [KeyPathComparator<Transaction>] = []
@@ -59,6 +107,21 @@ struct Ledger: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Ledger").font(.title)
+            HStack(spacing: 24) {
+                Chart(monthlyFlows) { flow in
+                    BarMark(x: .value("Month", flow.month), y: .value("Amount", flow.dollars))
+                        .foregroundStyle(by: .value("Kind", flow.kind))
+                }
+                .chartTitle("Money in and out")
+                .chartValueFormat(.currency("USD"))
+                Chart(monthlyBalance) { month in
+                    LineMark(x: .value("Month", month.month), y: .value("Balance", month.dollars))
+                }
+                .chartTitle("Balance at month end")
+                .chartValueFormat(.currency("USD"))
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 240)
             Text(summary)
             Table(transactions, selection: $selected, sortOrder: $sortOrder) {
                 TableColumn("Date", value: \.date).width(120)
@@ -83,7 +146,7 @@ struct Ledger: View {
 
 @main
 struct LedgerApp: App {
-    static var plugins: [any FrameworkPlugin.Type] { [DataGridPlugin.self] }
+    static var plugins: [any FrameworkPlugin.Type] { [DataGridPlugin.self, ChartsPlugin.self] }
 
     var body: some Scene {
         WindowGroup("Ledger") { Ledger() }
