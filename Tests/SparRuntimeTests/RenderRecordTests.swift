@@ -80,7 +80,8 @@ extension EnvironmentValues {
         let reader = host.renders.first { $0.view == "ShadeReader" }
         #expect(reader?.reasons.count == 1)
         if case .environment(let key)? = reader?.reasons.first {
-            #expect(key.contains("shade"), "\(key)")
+            // Named by its key, ShadeKey, the same on every platform.
+            #expect(key == "shade")
         } else {
             Issue.record("expected an environment reason, got \(String(describing: reader))")
         }

@@ -36,12 +36,40 @@ public struct EnvironmentValues {
     /// The value for a key: the one set, or the key's default.
     public subscript<Key: EnvironmentKey>(key: Key.Type) -> Key.Value {
         get {
+            Self.lastKey = key
             // Only this subscript writes the entry, always with a `Key.Value`.
-            values[ObjectIdentifier(key)] as? Key.Value ?? Key.defaultValue
+            return values[ObjectIdentifier(key)] as? Key.Value ?? Key.defaultValue
         }
         set {
             values[ObjectIdentifier(key)] = newValue
         }
+    }
+
+    /// The key the subscript last read, so a key path can be named by its key.
+    private static var lastKey: Any.Type?
+    private static var names: [AnyKeyPath: String] = [:]
+
+    /// A name for the value at a key path, for render records and the graph inspector: its
+    /// key's type name, less a `Key` suffix, as `shade` for `ShadeKey`.
+    ///
+    /// A key path's own description names the property only where the platform can look up
+    /// symbols, as macOS can and Linux can't, so the key's type, which every platform knows,
+    /// names it instead.
+    package static func name(of keyPath: AnyKeyPath) -> String {
+        if let name = names[keyPath] {
+            return name
+        }
+        lastKey = nil
+        _ = EnvironmentValues()[keyPath: keyPath]
+        var name = lastKey.map { "\($0)" } ?? "\(keyPath)"
+        if lastKey != nil {
+            if name.hasSuffix("Key"), name.count > 3 {
+                name.removeLast(3)
+            }
+            name = name.prefix(1).lowercased() + name.dropFirst()
+        }
+        names[keyPath] = name
+        return name
     }
 }
 

@@ -530,7 +530,7 @@ final class ViewGraph: DependencyReader {
         for reader in keyReaders[keyPath] ?? [] {
             if let readerIndex = resolve(reader), sees(keyPath, from: index, at: readerIndex) {
                 dirty.insert(reader)
-                note(.environment("\(keyPath)"), for: reader)
+                note(.environment(EnvironmentValues.name(of: keyPath)), for: reader)
             }
         }
     }
@@ -1770,9 +1770,7 @@ final class ViewGraph: DependencyReader {
     }
 
     private func environmentName(_ keyPath: AnyKeyPath) -> String {
-        let text = "\(keyPath)"
-        return text.hasPrefix("\\EnvironmentValues.")
-            ? String(text.dropFirst("\\EnvironmentValues.".count)) : text
+        EnvironmentValues.name(of: keyPath)
     }
 
     /// A type's name without its generic arguments: `Button`, not `Button<Text>`.
