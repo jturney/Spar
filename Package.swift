@@ -13,15 +13,20 @@ let package = Package(
         .library(name: "SparDataGrid", targets: ["SparDataGrid"]),
         .library(name: "SparCharts", targets: ["SparCharts"]),
         .library(name: "SparDevTools", targets: ["SparDevTools"]),
+        .library(name: "SparUpdates", targets: ["SparUpdates"]),
         .executable(name: "Counter", targets: ["Counter"]),
         .executable(name: "FormDemo", targets: ["FormDemo"]),
         .executable(name: "Atlas", targets: ["Atlas"]),
         .executable(name: "Stamps", targets: ["Stamps"]),
         .executable(name: "Ledger", targets: ["Ledger"]),
+        .executable(name: "Workspace", targets: ["Workspace"]),
     ],
     dependencies: [
         // The Wasm bridge's only dependency: the browser event loop and JS interop.
-        .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", exact: "0.63.0")
+        .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", exact: "0.63.0"),
+        // Software updates for packaged macOS apps, in SparUpdates only; Jet approved it for
+        // that module.
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1"),
     ],
     targets: [
         // Framework modules. Dependencies only point downward.
@@ -44,6 +49,14 @@ let package = Package(
         // The graph inspector, which the hosts install in debug builds only; nothing references
         // it in a release build, so it isn't linked there.
         .target(name: "SparDevTools", dependencies: ["SparRuntime", "SparProtocol"]),
+        // Updates for packaged macOS apps, opt-in; empty commands elsewhere.
+        .target(
+            name: "SparUpdates",
+            dependencies: [
+                "SparCore",
+                .product(
+                    name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS])),
+            ]),
         // Plugin modules: their Swift views, and renderers in Renderer/src/plugins/.
         .target(name: "SparForms", dependencies: ["SparCore", "SparRuntime"]),
         .target(name: "SparDataGrid", dependencies: ["SparCore", "SparRuntime"]),
@@ -68,6 +81,10 @@ let package = Package(
         .executableTarget(
             name: "Ledger", dependencies: ["SparUI", "SparDataGrid", "SparCharts"],
             path: "Examples/Ledger"),
+        .executableTarget(
+            name: "Workspace",
+            dependencies: ["SparUI", "SparForms", "SparDataGrid", "SparCharts", "SparUpdates"],
+            path: "Examples/Workspace"),
         // An extension Atlas loads at run time.
         .executableTarget(name: "Stamps", dependencies: ["SparUI"], path: "Examples/Stamps"),
 
@@ -94,7 +111,10 @@ let package = Package(
                 "SparDevTools", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol",
             ]),
         .testTarget(
-            name: "SparHostTests", dependencies: ["SparCore", "SparRuntime", "SparHost"]),
+            name: "SparUpdatesTests", dependencies: ["SparUpdates", "SparCore", "SparHost"]),
+        .testTarget(
+            name: "SparHostTests",
+            dependencies: ["SparCore", "SparRuntime", "SparHost", "Workspace"]),
     ],
     swiftLanguageModes: [.v6]
 )

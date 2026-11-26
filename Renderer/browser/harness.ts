@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 /** Helpers for browser tests that apply Swift-rendered frames with the built renderer. */
 
@@ -78,4 +78,48 @@ export async function applyFrame(
 /** Reads a fixture file from `Tests/`. */
 export function fixture(path: string): Uint8Array {
   return readFileSync(new URL(`../../Tests/${path}`, import.meta.url));
+}
+
+const examples = new URL("../../.build/examples/", import.meta.url);
+
+const exampleTypes: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".woff2": "font/woff2",
+  ".map": "application/json",
+  ".json": "application/json",
+};
+
+/**
+ * Opens an example built by `npm run example -- <Product>` into `.build/examples/<Product>/web/`,
+ * serving its files from disk, and waits for its first render.
+ */
+export async function openExample(page: Page, product: string, firstText: string, fragment = ""): Promise<string[]> {
+  const web = new URL(`${product}/web/`, examples);
+  if (!existsSync(fileURLToPath(web))) {
+    throw new Error(`${product} isn't built; run: npm run example -- ${product}`);
+  }
+  const problems: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" || message.type() === "warning") {
+      problems.push(`${message.type()}: ${message.text()}`);
+    }
+  });
+  page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
+  // HTTPS, since only a secure context can check an extension's hash.
+  await page.route("https://spar.test/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const file = new URL(`.${path === "/" ? "/index.html" : path}`, web);
+    const type = exampleTypes[extname(file.pathname)];
+    if (type === undefined || !existsSync(fileURLToPath(file))) {
+      await route.fulfill({ status: 404 });
+      return;
+    }
+    await route.fulfill({ contentType: type, body: readFileSync(fileURLToPath(file)) });
+  });
+  await page.goto(`https://spar.test/${fragment}`);
+  await expect(page.getByText(firstText, { exact: true })).toBeVisible();
+  return problems;
 }

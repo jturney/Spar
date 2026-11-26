@@ -1,11 +1,12 @@
 # Examples and the Wasm backend
 
-`Examples/` holds two apps that run in the browser from Swift compiled to WebAssembly:
+`Examples/` holds apps that run in the browser from Swift compiled to WebAssembly:
 
 - **Counter**: one `@State` value, a `Button` and a `Text`.
 - **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, a `ForEach` list whose items slide in, out and to the top with springs (`docs/motion.md`), an "Edit name…" sheet that Escape can't close while its draft has unsaved changes, and a confirmation dialog before clearing the list; then a plan form with the Forms plugin's currency, percent and date fields (`docs/forms.md`), which Save checks.
 - **Atlas**: a `NavigationSplitView` whose sidebar picks a city and whose detail is a `NavigationStack` with a typed path, links, titles, history and deep links; each city's screen lays out a few facts in a row or a column, by the width a `SizeReader` measures.
 - **Ledger**: 10,000 transactions in a `Table` from the DataGrid plugin (`docs/datagrid.md`), with sorting, multiple selection and keyboard navigation, rendering only the rows in view; above it, charts from the Charts plugin (`docs/charts.md`) of each month's money in and out, and the balance.
+- **Workspace** ("Field Stations"): weather stations with made-up readings, phase 2 in one app. A searchable sidebar of stations; each station's screen has a service form (Forms), a chart of daily highs and lows (Charts) and a sortable table of 1,440 hourly readings (DataGrid), and a second screen of rainfall; an edit sheet that holds unsaved changes against Escape; a Station menu on the desktop and the same buttons in the page, with keyboard shortcuts (⌥⌘N, ⌘E, ⌘⌫ with a confirmation); deep links; and stations that slide in and out. It's also packaged as a macOS app (`docs/packaging.md`).
 - **Stamps**: an extension (`docs/extensions.md`): a card that shows the city it's given and stamps it on request, telling the app each time.
   Building Atlas builds it into Atlas's `web/extensions/`, with its index.
 
@@ -69,8 +70,16 @@ The script downloads the pinned version into `.build/tools/` and checks its SHA-
 `Examples/wasm-size-budget.json` budgets what a browser downloads: each example's release `.wasm` compressed with brotli at its highest quality, as a server would precompress it.
 It records each example's measured compressed size, its budget (the measured size plus 10%), and its raw size for reference.
 A release build over its budget fails, locally and in CI.
-Most of each binary is fixed cost (the Swift standard library, the runtime and JavaScriptKit): the examples differ by a few KB compressed.
+Most of each binary is fixed cost (the Swift standard library, the runtime and JavaScriptKit): the examples differ by tens of KB compressed, the plugins they use making most of it.
 Raising a budget is a deliberate edit to that file, and a commit that grows the binaries on purpose re-baselines them, giving the cause.
+
+What costs most in Wasm, measured:
+
+- Foundation's `FoundationInternationalization` (date and number formatting, `KeyPathComparator`) brings ICU: a small app grows from about 1.2 MB to 11.9 MB compressed.
+  Spar formats in the page instead (`docs/forms.md`, `docs/charts.md`).
+- `String.contains(_:)` with a string argument, and anything else from Swift's string-processing library (regexes, `firstRange(of:)`, `split(separator:)` with a string), costs about 207 KB compressed (803 KB raw), measured in Workspace's search.
+  `lowercased()` costs next to nothing.
+  Workspace searches with a few lines of its own instead.
 
 ## Tests
 

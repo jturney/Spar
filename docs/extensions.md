@@ -98,21 +98,28 @@ An exception thrown when the page hands an extension a message, such as a trap i
 
 ## On the desktop
 
-An extension is a folder `<id>.sparextension` holding `manifest.json` and its helper executable:
+An extension is a bundle, `<id>.sparextension`, holding its helper executable and `manifest.json`:
 
-```json
-{ "id": "stamps", "protocol": [2, 2], "elements": ["card"], "executable": "Stamps" }
+```text
+stamps.sparextension/
+  Contents/
+    Info.plist                 CFBundleExecutable names the helper; package type BNDL
+    MacOS/Stamps               the helper
+    Resources/manifest.json    { "id": "stamps", "protocol": [2, 2], "elements": ["card"], "executable": "Stamps" }
 ```
+
+It's a bundle so that its signature seals the manifest along with the helper's code, and so that macOS's strict signature check and notarization accept an app that ships it in `Contents/PlugIns/`; a plain folder there fails both.
+`scripts/package-macos.sh --extension` builds and signs one (`docs/packaging.md`).
 
 The host looks for it in the app's `Contents/PlugIns/`, for extensions shipped with the app, then in `~/Library/Application Support/<App>/Extensions/`, for those installed later.
 When the page first asks for an extension, at `app://spar/extensions/<id>.json`, the host:
 
-1. checks the helper's code signature against a requirement: by default, signed by the app's own team (`anchor apple generic and certificate leaf[subject.OU] = "<team>"`), so an app that isn't signed by a team runs no extensions;
+1. checks the bundle's code signature, which covers the helper and every file beside it, against a requirement: by default, signed by the app's own team (`anchor apple generic and certificate leaf[subject.OU] = "<team>"`), so an app that isn't signed by a team runs no extensions; nothing in the bundle is read before this check passes;
 2. checks the manifest's protocol range against its own;
 3. launches the helper, which says what it is, and checks that against the manifest;
 4. answers with what the helper said, or with status 403 or 404 and the reason.
 
-The reasons name the extension and the problem: the helper isn't signed, isn't signed by the app's team, or has an invalid signature because it changed after it was signed; or the extension speaks another protocol, or isn't installed.
+The reasons name the extension and the problem: it isn't signed, isn't signed by the app's team, or has an invalid signature because its helper or manifest changed after it was signed; or it speaks another protocol, or isn't installed.
 
 One helper runs per extension for the whole app, serving every window's instances.
 The page's sessions reach it as `docs/desktop.md` ("Transport") describes, and the host relays them over the helper's standard input and output without reading the frames.

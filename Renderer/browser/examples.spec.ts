@@ -1,53 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
-import { extname } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { openExample } from "./harness.ts";
 
 /**
  * Runs the Wasm examples, built by `npm run example -- <Product>` into
  * `.build/examples/<Product>/web/`, and drives them like a user.
  */
 
-const examples = new URL("../../.build/examples/", import.meta.url);
-
-const types: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".wasm": "application/wasm",
-  ".woff2": "font/woff2",
-  ".map": "application/json",
-  ".json": "application/json",
-};
-
-/** Opens an example, serving its files from disk, and waits for its first render. */
-async function open(page: Page, product: string, firstText: string, fragment = ""): Promise<string[]> {
-  const web = new URL(`${product}/web/`, examples);
-  if (!existsSync(fileURLToPath(web))) {
-    throw new Error(`${product} isn't built; run: npm run example -- ${product}`);
-  }
-  const problems: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error" || message.type() === "warning") {
-      problems.push(`${message.type()}: ${message.text()}`);
-    }
-  });
-  page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
-  // HTTPS, since only a secure context can check an extension's hash.
-  await page.route("https://spar.test/**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    const file = new URL(`.${path === "/" ? "/index.html" : path}`, web);
-    const type = types[extname(file.pathname)];
-    if (type === undefined || !existsSync(fileURLToPath(file))) {
-      await route.fulfill({ status: 404 });
-      return;
-    }
-    await route.fulfill({ contentType: type, body: readFileSync(fileURLToPath(file)) });
-  });
-  await page.goto(`https://spar.test/${fragment}`);
-  await expect(page.getByText(firstText, { exact: true })).toBeVisible();
-  return problems;
-}
+const open = openExample;
 
 test("Counter: each click increments the count", async ({ page }) => {
   const problems = await open(page, "Counter", "Count: 0");

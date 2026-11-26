@@ -244,7 +244,7 @@ An `insert` of a leaving element brings it back: it is in flow again, its exit p
 `data-spar-transition` on an element names its transition, as effects separated by spaces: `opacity`, `scale`, `move-top`, `move-bottom`, `move-leading`, `move-trailing` and `identity`.
 An effect prefixed `in:` applies only to entering and one prefixed `out:` only to leaving; without the attribute an element fades.
 
-With `prefers-reduced-motion: reduce`, or where the page can't animate, segments animate nothing, and a leaving element is hidden at once and reported left in the same turn.
+With `prefers-reduced-motion: reduce`, while the page is hidden, or where the page can't animate, segments animate nothing, and a leaving element is hidden at once and reported left in the same turn; when the page becomes hidden, every animation in progress ends, and its leaving elements are reported left.
 
 **`setInputValue`** applies only to `input` and `textarea`.
 The renderer counts the `input` events it reports for each node; that count is the `seq` in the event.

@@ -190,3 +190,25 @@ test("with reduced motion, every change is immediate", async ({ page }) => {
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
   expect(await messages(page)).toEqual([{ t: "left", nodes: [4] }]);
 });
+
+test("a hidden page ends its animations, and animates nothing while hidden", async ({ page }) => {
+  const builder = await column(page);
+  await send(page, builder.push({ op: "animate", scope: 2, duration: float(0.4), bounce: float(0) }).push({ op: "leave", node: 4 }).frame());
+  await pauseAt(page, 0.5);
+  expect(await messages(page)).toEqual([]);
+
+  // The page's animation clock stands still while it's hidden, so an exit would never end.
+  await page.evaluate(async () => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(await messages(page)).toEqual([{ t: "left", nodes: [4] }]);
+  expect(await page.evaluate(() => document.getAnimations().filter((each) => each.playState === "running" || each.playState === "paused").length)).toBe(0);
+
+  await send(page, builder.push({ op: "remove", node: 4 }).frame());
+  await send(page, builder.push({ op: "animate", scope: 2, duration: float(0.4), bounce: float(0) }).insert(2, 5, 3).push({ op: "leave", node: 3 }).frame());
+  expect(await page.evaluate(() => document.getAnimations().filter((each) => each.playState === "running").length)).toBe(0);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(await messages(page)).toEqual([{ t: "left", nodes: [4] }, { t: "left", nodes: [3] }]);
+});

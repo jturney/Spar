@@ -1,0 +1,162 @@
+import { expect, type Page, test } from "@playwright/test";
+import { openExample } from "./harness.ts";
+
+/**
+ * Walks the Workspace example, built by `npm run example -- Workspace`, as a user would: the
+ * sidebar and its search, a station's service form, the edit sheet, the readings table, the
+ * charts, navigation and its history, deep links, and adding and removing stations.
+ */
+
+async function openStation(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name, exact: true }).click();
+  await expect(page.getByRole("heading", { name }).or(page.getByText(name, { exact: true }).nth(1))).toBeVisible();
+  await expect(page.getByText("1440 hourly readings")).toBeVisible();
+}
+
+const temperatures = (page: Page) =>
+  page.getByRole("grid").getByRole("row").locator("[role=gridcell]:nth-child(2)").allInnerTexts();
+
+const degrees = (text: string) => Number(text.replace(/[^\d.-]/g, ""));
+
+test("Workspace: the sidebar's search narrows the stations, and a station opens its screen", async ({ page }) => {
+  const problems = await openExample(page, "Workspace", "Choose a station");
+  const sidebar = page.locator(".spar-split-sidebar");
+  await expect(sidebar.getByRole("button")).toHaveCount(12);
+  // The search matches names and regions.
+  await sidebar.getByRole("textbox", { name: "Search stations" }).fill("kestrel");
+  await expect(sidebar.getByRole("button")).toHaveText(["Kestrel Ridge"]);
+  await sidebar.getByRole("textbox", { name: "Search stations" }).fill("zzz");
+  await expect(sidebar.getByRole("button")).toHaveCount(0);
+  await expect(sidebar.getByText("No station matches “zzz”.")).toBeVisible();
+  await sidebar.getByRole("textbox", { name: "Search stations" }).fill("");
+  await expect(sidebar.getByRole("button")).toHaveCount(12);
+
+  await openStation(page, "Basalt Gap");
+  await expect(page).toHaveTitle("Basalt Gap");
+  expect(problems).toEqual([]);
+});
+
+test("Workspace: the service form checks its fields", async ({ page }) => {
+  const problems = await openExample(page, "Workspace", "Choose a station");
+  await openStation(page, "Basalt Gap");
+  const target = page.getByRole("textbox", { name: "Uptime target" });
+  await target.fill("120");
+  await target.blur();
+  await expect(target).toHaveAccessibleDescription("At most 100%");
+  await target.fill("97.5");
+  await target.blur();
+  await expect(target).toHaveAccessibleDescription("");
+  expect(problems).toEqual([]);
+});
+
+test("Workspace: the edit sheet holds unsaved changes against Escape, and Save renames the station", async ({ page }) => {
+  const problems = await openExample(page, "Workspace", "Choose a station");
+  await openStation(page, "Basalt Gap");
+  await page.keyboard.press("Meta+KeyE");
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toBeVisible();
+  const name = sheet.getByRole("textbox", { name: "Name" });
+  await expect(name).toHaveValue("Basalt Gap");
+  await name.fill("Basalt Gap North");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator(".spar-split-sidebar").getByRole("button", { name: "Basalt Gap North" })).toBeVisible();
+  await expect(page).toHaveTitle("Basalt Gap North");
+  expect(problems).toEqual([]);
+});
+
+test("Workspace: the readings sort by temperature and keep their selection", async ({ page }) => {
+  const problems = await openExample(page, "Workspace", "Choose a station");
+  await openStation(page, "Cinder Flats");
+  const grid = page.getByRole("grid");
+  const first = grid.getByRole("row").nth(1);
+  await first.click();
+  const picked = await first.locator("[role=gridcell]").first().innerText();
+  await expect(page.getByText(/^1 selected, with/)).toBeVisible();
+
+  await grid.getByRole("columnheader", { name: "Temperature" }).click();
+  await expect(grid.getByRole("columnheader", { name: "Temperature" })).toHaveAttribute("aria-sort", "ascending");
+  const ascending = (await temperatures(page)).map(degrees);
+  expect(ascending.length).toBeGreaterThan(5);
+  expect([...ascending].sort((a, b) => a - b)).toEqual(ascending);
+
+  await grid.getByRole("columnheader", { name: "Temperature" }).click();
+  await expect(grid.getByRole("columnheader", { name: "Temperature" })).toHaveAttribute("aria-sort", "descending");
+  const descending = (await temperatures(page)).map(degrees);
+  expect([...descending].sort((a, b) => b - a)).toEqual(descending);
+  // The selection is the reading, wherever the sort puts it.
+  await expect(page.getByText(/^1 selected, with/)).toBeVisible();
+  await grid.getByRole("columnheader", { name: "Time" }).click();
+  await expect(grid.getByRole("row", { selected: true }).locator("[role=gridcell]").first()).toHaveText(picked);
+  expect(problems).toEqual([]);
+});
+
+test("Workspace: the chart reads by keyboard, and its data is a table", async ({ page }) => {
+  const problems = await openExample(page, "Workspace", "Choose a station");
+  await openStation(page, "Dune Reach");
+  const chart = page.getByRole("figure", { name: "Daily high and low, °C" });
+  await chart.locator(".spar-chart-plot").focus();
+  await page.keyboard.press("Home");
+  await expect(chart.locator("[aria-live]")).toHaveText(/^Mar 1: High -?\d+(\.\d)?, Low -?\d+(\.\d)?$/);
+  await chart.getByRole("button", { name: "Show data" }).click();
+  const table = chart.getByRole("table");
+  await expect(table.getByRole("row")).toHaveCount(61);
+  await expect(table.getByRole("columnheader")).toHaveText(["Day", "High", "Low"]);
+  expect(problems).toEqual([]);
+});
+
+test("Workspace: rainfall is a screen of its own, with history and a deep link", async ({ page }) => {
+  const problems = await openExample(page, "Workspace", "Choose a station");
+  await openStation(page, "Elk Hollow");
+  await page.getByRole("link", { name: "Rainfall" }).or(page.getByRole("button", { name: "Rainfall" })).click();
+  await expect(page.getByText("Rainfall at Elk Hollow", { exact: true })).toBeVisible();
+  await expect(page.getByRole("figure", { name: "Daily rainfall, mm" }).locator(".spar-chart-marks rect")).toHaveCount(60);
+  const link = new URL(page.url()).hash;
+  expect(link).not.toBe("");
+
+  await page.goBack();
+  await expect(page.getByText("1440 hourly readings")).toBeVisible();
+  await page.goForward();
+  await expect(page.getByText("Rainfall at Elk Hollow", { exact: true })).toBeVisible();
+
+  // The same place, opened fresh from its link.
+  const fresh = await page.context().newPage();
+  const freshProblems = await openExample(fresh, "Workspace", "Rainfall at Elk Hollow", link);
+  await fresh.close();
+  expect(problems).toEqual([]);
+  expect(freshProblems).toEqual([]);
+});
+
+test("Workspace: shortcuts add a station and remove it after confirming", async ({ page }) => {
+  const problems = await openExample(page, "Workspace", "Choose a station");
+  const sidebar = page.locator(".spar-split-sidebar");
+  await page.keyboard.press("Alt+Meta+KeyN");
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByRole("textbox", { name: "Name" })).toHaveValue("New Station 1");
+  await sheet.getByRole("textbox", { name: "Name" }).fill("Osprey Cove");
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await expect(sidebar.getByRole("button", { name: "Osprey Cove" })).toBeVisible();
+  await expect(sidebar.getByRole("button")).toHaveCount(13);
+
+  await page.keyboard.press("Meta+Backspace");
+  const confirm = page.getByRole("alertdialog", { name: "Remove Osprey Cove?" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Remove" }).click();
+  await expect(sidebar.getByRole("button", { name: "Osprey Cove" })).toHaveCount(0);
+  await expect(page.getByText("Choose a station")).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`Workspace: a station's screen, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1280, height: 860 });
+    const problems = await openExample(page, "Workspace", "Choose a station");
+    await openStation(page, "Basalt Gap");
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page).toHaveScreenshot(`workspace-${scheme}.png`);
+    expect(problems).toEqual([]);
+  });
+}

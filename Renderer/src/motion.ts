@@ -203,21 +203,62 @@ export class Motion {
   private readonly returning = new Map<Element, Timing | null>();
   /** Elements the page reports left, sent together. */
   private leftQueue: number[] = [];
+  /** Every animation of ours that hasn't ended. */
+  private readonly running = new Set<Animation>();
   /** Our running move and resize animations, by element, so a new one replaces them. */
   private readonly moves = new WeakMap<Element, Animation>();
 
+  private readonly document: Document;
+  /** Finishes every animation when the page is hidden. */
+  private readonly visibilityListener = () => {
+    if (this.document.visibilityState === "hidden") {
+      this.finishAll();
+    }
+  };
+
   constructor(host: MotionHost, root: Element) {
     this.host = host;
+    this.document = root.ownerDocument;
     this.window = (root.ownerDocument.defaultView as (Window & typeof globalThis) | null) ?? null;
+    this.document.addEventListener?.("visibilitychange", this.visibilityListener);
   }
 
-  /** Whether changes animate: the page can animate, and the user hasn't asked for less motion. */
+  /** Stops listening; the session is over. */
+  close(): void {
+    this.document.removeEventListener?.("visibilitychange", this.visibilityListener);
+  }
+
+  /**
+   * Whether changes animate: the page can animate, the user hasn't asked for less motion, and
+   * the page is showing. A hidden page's animation clock stands still, so an exit there would
+   * never end, and nobody would see it anyway.
+   */
   private get animates(): boolean {
     const window = this.window;
     if (!window || typeof window.Element?.prototype?.animate !== "function") {
       return false;
     }
+    if (this.document.visibilityState === "hidden") {
+      return false;
+    }
     return !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  /** Ends every animation of ours at once, so leaving elements are reported left. */
+  private finishAll(): void {
+    for (const animation of [...this.running]) {
+      animation.finish();
+    }
+  }
+
+  /** Plays keyframes on an element, keeping the animation until it ends. */
+  private play(element: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions): Animation {
+    const animation = element.animate(keyframes, options);
+    this.running.add(animation);
+    const done = () => this.running.delete(animation);
+    animation.addEventListener("finish", done);
+    animation.addEventListener("cancel", done);
+    return animation;
   }
 
   /** `create`: notes an element made this frame. */
@@ -377,7 +418,7 @@ export class Motion {
       from["overflow"] = "clip";
       to["overflow"] = "clip";
     }
-    const animation = element.animate([from, to], { duration: timing.duration, easing: timing.easing });
+    const animation = this.play(element, [from, to], { duration: timing.duration, easing: timing.easing });
     this.moves.set(element, animation);
     animation.addEventListener("finish", () => {
       if (this.moves.get(element) === animation) {
@@ -391,7 +432,7 @@ export class Motion {
     if (hidden === null || timing.duration === 0) {
       return;
     }
-    element.animate([hidden, {}], {
+    this.play(element, [hidden, {}], {
       duration: timing.duration,
       easing: timing.easing,
     });
@@ -427,7 +468,7 @@ export class Motion {
       this.queueLeft(record.node);
       return;
     }
-    const animation = element.animate([{}, hidden], { duration: timing.duration, easing: timing.easing, fill: "forwards" });
+    const animation = this.play(element, [{}, hidden], { duration: timing.duration, easing: timing.easing, fill: "forwards" });
     record.animation = animation;
     animation.finished.then(
       () => {

@@ -13,10 +13,11 @@
     /// the helper knows each instance as `<host>-<session>`, since every page numbers its own
     /// sessions.
     ///
-    /// An extension is a folder `<id>.sparextension` holding `manifest.json` and its helper
-    /// executable, in one of the host's extension directories. Before launching a helper, the
-    /// host checks its code signature against a requirement, by default that it's signed by the
-    /// app's own team, and the manifest's protocol range against its own.
+    /// An extension is a bundle `<id>.sparextension`, in one of the host's extension directories:
+    /// its helper in `Contents/MacOS/` and its `manifest.json` in `Contents/Resources/`, so the
+    /// bundle's signature covers both. Before reading the manifest, the host checks the bundle's
+    /// signature against a requirement, by default that it's signed by the app's own team; then
+    /// it checks the manifest's protocol range against its own.
     @MainActor
     package final class DesktopExtensions {
         /// The folders searched for extensions, in order.
@@ -140,8 +141,15 @@
             else {
                 return .failure(.notFound("\(name) isn't installed"))
             }
+            // The signature first: it seals the manifest too, so nothing unchecked is read.
+            if let problem = signatureProblem(folder, name: name) {
+                return .failure(.refused(problem))
+            }
+            let contents = folder.appendingPathComponent("Contents", isDirectory: true)
             let manifest: Manifest
-            switch Manifest.read(from: folder, id: id) {
+            switch Manifest.read(
+                from: contents.appendingPathComponent("Resources", isDirectory: true), id: id)
+            {
             case .success(let read): manifest = read
             case .failure(let failure): return .failure(failure)
             }
@@ -153,10 +161,8 @@
                             + "\(manifest.protocolVersions.upperBound), but this app speaks \(version)"
                     ))
             }
-            let executable = folder.appendingPathComponent(manifest.executable)
-            if let problem = signatureProblem(executable, name: name) {
-                return .failure(.refused(problem))
-            }
+            let executable = contents.appendingPathComponent("MacOS", isDirectory: true)
+                .appendingPathComponent(manifest.executable)
             let helper: Helper
             do {
                 helper = try Helper(id: id, executable: executable)
@@ -182,15 +188,16 @@
             return .success(info)
         }
 
-        /// Why a helper's signature doesn't meet the requirement, or `nil` when it does.
-        private func signatureProblem(_ executable: URL, name: String) -> String? {
+        /// Why an extension bundle's signature doesn't meet the requirement, or `nil` when it
+        /// does. The check covers the helper's code and every file in the bundle.
+        private func signatureProblem(_ bundle: URL, name: String) -> String? {
             guard let requirement else {
                 return "\(name) can't be checked: \(noRequirementReason)"
             }
             var code: SecStaticCode?
-            var status = SecStaticCodeCreateWithPath(executable as CFURL, [], &code)
+            var status = SecStaticCodeCreateWithPath(bundle as CFURL, [], &code)
             guard status == errSecSuccess, let code else {
-                return "\(name)'s helper can't be read (OSStatus \(status))"
+                return "\(name) can't be read (OSStatus \(status))"
             }
             var compiled: SecRequirement?
             status = SecRequirementCreateWithString(requirement as CFString, [], &compiled)
@@ -204,13 +211,15 @@
             case errSecSuccess:
                 return nil
             case errSecCSUnsigned:
-                return "\(name)'s helper isn't signed"
+                return "\(name) isn't signed"
             case errSecCSReqFailed:
-                return "\(name)'s helper isn't signed by this app's team"
-            case errSecCSSignatureFailed, errSecCSSignatureInvalid:
-                return "\(name)'s helper has an invalid signature: it changed after it was signed"
+                return "\(name) isn't signed by this app's team"
+            // Changed code, or a sealed file such as the manifest changed, added or removed.
+            case errSecCSSignatureFailed, errSecCSSignatureInvalid, errSecCSBadResource,
+                errSecCSResourcesNotSealed, errSecCSResourcesInvalid, errSecCSResourcesNotFound:
+                return "\(name) has an invalid signature: it changed after it was signed"
             default:
-                return "\(name)'s helper failed its signature check (OSStatus \(status))"
+                return "\(name) failed its signature check (OSStatus \(status))"
             }
         }
 

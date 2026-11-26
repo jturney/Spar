@@ -336,6 +336,10 @@ func classes(for modifier: any ViewModifier) -> [String]? {
         // Shortcuts in the page come with keyboard handling; menus read them directly.
         return []
     }
+    if let style = modifier as? ButtonStyleModifier {
+        // Sets custom properties the buttons inside inherit, so the nearest style wins.
+        return style.style.name.isEmpty ? [] : ["spar-button-style-\(style.style.name)"]
+    }
     if let font = modifier as? FontModifier {
         let style = kebabCase(font.font.style.rawValue)
         return ["spar-font-\(style)"] + (font.font.monospacedDigits ? ["spar-tabular-nums"] : [])

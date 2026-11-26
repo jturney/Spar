@@ -81,6 +81,9 @@ The animated subtree is the container of the view with `.animation(_:value:)`, o
 With `prefers-reduced-motion: reduce`, the renderer ignores animated segments, hides a leaving element at once and reports it left in the same turn, so every change is immediate and nothing animates.
 The spring token's duration is also 0 then.
 
+The same holds while the page is hidden (a background tab, a minimized window): its animation clock stands still, so an exit would never end and the view would never be freed.
+When the page hides, every animation in progress ends at once, and leaving elements are reported left.
+
 ## Testing
 
 The headless backend records leaving elements: `HeadlessNode.isLeaving`, `HeadlessTree.leaving`, and `HeadlessTree.animatedChanges` for the inserts and leaves in the last frame's animated segments.

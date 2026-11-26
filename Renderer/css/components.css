@@ -77,9 +77,9 @@
   padding: 0 var(--spar-control-padding);
   border: var(--spar-border-width) solid transparent;
   border-radius: var(--spar-radius-md);
-  background-color: var(--spar-color-accent);
-  box-shadow: var(--spar-shadow-1);
-  color: var(--spar-color-text-on-accent);
+  background-color: var(--spar-button-background, var(--spar-color-accent));
+  box-shadow: var(--spar-button-shadow, var(--spar-shadow-1));
+  color: var(--spar-button-text, var(--spar-color-text-on-accent));
   font: inherit;
   font-weight: var(--spar-font-weight-medium);
   cursor: pointer;
@@ -88,11 +88,37 @@
 }
 
 .spar-button:hover {
-  background-color: var(--spar-color-accent-hover);
+  background-color: var(--spar-button-background-hover, var(--spar-color-accent-hover));
 }
 
 .spar-button:active {
-  background-color: var(--spar-color-accent-pressed);
+  background-color: var(--spar-button-background-pressed, var(--spar-color-accent-pressed));
+}
+
+/* `.buttonStyle(_:)` sets these on the element it styles, and the buttons inside inherit them,
+   so the nearest style wins. */
+.spar-button-style-bordered-prominent {
+  --spar-button-background: var(--spar-color-accent);
+  --spar-button-background-hover: var(--spar-color-accent-hover);
+  --spar-button-background-pressed: var(--spar-color-accent-pressed);
+  --spar-button-text: var(--spar-color-text-on-accent);
+  --spar-button-shadow: var(--spar-shadow-1);
+}
+
+.spar-button-style-bordered {
+  --spar-button-background: var(--spar-color-control);
+  --spar-button-background-hover: var(--spar-color-control-hover);
+  --spar-button-background-pressed: var(--spar-color-control-hover);
+  --spar-button-text: var(--spar-color-text);
+  --spar-button-shadow: none;
+}
+
+.spar-button-style-borderless {
+  --spar-button-background: transparent;
+  --spar-button-background-hover: var(--spar-color-control-hover);
+  --spar-button-background-pressed: var(--spar-color-control);
+  --spar-button-text: var(--spar-color-text);
+  --spar-button-shadow: none;
 }
 
 /* A cancel button is quiet: text on the control color. */
@@ -275,6 +301,16 @@ spar-forms-date {
   font-size: var(--spar-font-size-caption);
   font-weight: var(--spar-font-weight-medium);
   line-height: var(--spar-line-height-caption);
+}
+
+/* Every field is the token's width, whatever the engine's natural width for its kind of input
+   (a date input's differs between engines), unless it fills the space offered. */
+:is(spar-forms-number, spar-forms-date) .spar-field-input {
+  width: var(--spar-field-min-width);
+}
+
+:is(spar-forms-number, spar-forms-date).spar-fill-h .spar-field-input {
+  width: auto;
 }
 
 /* Amounts line up: every digit is the same width. */

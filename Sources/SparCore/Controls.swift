@@ -104,3 +104,53 @@ extension View {
         modifier(KeyboardShortcutModifier(shortcut: KeyboardShortcut(key, modifiers: modifiers)))
     }
 }
+
+/// How buttons look: filled with the accent color, on the control color, or with no background
+/// until the pointer is over them. Apply it with ``View/buttonStyle(_:)``.
+public struct ButtonStyle: Hashable, Sendable {
+    /// The style's class suffix; empty for the default.
+    package let name: String
+
+    private init(_ name: String) {
+        self.name = name
+    }
+
+    /// The default: filled with the accent color, unless the button's role says otherwise.
+    public static let automatic = ButtonStyle("")
+    /// Filled with the accent color, even inside a container whose buttons are styled otherwise.
+    public static let borderedProminent = ButtonStyle("bordered-prominent")
+    /// Quiet: text on the control color, for secondary actions.
+    public static let bordered = ButtonStyle("bordered")
+    /// No background until the pointer is over it, for rows of a list and toolbars.
+    public static let borderless = ButtonStyle("borderless")
+}
+
+/// Sets how the buttons in the modified view look. Apply it with ``View/buttonStyle(_:)``.
+public struct ButtonStyleModifier: ViewModifier, Equatable {
+    package let style: ButtonStyle
+
+    package init(style: ButtonStyle) {
+        self.style = style
+    }
+
+    /// Built-in modifiers have no body.
+    public func body(content: Content) -> Never { primitiveBody(of: Self.self) }
+}
+
+extension View {
+    /// Sets how the buttons in this view look; the nearest style wins.
+    ///
+    /// ```swift
+    /// HStack {
+    ///     Button("Edit…") { editing = true }
+    ///     Button("Share") { sharing = true }
+    /// }
+    /// .buttonStyle(.bordered)
+    /// ```
+    ///
+    /// A button's role still decides its color where it has one: a destructive button stays in
+    /// the destructive color.
+    public func buttonStyle(_ style: ButtonStyle) -> ModifiedContent<Self, ButtonStyleModifier> {
+        modifier(ButtonStyleModifier(style: style))
+    }
+}

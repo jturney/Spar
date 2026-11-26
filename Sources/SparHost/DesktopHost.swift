@@ -374,6 +374,9 @@
                 return
             }
             guard let file = asset(named: name), let body = try? Data(contentsOf: file) else {
+                // The page asks only for what the renderer bundle has, so a missing file is a
+                // broken build, which would otherwise leave a blank window and say nothing.
+                report(.error, "the page asked for \(name), which the app's assets don't have")
                 respond(task, status: 404, type: "text/plain", body: Data())
                 return
             }

@@ -67,10 +67,12 @@
         case development
     }
 
-    /// A folder holding an installed copy of the Stamps extension, removed afterwards.
+    /// A folder holding an installed copy of the Stamps extension bundle, removed afterwards.
     private struct Installed {
         let directory: URL
+        let bundle: URL
         let executable: URL
+        let manifest: URL
 
         /// The requirement only this exact copy meets.
         var exactRequirement: String {
@@ -85,21 +87,36 @@
         init(signing: Signing, protocol range: [Int] = [2, 2]) throws {
             directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("spar-extensions-\(UUID().uuidString)")
-            let folder = directory.appendingPathComponent("stamps.sparextension")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            bundle = directory.appendingPathComponent("stamps.sparextension")
+            let contents = bundle.appendingPathComponent("Contents")
+            for folder in ["MacOS", "Resources"] {
+                try FileManager.default.createDirectory(
+                    at: contents.appendingPathComponent(folder), withIntermediateDirectories: true)
+            }
             let built = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
                 .appendingPathComponent("Stamps")
             guard FileManager.default.fileExists(atPath: built.path) else {
                 throw TestFailure("the Stamps example isn't built next to the tests: swift build")
             }
-            executable = folder.appendingPathComponent("Stamps")
+            executable = contents.appendingPathComponent("MacOS/Stamps")
             try FileManager.default.copyItem(at: built, to: executable)
-            let manifest =
+            manifest = contents.appendingPathComponent("Resources/manifest.json")
+            let text =
                 #"{"id":"stamps","protocol":[\#(range[0]),\#(range[1])],"elements":["card"],"executable":"Stamps"}"#
-            try Data(manifest.utf8).write(to: folder.appendingPathComponent("manifest.json"))
+            try Data(text.utf8).write(to: manifest)
+            let information = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <plist version="1.0"><dict>
+                <key>CFBundleIdentifier</key><string>dev.spar.tests.stamps</string>
+                <key>CFBundleExecutable</key><string>Stamps</string>
+                <key>CFBundlePackageType</key><string>BNDL</string>
+                <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+                </dict></plist>
+                """
+            try Data(information.utf8).write(to: contents.appendingPathComponent("Info.plist"))
             switch signing {
-            case .adHoc: try Self.codesign(executable, identity: "-")
-            case .development: try Self.codesign(executable, identity: "Apple Development")
+            case .adHoc: try Self.codesign(bundle, identity: "-")
+            case .development: try Self.codesign(bundle, identity: "Apple Development")
             }
         }
 
@@ -117,9 +134,16 @@
             try bytes.write(to: executable)
         }
 
+        /// Changes the manifest after the bundle was signed.
+        func tamperWithManifest() throws {
+            let text = try String(contentsOf: manifest, encoding: .utf8)
+            try Data(text.replacingOccurrences(of: "\"card\"", with: "\"card\",\"spy\"").utf8)
+                .write(to: manifest)
+        }
+
         private func signingValue(_ key: CFString) throws -> String? {
             var code: SecStaticCode?
-            guard SecStaticCodeCreateWithPath(executable as CFURL, [], &code) == errSecSuccess,
+            guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess,
                 let code
             else { throw TestFailure("can't read the helper's signature") }
             var information: CFDictionary?
@@ -268,7 +292,7 @@
             try await waitFor(
                 host,
                 shows(
-                    #"First: failed: extension "stamps"'s helper isn't signed by this app's team"#))
+                    #"First: failed: extension "stamps" isn't signed by this app's team"#))
             try await waitFor(host, shows("Second: failed"))
             #expect(host.extensionLaunchCount == 0)
         }
@@ -282,7 +306,21 @@
             try await waitFor(
                 host,
                 shows(
-                    #"First: failed: extension "stamps"'s helper has an invalid signature: it changed after it was signed"#
+                    #"First: failed: extension "stamps" has an invalid signature: it changed after it was signed"#
+                ))
+            #expect(host.extensionLaunchCount == 0)
+        }
+
+        @Test func aManifestChangedAfterSigningIsRefused() async throws {
+            let installed = try Installed(signing: .adHoc)
+            defer { installed.remove() }
+            let requirement = try installed.exactRequirement
+            try installed.tamperWithManifest()
+            let host = host(installed, requirement: requirement)
+            try await waitFor(
+                host,
+                shows(
+                    #"First: failed: extension "stamps" has an invalid signature: it changed after it was signed"#
                 ))
             #expect(host.extensionLaunchCount == 0)
         }

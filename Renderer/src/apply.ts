@@ -229,6 +229,7 @@ export class Session {
       element.removeAttribute("style");
     }
     this.document.removeEventListener("click", this.clickListener, true);
+    this.motion.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();

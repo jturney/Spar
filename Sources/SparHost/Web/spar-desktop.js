@@ -194,19 +194,56 @@ var Motion = class {
   returning = /* @__PURE__ */ new Map();
   /** Elements the page reports left, sent together. */
   leftQueue = [];
+  /** Every animation of ours that hasn't ended. */
+  running = /* @__PURE__ */ new Set();
   /** Our running move and resize animations, by element, so a new one replaces them. */
   moves = /* @__PURE__ */ new WeakMap();
+  document;
+  /** Finishes every animation when the page is hidden. */
+  visibilityListener = () => {
+    if (this.document.visibilityState === "hidden") {
+      this.finishAll();
+    }
+  };
   constructor(host, root2) {
     this.host = host;
+    this.document = root2.ownerDocument;
     this.window = root2.ownerDocument.defaultView ?? null;
+    this.document.addEventListener?.("visibilitychange", this.visibilityListener);
   }
-  /** Whether changes animate: the page can animate, and the user hasn't asked for less motion. */
+  /** Stops listening; the session is over. */
+  close() {
+    this.document.removeEventListener?.("visibilitychange", this.visibilityListener);
+  }
+  /**
+   * Whether changes animate: the page can animate, the user hasn't asked for less motion, and
+   * the page is showing. A hidden page's animation clock stands still, so an exit there would
+   * never end, and nobody would see it anyway.
+   */
   get animates() {
     const window = this.window;
     if (!window || typeof window.Element?.prototype?.animate !== "function") {
       return false;
     }
+    if (this.document.visibilityState === "hidden") {
+      return false;
+    }
     return !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  }
+  /** Ends every animation of ours at once, so leaving elements are reported left. */
+  finishAll() {
+    for (const animation of [...this.running]) {
+      animation.finish();
+    }
+  }
+  /** Plays keyframes on an element, keeping the animation until it ends. */
+  play(element, keyframes, options) {
+    const animation = element.animate(keyframes, options);
+    this.running.add(animation);
+    const done = () => this.running.delete(animation);
+    animation.addEventListener("finish", done);
+    animation.addEventListener("cancel", done);
+    return animation;
   }
   /** `create`: notes an element made this frame. */
   noteCreated(element) {
@@ -354,7 +391,7 @@ var Motion = class {
       from["overflow"] = "clip";
       to["overflow"] = "clip";
     }
-    const animation = element.animate([from, to], { duration: timing.duration, easing: timing.easing });
+    const animation = this.play(element, [from, to], { duration: timing.duration, easing: timing.easing });
     this.moves.set(element, animation);
     animation.addEventListener("finish", () => {
       if (this.moves.get(element) === animation) {
@@ -367,7 +404,7 @@ var Motion = class {
     if (hidden === null || timing.duration === 0) {
       return;
     }
-    element.animate([hidden, {}], {
+    this.play(element, [hidden, {}], {
       duration: timing.duration,
       easing: timing.easing
     });
@@ -401,7 +438,7 @@ var Motion = class {
       this.queueLeft(record2.node);
       return;
     }
-    const animation = element.animate([{}, hidden], { duration: timing.duration, easing: timing.easing, fill: "forwards" });
+    const animation = this.play(element, [{}, hidden], { duration: timing.duration, easing: timing.easing, fill: "forwards" });
     record2.animation = animation;
     animation.finished.then(
       () => {
@@ -809,6 +846,7 @@ var Session = class {
       element.removeAttribute("style");
     }
     this.document.removeEventListener("click", this.clickListener, true);
+    this.motion.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();

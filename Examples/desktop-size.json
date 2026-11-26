@@ -1,0 +1,13 @@
+{
+  "description": "Each packaged example's size in bytes, recorded by scripts/package-macos.sh: its release executable, and the whole app on disk. Recorded, not budgeted.",
+  "apps": {
+    "Workspace": {
+      "executable": 3146752,
+      "app": 7053312
+    },
+    "Atlas": {
+      "executable": 2680512,
+      "app": 6160384
+    }
+  }
+}
