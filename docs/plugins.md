@@ -75,7 +75,7 @@ See "Plugin elements" in `docs/protocol.md`.
 
 ## Where renderers are served
 
-`npm run build` builds each plugin renderer into `Sources/SparHost/Web/plugins/<namespace>.js`, which the desktop host serves from `app://spar/plugins/` and lists in `app://spar/plugins.json`; the page reads that list before it starts the renderer.
+`npm run build` builds each plugin renderer into `Sources/SparNative/Web/plugins/<namespace>.js`, which the desktop host serves from `app://spar/plugins/` and lists in `app://spar/plugins.json`; the page reads that list before it starts the renderer.
 The example script builds them into each example's `web/plugins/` and passes the list to `startSpar`.
 A module's renderer is downloaded only when one of its elements first appears: an app that never shows a chart never downloads the charts code.
 

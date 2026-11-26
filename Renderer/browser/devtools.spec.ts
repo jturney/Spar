@@ -8,7 +8,7 @@ import { build } from "esbuild";
  * no Swift at all: its look in light and dark, its tree's keyboard, and its events.
  */
 
-const css = new URL("../../Sources/SparHost/Web/", import.meta.url);
+const css = new URL("../../Sources/SparNative/Web/", import.meta.url);
 
 function view(id: string, name: string, renders: number, children: object[] = [], extra: object = {}) {
   return { id, name, kind: "view", renders, lastPass: renders > 0 ? 6 : 0, reasons: [], states: [], environment: [], children, ...extra };

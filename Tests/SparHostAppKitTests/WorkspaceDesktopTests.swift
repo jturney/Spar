@@ -4,7 +4,8 @@
     import Testing
     import WebKit
 
-    @testable import SparHost
+    @testable import SparHostAppKit
+    @testable import SparNative
     @testable import Workspace
 
     /// Walks the Workspace example as a native app: a real window and web view, the Station menu

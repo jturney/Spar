@@ -1,7 +1,7 @@
 // The channel between the desktop host and an extension's helper process, over the helper's
 // standard input and output.
 
-#if os(macOS)
+#if !os(WASI)
     import Foundation
 
     /// One record on a helper's channel: a type byte, a 4-byte little-endian payload length, then

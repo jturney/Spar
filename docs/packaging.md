@@ -12,7 +12,7 @@ scripts/check-app.sh Workspace
 | Path | What |
 | --- | --- |
 | `Contents/MacOS/<Product>` | The release executable |
-| `Contents/Resources/Spar_SparHost.bundle` | The host's page, renderer, stylesheet, font and plugin renderers, as SwiftPM builds them; the graph inspector's renderer is left out |
+| `Contents/Resources/Spar_SparNative.bundle` | The page, renderer, stylesheet, font and plugin renderers, as SwiftPM builds them; the graph inspector's renderer is left out |
 | `Contents/Resources/AppIcon.icns` | The icon: an SF Symbol in white on the accent color, drawn by `scripts/make-icon.swift` |
 | `Contents/Frameworks/` | Frameworks the product links, such as Sparkle, with an rpath to find them |
 | `Contents/PlugIns/<id>.sparextension` | Extension bundles, from `--extension <Product>=<id>:<element>,...` (`docs/extensions.md`) |

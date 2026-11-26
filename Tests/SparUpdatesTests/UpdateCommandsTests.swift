@@ -3,7 +3,8 @@
     import SparCore
     import Testing
 
-    @testable import SparHost
+    @testable import SparHostAppKit
+    @testable import SparNative
     @testable import SparUpdates
 
     @MainActor

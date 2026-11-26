@@ -47,7 +47,7 @@ The panel's renderer is the plugin `Renderer/src/plugins/devtools.ts`; selecting
 
 ## Release builds
 
-`SparWasm` and `SparHost` install the tools under `#if DEBUG`, and `SparDevTools`'s code is all under `#if DEBUG` too, so a release build has none of it: a type in a linked module is kept for its metadata even when nothing uses it.
+`SparWasm` and `SparNative` install the tools under `#if DEBUG`, and `SparDevTools`'s code is all under `#if DEBUG` too, so a release build has none of it: a type in a linked module is kept for its metadata even when nothing uses it.
 The example script checks every release `.wasm` for the inspector's element kind and fails if it's there, and a release page leaves out `plugins/devtools.js`.
 
 ## In tests

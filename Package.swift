@@ -38,13 +38,22 @@ let package = Package(
             dependencies: [
                 "SparCore", "SparRuntime",
                 .target(name: "SparWasm", condition: .when(platforms: [.wasi])),
-                .target(name: "SparHost", condition: .when(platforms: [.macOS])),
+                .target(
+                    name: "SparNative", condition: .when(platforms: [.macOS, .linux, .windows])),
+                .target(name: "SparHostAppKit", condition: .when(platforms: [.macOS])),
             ]),
-        // The native desktop host; its code is macOS-only. Web/ holds the page and the
-        // renderer assets that `npm run build` writes.
+        // Native hosts. SparNative is what every one does, whatever its toolkit: serving the page
+        // from app://, the frames, the renderer connection, extensions; Web/ holds the page and
+        // the renderer assets that `npm run build` writes. SparWebKit is the WKWebView that
+        // macOS (and later iOS) shows it in; SparHostAppKit is the macOS app around it.
         .target(
-            name: "SparHost", dependencies: ["SparCore", "SparRuntime", "SparDevTools"],
+            name: "SparNative",
+            dependencies: ["SparCore", "SparRuntime", "SparProtocol", "SparDevTools"],
             resources: [.copy("Web")]),
+        .target(name: "SparWebKit", dependencies: ["SparNative"]),
+        .target(
+            name: "SparHostAppKit",
+            dependencies: ["SparCore", "SparRuntime", "SparNative", "SparWebKit", "SparDevTools"]),
         .target(name: "SparHeadless", dependencies: ["SparRuntime", "SparProtocol"]),
         // The graph inspector, which the hosts install in debug builds only; nothing references
         // it in a release build, so it isn't linked there.
@@ -111,10 +120,12 @@ let package = Package(
                 "SparDevTools", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol",
             ]),
         .testTarget(
-            name: "SparUpdatesTests", dependencies: ["SparUpdates", "SparCore", "SparHost"]),
+            name: "SparUpdatesTests", dependencies: ["SparUpdates", "SparCore", "SparHostAppKit"]),
         .testTarget(
-            name: "SparHostTests",
-            dependencies: ["SparCore", "SparRuntime", "SparHost", "Workspace"]),
+            name: "SparHostAppKitTests",
+            dependencies: [
+                "SparCore", "SparRuntime", "SparNative", "SparHostAppKit", "Workspace",
+            ]),
     ],
     swiftLanguageModes: [.v6]
 )

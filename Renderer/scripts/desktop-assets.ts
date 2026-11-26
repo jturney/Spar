@@ -1,6 +1,6 @@
 /**
  * The desktop host's web assets: the page script and the stylesheet with its font, built with
- * esbuild. `npm run build` writes them into `Sources/SparHost/Web/`, where they're committed as
+ * esbuild. `npm run build` writes them into `Sources/SparNative/Web/`, where they're committed as
  * SwiftPM resources; a renderer test fails if the committed files differ from a fresh build.
  */
 import { existsSync, readdirSync } from "node:fs";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 export const renderer = fileURLToPath(new URL("..", import.meta.url));
-export const webDirectory = join(renderer, "..", "Sources", "SparHost", "Web");
+export const webDirectory = join(renderer, "..", "Sources", "SparNative", "Web");
 
 /** The plugin renderers in `src/plugins/`, by namespace: `charts.ts` is the `charts` plugin. */
 export function pluginSources(): Map<string, string> {

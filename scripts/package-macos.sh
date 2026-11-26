@@ -96,11 +96,16 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/PlugIns"
 cp "$bin/$product" "$app/Contents/MacOS/$product"
 
-# Resource bundles: the host's page and renderer, and any other module's. The graph inspector's
-# renderer is only for debug builds.
+# Resource bundles: the page and renderer, and any other module's the product uses. The build
+# folder is shared and keeps bundles of modules since renamed, so only those whose names the
+# executable holds, as SwiftPM's resource accessor embeds them. The graph inspector's renderer is
+# only for debug builds.
 for bundle in "$bin"/*.bundle; do
     [[ -e $bundle ]] || continue
-    cp -R "$bundle" "$app/Contents/Resources/"
+    name=$(basename "$bundle" .bundle)
+    if strings "$bin/$product" | grep -qE "(^|[^A-Za-z0-9_])$name([^A-Za-z0-9_]|$)"; then
+        cp -R "$bundle" "$app/Contents/Resources/"
+    fi
 done
 find "$app/Contents/Resources" -path "*/Web/plugins/devtools.js" -delete
 

@@ -1,7 +1,7 @@
-// The helper process an extension runs as on macOS: its own Spar runtime, one per extension,
+// The helper process an extension runs as on the desktop: its own Spar runtime, one per extension,
 // serving every instance the host's page opens.
 
-#if os(macOS)
+#if !os(WASI)
     import Foundation
     import SparRuntime
 

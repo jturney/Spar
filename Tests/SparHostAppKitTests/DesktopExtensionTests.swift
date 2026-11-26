@@ -6,7 +6,8 @@
     import Testing
     import WebKit
 
-    @testable import SparHost
+    @testable import SparHostAppKit
+    @testable import SparNative
 
     private struct StampInput: Codable {
         var city: String

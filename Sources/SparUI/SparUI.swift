@@ -9,7 +9,8 @@
 #if os(WASI)
     import SparWasm
 #elseif os(macOS)
-    import SparHost
+    import SparHostAppKit
+    import SparNative
 #endif
 
 /// A Spar app: its scenes, and the entry point that runs them.

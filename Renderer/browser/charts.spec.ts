@@ -9,7 +9,7 @@ import { build } from "esbuild";
  * as redrawing on resize, happens in the page.
  */
 
-const css = new URL("../../Sources/SparHost/Web/", import.meta.url);
+const css = new URL("../../Sources/SparNative/Web/", import.meta.url);
 
 const specs = {
   bars: {

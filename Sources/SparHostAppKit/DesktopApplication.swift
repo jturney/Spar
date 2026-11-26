@@ -2,6 +2,7 @@
     import AppKit
     import Observation
     import SparCore
+    import SparNative
     import SparRuntime
     import UniformTypeIdentifiers
 

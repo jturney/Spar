@@ -1,4 +1,4 @@
-/** Writes the desktop host's web assets into `Sources/SparHost/Web/`. */
+/** Writes the desktop host's web assets into `Sources/SparNative/Web/`. */
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { buildDesktopAssets, webDirectory } from "./desktop-assets.ts";

@@ -1,0 +1,499 @@
+// SparNative: what every native host does, whatever its toolkit: serving the page from app://,
+// the frames' held fetch, the renderer connection, and relaying extension instances. Each
+// platform's host (SparHostAppKit, and the Linux and Windows hosts) supplies the web view.
+
+#if !os(WASI)
+    import Foundation
+    import SparCore
+    import SparRuntime
+
+    #if DEBUG
+        import SparDevTools
+    #endif
+
+    /// A request the page made of the `app://` scheme, answered once.
+    ///
+    /// The web view's toolkit wraps its own request type in one of these, the same object for a
+    /// request's start and its stop, since the server tells requests apart by identity.
+    @MainActor
+    package protocol SchemeRequest: AnyObject {
+        /// The requested URL.
+        var url: URL? { get }
+        /// Answers the request.
+        func respond(status: Int, headers: [String: String], body: Data)
+    }
+
+    /// What the server needs from the web view that shows its page.
+    @MainActor
+    package protocol PageView: AnyObject {
+        /// Replaces the scripts run at the start of every load of the page, in order, and runs
+        /// `latest` now, in the page as it is.
+        func setPageScripts(_ scripts: [String], runningNow latest: String?)
+    }
+
+    /// Serves an app's page to a native web view, with Swift in this process.
+    ///
+    /// The web view loads only `app://spar/`, which this server answers: the page, the renderer
+    /// and its stylesheet come from this module's resources, under a Content Security Policy
+    /// that allows nothing else. Messages from the renderer arrive through the web view's message
+    /// channel. Frames go the other way as binary: the renderer keeps a fetch of
+    /// `app://spar/frames` open, and the server answers it with every frame that is ready, back
+    /// to back.
+    ///
+    /// The page can also hold extension instances' sessions, each with its own stream at
+    /// `app://spar/frames/<session>`, and messages that carry their session id. The server relays
+    /// those bytes and messages without reading them. `docs/desktop.md` describes the transport.
+    @MainActor
+    package final class PageServer {
+        private var connection: RendererConnection?
+        private let assets: URL?
+        /// Where plugin renderers are served from, besides the bundled `Web/plugins/`.
+        private let pluginDirectory: URL?
+        /// The web view showing the page, once it's attached.
+        private weak var view: (any PageView)?
+
+        /// The app's own session's frames.
+        private let appStream = FrameStream()
+        /// Each extension instance's session's frames, by session id.
+        private var instanceStreams: [String: FrameStream] = [:]
+        /// Sessions that have ended, with the reason for those whose instance failed. A fetch for
+        /// one is answered empty, which ends its loop, or with the reason and status 500.
+        private var closedSessions: [String: String?] = [:]
+        /// The extensions the page can use, shared with the app's other windows.
+        private let extensions: DesktopExtensions
+        /// This page's number among those the extensions serve.
+        private var extensionPage = 0
+        /// The page's requests for extensions still starting; the web view may stop one meanwhile.
+        private var pendingExtensionRequests: [any SchemeRequest] = []
+
+        /// Receives each message an extension instance's session sends, with its session id.
+        package var onInstanceMessage: (@MainActor (_ session: String, _ message: String) -> Void)?
+
+        /// How long the server waits before answering a fetch for frames: a stand-in for a slow
+        /// connection, for tests. Frames that arrive meanwhile go out in the same answer.
+        package var frameDelay: Duration = .zero
+        /// Navigations the server refused, newest last.
+        package private(set) var blockedNavigations: [URL] = []
+        /// What the connection and the server reported, newest last.
+        package private(set) var reports: [(level: RendererConnection.Level, message: String)] =
+            []
+
+        /// The policy every response from `app://` carries; the page repeats it in a meta tag.
+        package static let contentSecurityPolicy =
+            "default-src 'none'; script-src app:; style-src app:; font-src app:; "
+            + "connect-src app:; img-src app: data:"
+
+        /// Scripts run in every load of the page, by name, so one can be replaced alone.
+        private var pageScripts: [String: String] = [:]
+
+        /// Creates a server for the app whose root view `makeRoot` returns.
+        package init(
+            scheduler: any FrameScheduler = TaskFrameScheduler(),
+            logRenders: Bool = false,
+            focusedValues: FocusedValueStore?,
+            plugins: [any FrameworkPlugin.Type] = [],
+            pluginDirectory: URL? = nil,
+            extensions: DesktopExtensions? = nil,
+            makeRoot: @escaping @MainActor () -> any View
+        ) {
+            #if DEBUG
+                DevTools.enable()
+            #endif
+            self.pluginDirectory = pluginDirectory
+            let reports = ReportBox()
+            self.extensions =
+                extensions
+                ?? DesktopExtensions(
+                    directories: [],
+                    trust: NoExtensionTrust("this app has no extension directories"),
+                    report: { level, message in reports.report?(level, message) })
+            assets = Bundle.module.url(forResource: "Web", withExtension: nil)
+            connection = RendererConnection(
+                scheduler: scheduler,
+                diagnostics: .forThisBuild,
+                logRenders: logRenders,
+                focusedValues: focusedValues,
+                mirrorsHistory: false,
+                plugins: plugins,
+                send: { [weak self] bytes in self?.enqueue(bytes) },
+                report: { [weak self] level, message in self?.report(level, message) },
+                mount: { runtime in runtime.mount(makeRoot()) })
+            reports.report = { [weak self] level, message in self?.report(level, message) }
+            setLocale(.current)
+            extensionPage = self.extensions.attach(
+                DesktopExtensions.Page(
+                    sendFrames: { [weak self] session, bytes in
+                        self?.send(bytes, toSession: session)
+                    },
+                    closeSession: { [weak self] session, failure in
+                        self?.closeSession(session, failure: failure)
+                    }))
+        }
+
+        /// Attaches the web view that shows the page, giving it the page's scripts.
+        package func attach(_ view: any PageView) {
+            self.view = view
+            view.setPageScripts(orderedPageScripts, runningNow: nil)
+        }
+
+        /// The URL the web view loads.
+        package static let pageURL = URL(string: "app://spar/index.html")
+
+        // MARK: Page scripts
+
+        /// Tells the page how much of its top the window's title bar covers, as the CSS variable
+        /// `--spar-safe-area-top`, so content starts below it. Kept for reloads too.
+        package func setSafeAreaTop(_ points: Double) {
+            setPageScript(
+                "safe-area",
+                "document.documentElement.style.setProperty('--spar-safe-area-top', '\(points)px');"
+            )
+        }
+
+        /// Runs a script now and at the start of every later load, replacing the one with the
+        /// same name.
+        private func setPageScript(_ name: String, _ script: String) {
+            pageScripts[name] = script
+            view?.setPageScripts(orderedPageScripts, runningNow: script)
+        }
+
+        private var orderedPageScripts: [String] {
+            pageScripts.keys.sorted().compactMap { pageScripts[$0] }
+        }
+
+        /// Tells the page the user's locale, from the system's language and region settings, as
+        /// the root's `data-spar-locale`: the web view's own language can miss the region's
+        /// formats, such as English with comma decimals.
+        private func setLocale(_ locale: Locale) {
+            let tag = locale.identifier(.bcp47)
+            let quoted = String(
+                decoding: (try? JSONEncoder().encode(tag)) ?? Data("\"\"".utf8), as: UTF8.self)
+            setPageScript(
+                "locale", "document.documentElement.setAttribute('data-spar-locale', \(quoted));")
+        }
+
+        // MARK: The app
+
+        /// The navigation history of this page.
+        package var navigationHistory: NavigationHistory? { connection?.history }
+
+        /// Whether this page shows the layout overlay.
+        package var layoutOverlay: LayoutOverlay? { connection?.layoutOverlay }
+
+        #if DEBUG
+            /// The graph inspector of this page, once the app is running.
+            package var graphInspector: GraphInspector? {
+                connection?.runtime.flatMap(GraphInspector.of)
+            }
+        #endif
+
+        // MARK: Messages
+
+        /// A message the app's own session posted.
+        package func receive(_ text: String) {
+            connection?.receive(text)
+        }
+
+        /// A message an extension instance's session posted, with its session id.
+        package func receive(_ text: String, session: String) {
+            guard Self.isSessionID(session) else { return }
+            guard let onInstanceMessage else {
+                extensions.receive(text, session: session, page: extensionPage)
+                return
+            }
+            onInstanceMessage(session, text)
+        }
+
+        /// Reports a problem the way the connection's own reports go: to the reports list and
+        /// standard error.
+        package func report(_ level: RendererConnection.Level, _ message: String) {
+            reports.append((level, message))
+            let label =
+                switch level {
+                case .debug: "debug"
+                case .warning: "warning"
+                case .error: "error"
+                }
+            FileHandle.standardError.write(Data("[Spar] \(label): \(message)\n".utf8))
+        }
+
+        // MARK: Frames
+
+        private func enqueue(_ bytes: [UInt8]) {
+            appStream.queued.append(contentsOf: bytes)
+            answerIfReady(appStream)
+        }
+
+        /// Sends encoded frames to an extension instance's session, in order. Frames for a
+        /// session that has ended are dropped.
+        package func send(_ bytes: [UInt8], toSession session: String) {
+            guard let stream = instanceStream(session) else { return }
+            stream.queued.append(contentsOf: bytes)
+            answerIfReady(stream)
+        }
+
+        /// Ends an extension instance's session: its open fetch, and any later one, is answered
+        /// with no frames, which ends the page's loop for it, or, when the instance failed, with
+        /// status 500 and the reason. Frames not yet fetched are dropped.
+        package func closeSession(_ session: String, failure: String? = nil) {
+            closedSessions[session] = .some(failure)
+            guard let stream = instanceStreams.removeValue(forKey: session) else { return }
+            stream.queued = []
+            if let request = stream.waiting {
+                stream.waiting = nil
+                answerClosed(request, failure: failure)
+            }
+        }
+
+        private func answerClosed(_ request: any SchemeRequest, failure: String?) {
+            if let failure {
+                respond(
+                    request, status: 500, type: "text/plain; charset=utf-8",
+                    body: Data(failure.utf8))
+            } else {
+                respond(request, status: 200, type: "application/octet-stream", body: Data())
+            }
+        }
+
+        /// How many extension helpers have been launched, for tests.
+        package var extensionLaunchCount: Int { extensions.launchCount }
+
+        /// The process id of an extension's running helper, for tests.
+        package func extensionProcessID(_ id: String) -> Int32? { extensions.helperProcessID(id) }
+
+        /// Ends this page's extension instances, as its window closes.
+        package func detachExtensions() { extensions.detach(extensionPage) }
+
+        /// The session's stream, made on first use; `nil` once the session has ended.
+        private func instanceStream(_ session: String) -> FrameStream? {
+            guard closedSessions[session] == nil else { return nil }
+            if let stream = instanceStreams[session] {
+                return stream
+            }
+            let stream = FrameStream()
+            instanceStreams[session] = stream
+            return stream
+        }
+
+        private func answerIfReady(_ stream: FrameStream) {
+            guard let request = stream.waiting, !stream.queued.isEmpty, !stream.isAnswering else {
+                return
+            }
+            stream.isAnswering = true
+            if frameDelay == .zero {
+                answer(request, from: stream)
+            } else {
+                let delay = frameDelay
+                Task { [weak self] in
+                    try? await Task.sleep(for: delay)
+                    self?.answer(request, from: stream)
+                }
+            }
+        }
+
+        /// Answers the open fetch with every queued frame, unless the web view stopped it
+        /// meanwhile.
+        private func answer(_ request: any SchemeRequest, from stream: FrameStream) {
+            stream.isAnswering = false
+            guard let current = stream.waiting, current === request else {
+                answerIfReady(stream)
+                return
+            }
+            let body = Data(stream.queued)
+            stream.queued = []
+            stream.waiting = nil
+            respond(request, status: 200, type: "application/octet-stream", body: body)
+        }
+
+        /// Holds a fetch for a stream's frames, answering it at once if frames are waiting.
+        private func hold(_ request: any SchemeRequest, for stream: FrameStream) {
+            if let previous = stream.waiting {
+                // One fetch at a time; a second one ends the first with no frames.
+                respond(previous, status: 200, type: "application/octet-stream", body: Data())
+            }
+            stream.waiting = request
+            answerIfReady(stream)
+        }
+
+        // MARK: The app:// scheme
+
+        /// Answers a request the page made of `app://`, now or, for the frames' fetch and an
+        /// extension still starting, later.
+        package func start(_ request: any SchemeRequest) {
+            guard let url = request.url, url.host == "spar" else {
+                respond(request, status: 404, type: "text/plain", body: Data())
+                return
+            }
+            if url.path == "/frames" {
+                hold(request, for: appStream)
+                return
+            }
+            if url.path.hasPrefix("/frames/") {
+                let session = String(url.path.dropFirst("/frames/".count))
+                guard Self.isSessionID(session) else {
+                    respond(request, status: 404, type: "text/plain", body: Data())
+                    return
+                }
+                if let stream = instanceStream(session) {
+                    hold(request, for: stream)
+                } else {
+                    answerClosed(request, failure: closedSessions[session] ?? nil)
+                }
+                return
+            }
+            if url.path.hasPrefix("/extensions/"), url.path.hasSuffix(".json") {
+                let id = String(url.path.dropFirst("/extensions/".count).dropLast(".json".count))
+                startExtension(id, for: request)
+                return
+            }
+            let name = String(url.path.dropFirst())
+            if name == "plugins.json" {
+                respond(request, status: 200, type: "application/json", body: pluginList())
+                return
+            }
+            guard let file = asset(named: name), let body = try? Data(contentsOf: file) else {
+                // The page asks only for what the renderer bundle has, so a missing file is a
+                // broken build, which would otherwise leave a blank window and say nothing.
+                report(.error, "the page asked for \(name), which the app's assets don't have")
+                respond(request, status: 404, type: "text/plain", body: Data())
+                return
+            }
+            respond(request, status: 200, type: Self.contentType(of: name), body: body)
+        }
+
+        /// Answers the page's request for an extension once it's running, with what it said it
+        /// is, or with status 403 or 404 and why it can't run.
+        private func startExtension(_ id: String, for request: any SchemeRequest) {
+            pendingExtensionRequests.append(request)
+            Task { [weak self] in
+                guard let self else { return }
+                let result = await extensions.start(id)
+                guard let index = pendingExtensionRequests.firstIndex(where: { $0 === request })
+                else { return }
+                pendingExtensionRequests.remove(at: index)
+                switch result {
+                case .success(let info):
+                    respond(request, status: 200, type: "application/json", body: Data(info.utf8))
+                case .failure(let failure):
+                    let status = if case .notFound = failure { 404 } else { 403 }
+                    respond(
+                        request, status: status, type: "text/plain; charset=utf-8",
+                        body: Data(failure.reason.utf8))
+                }
+            }
+        }
+
+        /// The web view stopped a request it made; it's never answered.
+        package func stop(_ request: any SchemeRequest) {
+            pendingExtensionRequests.removeAll { $0 === request }
+            for stream in [appStream] + instanceStreams.values {
+                if let current = stream.waiting, current === request {
+                    stream.waiting = nil
+                }
+            }
+        }
+
+        /// A file in the resources' `Web` folder, or a plugin's renderer as `plugins/<name>.js`,
+        /// by a plain name only, so a request can't reach anything else.
+        private func asset(named name: String) -> URL? {
+            if name.hasPrefix("plugins/") {
+                let file = String(name.dropFirst("plugins/".count))
+                guard Self.isPlainName(file), file.hasSuffix(".js") else { return nil }
+                return pluginFolders().lazy.map { $0.appendingPathComponent(file) }
+                    .first { FileManager.default.fileExists(atPath: $0.path) }
+            }
+            guard Self.isPlainName(name), let assets else { return nil }
+            let file = assets.appendingPathComponent(name)
+            return FileManager.default.fileExists(atPath: file.path) ? file : nil
+        }
+
+        /// Whether a session id is letters, digits, `-` and `_`, as the page makes them.
+        package static func isSessionID(_ session: String) -> Bool {
+            !session.isEmpty
+                && session.unicodeScalars.allSatisfy {
+                    ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0)
+                        || $0 == "-" || $0 == "_"
+                }
+        }
+
+        /// Whether a name is a plain file name: letters, digits, `.`, `_` and `-`, not starting
+        /// with a dot.
+        package nonisolated static func isPlainName(_ name: String) -> Bool {
+            !name.isEmpty && !name.hasPrefix(".")
+                && name.unicodeScalars.allSatisfy {
+                    CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)
+                }
+        }
+
+        /// The folders plugin renderers are served from: the bundled one, then the extra one.
+        private func pluginFolders() -> [URL] {
+            [assets?.appendingPathComponent("plugins"), pluginDirectory].compactMap { $0 }
+        }
+
+        /// The renderer modules the page can load, by plugin namespace, as JSON.
+        private func pluginList() -> Data {
+            var modules: [String: String] = [:]
+            for folder in pluginFolders().reversed() {
+                let files =
+                    (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                for file in files where file.hasSuffix(".js") && Self.isPlainName(file) {
+                    modules[String(file.dropLast(3))] = "app://spar/plugins/\(file)"
+                }
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            return (try? encoder.encode(modules)) ?? Data("{}".utf8)
+        }
+
+        package static func contentType(of name: String) -> String {
+            switch URL(fileURLWithPath: name).pathExtension {
+            case "html": "text/html; charset=utf-8"
+            case "js": "text/javascript; charset=utf-8"
+            case "css": "text/css; charset=utf-8"
+            case "woff2": "font/woff2"
+            default: "application/octet-stream"
+            }
+        }
+
+        private func respond(_ request: any SchemeRequest, status: Int, type: String, body: Data) {
+            request.respond(
+                status: status,
+                headers: [
+                    "Content-Type": type,
+                    "Cache-Control": "no-store",
+                    "Content-Security-Policy": Self.contentSecurityPolicy,
+                ],
+                body: body)
+        }
+
+        // MARK: Navigation
+
+        /// Whether the page may navigate to a URL: only within `app://spar/`. Others are refused
+        /// and reported.
+        package func allows(_ url: URL?) -> Bool {
+            guard let url else { return false }
+            if url.scheme == "app", url.host == "spar" {
+                return true
+            }
+            blockedNavigations.append(url)
+            report(.warning, "blocked navigation to \(url.absoluteString)")
+            return false
+        }
+    }
+
+    /// Lets the extensions report through the server, which exists only after they do.
+    @MainActor
+    private final class ReportBox {
+        var report: (@MainActor (RendererConnection.Level, String) -> Void)?
+    }
+
+    /// One session's frames on their way to the page.
+    @MainActor
+    private final class FrameStream {
+        /// Frames encoded but not yet fetched by the renderer.
+        var queued: [UInt8] = []
+        /// The renderer's open fetch for frames, if it has one.
+        var waiting: (any SchemeRequest)?
+        var isAnswering = false
+    }
+#endif

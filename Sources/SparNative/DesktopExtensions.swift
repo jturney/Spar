@@ -1,11 +1,32 @@
-// Extensions on the desktop: each runs as a signed helper process, launched the first time one
-// of its slots appears, whose instances the host relays to the page without reading their frames.
+// Extensions on the desktop: each runs as a helper process, launched the first time one of its
+// slots appears, whose instances the host relays to the page without reading their frames. Each
+// platform's host decides which helpers it trusts.
 
-#if os(macOS)
+#if !os(WASI)
     import Foundation
-    import Security
     import SparProtocol
     import SparRuntime
+
+    /// Decides whether a native host may run an extension bundle: on macOS by its code signature,
+    /// on other platforms by their own means.
+    package protocol ExtensionTrust {
+        /// Why the bundle can't be trusted, or `nil` when it can. Nothing in the bundle has been
+        /// read yet: the check must cover the helper and its manifest.
+        func problem(with bundle: URL, name: String) -> String?
+    }
+
+    /// Trusts no extension, for a host that can't check them; each is refused with the reason.
+    package struct NoExtensionTrust: ExtensionTrust {
+        let reason: String
+
+        package init(_ reason: String) {
+            self.reason = reason
+        }
+
+        package func problem(with bundle: URL, name: String) -> String? {
+            "\(name) can't be checked: \(reason)"
+        }
+    }
 
     /// Finds, verifies, launches and relays to the extensions a desktop app's pages use.
     ///
@@ -15,17 +36,15 @@
     ///
     /// An extension is a bundle `<id>.sparextension`, in one of the host's extension directories:
     /// its helper in `Contents/MacOS/` and its `manifest.json` in `Contents/Resources/`, so the
-    /// bundle's signature covers both. Before reading the manifest, the host checks the bundle's
-    /// signature against a requirement, by default that it's signed by the app's own team; then
-    /// it checks the manifest's protocol range against its own.
+    /// bundle's signature covers both. Before reading the manifest, the host asks its
+    /// ``ExtensionTrust``, on macOS whether the bundle is signed by the app's own team; then it
+    /// checks the manifest's protocol range against its own.
     @MainActor
     package final class DesktopExtensions {
         /// The folders searched for extensions, in order.
         let directories: [URL]
-        /// The code requirement every helper must meet, or `nil` when the app can't check one.
-        let requirement: String?
-        /// Why helpers can't be checked, when ``requirement`` is `nil`.
-        private let noRequirementReason: String
+        /// Decides which extension bundles may run.
+        let trust: any ExtensionTrust
         private let report: @MainActor (RendererConnection.Level, String) -> Void
 
         /// A host's page: where its sessions' frames go, and how a session's stream ends, with
@@ -52,12 +71,11 @@
         package private(set) var launchCount = 0
 
         package init(
-            directories: [URL], requirement: String?, noRequirementReason: String,
+            directories: [URL], trust: any ExtensionTrust,
             report: @escaping @MainActor (RendererConnection.Level, String) -> Void
         ) {
             self.directories = directories
-            self.requirement = requirement
-            self.noRequirementReason = noRequirementReason
+            self.trust = trust
             self.report = report
             // A write to a helper that has just exited must fail, not kill the app.
             signal(SIGPIPE, SIG_IGN)
@@ -142,7 +160,7 @@
                 return .failure(.notFound("\(name) isn't installed"))
             }
             // The signature first: it seals the manifest too, so nothing unchecked is read.
-            if let problem = signatureProblem(folder, name: name) {
+            if let problem = trust.problem(with: folder, name: name) {
                 return .failure(.refused(problem))
             }
             let contents = folder.appendingPathComponent("Contents", isDirectory: true)
@@ -186,41 +204,6 @@
             }
             states[id] = .running(helper)
             return .success(info)
-        }
-
-        /// Why an extension bundle's signature doesn't meet the requirement, or `nil` when it
-        /// does. The check covers the helper's code and every file in the bundle.
-        private func signatureProblem(_ bundle: URL, name: String) -> String? {
-            guard let requirement else {
-                return "\(name) can't be checked: \(noRequirementReason)"
-            }
-            var code: SecStaticCode?
-            var status = SecStaticCodeCreateWithPath(bundle as CFURL, [], &code)
-            guard status == errSecSuccess, let code else {
-                return "\(name) can't be read (OSStatus \(status))"
-            }
-            var compiled: SecRequirement?
-            status = SecRequirementCreateWithString(requirement as CFString, [], &compiled)
-            guard status == errSecSuccess, let compiled else {
-                return "this app's signing requirement isn't valid (OSStatus \(status))"
-            }
-            status = SecStaticCodeCheckValidity(
-                code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate),
-                compiled)
-            switch status {
-            case errSecSuccess:
-                return nil
-            case errSecCSUnsigned:
-                return "\(name) isn't signed"
-            case errSecCSReqFailed:
-                return "\(name) isn't signed by this app's team"
-            // Changed code, or a sealed file such as the manifest changed, added or removed.
-            case errSecCSSignatureFailed, errSecCSSignatureInvalid, errSecCSBadResource,
-                errSecCSResourcesNotSealed, errSecCSResourcesInvalid, errSecCSResourcesNotFound:
-                return "\(name) has an invalid signature: it changed after it was signed"
-            default:
-                return "\(name) failed its signature check (OSStatus \(status))"
-            }
         }
 
         // MARK: Relaying
@@ -274,23 +257,6 @@
             }
         }
 
-        /// The team that signed this process, or `nil` when it isn't signed by one.
-        package nonisolated static func teamOfThisProcess() -> String? {
-            var code: SecCode?
-            guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
-            var staticCode: SecStaticCode?
-            guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode
-            else { return nil }
-            var information: CFDictionary?
-            guard
-                SecCodeCopySigningInformation(
-                    staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
-                    == errSecSuccess,
-                let values = information as? [String: Any]
-            else { return nil }
-            return values[kSecCodeInfoTeamIdentifier as String] as? String
-        }
-
         /// Stops every helper, as the app quits.
         package func stopAll() {
             for case .running(let helper) in states.values {
@@ -331,7 +297,7 @@
                 return .failure(.notFound("\(name) has no manifest.json"))
             }
             guard let manifest = parse(text), manifest.id == id,
-                DesktopHost.isPlainName(manifest.executable)
+                PageServer.isPlainName(manifest.executable)
             else {
                 return .failure(.refused("\(name)'s manifest.json isn't valid"))
             }

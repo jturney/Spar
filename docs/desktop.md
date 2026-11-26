@@ -77,8 +77,15 @@ The host sets `drawsBackground` through key-value coding, which WebKit answers t
 
 ## Pieces
 
-- **`DesktopHost`** (`SparHost`) owns the web view, serves the page, and carries frames and messages.
-  `DesktopHost.run(title:_:)` opens the window and runs the app; `App.main()` calls it on macOS.
+Each native host is a thin layer over a core every platform shares:
+
+- **`PageServer`** (`SparNative`) is what every native host does, whatever its toolkit: it answers the page's `app://` requests, holds the frames' fetch, owns the renderer connection, and relays extension instances.
+  It talks to the web view through two small protocols: `SchemeRequest`, a request to answer, and `PageView`, which takes the scripts run on every load.
+  SparNative also holds the page's assets (`Web/`), the extension helpers' channel, and `DesktopExtensions`, which asks an `ExtensionTrust` whether a bundle may run.
+- **`WebKitPage`** (`SparWebKit`) is the `WKWebView` that shows the page where WebKit is the system's web view, on macOS and later iOS: the scheme handler, the message channel and the navigation guard.
+- **`DesktopHost`** (`SparHostAppKit`) is the macOS host's page, with the AppKit around it: `DesktopApplication`'s windows and menu bar, panels, and `CodeSigningTrust`, which checks extensions' signatures.
+  `App.main()` runs `DesktopApplication` on macOS.
+  Linux and Windows hosts will be layers of the same kind, each with its own web view and windows.
 - **`RendererConnection`** (`SparRuntime`) is the transport-neutral half: it waits for `hello`, checks the protocol version, mounts the app, dispatches events, and reports renderer errors.
   The Wasm bridge uses the same connection, so the handshake can't differ between backends.
 - **`startDesktop`** (`Renderer/src/desktop.ts`) is the page side, bundled as `spar-desktop.js`.
@@ -88,7 +95,7 @@ The host sets `drawsBackground` through key-value coding, which WebKit answers t
 The web view loads only `app://spar/`, which the host serves itself; nothing comes from `file://` or the network.
 
 - `index.html` and `page.css` are written by hand.
-  `spar-desktop.js`, `spar.css` and the font are written into `Sources/SparHost/Web/` by `npm run build` and committed; a renderer test fails, and CI fails, if they differ from a fresh build.
+  `spar-desktop.js`, `spar.css` and the font are written into `Sources/SparNative/Web/` by `npm run build` and committed; a renderer test fails, and CI fails, if they differ from a fresh build.
 - Only plain file names in that folder are served, so a request can't reach anything else; plugin renderers are served as `plugins/<name>.js` from its `plugins` folder, and `plugins.json` lists them (see `docs/plugins.md`).
 - Every response carries a Content Security Policy that allows nothing but `app:`, and the page repeats it in a meta tag: no inline scripts or styles, no `eval`, no network.
   The renderer sets styles through the CSSOM, which the policy allows.
@@ -129,7 +136,7 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 
 ## Tests
 
-`Tests/SparHostTests` drives real, offscreen web views and windows under `swift test` on macOS:
+`Tests/SparHostAppKitTests` drives real, offscreen web views and windows under `swift test` on macOS:
 
 - menus: commands appear among the standard menus, follow their model, run their actions, and follow the key window's focused values, including a value going away with its view;
 - windows: groups open windows, a value finds its window, views open and close windows through their environment, a group's window reopens where it was, the title bar is unified with the page starting below it, and a split view's sidebar is clear over the window's vibrancy while its detail stays opaque;

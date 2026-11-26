@@ -5,7 +5,8 @@
     import Testing
     import WebKit
 
-    @testable import SparHost
+    @testable import SparHostAppKit
+    @testable import SparNative
 
     @MainActor
     @Observable final class Library {
