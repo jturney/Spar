@@ -69,7 +69,7 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             libgtk-4-dev libwebkitgtk-6.0-dev pkg-config xvfb xauth dbus-x11 \
-            at-spi2-core fonts-dejavu-core imagemagick metacity
+            at-spi2-core fonts-dejavu-core imagemagick metacity xdotool
 
       - name: Check toolchain matches .swift-version
         run: swift --version 2>&1 | tee /dev/stderr | grep -qF "version $(cat .swift-version) ("
