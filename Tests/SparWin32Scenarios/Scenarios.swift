@@ -78,7 +78,8 @@
         ) async -> Win32AppWindow? {
             let window = Win32AppWindow(
                 title: "Test", plugins: plugins, userData: userDataFolder, root: root)
-            await check.waitFor("the web view") { window.page.isReady != nil }
+            // The first web view also makes the browser profile, which takes a while cold.
+            await check.waitFor("the web view", seconds: 90) { window.page.isReady != nil }
             guard window.page.isReady == true else {
                 check.expect(false, "WebView2 couldn't make the web view")
                 return nil
