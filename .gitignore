@@ -7,3 +7,7 @@
 /Renderer/test-results/
 /Renderer/playwright-report/
 *.swp
+
+# The WebView2 SDK, fetched by scripts/fetch-webview2.ps1.
+/Vendor/WebView2/*
+!/Vendor/WebView2/README.md

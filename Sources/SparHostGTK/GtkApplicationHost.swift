@@ -51,7 +51,8 @@
                         else { return }
                         let desktop = GtkDesktopApplication(
                             name: name, application: application, plugins: plugins,
-                            sizes: WindowSizes(file: WindowSizes.stateFile(appName: name)),
+                            placements: WindowPlacements(
+                                file: WindowPlacements.stateFile(appName: name)),
                             scene: makeScene())
                         running = desktop
                         desktop.activate()
@@ -72,18 +73,18 @@
         package let menuBar: GtkMenuBar
         package private(set) var windows: [GtkDesktopWindow] = []
         package let plugins: [any FrameworkPlugin.Type]
-        /// Each group's first window's saved size.
-        package let sizes: WindowSizes
+        /// Each group's first window's saved placement.
+        package let placements: WindowPlacements
         /// The `GtkApplication`, registered.
         private let application: UnsafeMutableRawPointer
 
         package init(
             name: String, application: UnsafeMutableRawPointer,
-            plugins: [any FrameworkPlugin.Type] = [], sizes: WindowSizes, scene: any Scene
+            plugins: [any FrameworkPlugin.Type] = [], placements: WindowPlacements, scene: any Scene
         ) {
             self.application = application
             self.plugins = plugins
-            self.sizes = sizes
+            self.placements = placements
             let program = CommandLine.arguments.first.map {
                 URL(fileURLWithPath: $0).lastPathComponent
             }
@@ -177,7 +178,7 @@
             let groupID = group.groupID
             let window = GtkAppWindow(
                 application: gtkApplication, title: group.groupTitle, plugins: application.plugins,
-                size: autosaves ? application.sizes[groupID] : nil,
+                size: autosaves ? application.placements[groupID] : nil,
                 root: withWindowEnvironment(content, actions.values))
             self.window = window
             actions.bind(to: self, application: application)
@@ -194,7 +195,7 @@
             }
             window.onCloseRequest = { [weak window, weak application] in
                 guard autosaves, let window else { return }
-                application?.sizes[groupID] = window.savedSize
+                application?.placements[groupID] = window.savedPlacement
             }
             window.onDestroy = { [weak self, weak application] in
                 if keyWindow.store === focusedValues {
@@ -245,7 +246,7 @@
         /// Each open window, by its `GtkWindow`, for the signals.
         private static var windows: [UnsafeMutableRawPointer: GtkAppWindow] = [:]
 
-        package static let defaultSize = SavedWindowSize(width: 1000, height: 720)
+        package static let defaultSize = SavedWindowPlacement(width: 1000, height: 720)
 
         /// Opens a window showing `root`.
         ///
@@ -254,7 +255,7 @@
         ///   - size: The size to open at; by default ``defaultSize``.
         package init(
             application: UnsafeMutableRawPointer?, title: String,
-            plugins: [any FrameworkPlugin.Type], size: SavedWindowSize? = nil, root: any View
+            plugins: [any FrameworkPlugin.Type], size: SavedWindowPlacement? = nil, root: any View
         ) {
             let focusedValues = self.focusedValues
             page = GtkPage(
@@ -292,11 +293,11 @@
         package var isActive: Bool { spar_window_is_active(window) != 0 }
 
         /// The size to reopen at: the size it has when it's not maximized, and whether it is.
-        package var savedSize: SavedWindowSize {
+        package var savedPlacement: SavedWindowPlacement {
             var width: Int32 = 0
             var height: Int32 = 0
             spar_window_default_size(window, &width, &height)
-            return SavedWindowSize(
+            return SavedWindowPlacement(
                 width: Int(width), height: Int(height),
                 isMaximized: spar_window_is_maximized(window) != 0)
         }

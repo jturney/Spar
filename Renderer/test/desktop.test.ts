@@ -41,6 +41,31 @@ describe("desktop transport", () => {
     assert.equal(serialize(context.root), '<main class="spar-root"><p>"hi"</></>');
   });
 
+  for (const [web, scope] of [
+    ["WebKit", (channel: unknown) => ({ webkit: { messageHandlers: { spar: channel } } })],
+    ["WebView2", (channel: unknown) => ({ chrome: { webview: channel } })],
+  ] as const) {
+    test(`messages go through ${web}'s channel when the page has it`, async () => {
+      const context = setup();
+      const posted: unknown[] = [];
+      const global = globalThis as Record<string, unknown>;
+      const added = scope({ postMessage: (message: unknown) => posted.push(message) });
+      Object.assign(global, added);
+      try {
+        await startDesktop({
+          root: context.root as unknown as Element,
+          plugins: {},
+          fetchFrames: async () => new Uint8Array(),
+        });
+      } finally {
+        for (const key of Object.keys(added)) {
+          delete global[key];
+        }
+      }
+      assert.deepEqual(posted.map((message) => JSON.parse(message as string).t), ["hello"]);
+    });
+  }
+
   test("without a host channel it refuses to start", async () => {
     const context = setup();
     await assert.rejects(startDesktop({ root: context.root as unknown as Element }), /no Spar host/);

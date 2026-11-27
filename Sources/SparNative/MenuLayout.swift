@@ -35,6 +35,8 @@
         case macOS
         /// No app menu: Quit in File and About in Help; Ctrl shortcuts; Alt-arrows to go back.
         case linux
+        /// As on Linux, but File ends with Exit, with no shortcut: Alt+F4 is the system's.
+        case windows
     }
 
     /// A command every app's menus have, which the host carries out itself: on macOS along the
@@ -105,8 +107,10 @@
             var file =
                 newItems + (newItems.isEmpty ? [] : [.separator]) + [standard(.close, "Close", "w")]
                 + (saveItems.isEmpty ? [] : [.separator] + saveItems)
-            if platform == .linux {
-                file += [.separator, standard(.quit, "Quit", "q")]
+            switch platform {
+            case .macOS: break
+            case .linux: file += [.separator, standard(.quit, "Quit", "q")]
+            case .windows: file += [.separator, standard(.quit, "Exit")]
             }
             bar.append(MenuLayoutMenu(title: "File", entries: file))
             bar.append(
@@ -191,7 +195,7 @@
                 if !help.isEmpty {
                     bar.append(MenuLayoutMenu(title: "Help", entries: help))
                 }
-            case .linux:
+            case .linux, .windows:
                 bar.append(
                     MenuLayoutMenu(
                         title: "Help",

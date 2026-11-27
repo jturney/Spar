@@ -1,0 +1,1602 @@
+// WebView2 and Win32 for the Windows host, behind the plain C API in CWebView2.h.
+//
+// WebView2 is a COM API: the host calls it through its interfaces' vtables, and it calls the host
+// back through COM objects the host implements. Here those are one generic handler object for
+// every event and completion, the environment options, and the app:// scheme's registration.
+// Everything runs on the thread that made the page, which pumps its messages.
+
+#ifdef _WIN32
+
+#include "CWebView2.h"
+
+#include <windows.h>
+#include <dwmapi.h>
+#include <objbase.h>
+#include <shlwapi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "WebView2.h"
+
+// The WebView2 version this SDK targets, as WebView2EnvironmentOptions.h (C++ only) defines it.
+// scripts/fetch-webview2.ps1 pins the SDK; update this with it.
+#define SPAR_TARGET_BROWSER_VERSION L"156.0.4314.35"
+
+// MARK: Strings and errors
+
+static char spar_error_text[512];
+
+static void set_error(const char *format, long code) {
+    snprintf(spar_error_text, sizeof spar_error_text, format, code);
+}
+
+const char *spar_wv2_error(void) { return spar_error_text; }
+
+/// A UTF-16 copy of a UTF-8 string; free with free().
+static WCHAR *wide(const char *text) {
+    if (!text) {
+        text = "";
+    }
+    int length = MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
+    WCHAR *result = malloc(sizeof(WCHAR) * (length > 0 ? length : 1));
+    if (length <= 0 || !MultiByteToWideChar(CP_UTF8, 0, text, -1, result, length)) {
+        result[0] = 0;
+    }
+    return result;
+}
+
+/// A UTF-8 copy of a UTF-16 string, or NULL; free with free().
+static char *narrow(const WCHAR *text) {
+    if (!text) {
+        return NULL;
+    }
+    int length = WideCharToMultiByte(CP_UTF8, 0, text, -1, NULL, 0, NULL, NULL);
+    char *result = malloc(length > 0 ? length : 1);
+    if (length <= 0 || !WideCharToMultiByte(CP_UTF8, 0, text, -1, result, length, NULL, NULL)) {
+        result[0] = 0;
+    }
+    return result;
+}
+
+/// A CoTaskMemAlloc copy, as COM getters hand out strings.
+static WCHAR *task_copy(const WCHAR *text) {
+    size_t size = (wcslen(text) + 1) * sizeof(WCHAR);
+    WCHAR *copy = CoTaskMemAlloc(size);
+    if (copy) {
+        memcpy(copy, text, size);
+    }
+    return copy;
+}
+
+void spar_free(void *pointer) { free(pointer); }
+
+// MARK: Handlers
+
+// One COM object for every WebView2 event handler and completion handler: each has IUnknown's
+// three methods and an Invoke, which for events takes (sender, args) and for completions takes
+// (HRESULT, result). The object answers QueryInterface for IUnknown and the one interface it
+// was made as.
+
+typedef HRESULT (*EventFunction)(void *data, void *sender, void *args);
+typedef HRESULT (*DoneFunction)(void *data, HRESULT result, void *value);
+
+typedef struct Handler {
+    const void *lpVtbl;
+    LONG references;
+    IID iid;
+    EventFunction event;
+    DoneFunction done;
+    void *data;
+    void (*release_data)(void *data);
+} Handler;
+
+static HRESULT STDMETHODCALLTYPE handler_query(Handler *self, REFIID iid, void **object) {
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &self->iid)) {
+        InterlockedIncrement(&self->references);
+        *object = self;
+        return S_OK;
+    }
+    *object = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE handler_add_ref(Handler *self) {
+    return InterlockedIncrement(&self->references);
+}
+
+static ULONG STDMETHODCALLTYPE handler_release(Handler *self) {
+    LONG left = InterlockedDecrement(&self->references);
+    if (left == 0) {
+        if (self->release_data) {
+            self->release_data(self->data);
+        }
+        free(self);
+    }
+    return left;
+}
+
+static HRESULT STDMETHODCALLTYPE handler_event(Handler *self, void *sender, void *args) {
+    return self->event(self->data, sender, args);
+}
+
+static HRESULT STDMETHODCALLTYPE handler_done(Handler *self, HRESULT result, void *value) {
+    return self->done(self->data, result, value);
+}
+
+static const struct {
+    HRESULT(STDMETHODCALLTYPE *QueryInterface)(Handler *, REFIID, void **);
+    ULONG(STDMETHODCALLTYPE *AddRef)(Handler *);
+    ULONG(STDMETHODCALLTYPE *Release)(Handler *);
+    HRESULT(STDMETHODCALLTYPE *Invoke)(Handler *, void *, void *);
+} event_vtable = {handler_query, handler_add_ref, handler_release, handler_event};
+
+static const struct {
+    HRESULT(STDMETHODCALLTYPE *QueryInterface)(Handler *, REFIID, void **);
+    ULONG(STDMETHODCALLTYPE *AddRef)(Handler *);
+    ULONG(STDMETHODCALLTYPE *Release)(Handler *);
+    HRESULT(STDMETHODCALLTYPE *Invoke)(Handler *, HRESULT, void *);
+} done_vtable = {handler_query, handler_add_ref, handler_release, handler_done};
+
+/// A handler with one reference, which the caller releases once WebView2 has its own.
+static Handler *handler_new(
+    const IID *iid, EventFunction event, DoneFunction done, void *data,
+    void (*release_data)(void *)) {
+    Handler *handler = calloc(1, sizeof(Handler));
+    handler->lpVtbl = event ? (const void *)&event_vtable : (const void *)&done_vtable;
+    handler->references = 1;
+    handler->iid = *iid;
+    handler->event = event;
+    handler->done = done;
+    handler->data = data;
+    handler->release_data = release_data;
+    return handler;
+}
+
+#define RELEASE(object)                                                                          \
+    do {                                                                                         \
+        if (object) {                                                                            \
+            (object)->lpVtbl->Release(object);                                                   \
+            (object) = NULL;                                                                     \
+        }                                                                                        \
+    } while (0)
+
+// MARK: The app:// scheme
+
+typedef struct Scheme {
+    const ICoreWebView2CustomSchemeRegistrationVtbl *lpVtbl;
+    LONG references;
+} Scheme;
+
+static HRESULT STDMETHODCALLTYPE scheme_query(
+    ICoreWebView2CustomSchemeRegistration *This, REFIID iid, void **object) {
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_ICoreWebView2CustomSchemeRegistration)) {
+        InterlockedIncrement(&((Scheme *)This)->references);
+        *object = This;
+        return S_OK;
+    }
+    *object = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE scheme_add_ref(ICoreWebView2CustomSchemeRegistration *This) {
+    return InterlockedIncrement(&((Scheme *)This)->references);
+}
+
+static ULONG STDMETHODCALLTYPE scheme_release(ICoreWebView2CustomSchemeRegistration *This) {
+    LONG left = InterlockedDecrement(&((Scheme *)This)->references);
+    if (left == 0) {
+        free(This);
+    }
+    return left;
+}
+
+static HRESULT STDMETHODCALLTYPE scheme_name(ICoreWebView2CustomSchemeRegistration *This, LPWSTR *name) {
+    *name = task_copy(L"app");
+    return *name ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT STDMETHODCALLTYPE scheme_secure(ICoreWebView2CustomSchemeRegistration *This, BOOL *secure) {
+    // A secure context, as https:// is, so the page has the same APIs as on other hosts.
+    *secure = TRUE;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE scheme_set_secure(ICoreWebView2CustomSchemeRegistration *This, BOOL secure) {
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE scheme_origins(
+    ICoreWebView2CustomSchemeRegistration *This, UINT32 *count, LPWSTR **origins) {
+    // No other origin may reach app://.
+    *count = 0;
+    *origins = NULL;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE scheme_set_origins(
+    ICoreWebView2CustomSchemeRegistration *This, UINT32 count, LPCWSTR *origins) {
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE scheme_authority(ICoreWebView2CustomSchemeRegistration *This, BOOL *authority) {
+    // app://spar/...: "spar" is the host, so the page's origin is app://spar.
+    *authority = TRUE;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE scheme_set_authority(ICoreWebView2CustomSchemeRegistration *This, BOOL authority) {
+    return S_OK;
+}
+
+static const ICoreWebView2CustomSchemeRegistrationVtbl scheme_vtable = {
+    .QueryInterface = scheme_query,
+    .AddRef = scheme_add_ref,
+    .Release = scheme_release,
+    .get_SchemeName = scheme_name,
+    .get_TreatAsSecure = scheme_secure,
+    .put_TreatAsSecure = scheme_set_secure,
+    .GetAllowedOrigins = scheme_origins,
+    .SetAllowedOrigins = scheme_set_origins,
+    .get_HasAuthorityComponent = scheme_authority,
+    .put_HasAuthorityComponent = scheme_set_authority,
+};
+
+// MARK: Environment options
+
+// The options WebView2's environment is made with: the defaults, the SDK's target version, and
+// the app:// scheme. One object answers for both interfaces, through two vtable pointers.
+
+typedef struct Options {
+    const ICoreWebView2EnvironmentOptionsVtbl *lpVtbl;
+    const ICoreWebView2EnvironmentOptions4Vtbl *lpVtbl4;
+    LONG references;
+    Scheme *scheme;
+} Options;
+
+#define OPTIONS_FROM_4(This) ((Options *)((char *)(This) - offsetof(Options, lpVtbl4)))
+
+static HRESULT options_query_any(Options *options, REFIID iid, void **object) {
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_ICoreWebView2EnvironmentOptions)) {
+        *object = &options->lpVtbl;
+    } else if (IsEqualIID(iid, &IID_ICoreWebView2EnvironmentOptions4)) {
+        *object = &options->lpVtbl4;
+    } else {
+        *object = NULL;
+        return E_NOINTERFACE;
+    }
+    InterlockedIncrement(&options->references);
+    return S_OK;
+}
+
+static ULONG options_release_any(Options *options) {
+    LONG left = InterlockedDecrement(&options->references);
+    if (left == 0) {
+        ICoreWebView2CustomSchemeRegistration *scheme = (ICoreWebView2CustomSchemeRegistration *)options->scheme;
+        RELEASE(scheme);
+        free(options);
+    }
+    return left;
+}
+
+static HRESULT STDMETHODCALLTYPE options_query(ICoreWebView2EnvironmentOptions *This, REFIID iid, void **object) {
+    return options_query_any((Options *)This, iid, object);
+}
+
+static ULONG STDMETHODCALLTYPE options_add_ref(ICoreWebView2EnvironmentOptions *This) {
+    return InterlockedIncrement(&((Options *)This)->references);
+}
+
+static ULONG STDMETHODCALLTYPE options_release(ICoreWebView2EnvironmentOptions *This) {
+    return options_release_any((Options *)This);
+}
+
+static HRESULT STDMETHODCALLTYPE options_arguments(ICoreWebView2EnvironmentOptions *This, LPWSTR *value) {
+    *value = task_copy(L"");
+    return *value ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT STDMETHODCALLTYPE options_set_string(ICoreWebView2EnvironmentOptions *This, LPCWSTR value) {
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE options_language(ICoreWebView2EnvironmentOptions *This, LPWSTR *value) {
+    // Empty: the system's language.
+    *value = task_copy(L"");
+    return *value ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT STDMETHODCALLTYPE options_version(ICoreWebView2EnvironmentOptions *This, LPWSTR *value) {
+    *value = task_copy(SPAR_TARGET_BROWSER_VERSION);
+    return *value ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT STDMETHODCALLTYPE options_single_sign_on(ICoreWebView2EnvironmentOptions *This, BOOL *allow) {
+    *allow = FALSE;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE options_set_single_sign_on(ICoreWebView2EnvironmentOptions *This, BOOL allow) {
+    return S_OK;
+}
+
+static const ICoreWebView2EnvironmentOptionsVtbl options_vtable = {
+    .QueryInterface = options_query,
+    .AddRef = options_add_ref,
+    .Release = options_release,
+    .get_AdditionalBrowserArguments = options_arguments,
+    .put_AdditionalBrowserArguments = options_set_string,
+    .get_Language = options_language,
+    .put_Language = options_set_string,
+    .get_TargetCompatibleBrowserVersion = options_version,
+    .put_TargetCompatibleBrowserVersion = options_set_string,
+    .get_AllowSingleSignOnUsingOSPrimaryAccount = options_single_sign_on,
+    .put_AllowSingleSignOnUsingOSPrimaryAccount = options_set_single_sign_on,
+};
+
+static HRESULT STDMETHODCALLTYPE options4_query(ICoreWebView2EnvironmentOptions4 *This, REFIID iid, void **object) {
+    return options_query_any(OPTIONS_FROM_4(This), iid, object);
+}
+
+static ULONG STDMETHODCALLTYPE options4_add_ref(ICoreWebView2EnvironmentOptions4 *This) {
+    return InterlockedIncrement(&OPTIONS_FROM_4(This)->references);
+}
+
+static ULONG STDMETHODCALLTYPE options4_release(ICoreWebView2EnvironmentOptions4 *This) {
+    return options_release_any(OPTIONS_FROM_4(This));
+}
+
+static HRESULT STDMETHODCALLTYPE options4_schemes(
+    ICoreWebView2EnvironmentOptions4 *This, UINT32 *count, ICoreWebView2CustomSchemeRegistration ***schemes) {
+    ICoreWebView2CustomSchemeRegistration **list = CoTaskMemAlloc(sizeof *list);
+    if (!list) {
+        return E_OUTOFMEMORY;
+    }
+    list[0] = (ICoreWebView2CustomSchemeRegistration *)OPTIONS_FROM_4(This)->scheme;
+    list[0]->lpVtbl->AddRef(list[0]);
+    *count = 1;
+    *schemes = list;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE options4_set_schemes(
+    ICoreWebView2EnvironmentOptions4 *This, UINT32 count, ICoreWebView2CustomSchemeRegistration **schemes) {
+    return S_OK;
+}
+
+static const ICoreWebView2EnvironmentOptions4Vtbl options4_vtable = {
+    .QueryInterface = options4_query,
+    .AddRef = options4_add_ref,
+    .Release = options4_release,
+    .GetCustomSchemeRegistrations = options4_schemes,
+    .SetCustomSchemeRegistrations = options4_set_schemes,
+};
+
+static Options *options_new(void) {
+    Options *options = calloc(1, sizeof(Options));
+    options->lpVtbl = &options_vtable;
+    options->lpVtbl4 = &options4_vtable;
+    options->references = 1;
+    options->scheme = calloc(1, sizeof(Scheme));
+    options->scheme->lpVtbl = &scheme_vtable;
+    options->scheme->references = 1;
+    return options;
+}
+
+// MARK: Loading
+
+typedef HRESULT(STDAPICALLTYPE *CreateEnvironment)(
+    PCWSTR browser_folder, PCWSTR user_data_folder, ICoreWebView2EnvironmentOptions *options,
+    ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *handler);
+
+static CreateEnvironment create_environment;
+
+int spar_wv2_load(const char *const *paths, int count) {
+    if (create_environment) {
+        return 1;
+    }
+    HRESULT result = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (result == RPC_E_CHANGED_MODE) {
+        set_error(
+            "this thread is already in COM's multithreaded apartment (0x%08lx), and WebView2 needs a "
+            "single-threaded one",
+            (long)result);
+        return 0;
+    }
+    if (FAILED(result)) {
+        set_error("COM couldn't start: 0x%08lx", (long)result);
+        return 0;
+    }
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    for (int i = 0; i < count; i++) {
+        WCHAR *path = wide(paths[i]);
+        HMODULE module = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+        free(path);
+        if (module) {
+            create_environment = (CreateEnvironment)(void *)GetProcAddress(
+                module, "CreateCoreWebView2EnvironmentWithOptions");
+            if (create_environment) {
+                return 1;
+            }
+            set_error("WebView2Loader.dll has no CreateCoreWebView2EnvironmentWithOptions (%ld)", 0);
+            return 0;
+        }
+    }
+    set_error("WebView2Loader.dll wasn't found (error %ld)", (long)GetLastError());
+    return 0;
+}
+
+// MARK: Pages
+
+typedef struct Page {
+    LONG references;
+    int closed;
+    int ready;
+    HWND window;
+    spar_wv2_callbacks callbacks;
+    ICoreWebView2Controller *controller;
+    ICoreWebView2 *view;
+    // What to do once the web view is ready.
+    char *pending_url;
+    WCHAR **scripts;
+    int script_count;
+    // The ids of the scripts added for the current set, and which set that is.
+    WCHAR **script_ids;
+    int script_id_count;
+    unsigned generation;
+    struct Page *next_waiting;
+} Page;
+
+static void page_retain(Page *page) { InterlockedIncrement(&page->references); }
+
+static void page_release(void *data) {
+    Page *page = data;
+    if (InterlockedDecrement(&page->references) == 0) {
+        free(page->pending_url);
+        for (int i = 0; i < page->script_count; i++) {
+            free(page->scripts[i]);
+        }
+        free(page->scripts);
+        for (int i = 0; i < page->script_id_count; i++) {
+            free(page->script_ids[i]);
+        }
+        free(page->script_ids);
+        free(page);
+    }
+}
+
+static ICoreWebView2Environment *environment;
+static int environment_starting;
+static Page *waiting_pages;
+static WCHAR *user_data_folder;
+
+static void create_controller(Page *page);
+
+static HRESULT environment_created(void *data, HRESULT result, void *value) {
+    environment_starting = 0;
+    Page *page = waiting_pages;
+    waiting_pages = NULL;
+    if (SUCCEEDED(result) && value) {
+        environment = value;
+        environment->lpVtbl->AddRef(environment);
+    }
+    while (page) {
+        Page *next = page->next_waiting;
+        page->next_waiting = NULL;
+        if (environment) {
+            create_controller(page);
+        } else if (!page->closed && page->callbacks.ready) {
+            page->callbacks.ready(page->callbacks.context, 0, (int32_t)result);
+        }
+        page_release(page);
+        page = next;
+    }
+    return S_OK;
+}
+
+void *spar_wv2_page_new(void *window, const char *user_data, const spar_wv2_callbacks *callbacks) {
+    Page *page = calloc(1, sizeof(Page));
+    page->references = 1;
+    page->window = window;
+    page->callbacks = *callbacks;
+    if (environment) {
+        create_controller(page);
+        return page;
+    }
+    page_retain(page);
+    page->next_waiting = waiting_pages;
+    waiting_pages = page;
+    if (!environment_starting) {
+        environment_starting = 1;
+        if (!user_data_folder && user_data) {
+            user_data_folder = wide(user_data);
+        }
+        Options *options = options_new();
+        Handler *handler = handler_new(
+            &IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, NULL,
+            environment_created, NULL, NULL);
+        HRESULT result = create_environment
+            ? create_environment(
+                  NULL, user_data_folder, (ICoreWebView2EnvironmentOptions *)options,
+                  (ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *)handler)
+            : E_FAIL;
+        handler_release(handler);
+        options_release_any(options);
+        if (FAILED(result)) {
+            set_error("WebView2's environment couldn't start: 0x%08lx", (long)result);
+            environment_created(NULL, result, NULL);
+        }
+    }
+    return page;
+}
+
+// MARK: Page events
+
+static HRESULT navigation_starting(void *data, void *sender, void *raw) {
+    Page *page = data;
+    ICoreWebView2NavigationStartingEventArgs *args = raw;
+    LPWSTR uri = NULL;
+    if (page->closed || FAILED(args->lpVtbl->get_Uri(args, &uri))) {
+        return S_OK;
+    }
+    char *text = narrow(uri);
+    CoTaskMemFree(uri);
+    if (!page->callbacks.allows || !page->callbacks.allows(page->callbacks.context, text)) {
+        args->lpVtbl->put_Cancel(args, TRUE);
+    }
+    free(text);
+    return S_OK;
+}
+
+static HRESULT new_window_requested(void *data, void *sender, void *raw) {
+    Page *page = data;
+    ICoreWebView2NewWindowRequestedEventArgs *args = raw;
+    // Handled with no new window: nothing opens. The page hears of it, to report it.
+    args->lpVtbl->put_Handled(args, TRUE);
+    LPWSTR uri = NULL;
+    if (!page->closed && page->callbacks.allows && SUCCEEDED(args->lpVtbl->get_Uri(args, &uri))) {
+        char *text = narrow(uri);
+        CoTaskMemFree(uri);
+        page->callbacks.allows(page->callbacks.context, text);
+        free(text);
+    }
+    return S_OK;
+}
+
+static HRESULT message_received(void *data, void *sender, void *raw) {
+    Page *page = data;
+    ICoreWebView2WebMessageReceivedEventArgs *args = raw;
+    if (page->closed || !page->callbacks.message) {
+        return S_OK;
+    }
+    LPWSTR text = NULL;
+    LPWSTR json = NULL;
+    if (FAILED(args->lpVtbl->TryGetWebMessageAsString(args, &text))) {
+        text = NULL;
+    }
+    args->lpVtbl->get_WebMessageAsJson(args, &json);
+    char *text8 = narrow(text);
+    char *json8 = narrow(json);
+    CoTaskMemFree(text);
+    CoTaskMemFree(json);
+    page->callbacks.message(page->callbacks.context, text8, json8 ? json8 : "null");
+    free(text8);
+    free(json8);
+    return S_OK;
+}
+
+typedef struct Request {
+    Page *page;
+    ICoreWebView2WebResourceRequestedEventArgs *args;
+    ICoreWebView2Deferral *deferral;
+    char *uri;
+} Request;
+
+static HRESULT resource_requested(void *data, void *sender, void *raw) {
+    Page *page = data;
+    ICoreWebView2WebResourceRequestedEventArgs *args = raw;
+    ICoreWebView2WebResourceRequest *request = NULL;
+    LPWSTR uri = NULL;
+    if (FAILED(args->lpVtbl->get_Request(args, &request)) || FAILED(request->lpVtbl->get_Uri(request, &uri))) {
+        RELEASE(request);
+        return S_OK;
+    }
+    RELEASE(request);
+    Request *pending = calloc(1, sizeof(Request));
+    pending->page = page;
+    page_retain(page);
+    pending->args = args;
+    args->lpVtbl->AddRef(args);
+    pending->uri = narrow(uri);
+    CoTaskMemFree(uri);
+    if (FAILED(args->lpVtbl->GetDeferral(args, &pending->deferral))) {
+        pending->deferral = NULL;
+    }
+    if (page->closed || !page->callbacks.request) {
+        spar_wv2_request_finish(pending, 404, NULL, NULL, 0, NULL, 0);
+    } else {
+        page->callbacks.request(page->callbacks.context, pending);
+    }
+    return S_OK;
+}
+
+static HRESULT accelerator_pressed(void *data, void *sender, void *raw) {
+    Page *page = data;
+    ICoreWebView2AcceleratorKeyPressedEventArgs *args = raw;
+    if (page->closed || !page->callbacks.accelerator) {
+        return S_OK;
+    }
+    COREWEBVIEW2_KEY_EVENT_KIND kind;
+    UINT key = 0;
+    if (FAILED(args->lpVtbl->get_KeyEventKind(args, &kind)) || FAILED(args->lpVtbl->get_VirtualKey(args, &key))) {
+        return S_OK;
+    }
+    int down = kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
+    if (page->callbacks.accelerator(page->callbacks.context, key, spar_key_modifiers(), down)) {
+        args->lpVtbl->put_Handled(args, TRUE);
+    }
+    return S_OK;
+}
+
+static HRESULT process_failed(void *data, void *sender, void *raw) {
+    Page *page = data;
+    ICoreWebView2ProcessFailedEventArgs *args = raw;
+    COREWEBVIEW2_PROCESS_FAILED_KIND kind;
+    if (!page->closed && page->callbacks.process_failed && SUCCEEDED(args->lpVtbl->get_ProcessFailedKind(args, &kind))) {
+        page->callbacks.process_failed(page->callbacks.context, (int32_t)kind);
+    }
+    return S_OK;
+}
+
+/// Adds an event handler that holds the page until WebView2 lets it go.
+static Handler *page_handler(Page *page, const IID *iid, EventFunction event) {
+    page_retain(page);
+    return handler_new(iid, event, NULL, page, page_release);
+}
+
+static void apply_scripts(Page *page);
+
+static HRESULT controller_created(void *data, HRESULT result, void *value) {
+    Page *page = data;
+    ICoreWebView2Controller *controller = value;
+    if (page->closed) {
+        if (SUCCEEDED(result) && controller) {
+            controller->lpVtbl->Close(controller);
+        }
+        return S_OK;
+    }
+    if (FAILED(result) || !controller) {
+        set_error("WebView2 couldn't make a web view: 0x%08lx", (long)result);
+        if (page->callbacks.ready) {
+            page->callbacks.ready(page->callbacks.context, 0, (int32_t)result);
+        }
+        return S_OK;
+    }
+    page->controller = controller;
+    controller->lpVtbl->AddRef(controller);
+    controller->lpVtbl->get_CoreWebView2(controller, &page->view);
+    ICoreWebView2 *view = page->view;
+
+    ICoreWebView2Settings *settings = NULL;
+    if (SUCCEEDED(view->lpVtbl->get_Settings(view, &settings))) {
+        settings->lpVtbl->put_IsStatusBarEnabled(settings, FALSE);
+        settings->lpVtbl->put_IsZoomControlEnabled(settings, FALSE);
+#ifdef NDEBUG
+        settings->lpVtbl->put_AreDevToolsEnabled(settings, FALSE);
+        settings->lpVtbl->put_AreDefaultContextMenusEnabled(settings, FALSE);
+#endif
+        RELEASE(settings);
+    }
+
+    EventRegistrationToken token;
+    Handler *handler;
+    handler = page_handler(page, &IID_ICoreWebView2NavigationStartingEventHandler, navigation_starting);
+    view->lpVtbl->add_NavigationStarting(view, (ICoreWebView2NavigationStartingEventHandler *)handler, &token);
+    handler_release(handler);
+    handler = page_handler(page, &IID_ICoreWebView2NewWindowRequestedEventHandler, new_window_requested);
+    view->lpVtbl->add_NewWindowRequested(view, (ICoreWebView2NewWindowRequestedEventHandler *)handler, &token);
+    handler_release(handler);
+    handler = page_handler(page, &IID_ICoreWebView2WebMessageReceivedEventHandler, message_received);
+    view->lpVtbl->add_WebMessageReceived(view, (ICoreWebView2WebMessageReceivedEventHandler *)handler, &token);
+    handler_release(handler);
+    handler = page_handler(page, &IID_ICoreWebView2WebResourceRequestedEventHandler, resource_requested);
+    view->lpVtbl->add_WebResourceRequested(view, (ICoreWebView2WebResourceRequestedEventHandler *)handler, &token);
+    handler_release(handler);
+    view->lpVtbl->AddWebResourceRequestedFilter(view, L"app://*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    handler = page_handler(page, &IID_ICoreWebView2ProcessFailedEventHandler, process_failed);
+    view->lpVtbl->add_ProcessFailed(view, (ICoreWebView2ProcessFailedEventHandler *)handler, &token);
+    handler_release(handler);
+    handler = page_handler(page, &IID_ICoreWebView2AcceleratorKeyPressedEventHandler, accelerator_pressed);
+    controller->lpVtbl->add_AcceleratorKeyPressed(
+        controller, (ICoreWebView2AcceleratorKeyPressedEventHandler *)handler, &token);
+    handler_release(handler);
+
+    spar_wv2_fit(page);
+    controller->lpVtbl->put_IsVisible(controller, TRUE);
+    page->ready = 1;
+    apply_scripts(page);
+    if (page->pending_url) {
+        char *url = page->pending_url;
+        page->pending_url = NULL;
+        spar_wv2_navigate(page, url);
+        free(url);
+    }
+    if (page->callbacks.ready) {
+        page->callbacks.ready(page->callbacks.context, 1, 0);
+    }
+    return S_OK;
+}
+
+static void create_controller(Page *page) {
+    page_retain(page);
+    Handler *handler = handler_new(
+        &IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, NULL, controller_created,
+        page, page_release);
+    HRESULT result = environment->lpVtbl->CreateCoreWebView2Controller(
+        environment, page->window, (ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *)handler);
+    handler_release(handler);
+    if (FAILED(result)) {
+        controller_created(page, result, NULL);
+    }
+}
+
+void spar_wv2_navigate(void *raw, const char *url) {
+    Page *page = raw;
+    if (page->closed) {
+        return;
+    }
+    if (!page->ready) {
+        free(page->pending_url);
+        page->pending_url = _strdup(url);
+        return;
+    }
+    WCHAR *address = wide(url);
+    page->view->lpVtbl->Navigate(page->view, address);
+    free(address);
+}
+
+// MARK: Scripts
+
+typedef struct ScriptAdded {
+    Page *page;
+    unsigned generation;
+} ScriptAdded;
+
+static void script_added_release(void *data) {
+    ScriptAdded *added = data;
+    page_release(added->page);
+    free(added);
+}
+
+static HRESULT script_added(void *data, HRESULT result, void *value) {
+    ScriptAdded *added = data;
+    Page *page = added->page;
+    LPCWSTR id = value;
+    if (FAILED(result) || !id) {
+        return S_OK;
+    }
+    if (page->closed || added->generation != page->generation) {
+        // A later set replaced this one while it was being added.
+        if (page->view) {
+            page->view->lpVtbl->RemoveScriptToExecuteOnDocumentCreated(page->view, id);
+        }
+        return S_OK;
+    }
+    page->script_ids = realloc(page->script_ids, sizeof(WCHAR *) * (page->script_id_count + 1));
+    page->script_ids[page->script_id_count++] = _wcsdup(id);
+    return S_OK;
+}
+
+static void apply_scripts(Page *page) {
+    for (int i = 0; i < page->script_id_count; i++) {
+        page->view->lpVtbl->RemoveScriptToExecuteOnDocumentCreated(page->view, page->script_ids[i]);
+        free(page->script_ids[i]);
+    }
+    page->script_id_count = 0;
+    page->generation++;
+    for (int i = 0; i < page->script_count; i++) {
+        ScriptAdded *added = calloc(1, sizeof(ScriptAdded));
+        added->page = page;
+        added->generation = page->generation;
+        page_retain(page);
+        Handler *handler = handler_new(
+            &IID_ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler, NULL,
+            script_added, added, script_added_release);
+        page->view->lpVtbl->AddScriptToExecuteOnDocumentCreated(
+            page->view, page->scripts[i],
+            (ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler *)handler);
+        handler_release(handler);
+    }
+}
+
+void spar_wv2_set_scripts(void *raw, const char *const *scripts, int count) {
+    Page *page = raw;
+    if (page->closed) {
+        return;
+    }
+    for (int i = 0; i < page->script_count; i++) {
+        free(page->scripts[i]);
+    }
+    free(page->scripts);
+    page->scripts = calloc(count > 0 ? count : 1, sizeof(WCHAR *));
+    page->script_count = count;
+    for (int i = 0; i < count; i++) {
+        page->scripts[i] = wide(scripts[i]);
+    }
+    if (page->ready) {
+        apply_scripts(page);
+    }
+}
+
+// MARK: Running scripts and DevTools methods
+
+typedef struct Evaluation {
+    Page *page;
+    void (*done)(void *context, const char *json);
+    void *context;
+} Evaluation;
+
+static void evaluation_release(void *data) {
+    Evaluation *evaluation = data;
+    page_release(evaluation->page);
+    free(evaluation);
+}
+
+static HRESULT evaluated(void *data, HRESULT result, void *value) {
+    Evaluation *evaluation = data;
+    char *json = SUCCEEDED(result) ? narrow(value) : NULL;
+    evaluation->done(evaluation->context, json);
+    free(json);
+    return S_OK;
+}
+
+static Evaluation *evaluation_new(Page *page, void (*done)(void *, const char *), void *context) {
+    Evaluation *evaluation = calloc(1, sizeof(Evaluation));
+    evaluation->page = page;
+    page_retain(page);
+    evaluation->done = done;
+    evaluation->context = context;
+    return evaluation;
+}
+
+void spar_wv2_evaluate(void *raw, const char *script, void (*done)(void *, const char *), void *context) {
+    Page *page = raw;
+    if (page->closed || !page->ready) {
+        done(context, NULL);
+        return;
+    }
+    Handler *handler = handler_new(
+        &IID_ICoreWebView2ExecuteScriptCompletedHandler, NULL, evaluated,
+        evaluation_new(page, done, context), evaluation_release);
+    WCHAR *text = wide(script);
+    HRESULT result = page->view->lpVtbl->ExecuteScript(
+        page->view, text, (ICoreWebView2ExecuteScriptCompletedHandler *)handler);
+    free(text);
+    if (FAILED(result)) {
+        evaluated(handler->data, result, NULL);
+    }
+    handler_release(handler);
+}
+
+void spar_wv2_devtools(
+    void *raw, const char *method, const char *parameters, void (*done)(void *, const char *),
+    void *context) {
+    Page *page = raw;
+    if (page->closed || !page->ready) {
+        done(context, NULL);
+        return;
+    }
+    Handler *handler = handler_new(
+        &IID_ICoreWebView2CallDevToolsProtocolMethodCompletedHandler, NULL, evaluated,
+        evaluation_new(page, done, context), evaluation_release);
+    WCHAR *name = wide(method);
+    WCHAR *json = wide(parameters);
+    HRESULT result = page->view->lpVtbl->CallDevToolsProtocolMethod(
+        page->view, name, json, (ICoreWebView2CallDevToolsProtocolMethodCompletedHandler *)handler);
+    free(name);
+    free(json);
+    if (FAILED(result)) {
+        evaluated(handler->data, result, NULL);
+    }
+    handler_release(handler);
+}
+
+// MARK: Layout, focus and closing
+
+void spar_wv2_fit(void *raw) {
+    Page *page = raw;
+    if (page->controller) {
+        RECT bounds;
+        GetClientRect(page->window, &bounds);
+        page->controller->lpVtbl->put_Bounds(page->controller, bounds);
+    }
+}
+
+void spar_wv2_focus(void *raw) {
+    Page *page = raw;
+    if (page->controller) {
+        page->controller->lpVtbl->MoveFocus(page->controller, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    }
+}
+
+void spar_wv2_close(void *raw) {
+    Page *page = raw;
+    if (page->closed) {
+        return;
+    }
+    page->closed = 1;
+    if (page->controller) {
+        page->controller->lpVtbl->Close(page->controller);
+    }
+    RELEASE(page->view);
+    RELEASE(page->controller);
+    page_release(page);
+}
+
+// MARK: app:// requests
+
+const char *spar_wv2_request_uri(void *raw) { return ((Request *)raw)->uri; }
+
+static const WCHAR *reason_phrase(int status) {
+    switch (status) {
+    case 200: return L"OK";
+    case 204: return L"No Content";
+    case 403: return L"Forbidden";
+    case 404: return L"Not Found";
+    case 500: return L"Internal Server Error";
+    default: return L"";
+    }
+}
+
+void spar_wv2_request_finish(
+    void *raw, int status, const char *const *names, const char *const *values, int count,
+    const void *body, size_t length) {
+    Request *request = raw;
+    Page *page = request->page;
+    if (environment && !page->closed) {
+        size_t size = 1;
+        for (int i = 0; i < count; i++) {
+            size += strlen(names[i]) + strlen(values[i]) + 4;
+        }
+        char *headers = calloc(size, 1);
+        size_t at = 0;
+        for (int i = 0; i < count; i++) {
+            size_t name = strlen(names[i]);
+            size_t value = strlen(values[i]);
+            memcpy(headers + at, names[i], name);
+            at += name;
+            memcpy(headers + at, ": ", 2);
+            at += 2;
+            memcpy(headers + at, values[i], value);
+            at += value;
+            memcpy(headers + at, "\r\n", 2);
+            at += 2;
+        }
+        WCHAR *wide_headers = wide(headers);
+        free(headers);
+        IStream *stream = SHCreateMemStream(body, (UINT)length);
+        ICoreWebView2WebResourceResponse *response = NULL;
+        if (SUCCEEDED(environment->lpVtbl->CreateWebResourceResponse(
+                environment, stream, status, reason_phrase(status), wide_headers, &response))) {
+            request->args->lpVtbl->put_Response(request->args, response);
+        }
+        RELEASE(response);
+        RELEASE(stream);
+        free(wide_headers);
+    }
+    if (request->deferral) {
+        request->deferral->lpVtbl->Complete(request->deferral);
+    }
+    RELEASE(request->deferral);
+    RELEASE(request->args);
+    page_release(page);
+    free(request->uri);
+    free(request);
+}
+
+// MARK: Windows
+
+typedef struct WindowContext {
+    spar_win_procedure procedure;
+    void *context;
+} WindowContext;
+
+static LRESULT CALLBACK window_procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_NCCREATE) {
+        CREATESTRUCTW *create = (CREATESTRUCTW *)lparam;
+        SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)create->lpCreateParams);
+    }
+    WindowContext *context = (WindowContext *)GetWindowLongPtrW(window, GWLP_USERDATA);
+    LRESULT result = 0;
+    int handled = 0;
+    if (context && context->procedure) {
+        result = context->procedure(context->context, window, message, wparam, lparam, &handled);
+    }
+    if (message == WM_NCDESTROY) {
+        SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+        free(context);
+    }
+    return handled ? result : DefWindowProcW(window, message, wparam, lparam);
+}
+
+static const WCHAR *window_class(void) {
+    static ATOM registered;
+    if (!registered) {
+        WNDCLASSEXW description = {0};
+        description.cbSize = sizeof description;
+        description.style = CS_HREDRAW | CS_VREDRAW;
+        description.lpfnWndProc = window_procedure;
+        description.hInstance = GetModuleHandleW(NULL);
+        description.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+        description.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+        description.lpszClassName = L"SparWindow";
+        registered = RegisterClassExW(&description);
+    }
+    return L"SparWindow";
+}
+
+void *spar_win_new(
+    const char *title, int x, int y, int width, int height, spar_win_procedure procedure,
+    void *context) {
+    WindowContext *window_context = calloc(1, sizeof(WindowContext));
+    window_context->procedure = procedure;
+    window_context->context = context;
+    WCHAR *text = wide(title);
+    HWND window = CreateWindowExW(
+        0, window_class(), text, WS_OVERLAPPEDWINDOW, x == INT32_MIN ? CW_USEDEFAULT : x,
+        x == INT32_MIN ? CW_USEDEFAULT : y, width, height, NULL, NULL, GetModuleHandleW(NULL),
+        window_context);
+    free(text);
+    if (!window) {
+        set_error("Windows couldn't make a window (error %ld)", (long)GetLastError());
+        free(window_context);
+    }
+    return window;
+}
+
+void spar_win_show(void *window, int maximized) {
+    ShowWindow(window, maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+    UpdateWindow(window);
+}
+
+void spar_win_follow_theme(void *window) {
+    DWORD light = 1;
+    DWORD size = sizeof light;
+    RegGetValueW(
+        HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
+    BOOL dark = light == 0;
+    // DWMWA_USE_IMMERSIVE_DARK_MODE, 20 since Windows 10 20H1.
+    DwmSetWindowAttribute(window, 20, &dark, sizeof dark);
+}
+
+void spar_win_destroy(void *window) { DestroyWindow(window); }
+
+void spar_win_close(void *window) { SendMessageW(window, WM_CLOSE, 0, 0); }
+
+void spar_win_set_title(void *window, const char *title) {
+    WCHAR *text = wide(title);
+    SetWindowTextW(window, text);
+    free(text);
+}
+
+char *spar_win_title(void *window) {
+    int length = GetWindowTextLengthW(window);
+    WCHAR *text = calloc(length + 1, sizeof(WCHAR));
+    GetWindowTextW(window, text, length + 1);
+    char *result = narrow(text);
+    free(text);
+    return result;
+}
+
+void spar_win_focus(void *window) {
+    SetForegroundWindow(window);
+    SetFocus(window);
+}
+
+int spar_win_is_active(void *window) { return GetActiveWindow() == window; }
+
+void spar_win_placement(void *window, int *x, int *y, int *width, int *height, int *maximized) {
+    WINDOWPLACEMENT placement = {0};
+    placement.length = sizeof placement;
+    GetWindowPlacement(window, &placement);
+    *x = placement.rcNormalPosition.left;
+    *y = placement.rcNormalPosition.top;
+    *width = placement.rcNormalPosition.right - placement.rcNormalPosition.left;
+    *height = placement.rcNormalPosition.bottom - placement.rcNormalPosition.top;
+    *maximized = placement.showCmd == SW_SHOWMAXIMIZED || IsZoomed(window);
+}
+
+void spar_win_set_placement(void *window, int x, int y, int width, int height, int maximized) {
+    WINDOWPLACEMENT placement = {0};
+    placement.length = sizeof placement;
+    placement.showCmd = IsWindowVisible(window) ? (maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL) : SW_HIDE;
+    placement.rcNormalPosition.left = x;
+    placement.rcNormalPosition.top = y;
+    placement.rcNormalPosition.right = x + width;
+    placement.rcNormalPosition.bottom = y + height;
+    SetWindowPlacement(window, &placement);
+}
+
+// MARK: Menus
+
+uint32_t spar_key_modifiers(void) {
+    uint32_t modifiers = 0;
+    if (GetKeyState(VK_CONTROL) & 0x8000) modifiers |= SPAR_KEY_CONTROL;
+    if (GetKeyState(VK_SHIFT) & 0x8000) modifiers |= SPAR_KEY_SHIFT;
+    if (GetKeyState(VK_MENU) & 0x8000) modifiers |= SPAR_KEY_ALT;
+    return modifiers;
+}
+
+uint32_t spar_virtual_key(uint32_t character) {
+    if (character > 0xFFFF) {
+        return 0;
+    }
+    SHORT scan = VkKeyScanW((WCHAR)character);
+    return scan == -1 ? 0 : (uint32_t)(scan & 0xFF);
+}
+
+void spar_win_about(void *window, const char *name) {
+    size_t length = strlen(name) + 7;
+    char *title = malloc(length);
+    snprintf(title, length, "About %s", name);
+    WCHAR *caption = wide(title);
+    WCHAR *text = wide(name);
+    MessageBoxW(window, text, caption, MB_OK | MB_ICONINFORMATION);
+    free(caption);
+    free(text);
+    free(title);
+}
+
+void *spar_menu_new(int is_bar) { return is_bar ? CreateMenu() : CreatePopupMenu(); }
+
+void spar_menu_append(
+    void *menu, uint32_t identifier, const char *title, const char *shortcut, int enabled,
+    int checked) {
+    size_t length = strlen(title) + (shortcut ? strlen(shortcut) + 1 : 0) + 1;
+    char *text = malloc(length);
+    snprintf(text, length, shortcut ? "%s\t%s" : "%s", title, shortcut);
+    WCHAR *label = wide(text);
+    free(text);
+    UINT flags = MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED) | (checked ? MF_CHECKED : MF_UNCHECKED);
+    AppendMenuW(menu, flags, identifier, label);
+    free(label);
+}
+
+void spar_menu_append_separator(void *menu) { AppendMenuW(menu, MF_SEPARATOR, 0, NULL); }
+
+void spar_menu_append_submenu(void *menu, const char *title, void *submenu) {
+    WCHAR *label = wide(title);
+    AppendMenuW(menu, MF_POPUP | MF_STRING, (UINT_PTR)submenu, label);
+    free(label);
+}
+
+void spar_win_set_menu(void *window, void *bar) {
+    HMENU old = GetMenu(window);
+    SetMenu(window, bar);
+    if (old && old != bar) {
+        DestroyMenu(old);
+    }
+    DrawMenuBar(window);
+}
+
+static void describe_menu(HMENU menu, int depth, char **text, size_t *length) {
+    int count = GetMenuItemCount(menu);
+    for (int i = 0; i < count; i++) {
+        WCHAR label[256] = {0};
+        MENUITEMINFOW info = {0};
+        info.cbSize = sizeof info;
+        info.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_SUBMENU | MIIM_STRING;
+        info.dwTypeData = label;
+        info.cch = 255;
+        GetMenuItemInfoW(menu, i, TRUE, &info);
+        char *title = narrow(label);
+        char line[512];
+        if (info.fType & MFT_SEPARATOR) {
+            snprintf(line, sizeof line, "%*s-\n", depth * 2, "");
+        } else {
+            snprintf(
+                line, sizeof line, "%*s%s%s%s #%u\n", depth * 2, "", title,
+                (info.fState & MFS_CHECKED) ? " [x]" : "",
+                (info.fState & MFS_DISABLED) ? " (off)" : "", info.wID);
+        }
+        free(title);
+        size_t more = strlen(line);
+        *text = realloc(*text, *length + more + 1);
+        memcpy(*text + *length, line, more + 1);
+        *length += more;
+        if (info.hSubMenu) {
+            describe_menu(info.hSubMenu, depth + 1, text, length);
+        }
+    }
+}
+
+char *spar_win_describe_menu(void *window) {
+    char *text = calloc(1, 1);
+    size_t length = 0;
+    HMENU bar = GetMenu(window);
+    if (bar) {
+        describe_menu(bar, 0, &text, &length);
+    }
+    return text;
+}
+
+void spar_win_command(void *window, uint32_t identifier) {
+    SendMessageW(window, WM_COMMAND, MAKEWPARAM(identifier, 0), 0);
+}
+
+// MARK: File dialogs
+
+#include <shobjidl.h>
+#include <uiautomation.h>
+
+static char *item_path(IShellItem *item) {
+    LPWSTR path = NULL;
+    if (FAILED(item->lpVtbl->GetDisplayName(item, SIGDN_FILESYSPATH, &path))) {
+        return NULL;
+    }
+    char *result = narrow(path);
+    CoTaskMemFree(path);
+    return result;
+}
+
+int spar_file_dialog(
+    void *owner, int save, int multiple, const char *const *suffixes, int count,
+    const char *filter_name, const char *initial_name, char ***paths) {
+    *paths = NULL;
+    IFileDialog *dialog = NULL;
+    HRESULT result = CoCreateInstance(
+        save ? &CLSID_FileSaveDialog : &CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
+        save ? &IID_IFileSaveDialog : &IID_IFileOpenDialog, (void **)&dialog);
+    if (FAILED(result)) {
+        set_error("the file dialog couldn't start: 0x%08lx", (long)result);
+        return -1;
+    }
+    FILEOPENDIALOGOPTIONS options = 0;
+    dialog->lpVtbl->GetOptions(dialog, &options);
+    options |= FOS_FORCEFILESYSTEM;
+    if (save) {
+        options |= FOS_OVERWRITEPROMPT;
+    } else {
+        options |= FOS_FILEMUSTEXIST | (multiple ? FOS_ALLOWMULTISELECT : 0);
+    }
+    dialog->lpVtbl->SetOptions(dialog, options);
+    if (count > 0) {
+        // "*.json;*.csv", under the filter's name.
+        size_t length = 1;
+        for (int i = 0; i < count; i++) {
+            length += strlen(suffixes[i]) + 3;
+        }
+        char *spec = calloc(length, 1);
+        size_t at = 0;
+        for (int i = 0; i < count; i++) {
+            at += snprintf(spec + at, length - at, i ? ";*.%s" : "*.%s", suffixes[i]);
+        }
+        WCHAR *wide_spec = wide(spec);
+        WCHAR *wide_name = wide(filter_name);
+        COMDLG_FILTERSPEC filter = {wide_name, wide_spec};
+        dialog->lpVtbl->SetFileTypes(dialog, 1, &filter);
+        dialog->lpVtbl->SetFileTypeIndex(dialog, 1);
+        WCHAR *extension = wide(suffixes[0]);
+        dialog->lpVtbl->SetDefaultExtension(dialog, extension);
+        free(extension);
+        free(wide_spec);
+        free(wide_name);
+        free(spec);
+    }
+    if (save && initial_name && *initial_name) {
+        WCHAR *name = wide(initial_name);
+        dialog->lpVtbl->SetFileName(dialog, name);
+        free(name);
+    }
+    if (getenv("SPAR_TRACE")) {
+        fprintf(stderr, "[Spar] trace: file dialog shows\n");
+        fflush(stderr);
+    }
+    result = dialog->lpVtbl->Show(dialog, owner);
+    if (getenv("SPAR_TRACE")) {
+        fprintf(stderr, "[Spar] trace: file dialog returned 0x%08lx\n", (long)result);
+        fflush(stderr);
+    }
+    int chosen = 0;
+    if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+        chosen = 0;
+    } else if (FAILED(result)) {
+        set_error("the file dialog failed: 0x%08lx", (long)result);
+        chosen = -1;
+    } else if (save) {
+        IShellItem *item = NULL;
+        if (SUCCEEDED(dialog->lpVtbl->GetResult(dialog, &item))) {
+            char *path = item_path(item);
+            if (path) {
+                *paths = calloc(1, sizeof(char *));
+                (*paths)[0] = path;
+                chosen = 1;
+            }
+            RELEASE(item);
+        }
+    } else {
+        IFileOpenDialog *open = (IFileOpenDialog *)dialog;
+        IShellItemArray *items = NULL;
+        DWORD total = 0;
+        if (SUCCEEDED(open->lpVtbl->GetResults(open, &items)) &&
+            SUCCEEDED(items->lpVtbl->GetCount(items, &total)) && total > 0) {
+            *paths = calloc(total, sizeof(char *));
+            for (DWORD i = 0; i < total; i++) {
+                IShellItem *item = NULL;
+                if (SUCCEEDED(items->lpVtbl->GetItemAt(items, i, &item))) {
+                    char *path = item_path(item);
+                    if (path) {
+                        (*paths)[chosen++] = path;
+                    }
+                    RELEASE(item);
+                }
+            }
+        }
+        RELEASE(items);
+    }
+    RELEASE(dialog);
+    return chosen;
+}
+
+void spar_free_strings(char **strings, int count) {
+    for (int i = 0; i < count; i++) {
+        free(strings[i]);
+    }
+    free(strings);
+}
+
+typedef struct DialogAnswer {
+    char *path;
+    DWORD process;
+    HWND found;
+} DialogAnswer;
+
+static BOOL CALLBACK find_dialog(HWND window, LPARAM data) {
+    DialogAnswer *answer = (DialogAnswer *)data;
+    DWORD process = 0;
+    GetWindowThreadProcessId(window, &process);
+    WCHAR name[16] = {0};
+    GetClassNameW(window, name, 16);
+    if (process == answer->process && IsWindowVisible(window) && wcscmp(name, L"#32770") == 0) {
+        answer->found = window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL CALLBACK list_window(HWND window, LPARAM data) {
+    DWORD process = 0;
+    GetWindowThreadProcessId(window, &process);
+    if (process == (DWORD)data) {
+        WCHAR name[64] = {0};
+        WCHAR title[128] = {0};
+        GetClassNameW(window, name, 64);
+        GetWindowTextW(window, title, 128);
+        char *name8 = narrow(name);
+        char *title8 = narrow(title);
+        fprintf(stderr, "[test] window %p class %s title \"%s\" visible %d\n", (void *)window, name8,
+                title8, IsWindowVisible(window));
+        // A message box's text, which says why it's there.
+        HWND text = GetDlgItem(window, 0xFFFF);
+        if (text) {
+            WCHAR message[512] = {0};
+            GetWindowTextW(text, message, 512);
+            char *message8 = narrow(message);
+            fprintf(stderr, "[test]   it says: %s\n", message8);
+            free(message8);
+        }
+        free(name8);
+        free(title8);
+    }
+    return TRUE;
+}
+
+/// Logs a step of answering a dialog, for the test's output.
+static void answer_log(const char *format, long value) {
+    fprintf(stderr, "[test] ");
+    fprintf(stderr, format, value);
+    fprintf(stderr, "\n");
+    fflush(stderr);
+}
+
+/// The dialog's button with this automation id: "1" for Open or Save, "2" for Cancel.
+static IUIAutomationElement *dialog_button(
+    IUIAutomation *automation, IUIAutomationElement *dialog, const WCHAR *identifier) {
+    VARIANT value;
+    VariantInit(&value);
+    value.vt = VT_BSTR;
+    value.bstrVal = SysAllocString(identifier);
+    IUIAutomationCondition *condition = NULL;
+    IUIAutomationElement *button = NULL;
+    if (SUCCEEDED(automation->lpVtbl->CreatePropertyCondition(
+            automation, UIA_AutomationIdPropertyId, value, &condition))) {
+        dialog->lpVtbl->FindFirst(dialog, TreeScope_Descendants, condition, &button);
+    }
+    RELEASE(condition);
+    VariantClear(&value);
+    return button;
+}
+
+/// Answers the dialog through UI Automation, as assistive technology operates it: the focused
+/// name box takes the path through its Value pattern, and the button is invoked.
+static void answer_with_automation(HWND window, const char *path) {
+    IUIAutomation *automation = NULL;
+    HRESULT result = CoCreateInstance(
+        &CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&automation);
+    if (FAILED(result)) {
+        answer_log("UI Automation couldn't start: 0x%08lx", (long)result);
+        return;
+    }
+    IUIAutomationElement *dialog = NULL;
+    if (FAILED(automation->lpVtbl->ElementFromHandle(automation, window, &dialog)) || !dialog) {
+        answer_log("UI Automation can't see the dialog (%ld)", 0);
+        RELEASE(automation);
+        return;
+    }
+    if (path) {
+        // The name box has the focus when the dialog opens, as a user finds it.
+        IUIAutomationValuePattern *name = NULL;
+        HWND box = NULL;
+        for (int tries = 0; tries < 100 && !name; tries++) {
+            IUIAutomationElement *focused = NULL;
+            if (SUCCEEDED(automation->lpVtbl->GetFocusedElement(automation, &focused)) && focused) {
+                focused->lpVtbl->GetCurrentPatternAs(
+                    focused, UIA_ValuePatternId, &IID_IUIAutomationValuePattern, (void **)&name);
+                UIA_HWND handle = NULL;
+                if (name && SUCCEEDED(focused->lpVtbl->get_CurrentNativeWindowHandle(focused, &handle))) {
+                    box = (HWND)handle;
+                }
+            }
+            RELEASE(focused);
+            if (!name) {
+                Sleep(50);
+            }
+        }
+        if (name && box) {
+            // Typed, character by character: the save dialog keeps its own record of the name,
+            // which follows typing, not a value set on the box.
+            SendMessageW(box, EM_SETSEL, 0, -1);
+            WCHAR *wide_path = wide(path);
+            for (WCHAR *character = wide_path; *character; character++) {
+                SendMessageW(box, WM_CHAR, *character, 1);
+            }
+            free(wide_path);
+            answer_log("typed the path into the name box (%ld)", 0);
+            BSTR typed = NULL;
+            if (SUCCEEDED(name->lpVtbl->get_CurrentValue(name, &typed)) && typed) {
+                char *typed8 = narrow(typed);
+                fprintf(stderr, "[test] the name box holds \"%s\"\n", typed8);
+                free(typed8);
+                SysFreeString(typed);
+            }
+        } else {
+            answer_log("the focus isn't a box that takes text (%ld)", 0);
+        }
+        RELEASE(name);
+        // A moment, as a user takes, for the dialog's suggestions to settle after typing.
+        Sleep(300);
+    }
+    IUIAutomationElement *button = dialog_button(automation, dialog, path ? L"1" : L"2");
+    IUIAutomationInvokePattern *invoke = NULL;
+    if (button) {
+        button->lpVtbl->GetCurrentPatternAs(
+            button, UIA_InvokePatternId, &IID_IUIAutomationInvokePattern, (void **)&invoke);
+    }
+    if (invoke) {
+        result = invoke->lpVtbl->Invoke(invoke);
+        answer_log(path ? "pressed Open or Save: 0x%08lx" : "pressed Cancel: 0x%08lx", (long)result);
+    } else {
+        answer_log("the dialog has no button to press (%ld)", 0);
+    }
+    RELEASE(invoke);
+    RELEASE(button);
+    RELEASE(dialog);
+    RELEASE(automation);
+}
+
+static DWORD WINAPI answer_file_dialog(LPVOID data) {
+    DialogAnswer *answer = data;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    for (int tries = 0; tries < 400 && !answer->found; tries++) {
+        Sleep(50);
+        EnumWindows(find_dialog, (LPARAM)answer);
+    }
+    if (answer->found) {
+        answer_log("found the file dialog (%ld)", 1);
+        answer_with_automation(answer->found, answer->path);
+        // What's showing once the dialog has had time to act on the answer.
+        Sleep(2000);
+        answer_log("two seconds later, the process's windows:%.0ld", 0);
+        EnumWindows(list_window, (LPARAM)answer->process);
+    } else {
+        answer_log("no file dialog appeared; the process's windows:%.0ld", 0);
+        EnumWindows(list_window, (LPARAM)answer->process);
+    }
+    CoUninitialize();
+    free(answer->path);
+    free(answer);
+    return 0;
+}
+
+void spar_test_answer_file_dialog(const char *path) {
+    DialogAnswer *answer = calloc(1, sizeof(DialogAnswer));
+    answer->path = path ? _strdup(path) : NULL;
+    answer->process = GetCurrentProcessId();
+    HANDLE thread = CreateThread(NULL, 0, answer_file_dialog, answer, 0, NULL);
+    if (thread) {
+        CloseHandle(thread);
+    }
+}
+
+// MARK: The message loop
+
+int spar_win_wait(void *handle, uint32_t milliseconds) {
+    HANDLE handles[1] = {handle};
+    DWORD count = handle ? 1 : 0;
+    DWORD result = MsgWaitForMultipleObjectsEx(count, handles, milliseconds, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    if (count && result == WAIT_OBJECT_0) {
+        return 0;
+    }
+    if (result == WAIT_OBJECT_0 + count) {
+        return 1;
+    }
+    return 2;
+}
+
+int spar_win_pump(int *exit_code) {
+    MSG message;
+    while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) {
+        if (message.message == WM_QUIT) {
+            *exit_code = (int)message.wParam;
+            return 1;
+        }
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return 0;
+}
+
+void spar_win_quit(int code) { PostQuitMessage(code); }
+
+int spar_win_apartment(void) {
+    APTTYPE type;
+    APTTYPEQUALIFIER qualifier;
+    return SUCCEEDED(CoGetApartmentType(&type, &qualifier)) ? (int)type : -1;
+}
+
+#include <tlhelp32.h>
+
+int spar_win_is_first_thread(void) {
+    // The process's first thread is the oldest one in its snapshot.
+    DWORD process = GetCurrentProcessId();
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return -1;
+    }
+    THREADENTRY32 entry = {0};
+    entry.dwSize = sizeof entry;
+    DWORD first = 0;
+    ULONGLONG earliest = ~0ULL;
+    for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
+        if (entry.th32OwnerProcessID != process) {
+            continue;
+        }
+        HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ThreadID);
+        FILETIME created, exited, kernel, user;
+        if (thread && GetThreadTimes(thread, &created, &exited, &kernel, &user)) {
+            ULONGLONG when = ((ULONGLONG)created.dwHighDateTime << 32) | created.dwLowDateTime;
+            if (when < earliest) {
+                earliest = when;
+                first = entry.th32ThreadID;
+            }
+        }
+        if (thread) {
+            CloseHandle(thread);
+        }
+    }
+    CloseHandle(snapshot);
+    return first == GetCurrentThreadId();
+}
+
+#endif

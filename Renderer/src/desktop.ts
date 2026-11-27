@@ -9,23 +9,28 @@ import {
 import { Renderer } from "./renderer.ts";
 
 /**
- * The message channel WebKit gives a page whose host registered a handler named `spar`. The
- * app's session posts each message as is; an extension instance's session posts it with its
- * session id, as `{ session, message }`.
+ * The message channel the host's web view gives the page: WebKit's handler named `spar`, on
+ * macOS and Linux, or WebView2's `chrome.webview`, on Windows. The app's session posts each
+ * message as is; an extension instance's session posts it with its session id, as
+ * `{ session, message }`.
  */
-interface WebKitChannel {
+interface NativeChannel {
   postMessage(message: string | { session: string; message: string }): void;
 }
 
-function webKitChannel(): WebKitChannel | undefined {
-  return (globalThis as { webkit?: { messageHandlers?: { spar?: WebKitChannel } } }).webkit?.messageHandlers?.spar;
+function nativeChannel(): NativeChannel | undefined {
+  const scope = globalThis as {
+    webkit?: { messageHandlers?: { spar?: NativeChannel } };
+    chrome?: { webview?: NativeChannel };
+  };
+  return scope.webkit?.messageHandlers?.spar ?? scope.chrome?.webview;
 }
 
 /** What `startDesktop` needs from the page and the host. */
 export interface DesktopOptions {
   /** The container element the app renders into. */
   root: Element;
-  /** Delivers a message to Swift. Defaults to WebKit's `spar` message handler. */
+  /** Delivers a message to Swift. Defaults to the web view's channel to the host. */
   send?: (message: string) => void;
   /** Where the next frames are fetched from. Defaults to the host's `app://spar/frames`. */
   framesURL?: string;
@@ -36,7 +41,7 @@ export interface DesktopOptions {
    * `app://spar/plugins.json`.
    */
   plugins?: Record<string, string>;
-  /** Delivers an extension instance's message to Swift. Defaults to WebKit's `spar` channel. */
+  /** Delivers an extension instance's message to Swift. Defaults to the web view's channel. */
   post?: (session: string, message: string) => void;
   /** Fetches an extension's info and its instances' frames; a parameter so tests can stand in. */
   fetch?: (url: string) => Promise<Response>;
@@ -45,7 +50,7 @@ export interface DesktopOptions {
 /**
  * Runs the renderer in the desktop host's web view.
  *
- * Messages go to Swift through WebKit's message channel. Frames come back over a fetch the
+ * Messages go to Swift through the web view's message channel. Frames come back over a fetch the
  * renderer keeps open: the host answers it when frames are ready, with one or more whole frames
  * back to back, and the renderer applies them and asks for more. The bytes stay binary the whole
  * way.
@@ -53,7 +58,7 @@ export interface DesktopOptions {
  * Resolves when the host closes the frame stream.
  */
 export async function startDesktop(options: DesktopOptions): Promise<void> {
-  const channel = webKitChannel();
+  const channel = nativeChannel();
   const send = options.send ?? (channel === undefined ? undefined : (message: string) => channel.postMessage(message));
   if (send === undefined) {
     throw new Error("no Spar host: this page must be loaded by the desktop host");

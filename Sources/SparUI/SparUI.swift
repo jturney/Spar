@@ -14,6 +14,9 @@
 #elseif os(Linux)
     import SparHostGTK
     import SparNative
+#elseif os(Windows)
+    import SparHostWin32
+    import SparNative
 #endif
 
 /// A Spar app: its scenes, and the entry point that runs them.
@@ -50,9 +53,8 @@ extension App {
     ///
     /// In WebAssembly, the page shows the first ``WindowGroup`` without a value type. On macOS,
     /// the app opens that group's window and the others on request, with the app's commands in
-    /// the menu bar. On Linux, it opens that group's window with GTK and WebKitGTK; menus and more
-    /// windows come later. Windows' host comes later too; there, `main()` prints how to run the
-    /// app instead.
+    /// the menu bar. On Linux, it does the same with GTK and WebKitGTK, and on Windows with Win32
+    /// and WebView2.
     @MainActor public static func main() {
         #if os(WASI)
             let scenes = SceneContents(Self().body)
@@ -65,6 +67,8 @@ extension App {
             DesktopApplication.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #elseif os(Linux)
             GtkApplicationHost.run(name: Self.appName, plugins: Self.plugins) { Self().body }
+        #elseif os(Windows)
+            Win32ApplicationHost.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #else
             print(
                 "\(Self.self) runs in the browser: build it with the Swift SDK for WebAssembly "

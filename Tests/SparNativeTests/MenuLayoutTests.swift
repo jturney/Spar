@@ -70,6 +70,18 @@ import Testing
         #expect(shortcut(bar[0], "Quit") == KeyboardShortcut("q"))
     }
 
+    @Test func windowsEndsFileWithExitAndPutsAboutInHelp() {
+        let bar = layout(.windows)
+        #expect(bar.map(\.title) == ["File", "Edit", "Mail", "Help"])
+        #expect(titles(bar[0]) == ["New Message", "-", "Close", "-", "Exit"])
+        #expect(shortcut(bar[0], "Exit") == nil, "Alt+F4 is the system's")
+        #expect(titles(bar[3]) == ["Mail Help", "-", "About Post"])
+        let go = layout(.windows, history: true).first { $0.title == "Go" }
+        #expect(
+            go.flatMap { shortcut($0, "Back") }
+                == KeyboardShortcut(.leftArrow, modifiers: .option))
+    }
+
     @Test func goingBackIsCommandBracketOnMacOSAndAltLeftOnLinux() {
         let mac = layout(.macOS, history: true)
         let linux = layout(.linux, history: true)

@@ -1,0 +1,199 @@
+// The Windows host's reach into Win32 and WebView2, as plain C for Swift: windows, the message
+// loop, and a WebView2 page. Only webview2.c includes WebView2.h; everything here takes and
+// returns plain pointers and UTF-8 strings, so Swift never imports the SDK's header.
+
+#ifndef SPAR_CWEBVIEW2_H
+#define SPAR_CWEBVIEW2_H
+
+#ifdef _WIN32
+
+#include <stddef.h>
+#include <stdint.h>
+
+// MARK: Loading WebView2
+
+/// Loads WebView2Loader.dll from the first of `paths` that has it, and readies COM on this
+/// thread. Returns 1 when the loader is ready; otherwise `spar_wv2_error` says why.
+int spar_wv2_load(const char *const *paths, int count);
+
+/// Why the last call failed, in English, or an empty string.
+const char *spar_wv2_error(void);
+
+// MARK: Pages
+
+/// What a page tells Swift. `context` is passed back to each.
+typedef struct spar_wv2_callbacks {
+    void *context;
+    /// The web view is ready, or couldn't be made (`hresult` says why).
+    void (*ready)(void *context, int ok, int32_t hresult);
+    /// A request for an app:// URL; answer it with `spar_wv2_request_finish`.
+    void (*request)(void *context, void *request);
+    /// A message the page posted: `text` when it posted a string, and its JSON either way.
+    void (*message)(void *context, const char *text, const char *json);
+    /// Whether the page may navigate to `uri`; 0 cancels the navigation.
+    int (*allows)(void *context, const char *uri);
+    /// A key the web view offers the app before handling it, with the modifiers held as it was
+    /// pressed (`SPAR_KEY_*`): return 1 to take it.
+    int (*accelerator)(void *context, uint32_t virtual_key, uint32_t modifiers, int is_key_down);
+    /// The browser or renderer process failed, of the given kind.
+    void (*process_failed)(void *context, int32_t kind);
+} spar_wv2_callbacks;
+
+/// Makes a page in a window: a WebView2 controller filling the window's client area, with the
+/// app:// scheme served through `callbacks.request`. The page loads nothing until
+/// `spar_wv2_navigate`. `user_data` is the folder WebView2 keeps its profile in; the first
+/// page's folder is the process's.
+void *spar_wv2_page_new(void *window, const char *user_data, const spar_wv2_callbacks *callbacks);
+
+/// Loads `url` in the page, now or once it's ready.
+void spar_wv2_navigate(void *page, const char *url);
+
+/// Replaces the scripts run at the start of every document, in order.
+void spar_wv2_set_scripts(void *page, const char *const *scripts, int count);
+
+/// Runs a script; `done` gets its result as JSON, or NULL when it failed.
+void spar_wv2_evaluate(
+    void *page, const char *script, void (*done)(void *context, const char *json), void *context);
+
+/// Calls a DevTools protocol method; `done` gets its JSON result, or NULL when it failed.
+void spar_wv2_devtools(
+    void *page, const char *method, const char *parameters,
+    void (*done)(void *context, const char *json), void *context);
+
+/// Fits the web view to its window's client area.
+void spar_wv2_fit(void *page);
+
+/// Gives the web view the keyboard focus.
+void spar_wv2_focus(void *page);
+
+/// Closes the web view; the page calls nothing back after this, and frees itself.
+void spar_wv2_close(void *page);
+
+// MARK: app:// requests
+
+/// The requested URL.
+const char *spar_wv2_request_uri(void *request);
+
+/// Answers a request and frees it.
+void spar_wv2_request_finish(
+    void *request, int status, const char *const *names, const char *const *values, int count,
+    const void *body, size_t length);
+
+// MARK: Windows
+
+/// What a window tells Swift: each message, which Swift handles by setting `*handled` and
+/// returning its result, or leaves to Windows.
+typedef intptr_t (*spar_win_procedure)(
+    void *context, void *window, uint32_t message, uintptr_t wparam, intptr_t lparam,
+    int *handled);
+
+/// A top-level window, not yet shown, of the given outer size; `x` and `y` of INT32_MIN let
+/// Windows place it.
+void *spar_win_new(
+    const char *title, int x, int y, int width, int height, spar_win_procedure procedure,
+    void *context);
+
+void spar_win_show(void *window, int maximized);
+/// Gives the window a dark title bar when the system's apps are dark, and a light one when
+/// they're light; called when the window opens and when the theme changes.
+void spar_win_follow_theme(void *window);
+void spar_win_destroy(void *window);
+/// Asks the window to close, as its close button does.
+void spar_win_close(void *window);
+void spar_win_set_title(void *window, const char *title);
+/// The window's title; free with `spar_free`.
+char *spar_win_title(void *window);
+void spar_win_focus(void *window);
+int spar_win_is_active(void *window);
+
+/// Where the window is when restored, and whether it's maximized.
+void spar_win_placement(void *window, int *x, int *y, int *width, int *height, int *maximized);
+void spar_win_set_placement(void *window, int x, int y, int width, int height, int maximized);
+
+// The messages Swift handles, by number.
+enum {
+    SPAR_WM_SIZE = 0x0005,
+    SPAR_WM_ACTIVATE = 0x0006,
+    SPAR_WM_SETFOCUS = 0x0007,
+    SPAR_WM_CLOSE = 0x0010,
+    SPAR_WM_DESTROY = 0x0002,
+    SPAR_WM_COMMAND = 0x0111,
+    SPAR_WM_SETTINGCHANGE = 0x001A,
+};
+
+// MARK: Menus
+
+/// The modifiers held with a key.
+enum { SPAR_KEY_CONTROL = 1, SPAR_KEY_SHIFT = 2, SPAR_KEY_ALT = 4 };
+
+/// The modifiers held now.
+uint32_t spar_key_modifiers(void);
+
+/// The virtual key that types `character` on the current keyboard layout, or 0 when none does.
+uint32_t spar_virtual_key(uint32_t character);
+
+/// Shows the app's About box over `window`.
+void spar_win_about(void *window, const char *name);
+
+/// A menu bar, or a menu to put in one.
+void *spar_menu_new(int is_bar);
+/// Appends a command, sent to the window as WM_COMMAND with `identifier`. `shortcut` is shown
+/// after the title, as Windows menus show it, or NULL.
+void spar_menu_append(
+    void *menu, uint32_t identifier, const char *title, const char *shortcut, int enabled,
+    int checked);
+void spar_menu_append_separator(void *menu);
+/// Appends `submenu` under `title`; the menu owns it from then on.
+void spar_menu_append_submenu(void *menu, const char *title, void *submenu);
+/// Gives the window `bar`, destroying the bar it had.
+void spar_win_set_menu(void *window, void *bar);
+
+// For tests: a window's menu bar as text, one line per item: each menu's title, then its items
+// indented, with "-" for a separator, and "[x]" for checked and "(off)" for disabled ones, and
+// each item's command identifier. Free with `spar_free`.
+char *spar_win_describe_menu(void *window);
+
+/// For tests: chooses a menu item, as Windows reports it, with WM_COMMAND.
+void spar_win_command(void *window, uint32_t identifier);
+
+// MARK: File dialogs
+
+/// Asks for files to open (`save` 0) or where to save (`save` 1), in the system's dialog over
+/// `owner`, which runs until the user answers. `suffixes` are the file name extensions allowed,
+/// under `filter_name`, or any file when there are none; `initial_name` is the name a save
+/// dialog suggests. Returns how many paths the user chose, putting them in `*paths` (free with
+/// `spar_free_strings`), 0 when they cancelled, and -1 when the dialog couldn't show.
+int spar_file_dialog(
+    void *owner, int save, int multiple, const char *const *suffixes, int count,
+    const char *filter_name, const char *initial_name, char ***paths);
+
+void spar_free_strings(char **strings, int count);
+
+/// For tests: answers the next file dialog this process shows, from a thread of its own, as a
+/// user would: it types `path` into the dialog's focused name box and presses Open or Save, or
+/// presses Cancel when `path` is NULL.
+void spar_test_answer_file_dialog(const char *path);
+
+// MARK: The message loop
+
+/// Waits until `handle` is signalled or a message arrives, or `milliseconds` pass. Returns 0
+/// for the handle, 1 for a message, 2 when the time ran out.
+int spar_win_wait(void *handle, uint32_t milliseconds);
+
+/// Handles every waiting message. Returns 0, or 1 once WM_QUIT arrives, with its exit code.
+int spar_win_pump(int *exit_code);
+
+/// Ends the loop with `code`.
+void spar_win_quit(int code);
+
+/// For diagnostics: this thread's COM apartment type (APTTYPE: 0 STA, 1 MTA, 2 neutral, 3 main
+/// STA), or -1 when COM isn't started on it, and whether it's the process's first thread.
+int spar_win_apartment(void);
+int spar_win_is_first_thread(void);
+
+// MARK: Strings
+
+void spar_free(void *pointer);
+
+#endif
+#endif

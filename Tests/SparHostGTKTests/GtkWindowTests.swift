@@ -120,7 +120,7 @@
     @Suite(.serialized, .timeLimit(.minutes(2)))
     struct GtkWindowTests {
         private let application: UnsafeMutableRawPointer
-        private let sizesFile = FileManager.default.temporaryDirectory
+        private let placementsFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("spar-windows-\(UUID().uuidString).json")
 
         init() throws {
@@ -132,7 +132,8 @@
 
         private func app(_ scene: any Scene) -> GtkDesktopApplication {
             GtkDesktopApplication(
-                name: "Test", application: application, sizes: WindowSizes(file: sizesFile),
+                name: "Test", application: application,
+                placements: WindowPlacements(file: placementsFile),
                 scene: scene)
         }
 
@@ -215,10 +216,10 @@
         }
 
         @Test func aGroupsFirstWindowReopensAtItsSize() async throws {
-            defer { try? FileManager.default.removeItem(at: sizesFile) }
+            defer { try? FileManager.default.removeItem(at: placementsFile) }
             let first = app(Records())
             let window = try #require(first.openInitialWindow())
-            #expect(window.window.savedSize == GtkAppWindow.defaultSize, "nothing saved yet")
+            #expect(window.window.savedPlacement == GtkAppWindow.defaultSize, "nothing saved yet")
             window.window.resize(width: 700, height: 500)
             let five = try #require(first.open(id: nil, value: 5))
             five.window.resize(width: 300, height: 200)
@@ -226,18 +227,19 @@
             window.close()
             await pump("the windows to close") { first.windows.isEmpty }
             #expect(
-                WindowSizes(file: sizesFile)["spar-test-main"]
-                    == SavedWindowSize(width: 700, height: 500))
+                WindowPlacements(file: placementsFile)["spar-test-main"]
+                    == SavedWindowPlacement(width: 700, height: 500))
             #expect(
-                WindowSizes(file: sizesFile)["spar-test-record"]
-                    == SavedWindowSize(width: 300, height: 200),
+                WindowPlacements(file: placementsFile)["spar-test-record"]
+                    == SavedWindowPlacement(width: 300, height: 200),
                 "a value group's first window saves its size too")
 
             let second = app(Records())
             let reopened = try #require(second.openInitialWindow())
-            #expect(reopened.window.savedSize == SavedWindowSize(width: 700, height: 500))
+            #expect(reopened.window.savedPlacement == SavedWindowPlacement(width: 700, height: 500))
             let other = try #require(second.open(id: "spar-test-main", value: nil))
-            #expect(other.window.savedSize == GtkAppWindow.defaultSize, "only the first restores")
+            #expect(
+                other.window.savedPlacement == GtkAppWindow.defaultSize, "only the first restores")
             await closeAll(second)
         }
 
@@ -341,6 +343,9 @@
             let window = try #require(app.openInitialWindow())
             await pump("the root's title") { window.window.title == "Places" }
             #expect(app.keyWindow.store === window.window.focusedValues)
+            // The title comes from the view graph, which can be ready before the page shows the
+            // link; clicking before then would find nothing.
+            await waitFor(window, toShow: "Open 4")
             await click(window, "Open 4")
             await pump("the pushed screen's title") { window.window.title == "Detail 4" }
             await pump("Back to be enabled") {

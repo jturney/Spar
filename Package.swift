@@ -2,6 +2,41 @@
 
 import PackageDescription
 
+// The Wasm bridge's only dependency: the browser event loop and JS interop. Left out when the
+// package is built on Windows: its build plugin doesn't compile there (it takes `stderr` only
+// from Darwin, Glibc, Musl and Android), and nothing builds for WebAssembly from Windows.
+#if os(Windows)
+    let javaScriptKit: [Package.Dependency] = []
+    let wasmBridge: [Target.Dependency] = []
+#else
+    let javaScriptKit: [Package.Dependency] = [
+        .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", exact: "0.63.0")
+    ]
+    let wasmBridge: [Target.Dependency] = [
+        .product(
+            name: "JavaScriptKit", package: "JavaScriptKit", condition: .when(platforms: [.wasi])),
+        .product(
+            name: "JavaScriptEventLoop", package: "JavaScriptKit",
+            condition: .when(platforms: [.wasi])),
+    ]
+#endif
+
+// The Linux host's C module: GTK 4 and WebKitGTK 6.0, which pkg-config finds. Declared only when
+// building on Linux, so builds elsewhere don't ask pkg-config for libraries they never use.
+#if os(Linux)
+    let gtk: [Target] = [
+        .systemLibrary(
+            name: "CGtk", pkgConfig: "gtk4 webkitgtk-6.0 libsoup-3.0",
+            providers: [.apt(["libgtk-4-dev", "libwebkitgtk-6.0-dev"])])
+    ]
+    let gtkModule: [Target.Dependency] = [
+        .target(name: "CGtk", condition: .when(platforms: [.linux]))
+    ]
+#else
+    let gtk: [Target] = []
+    let gtkModule: [Target.Dependency] = []
+#endif
+
 let package = Package(
     name: "Spar",
     platforms: [.macOS(.v14)],
@@ -21,12 +56,10 @@ let package = Package(
         .executable(name: "Ledger", targets: ["Ledger"]),
         .executable(name: "Workspace", targets: ["Workspace"]),
     ],
-    dependencies: [
-        // The Wasm bridge's only dependency: the browser event loop and JS interop.
-        .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", exact: "0.63.0"),
+    dependencies: javaScriptKit + [
         // Software updates for packaged macOS apps, in SparUpdates only; Jet approved it for
         // that module.
-        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1")
     ],
     targets: [
         // Framework modules. Dependencies only point downward.
@@ -42,6 +75,7 @@ let package = Package(
                     name: "SparNative", condition: .when(platforms: [.macOS, .linux, .windows])),
                 .target(name: "SparHostAppKit", condition: .when(platforms: [.macOS])),
                 .target(name: "SparHostGTK", condition: .when(platforms: [.linux])),
+                .target(name: "SparHostWin32", condition: .when(platforms: [.windows])),
             ]),
         // Native hosts. SparNative is what every one does, whatever its toolkit: serving the page
         // from app://, the frames, the renderer connection, extensions; Web/ holds the page and
@@ -52,15 +86,33 @@ let package = Package(
             dependencies: ["SparCore", "SparRuntime", "SparProtocol", "SparDevTools"],
             resources: [.copy("Web")]),
         .target(name: "SparWebKit", dependencies: ["SparNative"]),
-        // The Linux host: GTK 4 and WebKitGTK 6.0, through a small C module that pkg-config finds.
-        .systemLibrary(
-            name: "CGtk", pkgConfig: "gtk4 webkitgtk-6.0 libsoup-3.0",
-            providers: [.apt(["libgtk-4-dev", "libwebkitgtk-6.0-dev"])]),
+        // The Linux host: GTK 4 and WebKitGTK 6.0, through the CGtk module above.
         .target(
             name: "SparHostGTK",
+            dependencies: ["SparCore", "SparRuntime", "SparNative"] + gtkModule),
+        // The Windows host: Win32 windows and WebView2, through a C shim over WebView2's COM
+        // API. The shim's header is plain C; only its source includes the WebView2 SDK, which
+        // scripts/fetch-webview2.ps1 puts in Vendor/WebView2. WebView2Loader.dll is loaded at
+        // run time, so nothing is linked from the SDK.
+        .target(
+            name: "CWebView2",
+            cSettings: [
+                .headerSearchPath("../../Vendor/WebView2/include", .when(platforms: [.windows]))
+            ],
+            linkerSettings: [
+                .linkedLibrary("ole32", .when(platforms: [.windows])),
+                .linkedLibrary("user32", .when(platforms: [.windows])),
+                .linkedLibrary("shlwapi", .when(platforms: [.windows])),
+                .linkedLibrary("uuid", .when(platforms: [.windows])),
+                .linkedLibrary("oleaut32", .when(platforms: [.windows])),
+                .linkedLibrary("dwmapi", .when(platforms: [.windows])),
+                .linkedLibrary("advapi32", .when(platforms: [.windows])),
+            ]),
+        .target(
+            name: "SparHostWin32",
             dependencies: [
                 "SparCore", "SparRuntime", "SparNative",
-                .target(name: "CGtk", condition: .when(platforms: [.linux])),
+                .target(name: "CWebView2", condition: .when(platforms: [.windows])),
             ]),
         .target(
             name: "SparHostAppKit",
@@ -83,15 +135,7 @@ let package = Package(
         .target(name: "SparCharts", dependencies: ["SparCore", "SparRuntime", "SparProtocol"]),
         .target(
             name: "SparWasm",
-            dependencies: [
-                "SparRuntime", "SparProtocol", "SparDevTools",
-                .product(
-                    name: "JavaScriptKit", package: "JavaScriptKit",
-                    condition: .when(platforms: [.wasi])),
-                .product(
-                    name: "JavaScriptEventLoop", package: "JavaScriptKit",
-                    condition: .when(platforms: [.wasi])),
-            ]),
+            dependencies: ["SparRuntime", "SparProtocol", "SparDevTools"] + wasmBridge),
 
         // Examples.
         .executableTarget(name: "Counter", dependencies: ["SparUI"], path: "Examples/Counter"),
@@ -137,8 +181,20 @@ let package = Package(
             dependencies: [
                 "SparCore", "SparRuntime", "SparNative", "SparForms",
                 .target(name: "SparHostGTK", condition: .when(platforms: [.linux])),
-                .target(name: "CGtk", condition: .when(platforms: [.linux])),
-            ]),
+            ] + gtkModule),
+        // The Windows host's end-to-end scenarios, each run as a process of its own by
+        // SparHostWin32Tests, which finds it next to itself: a test target that depended on it
+        // would link its code in. It does nothing elsewhere.
+        .executableTarget(
+            name: "SparWin32Scenarios",
+            dependencies: [
+                "SparCore", "SparRuntime", "SparNative", "SparForms",
+                .target(name: "SparHostWin32", condition: .when(platforms: [.windows])),
+                .target(name: "CWebView2", condition: .when(platforms: [.windows])),
+            ],
+            path: "Tests/SparWin32Scenarios"),
+        .testTarget(
+            name: "SparHostWin32Tests"),
         .testTarget(
             name: "SparUpdatesTests", dependencies: ["SparUpdates", "SparCore", "SparHostAppKit"]),
         .testTarget(
@@ -146,6 +202,6 @@ let package = Package(
             dependencies: [
                 "SparCore", "SparRuntime", "SparNative", "SparHostAppKit", "Workspace",
             ]),
-    ],
+    ] + gtk,
     swiftLanguageModes: [.v6]
 )

@@ -667,6 +667,19 @@
             #expect(goItem(app, "Back")?.keyEquivalent == "[")
             try await waitUntil({ window.window.title == "Places" }, "the root's title")
 
+            // The title comes from the view graph, which can be ready before the page shows the
+            // link; clicking before then would find nothing.
+            var shown = false
+            for _ in 0..<400 where !shown {
+                shown =
+                    try await window.host.webView.callAsyncJavaScript(
+                        "return [...document.querySelectorAll('button')].some((b) => b.innerText === 'Open 4');",
+                        arguments: [:], in: nil, contentWorld: .page) as? Bool == true
+                if !shown {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            }
+            #expect(shown, "the page shows the link")
             _ = try await window.host.webView.callAsyncJavaScript(
                 "[...document.querySelectorAll('button')].find((b) => b.innerText === 'Open 4').click();",
                 arguments: [:], in: nil, contentWorld: .page)

@@ -2129,11 +2129,12 @@ function status(element, value) {
 }
 
 // src/desktop.ts
-function webKitChannel() {
-  return globalThis.webkit?.messageHandlers?.spar;
+function nativeChannel() {
+  const scope = globalThis;
+  return scope.webkit?.messageHandlers?.spar ?? scope.chrome?.webview;
 }
 async function startDesktop(options) {
-  const channel = webKitChannel();
+  const channel = nativeChannel();
   const send = options.send ?? (channel === void 0 ? void 0 : (message) => channel.postMessage(message));
   if (send === void 0) {
     throw new Error("no Spar host: this page must be loaded by the desktop host");

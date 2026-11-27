@@ -94,6 +94,29 @@ Scenes, windows, menus, panels and the Edit menu behave as on macOS, with Linux'
 Swift's main actor runs on GTK's main loop: a GLib source drains Dispatch's main queue whenever work is queued on it.
 The source reads the queue's eventfd before draining it, as CFRunLoop does; left unread, the eventfd stays readable and the source spins, starving the rest of the loop.
 
+## On Windows
+
+On Windows, a Spar app runs in Win32 windows with WebView2, the Edge web view built into Windows: `App.main()` runs `Win32ApplicationHost`, and `swift run Counter` opens the same page in a Win32 window.
+Scenes, windows, menus, panels and the Edit menu behave as on macOS and Linux, with Windows' conventions:
+
+- The menu bar has no app menu: File ends with Exit, with no shortcut of its own, since Alt+F4 is the system's, and About is in Help; there's no Window menu.
+- Shortcuts use Ctrl, as on Linux, and show after each item's title as Windows menus show them, such as "Ctrl+Shift+D".
+  A command's shortcut works while the page has the keyboard: WebView2 offers each key to the app before handling it, and the app matches it by the virtual key the user's keyboard layout gives the shortcut's character.
+  The page keeps its own editing keys, such as Ctrl+C.
+- WebView2 has no editing API, so the Edit menu's items reach the page as DevTools key events that carry their editing command.
+- Each window has a menu bar of its own, built from the same layout; the title bar is dark when the system's apps are.
+  The menu bar stays light in dark mode for now: Windows has no supported dark menu bar.
+- Windows can place windows, so a group's first window saves its position too, in `windows.json` in the app's directory under `%LOCALAPPDATA%`, beside WebView2's profile.
+- The open and save panels are the system's file dialogs.
+
+The page is served from `app://`, registered with WebView2 as a secure scheme whose host is `spar`, so the page's origin is `app://spar` and it has the same APIs as on the other hosts.
+WebView2 is a COM API; `CWebView2` is a small C shim over it and Win32, whose header is plain C, so Swift never imports the SDK's header.
+The shim implements the COM objects WebView2 calls back: one handler object for every event and completion, the environment options, and the scheme's registration.
+`WebView2Loader.dll` is loaded at run time, from beside the app's executable, where a packaged app keeps it, or from the SDK `scripts/fetch-webview2.ps1` fetches, for development; nothing is linked from the SDK, so Spar stays usable as a package dependency.
+
+Swift's main actor runs on the Win32 message loop, which waits on Dispatch's main-queue event and the window messages together, and drains the queue when the event is signalled.
+WebView2 needs a thread in COM's single-threaded apartment that pumps its messages, which an app's main thread is.
+
 ## Pieces
 
 Each native host is a thin layer over a core every platform shares:
@@ -106,7 +129,8 @@ Each native host is a thin layer over a core every platform shares:
   `App.main()` runs `DesktopApplication` on macOS.
 - **`GtkPage`** and **`GtkDesktopApplication`** (`SparHostGTK`) are the Linux host: a WebKitGTK web view, and the GTK windows, menu bar and file dialogs around it.
   `App.main()` runs `GtkApplicationHost` on Linux.
-  A Windows host will be a layer of the same kind, with its own web view and windows.
+- **`Win32Page`** and **`Win32DesktopApplication`** (`SparHostWin32`) are the Windows host: a WebView2 web view through the `CWebView2` shim, and the Win32 windows, menu bars and file dialogs around it.
+  `App.main()` runs `Win32ApplicationHost` on Windows.
 - **`RendererConnection`** (`SparRuntime`) is the transport-neutral half: it waits for `hello`, checks the protocol version, mounts the app, dispatches events, and reports renderer errors.
   The Wasm bridge uses the same connection, so the handshake can't differ between backends.
 - **`startDesktop`** (`Renderer/src/desktop.ts`) is the page side, bundled as `spar-desktop.js`.
@@ -182,3 +206,16 @@ Removing the renderer's `seq` rule fails the typing test every time, so this is 
 - the Edit menu's Select All, Cut, Paste, Undo and Redo act on a text field, with the binding following.
 
 `scripts/linux-screenshots.sh` captures the examples' windows in light and dark, and CI uploads them for review.
+
+On Windows, WebView2 can't run under the test runner: its main actor runs on Dispatch worker threads that COM has put in its multithreaded apartment, and moves between them.
+So `Tests/SparHostWin32Tests` runs each end-to-end check in a process of its own: `SparWin32Scenarios` runs one named scenario on its main thread through the host's message loop, as an app does, and the test expects it to exit 0, showing what it printed when it doesn't.
+Each runs in a CI step of its own with a time limit:
+
+- a page renders and answers clicks, navigates nowhere else (`window.open` included), and takes typing, toggles, lists, sheets and a plugin's fields;
+- the Counter app, started as its own process, becomes ready on the message loop;
+- groups open windows, a value finds its window, views open and close windows through their environment, a group's first window reopens where it was, and the title and the Go menu follow the stack;
+- the menus follow Windows' conventions and the model, choosing an item runs its command, and a command's shortcut works through the keys WebView2 offers, while the page keeps Ctrl+C;
+- the Edit menu's Select All, Cut, Paste, Undo and Redo act on a text field, with the binding following;
+- the open and save dialogs answer the view that asked: a helper thread operates the real dialogs through UI Automation, as assistive technology does, typing a path and pressing Open or Save, or pressing Cancel.
+
+`scripts/windows-screenshots.ps1` captures the examples' windows in light and dark, and CI uploads them for review.

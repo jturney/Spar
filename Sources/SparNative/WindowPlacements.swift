@@ -4,38 +4,47 @@
 #if !os(WASI)
     import Foundation
 
-    /// A window's saved size, and whether it was maximized.
-    package struct SavedWindowSize: Codable, Equatable, Sendable {
+    /// Where a window was: its size, its position where the platform lets an app place windows
+    /// (Windows, not GTK 4), and whether it was maximized. The size and position are the
+    /// window's when it isn't maximized.
+    package struct SavedWindowPlacement: Codable, Equatable, Sendable {
+        package var x: Int?
+        package var y: Int?
         package var width: Int
         package var height: Int
         package var isMaximized: Bool
 
-        package init(width: Int, height: Int, isMaximized: Bool = false) {
+        package init(
+            x: Int? = nil, y: Int? = nil, width: Int, height: Int, isMaximized: Bool = false
+        ) {
+            self.x = x
+            self.y = y
             self.width = width
             self.height = height
             self.isMaximized = isMaximized
         }
     }
 
-    /// The saved sizes of an app's windows, by window group id, in a JSON file.
+    /// The saved placements of an app's windows, by window group id, in a JSON file.
     ///
     /// A missing or unreadable file starts empty; each change writes the file again.
     @MainActor
-    package final class WindowSizes {
-        /// The file, or `nil` to keep sizes only in memory.
+    package final class WindowPlacements {
+        /// The file, or `nil` to keep placements only in memory.
         package let file: URL?
-        private var sizes: [String: SavedWindowSize] = [:]
+        private var sizes: [String: SavedWindowPlacement] = [:]
 
         package init(file: URL?) {
             self.file = file
             if let file, let data = try? Data(contentsOf: file),
-                let saved = try? JSONDecoder().decode([String: SavedWindowSize].self, from: data)
+                let saved = try? JSONDecoder().decode(
+                    [String: SavedWindowPlacement].self, from: data)
             {
                 sizes = saved
             }
         }
 
-        package subscript(group: String) -> SavedWindowSize? {
+        package subscript(group: String) -> SavedWindowPlacement? {
             get { sizes[group] }
             set {
                 sizes[group] = newValue
@@ -54,12 +63,23 @@
             } catch {
                 FileHandle.standardError.write(
                     Data(
-                        "[Spar] warning: couldn't save window sizes to \(file.path): \(error)\n"
+                        "[Spar] warning: couldn't save window placements to \(file.path): \(error)\n"
                             .utf8))
             }
         }
 
-        /// Where an app keeps its window sizes on Linux: `windows.json` in its directory under
+        /// Where an app keeps its window placements on Windows: `windows.json` in its directory
+        /// under `%LOCALAPPDATA%`.
+        package static func localAppDataFile(
+            appName: String, environment: [String: String] = ProcessInfo.processInfo.environment
+        ) -> URL? {
+            guard let local = environment["LOCALAPPDATA"], !local.isEmpty else { return nil }
+            return URL(fileURLWithPath: local, isDirectory: true)
+                .appendingPathComponent(appName, isDirectory: true)
+                .appendingPathComponent("windows.json")
+        }
+
+        /// Where an app keeps its window placements on Linux: `windows.json` in its directory under
         /// `$XDG_STATE_HOME`, which defaults to `~/.local/state`.
         package static func stateFile(
             appName: String, environment: [String: String] = ProcessInfo.processInfo.environment

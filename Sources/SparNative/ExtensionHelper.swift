@@ -17,7 +17,11 @@
 
         /// Starts the extension and serves its instances until the host goes away.
         public static func run(_ extension: any Extension.Type) -> Never {
-            signal(SIGPIPE, SIG_IGN)
+            // A write to a host that has gone must fail, not kill the helper; Windows has no
+            // SIGPIPE, and the write fails on its own there.
+            #if !os(Windows)
+                signal(SIGPIPE, SIG_IGN)
+            #endif
             let output = FileHandle.standardOutput
             let sessions = ExtensionSessions(
                 `extension`,

@@ -77,8 +77,11 @@
             self.directories = directories
             self.trust = trust
             self.report = report
-            // A write to a helper that has just exited must fail, not kill the app.
-            signal(SIGPIPE, SIG_IGN)
+            // A write to a helper that has just exited must fail, not kill the app. Windows has
+            // no SIGPIPE: there the write fails on its own.
+            #if !os(Windows)
+                signal(SIGPIPE, SIG_IGN)
+            #endif
         }
 
         /// Attaches a host's page, returning its number.
