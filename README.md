@@ -31,6 +31,14 @@ struct CounterApp: App {
 
 ## Where it runs
 
+The same app, Workspace from `Examples/`, on each platform:
+
+| macOS | Linux |
+| --- | --- |
+| <img src="docs/images/workspace-macos.png" alt="Workspace in a macOS window" width="420"> | <img src="docs/images/workspace-linux.png" alt="Workspace in a GTK window on Linux" width="420"> |
+| **Windows** | **Browser** |
+| <img src="docs/images/workspace-windows.png" alt="Workspace in a Win32 window on Windows" width="420"> | <img src="docs/images/workspace-browser.png" alt="Workspace as WebAssembly in the browser" width="420"> |
+
 | Platform | Host |
 | --- | --- |
 | macOS | AppKit with `WKWebView` |
