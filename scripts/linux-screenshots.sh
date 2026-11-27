@@ -15,8 +15,11 @@ shoot() {
     scheme=$2
     log=$(mktemp)
     if [ "$scheme" = dark ]; then theme=Adwaita:dark; else theme=Adwaita; fi
+    # Workspace starts on a station, so its form, chart and table show.
+    if [ "$app" = Workspace ]; then link='[{"station":{"_0":3}}]'; else link=; fi
     # As on a typical desktop: the container sets no locale of its own.
-    LANG=en_US.UTF-8 GTK_THEME=$theme SPAR_REPORT_READY=1 XDG_STATE_HOME=$(mktemp -d) \
+    LANG=en_US.UTF-8 GTK_THEME=$theme SPAR_REPORT_READY=1 SPAR_START_LINK=$link \
+        XDG_STATE_HOME=$(mktemp -d) \
         "$bin/$app" 2>"$log" &
     pid=$!
     ready=no

@@ -80,6 +80,16 @@ let paths = await openPanel(types: ["json"], allowsMultiple: false)
 
 The browser doesn't support them yet: they report a warning and return nothing.
 
+## Development variables
+
+These environment variables help scripts and debugging on every desktop host; an app never needs them.
+
+- `SPAR_START_LINK` starts the app on a deep link, as a page opened at that link does in the browser.
+  It takes the fragment as the browser's address bar shows it, such as `#/[{"station":{"_0":3}}]`, or the same path without `#/`.
+  The screenshot scripts start Workspace on a station this way.
+- `SPAR_REPORT_READY` writes `[Spar] ready` to standard error once the page shows its first frames, so a script that launched the app knows it's showing.
+- `SPAR_TRACE` writes each request and message kind the page server handles to standard error, to see where a page that doesn't show stopped.
+
 ## Window chrome
 
 Windows have a unified, transparent title bar with the page running underneath it.

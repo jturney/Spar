@@ -62,6 +62,7 @@ public static class SparWindowShot {
 '@
 
 $bin = (swift build --show-bin-path).Trim()
+$StationLink = '[{"station":{"_0":3}}]'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $Personalize = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 $original = (Get-ItemProperty -Path $Personalize -Name AppsUseLightTheme -ErrorAction SilentlyContinue).AppsUseLightTheme
@@ -76,6 +77,8 @@ function Shoot([string]$App, [string]$Scheme) {
     $env:LOCALAPPDATA_SAVED = $env:LOCALAPPDATA
     # A fresh place for the app's window placements and WebView2 profile.
     $env:LOCALAPPDATA = $state
+    # Workspace starts on a station, so its form, chart and table show.
+    $env:SPAR_START_LINK = $(if ($App -eq 'Workspace') { $StationLink } else { '' })
     try {
         $process = Start-Process -FilePath (Join-Path $bin "$App.exe") -RedirectStandardError $log -PassThru
     } finally {

@@ -145,8 +145,28 @@
             view.setPageScripts(orderedPageScripts, runningNow: nil)
         }
 
-        /// The URL the web view loads.
-        package static let pageURL = URL(string: "app://spar/index.html")
+        /// The URL the web view loads. With `SPAR_START_LINK` set in the environment to a deep
+        /// link, the app starts on it, as a page opened at that link does in the browser.
+        package static let pageURL = pageURL(
+            startLink: ProcessInfo.processInfo.environment["SPAR_START_LINK"])
+
+        /// The page's URL, starting on `startLink` when there is one: a fragment as the browser's
+        /// address bar shows it, such as `#/[{"station":{"_0":3}}]`, or its path, the same without
+        /// `#/`. Either is percent-encoded where URLs need it. A development aid, for scripts and
+        /// for trying deep links, as `SPAR_REPORT_READY` is.
+        package static func pageURL(startLink: String?) -> URL? {
+            let page = "app://spar/index.html"
+            guard let startLink, !startLink.isEmpty else { return URL(string: page) }
+            let path =
+                NavigationHistory.path(fromFragment: startLink)
+                ?? (startLink.hasPrefix("#") ? String(startLink.dropFirst()) : startLink)
+            // Strictly encoded, unlike the address bar's form: given a bracket or a brace, which a
+            // fragment can't hold, `URL` would encode the whole string again, `%` signs included.
+            guard
+                let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed)
+            else { return URL(string: page) }
+            return URL(string: page + "#/" + encoded)
+        }
 
         // MARK: Page scripts
 
