@@ -29,6 +29,10 @@
         package private(set) var builds = 0
         /// The actions the last build added, removed by the next.
         private var actionNames: [String] = []
+        /// The application's menu bar, made once and refilled by each build. A window shows the
+        /// bar it found when GTK built the window's own, so replacing the application's bar
+        /// wouldn't reach it, but a change to this one does.
+        private var bar: UnsafeMutableRawPointer?
 
         /// What each action does, by its handler number, for the C callback.
         private static var handlers: [Int: @MainActor () -> Void] = [:]
@@ -70,7 +74,10 @@
             }
             actionNames = []
             Self.handlers = [:]
-            guard let bar = spar_menu_new() else { return }
+            guard let bar = bar ?? spar_menu_new() else { return }
+            let isNew = self.bar == nil
+            self.bar = bar
+            var submenus: [(title: String, menu: UnsafeMutableRawPointer)] = []
             var commandCount = 0
             for menu in layout {
                 guard let submenu = spar_menu_new(), var section = spar_menu_new() else { continue }
@@ -97,12 +104,18 @@
                     spar_menu_append_section(submenu, section)
                 }
                 spar_object_unref(section)
-                spar_menu_append_submenu(bar, menu.title, submenu)
-                spar_object_unref(submenu)
+                submenus.append((menu.title, submenu))
             }
-            // The application's menu bar, which each application window shows.
-            spar_application_set_menubar(application, bar)
-            spar_object_unref(bar)
+            // Refilled in one go, so a window's bar never shows half a build.
+            spar_menu_remove_all(bar)
+            for submenu in submenus {
+                spar_menu_append_submenu(bar, submenu.title, submenu.menu)
+                spar_object_unref(submenu.menu)
+            }
+            if isNew {
+                // The application's menu bar, which each application window shows.
+                spar_application_set_menubar(application, bar)
+            }
             builds += 1
             PageServer.trace("menu bar built, #\(builds)")
         }

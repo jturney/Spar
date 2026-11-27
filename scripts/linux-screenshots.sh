@@ -44,13 +44,6 @@ shoot() {
         kill "$pid" 2>/dev/null || true
         exit 1
     fi
-    if [ -n "$wm" ] && command -v xdotool >/dev/null 2>&1; then
-        echo "$app: active window before: $(xdotool getactivewindow 2>&1 || true); the app's: $(xdotool search --pid "$pid" 2>&1 | tr '\n' ' ')" >&2
-        for window in $(xdotool search --onlyvisible --pid "$pid" 2>/dev/null); do
-            xdotool windowactivate --sync "$window" 2>&1 >&2 || true
-        done
-        echo "$app: active window after: $(xdotool getactivewindow 2>&1 || true)" >&2
-    fi
     # The first frames are fetched; give the page time to paint and any motion to settle.
     sleep 2
     import -window root "$out/raw.png"

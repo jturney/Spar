@@ -267,6 +267,8 @@ static inline const char *spar_error_message(gpointer error) {
 
 static inline gpointer spar_menu_new(void) { return g_menu_new(); }
 
+static inline void spar_menu_remove_all(gpointer menu) { g_menu_remove_all(G_MENU(menu)); }
+
 static inline void spar_menu_append(gpointer menu, const char *label, const char *action) {
     g_menu_append(G_MENU(menu), label, action);
 }
