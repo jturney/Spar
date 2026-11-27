@@ -177,6 +177,26 @@
             )
         }
 
+        /// The titles of the menus the window's menu bar shows, which the application's menu bar
+        /// is a section of.
+        private func shownMenus(_ window: GtkDesktopWindow) -> [String] {
+            guard let model = spar_window_shown_menubar(window.window.widget) else { return [] }
+            var titles: [String] = []
+            func collect(_ model: UnsafeMutableRawPointer) {
+                for index in 0..<spar_menu_model_count(model) {
+                    if let section = spar_menu_model_link(model, index, "section") {
+                        collect(section)
+                        spar_object_unref(section)
+                    } else if let label = spar_menu_model_string(model, index, "label") {
+                        titles.append(String(cString: label))
+                        g_free(label)
+                    }
+                }
+            }
+            collect(model)
+            return titles
+        }
+
         private func closeAll(_ app: GtkDesktopApplication) async {
             for window in app.windows {
                 window.window.close()
@@ -346,6 +366,15 @@
             // The title comes from the view graph, which can be ready before the page shows the
             // link; clicking before then would find nothing.
             await waitFor(window, toShow: "Open 4")
+            // The window's bar, not only the application's model, has Go, and Debug in a debug
+            // build: the window shows a bar made before it was key.
+            #if DEBUG
+                let expected = ["File", "Edit", "Go", "Debug", "Help"]
+            #else
+                let expected = ["File", "Edit", "Go", "Help"]
+            #endif
+            await pump("the window's menu bar to have Go") { shownMenus(window) == expected }
+            #expect(shownMenus(window) == expected)
             await click(window, "Open 4")
             await pump("the pushed screen's title") { window.window.title == "Detail 4" }
             await pump("Back to be enabled") {

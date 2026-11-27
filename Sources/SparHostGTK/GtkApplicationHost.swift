@@ -292,6 +292,9 @@
 
         package var isActive: Bool { spar_window_is_active(window) != 0 }
 
+        /// The GTK window, for tests that read what it shows.
+        package var widget: UnsafeMutableRawPointer { window }
+
         /// The size to reopen at: the size it has when it's not maximized, and whether it is.
         package var savedPlacement: SavedWindowPlacement {
             var width: Int32 = 0

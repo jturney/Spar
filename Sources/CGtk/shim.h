@@ -481,6 +481,27 @@ static inline gpointer spar_menu_model_link(gpointer model, int index, const cha
     return g_menu_model_get_item_link(G_MENU_MODEL(model), index, link);
 }
 
+static gpointer spar_find_popover_menu_bar(GtkWidget *widget) {
+    if (GTK_IS_POPOVER_MENU_BAR(widget)) {
+        return widget;
+    }
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child;
+         child = gtk_widget_get_next_sibling(child)) {
+        gpointer found = spar_find_popover_menu_bar(child);
+        if (found) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
+/// The menu model of the menu bar the window shows, or NULL when it shows none. An application
+/// window's model holds the application's menu bar as a section.
+static inline gpointer spar_window_shown_menubar(gpointer window) {
+    gpointer bar = spar_find_popover_menu_bar(GTK_WIDGET(window));
+    return bar ? gtk_popover_menu_bar_get_menu_model(GTK_POPOVER_MENU_BAR(bar)) : NULL;
+}
+
 static inline gpointer spar_application_menubar(gpointer application) {
     return gtk_application_get_menubar(GTK_APPLICATION(application));
 }
