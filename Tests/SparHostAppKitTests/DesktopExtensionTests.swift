@@ -318,6 +318,9 @@
                     #"First: failed: extension "stamps" isn't signed by this app's team"#))
             try await waitFor(host, shows("Second: failed"))
             #expect(host.extensionLaunchCount == 0)
+            // The log has the reason too, once, for the developer and the launch check.
+            #expect(
+                reports.lines == [#"warning: extension "stamps" isn't signed by this app's team"#])
         }
 
         @Test func aHelperChangedAfterSigningIsRefused() async throws {

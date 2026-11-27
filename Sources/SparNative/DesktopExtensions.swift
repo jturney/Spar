@@ -196,6 +196,9 @@
                     break
                 case .failure(let failure):
                     states[id] = .failed(failure)
+                    // The page shows the reason in the extension's place; the log has it too,
+                    // for the developer and the launch check.
+                    report(.warning, failure.reason)
                 }
                 for continuation in waiting {
                     continuation.resume(returning: result)

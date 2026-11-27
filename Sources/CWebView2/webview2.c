@@ -472,8 +472,24 @@ static WCHAR *user_data_folder;
 
 static void create_controller(Page *page);
 
+// Why WebView2's environment didn't start, in words when it's because the WebView2 Runtime
+// isn't installed, which the loader reports as a missing file.
+static void environment_failed(HRESULT result) {
+    if (result == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) {
+        set_error(
+            "the WebView2 Runtime isn't installed; get it from "
+            "https://developer.microsoft.com/microsoft-edge/webview2/ (0x%08lx)",
+            (long)result);
+    } else {
+        set_error("WebView2's environment couldn't start: 0x%08lx", (long)result);
+    }
+}
+
 static HRESULT environment_created(void *data, HRESULT result, void *value) {
     environment_starting = 0;
+    if (FAILED(result)) {
+        environment_failed(result);
+    }
     Page *page = waiting_pages;
     waiting_pages = NULL;
     if (SUCCEEDED(result) && value) {
@@ -523,7 +539,6 @@ void *spar_wv2_page_new(void *window, const char *user_data, const spar_wv2_call
         handler_release(handler);
         options_release_any(options);
         if (FAILED(result)) {
-            set_error("WebView2's environment couldn't start: 0x%08lx", (long)result);
             environment_created(NULL, result, NULL);
         }
     }
@@ -1005,6 +1020,14 @@ static const WCHAR *window_class(void) {
         description.style = CS_HREDRAW | CS_VREDRAW;
         description.lpfnWndProc = window_procedure;
         description.hInstance = GetModuleHandleW(NULL);
+        // The app's icon, which scripts/package-windows.ps1 embeds in the executable as icon
+        // resource 1; an executable without one gets Windows' default.
+        description.hIcon = LoadImageW(
+            description.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+            GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+        description.hIconSm = LoadImageW(
+            description.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
         description.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
         description.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
         description.lpszClassName = L"SparWindow";

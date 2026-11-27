@@ -120,6 +120,7 @@ When the page first asks for an extension, at `app://spar/extensions/<id>.json`,
 4. answers with what the helper said, or with status 403 or 404 and the reason.
 
 The reasons name the extension and the problem: it isn't signed, isn't signed by the app's team, or has an invalid signature because its helper or manifest changed after it was signed; or it speaks another protocol, or isn't installed.
+The host also reports the reason as a warning, once per extension, so it's in the app's log and the launch checks (`docs/packaging.md`) fail on it.
 
 One helper runs per extension for the whole app, serving every window's instances.
 The page's sessions reach it as `docs/desktop.md` ("Transport") describes, and the host relays them over the helper's standard input and output without reading the frames.
