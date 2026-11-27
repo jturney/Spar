@@ -64,12 +64,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install GTK 4, WebKitGTK and a virtual display
+      - name: Install GTK 4, WebKitGTK, a virtual display and a window manager
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             libgtk-4-dev libwebkitgtk-6.0-dev pkg-config xvfb xauth dbus-x11 \
-            at-spi2-core fonts-dejavu-core imagemagick
+            at-spi2-core fonts-dejavu-core imagemagick metacity
 
       - name: Check toolchain matches .swift-version
         run: swift --version 2>&1 | tee /dev/stderr | grep -qF "version $(cat .swift-version) ("
