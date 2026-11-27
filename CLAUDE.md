@@ -1,6 +1,6 @@
 # Spar
 
-Spar is a private, SwiftUI-style declarative UI framework written in Swift. It renders through a
+Spar is a SwiftUI-style declarative UI framework written in Swift. It renders through a
 patch stream: first to the DOM, either in a system web view or as Wasm in the browser. Its first
 user is a separate private app. Nothing specific to one app belongs here.
 
@@ -18,8 +18,6 @@ user is a separate private app. Nothing specific to one app belongs here.
 - Do one task per session, in order, unless Jet says otherwise. Put the task ID in the PR title (e.g. `F1.3`).
 - A task is done when its acceptance criteria pass, tests are added, CI is green on all required jobs,
   public APIs have DocC comments, and `docs/` is updated if behavior or the protocol changed.
-  In phase 1 the repo isn't pushed, so every check the CI workflow runs passing locally stands in
-  for green CI.
 - Build against the defaults in the "Decisions and defaults" table. If one turns out to be wrong,
   stop and ask Jet. Never silently pick something else.
 
