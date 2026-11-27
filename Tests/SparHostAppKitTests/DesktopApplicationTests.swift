@@ -370,9 +370,16 @@
             NSApplication.shared.sendAction(Selector(action), to: host.webView, from: nil)
         }
 
-        /// Settles the page and Swift after an editing command.
-        private func settle() async throws {
-            try await Task.sleep(for: .milliseconds(150))
+        /// Whether `condition` holds within five seconds. An editing command reaches the page,
+        /// the pasteboard and Swift asynchronously, and on a busy machine slowly.
+        private func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
+            for _ in 0..<500 {
+                if try await condition() {
+                    return true
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return false
         }
 
         @Test func theEditMenusCommandsWorkInTextFields() async throws {
@@ -401,36 +408,31 @@
             window.isReleasedWhenClosed = false
             window.contentView = host.webView
             host.load()
-            for _ in 0..<400 where try await value(host) != "Ada" {
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            try #require(try await eventually { try await value(host) == "Ada" }, "the field")
             window.makeFirstResponder(host.webView)
             _ = try await run(host, "document.querySelector('input').focus();")
 
+            pasteboard.clearContents()
             send("selectAll:", to: host)
             send("copy:", to: host)
-            try await settle()
-            #expect(pasteboard.string(forType: .string) == "Ada", "copy")
+            #expect(try await eventually { pasteboard.string(forType: .string) == "Ada" }, "copy")
 
             send("selectAll:", to: host)
             send("cut:", to: host)
-            try await settle()
-            #expect(try await value(host) == "", "cut")
-            #expect(library.name == "", "the binding follows a cut")
+            #expect(try await eventually { try await value(host) == "" }, "cut")
+            #expect(try await eventually { library.name == "" }, "the binding follows a cut")
 
             pasteboard.clearContents()
             pasteboard.setString("Grace", forType: .string)
             send("paste:", to: host)
-            try await settle()
-            #expect(try await value(host) == "Grace", "paste")
-            #expect(library.name == "Grace", "the binding follows a paste")
+            #expect(try await eventually { try await value(host) == "Grace" }, "paste")
+            #expect(try await eventually { library.name == "Grace" }, "the binding follows a paste")
 
             // Undo isn't the web view's: the responder chain carries it up to the window, which
             // holds the undo manager WebKit registers its edits with.
             NSApplication.shared.sendAction(Selector(("undo:")), to: window, from: nil)
-            try await settle()
-            #expect(try await value(host) == "", "undo")
-            #expect(library.name == "", "the binding follows an undo")
+            #expect(try await eventually { try await value(host) == "" }, "undo")
+            #expect(try await eventually { library.name == "" }, "the binding follows an undo")
             window.close()
         }
     }
