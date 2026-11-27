@@ -59,7 +59,10 @@ let package = Package(
     dependencies: javaScriptKit + [
         // Software updates for packaged macOS apps, in SparUpdates only; Jet approved it for
         // that module.
-        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1")
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1"),
+        // Ed25519 for extension bundles' signatures off Apple's platforms, in SparBundleSigning
+        // only; Jet approved it for that. On Apple's platforms it's CryptoKit.
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.1.1"),
     ],
     targets: [
         // Framework modules. Dependencies only point downward.
@@ -84,9 +87,25 @@ let package = Package(
         // macOS (and later iOS) shows it in; SparHostAppKit is the macOS app around it.
         .target(
             name: "SparNative",
-            dependencies: ["SparCore", "SparRuntime", "SparProtocol", "SparDevTools", "SparMenus"],
+            dependencies: [
+                "SparCore", "SparRuntime", "SparProtocol", "SparDevTools", "SparMenus",
+                "SparBundleSigning",
+            ],
             resources: [.copy("Web")]),
         .target(name: "SparWebKit", dependencies: ["SparNative"]),
+        // How an extension bundle is sealed off Apple's platforms: every file's SHA-256, signed
+        // with the publisher's Ed25519 key. The hosts check it; `spar-sign` makes it.
+        .target(
+            name: "SparBundleSigning",
+            dependencies: [
+                // Native only: the browser checks extensions by their modules' hashes, and
+                // BoringSSL would double a Wasm app's size.
+                .product(
+                    name: "Crypto", package: "swift-crypto",
+                    condition: .when(platforms: [.macOS, .linux, .windows]))
+            ]),
+        .executableTarget(
+            name: "spar-sign", dependencies: ["SparBundleSigning"], path: "Tools/spar-sign"),
         // The menu bar's layout, which every host shows: the native hosts with their toolkits,
         // and the browser and Windows in the page.
         .target(name: "SparMenus", dependencies: ["SparCore", "SparRuntime", "SparDevTools"]),
@@ -178,24 +197,41 @@ let package = Package(
             dependencies: [
                 "SparDevTools", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol",
             ]),
+        .testTarget(name: "SparBundleSigningTests", dependencies: ["SparBundleSigning"]),
         .testTarget(
             name: "SparMenusTests",
             dependencies: ["SparMenus", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol"]),
         .testTarget(
-            name: "SparNativeTests", dependencies: ["SparNative", "SparCore", "SparRuntime"]),
+            name: "SparNativeTests",
+            dependencies: [
+                "SparNative", "SparCore", "SparRuntime", "SparBundleSigning",
+                .product(name: "Crypto", package: "swift-crypto"),
+            ]),
         .testTarget(
             name: "SparHostGTKTests",
             dependencies: [
-                "SparCore", "SparRuntime", "SparNative", "SparForms",
+                "SparCore", "SparRuntime", "SparNative", "SparForms", "SparBundleSigning",
+                .product(name: "Crypto", package: "swift-crypto"),
                 .target(name: "SparHostGTK", condition: .when(platforms: [.linux])),
             ] + gtkModule),
+        // The Linux host's scenarios that need an app's threading, each run as a process of
+        // its own by SparHostGTKTests, which finds it next to itself. It does nothing elsewhere.
+        .executableTarget(
+            name: "SparGtkScenarios",
+            dependencies: [
+                "SparCore", "SparRuntime", "SparNative", "SparBundleSigning",
+                .product(name: "Crypto", package: "swift-crypto"),
+                .target(name: "SparHostGTK", condition: .when(platforms: [.linux])),
+            ] + gtkModule,
+            path: "Tests/SparGtkScenarios"),
         // The Windows host's end-to-end scenarios, each run as a process of its own by
         // SparHostWin32Tests, which finds it next to itself: a test target that depended on it
         // would link its code in. It does nothing elsewhere.
         .executableTarget(
             name: "SparWin32Scenarios",
             dependencies: [
-                "SparCore", "SparRuntime", "SparNative", "SparForms",
+                "SparCore", "SparRuntime", "SparNative", "SparForms", "SparBundleSigning",
+                .product(name: "Crypto", package: "swift-crypto"),
                 .target(name: "SparHostWin32", condition: .when(platforms: [.windows])),
                 .target(name: "CWebView2", condition: .when(platforms: [.windows])),
             ],

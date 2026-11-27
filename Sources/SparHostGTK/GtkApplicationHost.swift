@@ -75,16 +75,29 @@
         package let plugins: [any FrameworkPlugin.Type]
         /// Each group's first window's saved placement.
         package let placements: WindowPlacements
+        /// The extensions every window's page can use, one helper each for the whole app.
+        package let extensions: DesktopExtensions
         /// The `GtkApplication`, registered.
         private let application: UnsafeMutableRawPointer
 
         package init(
             name: String, application: UnsafeMutableRawPointer,
-            plugins: [any FrameworkPlugin.Type] = [], placements: WindowPlacements, scene: any Scene
+            plugins: [any FrameworkPlugin.Type] = [], placements: WindowPlacements,
+            extensions: DesktopExtensions? = nil, scene: any Scene
         ) {
             self.application = application
             self.plugins = plugins
             self.placements = placements
+            // Shipped beside the app or installed in the user's data, sealed with its publisher's
+            // key (docs/extensions.md).
+            self.extensions =
+                extensions
+                ?? DesktopExtensions.forThisApp(
+                    named: name,
+                    report: { level, message in
+                        let label = level == .error ? "error" : "warning"
+                        FileHandle.standardError.write(Data("[Spar] \(label): \(message)\n".utf8))
+                    })
             let program = CommandLine.arguments.first.map {
                 URL(fileURLWithPath: $0).lastPathComponent
             }
@@ -178,6 +191,7 @@
             let groupID = group.groupID
             let window = GtkAppWindow(
                 application: gtkApplication, title: group.groupTitle, plugins: application.plugins,
+                extensions: application.extensions,
                 size: autosaves ? application.placements[groupID] : nil,
                 root: withWindowEnvironment(content, actions.values))
             self.window = window
@@ -255,12 +269,14 @@
         ///   - size: The size to open at; by default ``defaultSize``.
         package init(
             application: UnsafeMutableRawPointer?, title: String,
-            plugins: [any FrameworkPlugin.Type], size: SavedWindowPlacement? = nil, root: any View
+            plugins: [any FrameworkPlugin.Type], extensions: DesktopExtensions? = nil,
+            size: SavedWindowPlacement? = nil, root: any View
         ) {
             let focusedValues = self.focusedValues
             page = GtkPage(
                 server: PageServer(
-                    focusedValues: focusedValues, plugins: plugins, makeRoot: { root }))
+                    focusedValues: focusedValues, plugins: plugins, extensions: extensions,
+                    makeRoot: { root }))
             guard let window = spar_window_new(application) else {
                 fatalError("GTK couldn't make a window")
             }

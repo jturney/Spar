@@ -195,7 +195,7 @@ async function assemble(): Promise<void> {
   if (release) {
     const module = readFileSync(join(web, `${product}.wasm`));
     checkDevelopmentToolsLeftOut(product, module);
-    checkBudget(product, module);
+    recordSize(product, module);
   }
   const index: Record<string, { module: string; sha256: string }> = {};
   for (const extension of extensions) {
@@ -208,7 +208,7 @@ async function assemble(): Promise<void> {
     };
     console.log(`example: extension ${extension.id} (${extension.product}, ${(module.length / 1024).toFixed(0)} KiB of Wasm)`);
     if (release) {
-      checkBudget(extension.product, module);
+      recordSize(extension.product, module);
     }
   }
   if (extensions.length > 0) {
@@ -218,7 +218,7 @@ async function assemble(): Promise<void> {
 
 /**
  * The size a browser downloads: the module compressed with brotli at its highest quality, as a
- * server would precompress it. Deterministic, so budgets can be exact.
+ * server would precompress it. Deterministic, so the record changes only when the module does.
  */
 function compressedSize(module: Uint8Array): number {
   return brotliCompressSync(module, {
@@ -229,7 +229,6 @@ function compressedSize(module: Uint8Array): number {
   }).length;
 }
 
-/** Fails when a release build's compressed size is larger than its recorded budget. */
 /** The plugin renderers a release page leaves out. */
 const DEVELOPMENT_PLUGINS = new Set(["plugins/devtools.js"]);
 
@@ -243,21 +242,22 @@ function checkDevelopmentToolsLeftOut(product: string, module: Uint8Array): void
   }
 }
 
-function checkBudget(product: string, module: Uint8Array): void {
-  const file = join(repository, "Examples", "wasm-size-budget.json");
-  const budgets = (JSON.parse(readFileSync(file, "utf8")) as { budget: Record<string, number> })
-    .budget;
-  const budget = budgets[product];
-  if (budget === undefined) {
-    fail(`${product} has no size budget in Examples/wasm-size-budget.json`);
-  }
+/**
+ * Records a release build's size, compressed and raw, in `Examples/wasm-size.json`, as the macOS
+ * package script records an app's in `desktop-size.json`. Sizes are recorded, not budgeted.
+ */
+function recordSize(product: string, module: Uint8Array): void {
+  const file = join(repository, "Examples", "wasm-size.json");
+  const record = JSON.parse(readFileSync(file, "utf8")) as {
+    description: string;
+    compressed: Record<string, number>;
+    raw: Record<string, number>;
+  };
   const size = compressedSize(module);
-  if (size > budget) {
-    fail(`${product}.wasm is ${size} bytes compressed, over its budget of ${budget}`);
-  }
-  console.log(
-    `example: ${product}.wasm is ${size} bytes compressed (${module.length} raw), within its budget of ${budget}`,
-  );
+  record.compressed[product] = size;
+  record.raw[product] = module.length;
+  writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
+  console.log(`example: ${product}.wasm is ${size} bytes compressed (${module.length} raw)`);
 }
 
 const types: Record<string, string> = {

@@ -98,7 +98,7 @@ An exception thrown when the page hands an extension a message, such as a trap i
 
 ## On the desktop
 
-An extension is a bundle, `<id>.sparextension`, holding its helper executable and `manifest.json`:
+An extension is a bundle, `<id>.sparextension`, holding its helper executable and `manifest.json`; on macOS:
 
 ```text
 stamps.sparextension/
@@ -135,8 +135,40 @@ The helper knows each instance as `<window>-<session>`, since every page numbers
 It exits when its standard input closes, so it never outlives the app.
 If it exits while it's running, every slot it serves fails with the reason, such as `extension "stamps" was killed by signal 9`, and the app keeps working; a later slot for it fails at once.
 
+### On Linux and Windows
+
+No OS signature covers a folder there, so an extension bundle carries a Spar bundle signature instead, and the bundle is flat:
+
+```text
+stamps.sparextension/
+  manifest.json      { "id": "stamps", "protocol": [2, 2], "elements": ["card"], "executable": "Stamps.exe" }
+  Stamps.exe         the helper (Stamps on Linux)
+  signature.json     every other file's SHA-256, and the publisher's Ed25519 signature over that list
+```
+
+The list in `signature.json` names every file in the bundle but itself, by its path with `/` between folders, with its SHA-256; the signature is over a first line, `spar-bundle-signature-v1`, then one line per file, sorted by path, of its hash, two spaces and its path.
+A link, or anything else that isn't a file or a folder, is refused.
+
+The app is packaged with its publisher's public key, as `extensions.pub` beside its executable.
+Before the host interprets anything in a bundle, it checks that the signature is valid for the list with that key, and that the list names exactly the bundle's files, each with its contents' hash; then it reads the manifest, checks the protocol range, and launches the helper, as on macOS.
+The reasons name the extension and the problem: it isn't signed, isn't signed by this app's publisher, or has an invalid signature because a file was added, removed or changed after it was signed.
+An app packaged without a key runs no extensions, and says why, as an app signed ad hoc does on macOS.
+
+The host looks for extensions shipped with the app beside it, in `Extensions\` on Windows and in `../lib/<App>/extensions/` on Linux, then for those installed later in the user's data, `%LOCALAPPDATA%\<App>\Extensions\` on Windows and `$XDG_DATA_HOME/<App>/extensions/` (by default `~/.local/share/<App>/extensions/`) on Linux.
+
+`spar-sign`, a tool in the package, makes the keys and the signatures:
+
+```sh
+swift run spar-sign keys .build/extension-keys            # once; prints the public key
+swift run spar-sign sign stamps.sparextension .build/extension-keys/ed25519-private.key
+swift run spar-sign verify stamps.sparextension "$public_key"
+```
+
+The private key is base64 in a file only its owner reads, kept out of the repository.
+Unlike macOS, which checks a helper's signature again as it runs, the host checks the bundle just before it launches the helper: a process that can change the user's own extensions folder in between already runs as the user, and an extension shipped with the app is in its install folder, which the user can't change.
+
 ## Building them
 
 `npm run example -- <Product>` builds the extensions an example uses, listed in `Renderer/scripts/example.ts`, into the example's `web/extensions/<id>/`, and writes `web/extensions.json` with each module's SHA-256.
 Atlas uses Stamps.
-In release builds, each extension's compressed size is budgeted in `Examples/wasm-size-budget.json`, as an app's is.
+In release builds, each extension's compressed size is recorded in `Examples/wasm-size.json`, as an app's is.

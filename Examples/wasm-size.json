@@ -1,0 +1,19 @@
+{
+  "description": "Each example's release .wasm, built with the pinned wasm-opt: compressed with brotli at its highest quality, which is what a browser downloads, and raw. Recorded by `npm run example -- <Product> --release`, not budgeted.",
+  "compressed": {
+    "Counter": 1254193,
+    "FormDemo": 1294063,
+    "Atlas": 1260577,
+    "Stamps": 1255710,
+    "Ledger": 1306101,
+    "Workspace": 1334002
+  },
+  "raw": {
+    "Counter": 4720419,
+    "FormDemo": 4859103,
+    "Atlas": 4743232,
+    "Stamps": 4722973,
+    "Ledger": 4884897,
+    "Workspace": 4992889
+  }
+}

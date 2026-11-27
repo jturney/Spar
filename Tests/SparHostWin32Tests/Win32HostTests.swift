@@ -94,6 +94,10 @@
             try await run("the-menu-bar-covers-nothing")
         }
 
+        @Test func anExtensionRendersAndTellsTheApp() async throws {
+            try await run("an-extension-renders-and-tells-the-app")
+        }
+
         @Test func openAndSaveDialogsAnswerTheViewThatAsked() async throws {
             try await run("dialogs-answer-the-view-that-asked")
         }

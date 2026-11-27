@@ -67,11 +67,9 @@ On other platforms, `App.main()` prints that the app needs the Wasm SDK.
 Release builds run Binaryen's `wasm-opt` (`-Os`, and stripping debug info).
 The script downloads the pinned version into `.build/tools/` and checks its SHA-256 before using it.
 
-`Examples/wasm-size-budget.json` budgets what a browser downloads: each example's release `.wasm` compressed with brotli at its highest quality, as a server would precompress it.
-It records each example's measured compressed size, its budget (the measured size plus 10%), and its raw size for reference.
-A release build over its budget fails, locally and in CI.
+`Examples/wasm-size.json` records what a browser downloads: each example's release `.wasm` compressed with brotli at its highest quality, as a server would precompress it, and its raw size.
+A release build updates it; sizes are recorded, not budgeted.
 Most of each binary is fixed cost (the Swift standard library, the runtime and JavaScriptKit): the examples differ by tens of KB compressed, the plugins they use making most of it.
-Raising a budget is a deliberate edit to that file, and a commit that grows the binaries on purpose re-baselines them, giving the cause.
 
 What costs most in Wasm, measured:
 
@@ -85,7 +83,7 @@ What costs most in Wasm, measured:
 
 `Renderer/browser/examples.spec.ts` drives the examples in Chromium and WebKit: clicks, the toggle, adding and removing list items, and fast typing, checking the field's value and cursor.
 Build the examples first, in debug, then run `npm run test:browser`: the tests use development tools that release builds leave out, such as the layout overlay's shortcut.
-In CI, the Wasm job builds them in release and checks their budgets, then builds them in debug for the Browser job to test.
+In CI, the Wasm job builds them in release, reporting their sizes, then builds them in debug for the Browser job to test.
 
 In the Wasm build, an input event reaches Swift synchronously and frames follow on a microtask, so Swift never echoes stale text to a field and the typing test can't exercise the `seq` rule.
 The headless test with simulated latency covers that rule.

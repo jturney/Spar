@@ -1,6 +1,8 @@
 #if os(Windows)
     import CWebView2
+    import Crypto
     import Foundation
+    import SparBundleSigning
     import Observation
     import SparCore
     import SparForms
@@ -345,6 +347,7 @@
             "the-edit-menu-works-in-text-fields": editMenuWorks,
             "dialogs-answer-the-view-that-asked": dialogsAnswerTheViewThatAsked,
             "the-menu-bar-covers-nothing": menuBarCoversNothing,
+            "an-extension-renders-and-tells-the-app": extensionRendersAndTellsTheApp,
         ]
 
         private static let placementsFile = FileManager.default.temporaryDirectory
@@ -733,6 +736,102 @@
             spar_test_answer_file_dialog(typed(march))
             await click(window.window.page, "Save")
             await waitToShow(window, names("March.json"), check)
+            await closeAll(app, check)
+        }
+    }
+
+    private struct StampInput: Codable {
+        var city: String
+    }
+
+    private enum StampEvent: Codable {
+        case stamped(city: String)
+    }
+
+    /// An app with a Stamps card, which shows what it reports.
+    private struct Passport: View {
+        @State private var status = "none"
+        @State private var last = "none"
+
+        var body: some View {
+            VStack {
+                Text("status: \(status)")
+                Text("last stamp: \(last)")
+                ExtensionView(
+                    "stamps/card", input: StampInput(city: "Kyoto"),
+                    onStatus: { (value: ExtensionStatus) in
+                        switch value {
+                        case .loading: status = "loading"
+                        case .ready: status = "ready"
+                        case .failed(let reason): status = "failed: \(reason)"
+                        }
+                    },
+                    onEvent: { (event: StampEvent) in
+                        if case .stamped(let city) = event {
+                            last = city
+                        }
+                    }
+                )
+                .frame(height: 120)
+            }
+        }
+    }
+
+    private struct PassportScene: Scene {
+        var body: some Scene {
+            WindowGroup("Passport", id: "spar-test-passport") { Passport() }
+        }
+    }
+
+    @MainActor
+    extension Scenarios {
+        static func extensionRendersAndTellsTheApp(_ check: Check) async {
+            // A flat bundle of the real Stamps helper, signed with a key of the scenario's own.
+            guard let products = Bundle.main.executableURL?.deletingLastPathComponent() else {
+                return check.expect(false, "no executable folder")
+            }
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent(
+                    "spar-win32-extensions-\(UUID().uuidString)", isDirectory: true)
+            let bundle = directory.appendingPathComponent("stamps.sparextension", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let extensions: DesktopExtensions
+            do {
+                try FileManager.default.createDirectory(
+                    at: bundle, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(
+                    at: products.appendingPathComponent("Stamps.exe"),
+                    to: bundle.appendingPathComponent("Stamps.exe"))
+                try Data(
+                    #"{"id":"stamps","protocol":[2,2],"elements":["card"],"executable":"Stamps.exe"}"#
+                        .utf8
+                ).write(to: bundle.appendingPathComponent("manifest.json"))
+                let key = Curve25519.Signing.PrivateKey()
+                _ = try BundleSigning.sign(bundle, with: key)
+                extensions = DesktopExtensions(
+                    directories: [directory],
+                    trust: BundleSignatureTrust(
+                        key: try BundlePublicKey(
+                            base64: key.publicKey.rawRepresentation.base64EncodedString())),
+                    report: { _, message in print("[scenario] extensions: \(message)") })
+            } catch {
+                return check.expect(false, "couldn't make the signed bundle: \(error)")
+            }
+            let app = Win32DesktopApplication(
+                name: "Test", placements: WindowPlacements(file: nil), userData: userDataFolder,
+                extensions: extensions, scene: PassportScene())
+            guard let window = app.openInitialWindow() else {
+                return check.expect(false, "no window")
+            }
+            await waitToShow(window, "status: ready", check)
+            await waitToShow(window, "Passport: Kyoto", check)
+            check.expect(extensions.launchCount == 1, "launched \(extensions.launchCount) times")
+            // The card's button, inside the instance's own root, tells the app.
+            _ = await evaluate(
+                window.window.page,
+                "[...document.querySelectorAll('[data-spar-extension] button')].find((b) => b.innerText.trim() === 'Stamp').click(); 'ok'"
+            )
+            await waitToShow(window, "last stamp: Kyoto", check)
             await closeAll(app, check)
         }
     }

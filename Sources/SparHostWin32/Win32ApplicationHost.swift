@@ -47,17 +47,30 @@
         package let placements: WindowPlacements
         /// Where WebView2 keeps the app's profile.
         package let userData: URL
+        /// The extensions every window's page can use, one helper each for the whole app.
+        package let extensions: DesktopExtensions
         /// Called when the app's last window has closed; the app quits.
         package var onLastWindowClosed: @MainActor () -> Void = {}
 
         package init(
             name: String, plugins: [any FrameworkPlugin.Type] = [],
-            placements: WindowPlacements, userData: URL, scene: any Scene
+            placements: WindowPlacements, userData: URL, extensions: DesktopExtensions? = nil,
+            scene: any Scene
         ) {
             self.name = name
             self.plugins = plugins
             self.placements = placements
             self.userData = userData
+            // Shipped beside the app or installed in the user's data, sealed with its publisher's
+            // key (docs/extensions.md).
+            self.extensions =
+                extensions
+                ?? DesktopExtensions.forThisApp(
+                    named: name,
+                    report: { level, message in
+                        let label = level == .error ? "error" : "warning"
+                        FileHandle.standardError.write(Data("[Spar] \(label): \(message)\n".utf8))
+                    })
             scenes = SceneContents(scene)
         }
 
@@ -175,7 +188,7 @@
                 })
             let window = Win32AppWindow(
                 title: group.groupTitle, plugins: application.plugins,
-                userData: application.userData,
+                extensions: application.extensions, userData: application.userData,
                 placement: autosaves ? application.placements[groupID] : nil,
                 root: withMenuBar(menuBar, withWindowEnvironment(content, actions.values)))
             self.window = window
@@ -250,7 +263,8 @@
         ///   - placement: Where to open, and whether maximized; by default, where Windows
         ///     places a new window, at ``defaultSize``.
         package init(
-            title: String, plugins: [any FrameworkPlugin.Type], userData: URL,
+            title: String, plugins: [any FrameworkPlugin.Type],
+            extensions: DesktopExtensions? = nil, userData: URL,
             placement: SavedWindowPlacement? = nil, root: any View
         ) {
             number = Self.nextNumber
@@ -269,7 +283,8 @@
             let focusedValues = self.focusedValues
             page = Win32Page(
                 server: PageServer(
-                    focusedValues: focusedValues, plugins: plugins, makeRoot: { root }),
+                    focusedValues: focusedValues, plugins: plugins, extensions: extensions,
+                    makeRoot: { root }),
                 window: handle, userData: userData)
             Self.windows[number] = self
             spar_win_follow_theme(handle)

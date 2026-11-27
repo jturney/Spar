@@ -4,15 +4,64 @@
 
 #if !os(WASI)
     import Foundation
+    import SparBundleSigning
     import SparProtocol
     import SparRuntime
 
     /// Decides whether a native host may run an extension bundle: on macOS by its code signature,
-    /// on other platforms by their own means.
+    /// elsewhere by a Spar bundle signature with the app's publisher's key.
     package protocol ExtensionTrust {
         /// Why the bundle can't be trusted, or `nil` when it can. Nothing in the bundle has been
         /// read yet: the check must cover the helper and its manifest.
         func problem(with bundle: URL, name: String) -> String?
+    }
+
+    /// Trusts the extension bundles sealed with the app's publisher's key: off Apple's platforms,
+    /// where no OS signature covers a folder (`docs/extensions.md`).
+    package struct BundleSignatureTrust: ExtensionTrust {
+        let key: BundlePublicKey
+
+        package init(key: BundlePublicKey) {
+            self.key = key
+        }
+
+        package func problem(with bundle: URL, name: String) -> String? {
+            key.problem(with: bundle).map { "\(name) \($0)" }
+        }
+    }
+
+    /// How an extension bundle is laid out: as macOS's code signing needs it, or flat elsewhere.
+    package enum ExtensionBundleLayout: Sendable {
+        /// `Contents/Resources/manifest.json` and the helper in `Contents/MacOS/`.
+        case contents
+        /// `manifest.json` and the helper side by side.
+        case flat
+
+        /// This platform's.
+        package static var native: ExtensionBundleLayout {
+            #if os(macOS)
+                .contents
+            #else
+                .flat
+            #endif
+        }
+
+        func manifestFolder(in bundle: URL) -> URL {
+            switch self {
+            case .contents:
+                bundle.appendingPathComponent("Contents/Resources", isDirectory: true)
+            case .flat: bundle
+            }
+        }
+
+        func helper(named name: String, in bundle: URL) -> URL {
+            switch self {
+            case .contents:
+                bundle.appendingPathComponent("Contents/MacOS", isDirectory: true)
+                    .appendingPathComponent(name)
+            case .flat: bundle.appendingPathComponent(name)
+            }
+        }
     }
 
     /// Trusts no extension, for a host that can't check them; each is refused with the reason.
@@ -34,17 +83,20 @@
     /// the helper knows each instance as `<host>-<session>`, since every page numbers its own
     /// sessions.
     ///
-    /// An extension is a bundle `<id>.sparextension`, in one of the host's extension directories:
-    /// its helper in `Contents/MacOS/` and its `manifest.json` in `Contents/Resources/`, so the
-    /// bundle's signature covers both. Before reading the manifest, the host asks its
-    /// ``ExtensionTrust``, on macOS whether the bundle is signed by the app's own team; then it
-    /// checks the manifest's protocol range against its own.
+    /// An extension is a bundle `<id>.sparextension`, in one of the host's extension directories,
+    /// holding its helper and its `manifest.json`, so the bundle's signature covers both: on
+    /// macOS in `Contents/MacOS/` and `Contents/Resources/`, elsewhere side by side. Before
+    /// reading the manifest, the host asks its ``ExtensionTrust``: on macOS whether the bundle is
+    /// signed by the app's own team, elsewhere whether it's sealed with the app's publisher's
+    /// key; then it checks the manifest's protocol range against its own.
     @MainActor
     package final class DesktopExtensions {
         /// The folders searched for extensions, in order.
         let directories: [URL]
         /// Decides which extension bundles may run.
         let trust: any ExtensionTrust
+        /// Where a bundle keeps its manifest and helper.
+        let layout: ExtensionBundleLayout
         private let report: @MainActor (RendererConnection.Level, String) -> Void
 
         /// A host's page: where its sessions' frames go, and how a session's stream ends, with
@@ -72,10 +124,12 @@
 
         package init(
             directories: [URL], trust: any ExtensionTrust,
+            layout: ExtensionBundleLayout = .native,
             report: @escaping @MainActor (RendererConnection.Level, String) -> Void
         ) {
             self.directories = directories
             self.trust = trust
+            self.layout = layout
             self.report = report
             // A write to a helper that has just exited must fail, not kill the app. Windows has
             // no SIGPIPE: there the write fails on its own.
@@ -166,11 +220,8 @@
             if let problem = trust.problem(with: folder, name: name) {
                 return .failure(.refused(problem))
             }
-            let contents = folder.appendingPathComponent("Contents", isDirectory: true)
             let manifest: Manifest
-            switch Manifest.read(
-                from: contents.appendingPathComponent("Resources", isDirectory: true), id: id)
-            {
+            switch Manifest.read(from: layout.manifestFolder(in: folder), id: id) {
             case .success(let read): manifest = read
             case .failure(let failure): return .failure(failure)
             }
@@ -182,8 +233,7 @@
                             + "\(manifest.protocolVersions.upperBound), but this app speaks \(version)"
                     ))
             }
-            let executable = contents.appendingPathComponent("MacOS", isDirectory: true)
-                .appendingPathComponent(manifest.executable)
+            let executable = layout.helper(named: manifest.executable, in: folder)
             let helper: Helper
             do {
                 helper = try Helper(id: id, executable: executable)
@@ -451,6 +501,70 @@
             if process.isRunning {
                 process.terminate()
             }
+        }
+    }
+    extension DesktopExtensions {
+        /// The name of the publisher's key file beside an app's executable, off Apple's platforms.
+        package static let publicKeyFile = "extensions.pub"
+
+        /// The extensions an app off Apple's platforms can use: shipped with it (`Extensions`
+        /// beside its executable on Windows, `../lib/<app>/extensions` on Linux), or installed
+        /// later in the user's data folder; trusted when they're sealed with the publisher's key,
+        /// which the app is packaged with as `extensions.pub` beside its executable.
+        package static func forThisApp(
+            named name: String, executable: URL? = Bundle.main.executableURL,
+            environment: [String: String] = ProcessInfo.processInfo.environment,
+            report: @escaping @MainActor (RendererConnection.Level, String) -> Void
+        ) -> DesktopExtensions {
+            let folder = executable?.deletingLastPathComponent()
+            var directories: [URL] = []
+            #if os(Windows)
+                if let folder {
+                    directories.append(
+                        folder.appendingPathComponent("Extensions", isDirectory: true))
+                }
+                if let local = environment["LOCALAPPDATA"], !local.isEmpty {
+                    directories.append(
+                        URL(fileURLWithPath: local, isDirectory: true)
+                            .appendingPathComponent(name, isDirectory: true)
+                            .appendingPathComponent("Extensions", isDirectory: true))
+                }
+            #else
+                if let folder {
+                    directories.append(
+                        folder.deletingLastPathComponent()
+                            .appendingPathComponent("lib/\(name)/extensions", isDirectory: true))
+                }
+                let data: URL? =
+                    if let home = environment["XDG_DATA_HOME"], home.hasPrefix("/") {
+                        URL(fileURLWithPath: home, isDirectory: true)
+                    } else if let home = environment["HOME"], !home.isEmpty {
+                        URL(fileURLWithPath: home, isDirectory: true)
+                            .appendingPathComponent(".local/share", isDirectory: true)
+                    } else {
+                        nil
+                    }
+                if let data {
+                    directories.append(
+                        data.appendingPathComponent("\(name)/extensions", isDirectory: true))
+                }
+            #endif
+            let trust: any ExtensionTrust
+            if let keyFile = folder?.appendingPathComponent(publicKeyFile),
+                let text = try? String(contentsOf: keyFile, encoding: .utf8)
+            {
+                if let key = try? BundlePublicKey(base64: text) {
+                    trust = BundleSignatureTrust(key: key)
+                } else {
+                    trust = NoExtensionTrust(
+                        "this app's publisher key (\(publicKeyFile)) isn't an Ed25519 key")
+                }
+            } else {
+                trust = NoExtensionTrust(
+                    "this app has no publisher key beside it (\(publicKeyFile)), so it can't check extensions"
+                )
+            }
+            return DesktopExtensions(directories: directories, trust: trust, report: report)
         }
     }
 #endif

@@ -21,6 +21,7 @@ CI fails if the Swift compiler it runs does not match `.swift-version`.
 | Swift SDK for WebAssembly | 6.4.2, SHA-256 `83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5` | `.github/workflows/ci.yml` |
 | Binaryen `wasm-opt` | version_133, SHA-256 pinned per platform | `Renderer/scripts/example.ts` |
 | Wasm link settings | a 1 MB stack placed first in memory | `Examples/wasm-toolset.json`, passed with `--toolset` |
+| swift-crypto | 5.1.1 (Ed25519 for extension bundles' signatures off Apple's platforms; CryptoKit on them) | `Package.swift` |
 | WebView2 SDK | 1.0.4314.35, SHA-256 `90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4` (Windows host only) | `scripts/fetch-webview2.ps1` |
 
 ## Installing Swift
@@ -48,6 +49,13 @@ Install Swift with swift.org's Windows installer for the version in `.swift-vers
 The Windows host builds against Microsoft's WebView2 SDK, which isn't kept in the repo: run `pwsh scripts/fetch-webview2.ps1` once, and again after its pin changes.
 It downloads the pinned NuGet package, checks its SHA-256, and keeps the headers, the loader DLL for x64 and arm64, and Microsoft's license and notices in `Vendor/WebView2`, which git ignores.
 Building on Windows leaves out JavaScriptKit, whose build plugin doesn't compile there; nothing builds for WebAssembly from Windows.
+Visual Studio 18's C++ library refuses any clang older than 22, and Swift 6.4.2's is 21, while swift-crypto's BoringSSL has C++ files; so build with Microsoft's switch for that check, until a Swift release brings clang 22:
+
+```
+swift build -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+```
+
+A package that uses Spar on Windows needs the switch too.
 
 ## Changing a version
 

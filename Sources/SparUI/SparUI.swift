@@ -109,13 +109,12 @@ extension Extension {
     /// Runs the extension on the current platform's backend.
     ///
     /// In WebAssembly, the module serves every instance of its elements that the page opens. On
-    /// macOS and Linux, it's the helper process the desktop host launches, serving the instances
-    /// over its standard input and output. Windows' host comes later; there, `main()` prints how
-    /// to build the extension instead.
+    /// macOS, Linux and Windows, it's the helper process the desktop host launches, serving the
+    /// instances over its standard input and output.
     @MainActor public static func main() {
         #if os(WASI)
             WasmExtensionHost.run(Self.self)
-        #elseif os(macOS) || os(Linux)
+        #elseif os(macOS) || os(Linux) || os(Windows)
             ExtensionHelper.run(Self.self)
         #else
             print(

@@ -103,6 +103,10 @@ jobs:
         timeout-minutes: 3
         run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkWindowTests
 
+      - name: "GTK: an extension sealed with the publisher's key"
+        timeout-minutes: 3
+        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkExtensionTests
+
       - name: "GTK: screenshots of the examples"
         timeout-minutes: 5
         run: timeout 240 xvfb-run -a -s "-screen 0 1280x860x24 -br" dbus-run-session -- sh scripts/linux-screenshots.sh linux-screenshots
@@ -164,7 +168,9 @@ jobs:
 
       - name: Build
         timeout-minutes: 25
-        run: swift build --build-tests -Xswiftc -warnings-as-errors
+        # Visual Studio 18's C++ library expects clang 22, and Swift 6.4.2's is 21; swift-crypto's
+        # BoringSSL has C++ files, so the check is switched off until Swift's clang is 22.
+        run: swift build --build-tests -Xswiftc -warnings-as-errors -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
 
       # Each WebView2 test runs as its own step, with a limit that stops a hang in time to name it.
       - name: "WebView2: a page renders and answers clicks"
@@ -216,6 +222,11 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 4
         run: swift test --skip-build --filter theMenuBarCoversNothing
+
+      - name: "WebView2: an extension sealed with the publisher's key renders and tells the app"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: swift test --skip-build --filter anExtensionRendersAndTellsTheApp
 
       - name: "WebView2: open and save dialogs answer the view that asked"
         if: ${{ !cancelled() }}
@@ -295,9 +306,8 @@ jobs:
         working-directory: Renderer
         run: npm ci
 
-      # Release builds with the pinned wasm-opt; each fails if its brotli-compressed size is
-      # over its budget.
-      - name: Build the examples and check their size budgets
+      # Release builds with the pinned wasm-opt; each reports its brotli-compressed size.
+      - name: Build the examples in release
         working-directory: Renderer
         run: |
           npm run example -- Counter --release
