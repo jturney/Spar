@@ -7,7 +7,12 @@
 @_exported import SparRuntime
 
 #if os(WASI)
+    import SparMenus
     import SparWasm
+
+    #if DEBUG
+        import SparDevTools
+    #endif
 #elseif os(macOS)
     import SparHostAppKit
     import SparNative
@@ -62,7 +67,24 @@ extension App {
                 print("[Spar] error: \(Self.self) has no WindowGroup without a value type to show")
                 return
             }
-            WasmHost.run(plugins: Self.plugins) { group.makeView(for: nil) ?? EmptyView() }
+            let name = Self.appName
+            WasmHost.run(plugins: Self.plugins) { runtime in
+                let content = group.makeView(for: nil) ?? EmptyView()
+                guard !scenes.commandSources.isEmpty else { return content }
+                // The app's commands, in a menu bar the page shows if the app asks; hidden, their
+                // shortcuts still work.
+                let page = KeyWindowValues()
+                page.store = runtime.focusedValues
+                page.history = runtime.navigationHistory
+                page.layoutOverlay = runtime.layoutOverlay
+                #if DEBUG
+                    page.graphInspector = { GraphInspector.of(runtime) }
+                #endif
+                let bar = CommandsMenuBar(
+                    appName: name, commandSources: scenes.commandSources, platform: .web,
+                    keyWindow: page, isShown: scenes.browserMenuBar == .visible)
+                return withMenuBar(bar, content)
+            }
         #elseif os(macOS)
             DesktopApplication.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #elseif os(Linux)

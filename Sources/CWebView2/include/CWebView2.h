@@ -32,9 +32,6 @@ typedef struct spar_wv2_callbacks {
     void (*message)(void *context, const char *text, const char *json);
     /// Whether the page may navigate to `uri`; 0 cancels the navigation.
     int (*allows)(void *context, const char *uri);
-    /// A key the web view offers the app before handling it, with the modifiers held as it was
-    /// pressed (`SPAR_KEY_*`): return 1 to take it.
-    int (*accelerator)(void *context, uint32_t virtual_key, uint32_t modifiers, int is_key_down);
     /// The browser or renderer process failed, of the given kind.
     void (*process_failed)(void *context, int32_t kind);
 } spar_wv2_callbacks;
@@ -117,44 +114,13 @@ enum {
     SPAR_WM_SETFOCUS = 0x0007,
     SPAR_WM_CLOSE = 0x0010,
     SPAR_WM_DESTROY = 0x0002,
-    SPAR_WM_COMMAND = 0x0111,
     SPAR_WM_SETTINGCHANGE = 0x001A,
 };
 
-// MARK: Menus
-
-/// The modifiers held with a key.
-enum { SPAR_KEY_CONTROL = 1, SPAR_KEY_SHIFT = 2, SPAR_KEY_ALT = 4 };
-
-/// The modifiers held now.
-uint32_t spar_key_modifiers(void);
-
-/// The virtual key that types `character` on the current keyboard layout, or 0 when none does.
-uint32_t spar_virtual_key(uint32_t character);
+// MARK: The About box
 
 /// Shows the app's About box over `window`.
 void spar_win_about(void *window, const char *name);
-
-/// A menu bar, or a menu to put in one.
-void *spar_menu_new(int is_bar);
-/// Appends a command, sent to the window as WM_COMMAND with `identifier`. `shortcut` is shown
-/// after the title, as Windows menus show it, or NULL.
-void spar_menu_append(
-    void *menu, uint32_t identifier, const char *title, const char *shortcut, int enabled,
-    int checked);
-void spar_menu_append_separator(void *menu);
-/// Appends `submenu` under `title`; the menu owns it from then on.
-void spar_menu_append_submenu(void *menu, const char *title, void *submenu);
-/// Gives the window `bar`, destroying the bar it had.
-void spar_win_set_menu(void *window, void *bar);
-
-// For tests: a window's menu bar as text, one line per item: each menu's title, then its items
-// indented, with "-" for a separator, and "[x]" for checked and "(off)" for disabled ones, and
-// each item's command identifier. Free with `spar_free`.
-char *spar_win_describe_menu(void *window);
-
-/// For tests: chooses a menu item, as Windows reports it, with WM_COMMAND.
-void spar_win_command(void *window, uint32_t identifier);
 
 // MARK: File dialogs
 

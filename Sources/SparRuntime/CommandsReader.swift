@@ -16,6 +16,9 @@ package struct MenuItemDescription {
     package var title: String
     package var shortcut: KeyboardShortcut?
     package var isEnabled: Bool
+    /// Whether the page shows the shortcut without taking its key: for editing commands, whose
+    /// keys the page handles itself, better than a command sent for them.
+    package var showsShortcutOnly = false
 
     package init(kind: Kind, title: String, shortcut: KeyboardShortcut?, isEnabled: Bool) {
         self.kind = kind

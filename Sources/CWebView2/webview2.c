@@ -620,24 +620,6 @@ static HRESULT resource_requested(void *data, void *sender, void *raw) {
     return S_OK;
 }
 
-static HRESULT accelerator_pressed(void *data, void *sender, void *raw) {
-    Page *page = data;
-    ICoreWebView2AcceleratorKeyPressedEventArgs *args = raw;
-    if (page->closed || !page->callbacks.accelerator) {
-        return S_OK;
-    }
-    COREWEBVIEW2_KEY_EVENT_KIND kind;
-    UINT key = 0;
-    if (FAILED(args->lpVtbl->get_KeyEventKind(args, &kind)) || FAILED(args->lpVtbl->get_VirtualKey(args, &key))) {
-        return S_OK;
-    }
-    int down = kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
-    if (page->callbacks.accelerator(page->callbacks.context, key, spar_key_modifiers(), down)) {
-        args->lpVtbl->put_Handled(args, TRUE);
-    }
-    return S_OK;
-}
-
 static HRESULT process_failed(void *data, void *sender, void *raw) {
     Page *page = data;
     ICoreWebView2ProcessFailedEventArgs *args = raw;
@@ -705,10 +687,6 @@ static HRESULT controller_created(void *data, HRESULT result, void *value) {
     view->lpVtbl->AddWebResourceRequestedFilter(view, L"app://*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
     handler = page_handler(page, &IID_ICoreWebView2ProcessFailedEventHandler, process_failed);
     view->lpVtbl->add_ProcessFailed(view, (ICoreWebView2ProcessFailedEventHandler *)handler, &token);
-    handler_release(handler);
-    handler = page_handler(page, &IID_ICoreWebView2AcceleratorKeyPressedEventHandler, accelerator_pressed);
-    controller->lpVtbl->add_AcceleratorKeyPressed(
-        controller, (ICoreWebView2AcceleratorKeyPressedEventHandler *)handler, &token);
     handler_release(handler);
 
     spar_wv2_fit(page);
@@ -1118,23 +1096,7 @@ void spar_win_set_placement(void *window, int x, int y, int width, int height, i
     SetWindowPlacement(window, &placement);
 }
 
-// MARK: Menus
-
-uint32_t spar_key_modifiers(void) {
-    uint32_t modifiers = 0;
-    if (GetKeyState(VK_CONTROL) & 0x8000) modifiers |= SPAR_KEY_CONTROL;
-    if (GetKeyState(VK_SHIFT) & 0x8000) modifiers |= SPAR_KEY_SHIFT;
-    if (GetKeyState(VK_MENU) & 0x8000) modifiers |= SPAR_KEY_ALT;
-    return modifiers;
-}
-
-uint32_t spar_virtual_key(uint32_t character) {
-    if (character > 0xFFFF) {
-        return 0;
-    }
-    SHORT scan = VkKeyScanW((WCHAR)character);
-    return scan == -1 ? 0 : (uint32_t)(scan & 0xFF);
-}
+// MARK: The About box
 
 void spar_win_about(void *window, const char *name) {
     size_t length = strlen(name) + 7;
@@ -1146,83 +1108,6 @@ void spar_win_about(void *window, const char *name) {
     free(caption);
     free(text);
     free(title);
-}
-
-void *spar_menu_new(int is_bar) { return is_bar ? CreateMenu() : CreatePopupMenu(); }
-
-void spar_menu_append(
-    void *menu, uint32_t identifier, const char *title, const char *shortcut, int enabled,
-    int checked) {
-    size_t length = strlen(title) + (shortcut ? strlen(shortcut) + 1 : 0) + 1;
-    char *text = malloc(length);
-    snprintf(text, length, shortcut ? "%s\t%s" : "%s", title, shortcut);
-    WCHAR *label = wide(text);
-    free(text);
-    UINT flags = MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED) | (checked ? MF_CHECKED : MF_UNCHECKED);
-    AppendMenuW(menu, flags, identifier, label);
-    free(label);
-}
-
-void spar_menu_append_separator(void *menu) { AppendMenuW(menu, MF_SEPARATOR, 0, NULL); }
-
-void spar_menu_append_submenu(void *menu, const char *title, void *submenu) {
-    WCHAR *label = wide(title);
-    AppendMenuW(menu, MF_POPUP | MF_STRING, (UINT_PTR)submenu, label);
-    free(label);
-}
-
-void spar_win_set_menu(void *window, void *bar) {
-    HMENU old = GetMenu(window);
-    SetMenu(window, bar);
-    if (old && old != bar) {
-        DestroyMenu(old);
-    }
-    DrawMenuBar(window);
-}
-
-static void describe_menu(HMENU menu, int depth, char **text, size_t *length) {
-    int count = GetMenuItemCount(menu);
-    for (int i = 0; i < count; i++) {
-        WCHAR label[256] = {0};
-        MENUITEMINFOW info = {0};
-        info.cbSize = sizeof info;
-        info.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_SUBMENU | MIIM_STRING;
-        info.dwTypeData = label;
-        info.cch = 255;
-        GetMenuItemInfoW(menu, i, TRUE, &info);
-        char *title = narrow(label);
-        char line[512];
-        if (info.fType & MFT_SEPARATOR) {
-            snprintf(line, sizeof line, "%*s-\n", depth * 2, "");
-        } else {
-            snprintf(
-                line, sizeof line, "%*s%s%s%s #%u\n", depth * 2, "", title,
-                (info.fState & MFS_CHECKED) ? " [x]" : "",
-                (info.fState & MFS_DISABLED) ? " (off)" : "", info.wID);
-        }
-        free(title);
-        size_t more = strlen(line);
-        *text = realloc(*text, *length + more + 1);
-        memcpy(*text + *length, line, more + 1);
-        *length += more;
-        if (info.hSubMenu) {
-            describe_menu(info.hSubMenu, depth + 1, text, length);
-        }
-    }
-}
-
-char *spar_win_describe_menu(void *window) {
-    char *text = calloc(1, 1);
-    size_t length = 0;
-    HMENU bar = GetMenu(window);
-    if (bar) {
-        describe_menu(bar, 0, &text, &length);
-    }
-    return text;
-}
-
-void spar_win_command(void *window, uint32_t identifier) {
-    SendMessageW(window, WM_COMMAND, MAKEWPARAM(identifier, 0), 0);
 }
 
 // MARK: File dialogs

@@ -19,7 +19,7 @@ public final class Runtime {
     private let scheduler: any FrameScheduler
     private var frameRequested = false
     /// Where views publish `.focusedSceneValue`s and titles.
-    private let focusedValues: FocusedValueStore
+    package let focusedValues: FocusedValueStore
     /// The title last written to the root.
     private var publishedTitle: String?
 

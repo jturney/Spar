@@ -1,27 +1,27 @@
 {
   "description": "Upper limits, in bytes, for each example's release .wasm built with the pinned wasm-opt, compressed with brotli at its highest quality, which is what a browser downloads. Set at the measured size plus 10%; raising one is a deliberate change, and a commit that grows a binary on purpose re-baselines it.",
   "measured": {
-    "Counter": 1234000,
-    "FormDemo": 1276256,
-    "Atlas": 1242149,
-    "Stamps": 1235250,
-    "Ledger": 1285417,
-    "Workspace": 1313440
+    "Counter": 1254074,
+    "FormDemo": 1294063,
+    "Atlas": 1260577,
+    "Stamps": 1255710,
+    "Ledger": 1306101,
+    "Workspace": 1334002
   },
   "budget": {
-    "Counter": 1357824,
-    "FormDemo": 1403904,
-    "Atlas": 1367040,
-    "Stamps": 1358848,
-    "Ledger": 1414144,
-    "Workspace": 1444864
+    "Counter": 1380352,
+    "FormDemo": 1424384,
+    "Atlas": 1387520,
+    "Stamps": 1381376,
+    "Ledger": 1437696,
+    "Workspace": 1468416
   },
   "raw": {
-    "Counter": 4656794,
-    "FormDemo": 4795628,
-    "Atlas": 4679719,
-    "Stamps": 4660075,
-    "Ledger": 4821430,
-    "Workspace": 4929325
+    "Counter": 4720326,
+    "FormDemo": 4859103,
+    "Atlas": 4743232,
+    "Stamps": 4722973,
+    "Ledger": 4884897,
+    "Workspace": 4992889
   }
 }

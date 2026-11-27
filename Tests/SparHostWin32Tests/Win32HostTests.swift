@@ -90,6 +90,10 @@
             try await run("the-edit-menu-works-in-text-fields")
         }
 
+        @Test func theMenuBarCoversNothing() async throws {
+            try await run("the-menu-bar-covers-nothing")
+        }
+
         @Test func openAndSaveDialogsAnswerTheViewThatAsked() async throws {
             try await run("dialogs-answer-the-view-that-asked")
         }

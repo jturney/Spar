@@ -32,10 +32,27 @@ Commands read the app's models, not `@State`.
 To act on the frontmost window, a window's views publish values with `.focusedSceneValue(\.document, document)`, and commands read them with `@FocusedValue(\.document) var document`, using a `FocusedValueKey` and a property on `FocusedValues` as SwiftUI does.
 The menu bar reads the key window's values under the same tracking, so commands follow both the values and which window is key.
 When several views in a window publish the same key, the most recently mounted one's value is current, and when it goes, the earlier one's comes back; publishing an equal value doesn't rebuild the menus.
-In the browser, which has no menu bar, `.focusedSceneValue` does nothing.
 
 The standard menus are always there: the app menu (About, Hide, Hide Others, Show All, Quit), File (Close, with the `.newItem` and `.saveItem` groups), Edit (Undo, Redo, Cut, Copy, Paste, Select All), Window (Minimize, Zoom, Bring All to Front), and Help when it has commands.
 The Edit commands work in text fields, and the Swift binding follows each one.
+
+### Menus in the browser
+
+A browser has no menu bar of its own, so the page draws one when the app asks with `.browserMenuBar(.visible)` on a scene:
+
+```swift
+WindowGroup("Mail") { ContentView() }
+    .commands { MailCommands() }
+    .browserMenuBar(.visible)
+```
+
+The bar holds only the app's own commands: the browser has its own Close, editing, and back and forward, so there's no File menu unless the app adds to `.newItem` or `.saveItem`, and no Edit, Go, Window or About.
+It's built from the same layout as the desktop's menu bars, as views whose body reads the commands, so titles, enabled states and checkmarks follow the app's models, and its commands read the page's focused values.
+By default (`.automatic`, and `.hidden`) the bar isn't shown, and the commands' keyboard shortcuts still work.
+A shortcut the browser keeps for itself, such as Control or Command with N, T or W, never reaches the page.
+
+The bar is fixed across the top of the page, and the root keeps its height free above the app's content.
+Its menus are `Menu`s in a `role="menubar"` element, which the renderer opens and moves through itself: the arrow keys move along the bar and through a menu, and choosing a command gives the focus back to where it was before the bar, so a command acts where the user was.
 
 ## Navigation
 
@@ -100,12 +117,11 @@ On Windows, a Spar app runs in Win32 windows with WebView2, the Edge web view bu
 Scenes, windows, menus, panels and the Edit menu behave as on macOS and Linux, with Windows' conventions:
 
 - The menu bar has no app menu: File ends with Exit, with no shortcut of its own, since Alt+F4 is the system's, and About is in Help; there's no Window menu.
-- Shortcuts use Ctrl, as on Linux, and show after each item's title as Windows menus show them, such as "Ctrl+Shift+D".
-  A command's shortcut works while the page has the keyboard: WebView2 offers each key to the app before handling it, and the app matches it by the virtual key the user's keyboard layout gives the shortcut's character.
-  The page keeps its own editing keys, such as Ctrl+C.
-- WebView2 has no editing API, so the Edit menu's items reach the page as DevTools key events that carry their editing command.
-- Each window has a menu bar of its own, built from the same layout; the title bar is dark when the system's apps are.
-  The menu bar stays light in dark mode for now: Windows has no supported dark menu bar.
+- The menu bar is drawn in the page, as in the browser, so it follows the system's dark mode as the title bar does: Windows has no supported dark mode for its classic menu bar.
+  It's the same layout and the same renderer menus as the browser's bar, with Windows' standard menus, and every command's shortcut works in the page.
+  Shortcuts use Ctrl, as on Linux, and show after each item's title as Windows menus show them, such as "Ctrl+Shift+D".
+- Alt or F10 moves into the bar, and again back to where the focus was; Alt and a menu's letter, the first of its title no menu before it took, opens that menu.
+- The page keeps its own editing keys, such as Ctrl+C; WebView2 has no editing API, so the Edit menu's items reach the page as DevTools key events that carry their editing command, after the renderer has put the focus back where the user was.
 - Windows can place windows, so a group's first window saves its position too, in `windows.json` in the app's directory under `%LOCALAPPDATA%`, beside WebView2's profile.
 - The open and save panels are the system's file dialogs.
 
@@ -129,7 +145,7 @@ Each native host is a thin layer over a core every platform shares:
   `App.main()` runs `DesktopApplication` on macOS.
 - **`GtkPage`** and **`GtkDesktopApplication`** (`SparHostGTK`) are the Linux host: a WebKitGTK web view, and the GTK windows, menu bar and file dialogs around it.
   `App.main()` runs `GtkApplicationHost` on Linux.
-- **`Win32Page`** and **`Win32DesktopApplication`** (`SparHostWin32`) are the Windows host: a WebView2 web view through the `CWebView2` shim, and the Win32 windows, menu bars and file dialogs around it.
+- **`Win32Page`** and **`Win32DesktopApplication`** (`SparHostWin32`) are the Windows host: a WebView2 web view through the `CWebView2` shim, and the Win32 windows and file dialogs around it, with each window's menu bar drawn in its page.
   `App.main()` runs `Win32ApplicationHost` on Windows.
 - **`RendererConnection`** (`SparRuntime`) is the transport-neutral half: it waits for `hello`, checks the protocol version, mounts the app, dispatches events, and reports renderer errors.
   The Wasm bridge uses the same connection, so the handshake can't differ between backends.
@@ -214,8 +230,8 @@ Each runs in a CI step of its own with a time limit:
 - a page renders and answers clicks, navigates nowhere else (`window.open` included), and takes typing, toggles, lists, sheets and a plugin's fields;
 - the Counter app, started as its own process, becomes ready on the message loop;
 - groups open windows, a value finds its window, views open and close windows through their environment, a group's first window reopens where it was, and the title and the Go menu follow the stack;
-- the menus follow Windows' conventions and the model, choosing an item runs its command, and a command's shortcut works through the keys WebView2 offers, while the page keeps Ctrl+C;
-- the Edit menu's Select All, Cut, Paste, Undo and Redo act on a text field, with the binding following;
+- the page's menu bar follows Windows' conventions and the model, with Alt and F10, choosing an item runs its command, and a command's shortcut works, while the page keeps Ctrl+C;
+- the Edit menu's Select All, Cut, Paste, Undo and Redo, chosen from the page's bar, act on the text field the user was in, with the binding following;
 - the open and save dialogs answer the view that asked: a helper thread operates the real dialogs through UI Automation, as assistive technology does, typing a path and pressing Open or Save, or pressing Cancel.
 
 `scripts/windows-screenshots.ps1` captures the examples' windows in light and dark, and CI uploads them for review.

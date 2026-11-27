@@ -297,6 +297,18 @@ package protocol CommandsSceneProtocol {
     func makeCommands() -> any Commands
 }
 
+/// A scene whose browser menu bar is shown or not.
+@MainActor
+package protocol BrowserMenuBarSceneProtocol {
+    var baseScene: any Scene { get }
+    var menuBarVisibility: Visibility { get }
+}
+
+extension BrowserMenuBarScene: BrowserMenuBarSceneProtocol {
+    package var baseScene: any Scene { base }
+    package var menuBarVisibility: Visibility { visibility }
+}
+
 extension CommandsScene: CommandsSceneProtocol {
     package var baseScene: any Scene { base }
     package func makeCommands() -> any Commands { content() }

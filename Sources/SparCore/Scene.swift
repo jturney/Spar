@@ -121,3 +121,36 @@ extension Scene {
         CommandsScene(base: self, content: content)
     }
 }
+
+/// Whether something is shown, as an app asks: shown, hidden, or as the platform decides.
+public enum Visibility: Hashable, Sendable {
+    /// As the platform decides.
+    case automatic
+    /// Shown.
+    case visible
+    /// Hidden.
+    case hidden
+}
+
+/// A scene whose menu bar the browser shows or not. Apply it with
+/// ``Scene/browserMenuBar(_:)``.
+public struct BrowserMenuBarScene<Base: Scene>: Scene {
+    package let base: Base
+    package let visibility: Visibility
+
+    /// Primitive scenes have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+extension Scene {
+    /// Shows the app's menus as a menu bar across the top of the page, in the browser.
+    ///
+    /// A browser has no menu bar of its own, so by default (`.automatic`, and `.hidden`) the
+    /// page shows none, and the commands' keyboard shortcuts still work. With `.visible`, the
+    /// app's own menus are drawn above its content, from its ``Scene/commands(content:)``; the
+    /// browser's own commands, such as closing the page, editing and going back, stay the
+    /// browser's. The desktop hosts show their own menu bars and ignore this.
+    public func browserMenuBar(_ visibility: Visibility) -> BrowserMenuBarScene<Self> {
+        BrowserMenuBarScene(base: self, visibility: visibility)
+    }
+}

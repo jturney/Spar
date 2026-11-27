@@ -7,8 +7,14 @@ import SparProtocol
 @MainActor
 func elementRendering(
     for view: any View, extraClasses: [String], isDisabled: Bool = false,
-    focus: Binding<Bool>? = nil, shortcut: KeyboardShortcut? = nil
+    focus: Binding<Bool>? = nil, shortcut: KeyboardShortcut? = nil,
+    platform: RendererPlatform = .apple
 ) -> ElementRendering? {
+    if let menu = menuRendering(
+        for: view, extraClasses: extraClasses, isDisabled: isDisabled, platform: platform)
+    {
+        return menu
+    }
     guard
         var rendering = baseRendering(for: view, extraClasses: extraClasses, isDisabled: isDisabled)
     else { return nil }

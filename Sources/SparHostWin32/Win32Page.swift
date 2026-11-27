@@ -46,7 +46,6 @@
             callbacks.request = Self.request
             callbacks.message = Self.message
             callbacks.allows = Self.allows
-            callbacks.accelerator = Self.accelerator
             callbacks.process_failed = Self.processFailed
             page = spar_wv2_page_new(window, userData.path, &callbacks)
             server.attach(self)
@@ -228,21 +227,6 @@
                     pages[number]?.server.allows(url) == true ? 1 : 0
                 }
             }
-
-        private static let accelerator:
-            @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, Int32) -> Int32 = {
-                context, key, modifiers, isDown in
-                let number = Int(bitPattern: context)
-                return MainActor.assumeIsolated {
-                    guard let page = pages[number], isDown != 0 else { return 0 }
-                    return page.onAccelerator?(key, modifiers) == true ? 1 : 0
-                }
-            }
-
-        /// Offered each key the web view would handle itself, such as Ctrl and a letter, with
-        /// the modifiers held (`SPAR_KEY_*`); returns whether the app takes it, as a menu's
-        /// shortcut.
-        package var onAccelerator: (@MainActor (_ key: UInt32, _ modifiers: UInt32) -> Bool)?
 
         /// Runs an editing command, such as `copy` or `undo`, in the page, as its keys would:
         /// WebView2 has no editing API, so it goes through DevTools as a key event that carries

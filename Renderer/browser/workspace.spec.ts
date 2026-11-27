@@ -156,6 +156,43 @@ test("Workspace: shortcuts add a station and remove it after confirming", async 
   expect(problems).toEqual([]);
 });
 
+test("Workspace: the page's menu bar holds the Station menu, which follows the selection", async ({ page }) => {
+  const problems = await openExample(page, "Workspace", "Choose a station");
+  const bar = page.getByRole("menubar");
+  await expect(bar).toBeVisible();
+  // The bar covers nothing: the sidebar and the detail start below it.
+  const barBottom = ((await bar.boundingBox())?.y ?? 0) + ((await bar.boundingBox())?.height ?? 0);
+  for (const text of ["Stations", "Choose a station"]) {
+    const top = (await page.getByText(text, { exact: true }).first().boundingBox())?.y ?? 0;
+    expect(top).toBeGreaterThanOrEqual(barBottom);
+  }
+  // The app's own menus, and Debug in a debug build: the browser has its own File, Edit and
+  // history.
+  await expect(bar.getByRole("button").first()).toHaveText("Station");
+  for (const name of ["File", "Edit", "Go", "Window"]) {
+    await expect(bar.getByRole("button", { name, exact: true })).toHaveCount(0);
+  }
+  const station = bar.getByRole("button", { name: "Station" });
+  await station.click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem")).toHaveText([/^New Station/, /^Edit Station…/, /^Remove Station…/]);
+  await expect(menu.getByRole("menuitem", { name: /^Edit Station…/ })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+
+  // With a station chosen, its commands name it and are available.
+  await openStation(page, "Basalt Gap");
+  await station.click();
+  await expect(menu.getByRole("menuitem", { name: /^Edit Basalt Gap…/ })).not.toHaveAttribute("aria-disabled", "true");
+
+  // Choosing New Station opens the sheet, as its shortcut does.
+  await menu.getByRole("menuitem", { name: /^New Station/ }).click();
+  await expect(menu).toBeHidden();
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Name" })).toHaveValue("New Station 1");
+  expect(problems).toEqual([]);
+});
+
 for (const scheme of ["light", "dark"] as const) {
   test(`Workspace: a station's screen, ${scheme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });

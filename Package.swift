@@ -71,6 +71,7 @@ let package = Package(
             dependencies: [
                 "SparCore", "SparRuntime",
                 .target(name: "SparWasm", condition: .when(platforms: [.wasi])),
+                .target(name: "SparMenus", condition: .when(platforms: [.wasi])),
                 .target(
                     name: "SparNative", condition: .when(platforms: [.macOS, .linux, .windows])),
                 .target(name: "SparHostAppKit", condition: .when(platforms: [.macOS])),
@@ -83,9 +84,12 @@ let package = Package(
         // macOS (and later iOS) shows it in; SparHostAppKit is the macOS app around it.
         .target(
             name: "SparNative",
-            dependencies: ["SparCore", "SparRuntime", "SparProtocol", "SparDevTools"],
+            dependencies: ["SparCore", "SparRuntime", "SparProtocol", "SparDevTools", "SparMenus"],
             resources: [.copy("Web")]),
         .target(name: "SparWebKit", dependencies: ["SparNative"]),
+        // The menu bar's layout, which every host shows: the native hosts with their toolkits,
+        // and the browser and Windows in the page.
+        .target(name: "SparMenus", dependencies: ["SparCore", "SparRuntime", "SparDevTools"]),
         // The Linux host: GTK 4 and WebKitGTK 6.0, through the CGtk module above.
         .target(
             name: "SparHostGTK",
@@ -135,7 +139,7 @@ let package = Package(
         .target(name: "SparCharts", dependencies: ["SparCore", "SparRuntime", "SparProtocol"]),
         .target(
             name: "SparWasm",
-            dependencies: ["SparRuntime", "SparProtocol", "SparDevTools"] + wasmBridge),
+            dependencies: ["SparRuntime", "SparProtocol", "SparDevTools", "SparMenus"] + wasmBridge),
 
         // Examples.
         .executableTarget(name: "Counter", dependencies: ["SparUI"], path: "Examples/Counter"),
@@ -174,6 +178,9 @@ let package = Package(
             dependencies: [
                 "SparDevTools", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol",
             ]),
+        .testTarget(
+            name: "SparMenusTests",
+            dependencies: ["SparMenus", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol"]),
         .testTarget(
             name: "SparNativeTests", dependencies: ["SparNative", "SparCore", "SparRuntime"]),
         .testTarget(

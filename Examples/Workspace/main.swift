@@ -445,7 +445,7 @@ struct WorkspaceView: View {
     }
 }
 
-/// The Station menu, on the desktop.
+/// The Station menu: in the desktop's menu bar, and in the page's in the browser.
 struct StationCommands: Commands {
     let workspace: Workspace
 
@@ -479,5 +479,6 @@ struct WorkspaceApp: App {
                 StationCommands(workspace: workspace)
                 UpdateCommands()
             }
+            .browserMenuBar(.visible)
     }
 }

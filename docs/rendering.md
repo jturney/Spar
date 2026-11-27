@@ -15,6 +15,11 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `Button` | `button`, holding its label | `spar-button` | `type="button"` | `click` runs the action |
 | `Toggle` | `button` with one text node | `spar-toggle` | `type="button"`, `role="switch"`, `aria-checked` | `click` flips the binding |
 | `Divider` | `div` | `spar-divider` | `role="separator"`; it spans the stack it's in | none |
+| `Menu` | `div`, `display: contents`, holding its button and then its menu | `spar-menu-anchor` | none | none |
+| a `Menu`'s button | `button`, holding the label | `spar-button spar-menu-button` | `type="button"`, `aria-haspopup="menu"`, `aria-expanded`, which the renderer keeps | none; the renderer opens the menu |
+| a `Menu`'s menu | `div`, right after the button | `spar-menu` | `role="menu"`, `popover="auto"` | none |
+| a `Menu`'s command | `button`, holding a title and a `span.spar-menu-shortcut` when the command has one | `spar-menu-item` | `type="button"`, `role="menuitem"`, or `role="menuitemcheckbox"` and `aria-checked` for a `Toggle`; `aria-disabled="true"` when disabled | `click` runs it, only while it's available |
+| a `Menu`'s `Divider` | `div` | `spar-menu-separator` | `role="separator"` | none |
 | `TextField` | `input` | `spar-textfield` | `type="text"`, and the prompt as both `placeholder` and `aria-label`, so the field keeps its accessible name once text is typed; the value is sent with `setInputValue` | `input` writes the binding |
 | `.padding` | `div`, holding the content | `spar-padding` | `padding-block-start`, `padding-inline-end`, `padding-block-end`, `padding-inline-start` for the chosen edges, as a length or `var(--spar-space-4)` | none |
 | `.frame` | `div`, holding the content | `spar-frame spar-frame-<alignment>`, plus `spar-capped-h` or `spar-capped-v` for a finite maximum | `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height` as given; an infinite maximum sends none | none |
@@ -22,6 +27,10 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 The frame alignment classes are `top-leading`, `top`, `top-trailing`, `leading`, `center`, `trailing`, `bottom-leading`, `bottom` and `bottom-trailing`.
 A control inside `.disabled(true)` gets the `disabled` attribute, and Swift also ignores any event that arrives for it; disabling anywhere above a control disables it, and `.disabled(false)` below can't undo that.
 `.keyboardShortcut` on a button is both a page shortcut (see "Keyboard shortcuts" below) and, in a menu, the command's key equivalent.
+A `Menu`'s content is commands, read as a menu bar reads them: buttons, toggles and dividers, through any structure.
+An available command's shortcut is a page shortcut while the menu is on screen, and the item shows it after its title: `⇧⌘D` on Apple's platforms and `Ctrl+Shift+D` elsewhere.
+`.disabled(true)` on a `Menu` greys out every command in it.
+The renderer opens, moves through and closes menus itself; "Menus" in `docs/protocol.md` is the contract.
 Every element that is flexible also has `spar-fill-h`, `spar-fill-v` or both, after its other classes; `docs/layout.md` gives the rules.
 An element's first `setClass` comes after its children are created, so it already holds the flexibility classes.
 

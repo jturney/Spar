@@ -199,6 +199,24 @@ A `cancel` listener on a dialog takes over Escape: the renderer calls `preventDe
 The browser therefore never closes a dialog by itself, even on a repeated Escape, which Chromium would otherwise honor; Swift decides, and calls `close`.
 An Escape that ends an input method's composition stays with the field.
 
+**Menus.** The renderer opens, moves through and closes menus itself, the way a browser handles a `<select>`; Swift sends their structure, in ARIA's terms, and hears only the choices, as `click` events on the items.
+A menu stays open or closed in the page alone: no op opens it and no message reports it.
+
+- A menu is an element with `role="menu"` and the `popover` attribute (`auto`), right after its button, a `button` with `aria-haspopup="menu"`.
+- Its items have `role="menuitem"`, or `role="menuitemcheckbox"` with `aria-checked`; `aria-disabled="true"` makes an item unavailable.
+  The renderer skips an unavailable item and stops a click on it before any listener, so Swift never hears it.
+- A click, Enter, Space or Down on the button opens the menu below the button (above it when there's no room below), sets the button's `aria-expanded` to `true`, and focuses the first available item; Up opens it at the last.
+- In an open menu, Down, Up, Home and End move between available items, wrapping around, and a letter moves to the next item whose text starts with it.
+  Enter or Space chooses the focused item.
+- Choosing an item closes the menu, moves the focus, and then sends the item's `click`: to the menu's button, or, in a menu bar, to what had the focus before the bar, so that a command such as Copy acts where the user was.
+- Escape closes the menu and focuses its button; Tab closes it and moves on; a click outside closes it, as an `auto` popover does.
+- A `role="menubar"` element holds menu buttons.
+  Left and Right move between them, and in an open menu they open the next menu instead; Home and End go to the first and last.
+  With a menu open, pointing at another of the bar's buttons opens its menu.
+- The bar's `aria-keyshortcuts` may name `F10` and `Alt`: each moves the focus into the bar, and again back to where it was, as Escape on one of its buttons does.
+  A menu button's `aria-keyshortcuts` may name `Alt+` and a letter, which opens its menu.
+  In an app's session these keys work anywhere in the page; in an extension instance's, only inside its root.
+
 **History.** `pushHistory(url, index)` and `replaceHistory(url, index)` take a string and an integer (`invalidValue` otherwise).
 They call `history.pushState` and `history.replaceState` with the URL and the state `{ spar: index }`.
 A `popstate` listener on the root is attached to the window, and forwards the state's index in `value`, so Swift restores its own record of that entry rather than reading the URL.
@@ -281,5 +299,5 @@ The renderer rejects frames with a version it doesn't support and sends an `erro
 New ops or fields mean a version bump.
 Swift doesn't send patches until it has the `hello` message.
 
-**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`; then plugin elements as custom elements, calls to their own methods, the `pluginLoadFailed` error, and `hello`'s `plugins` as the loadable namespaces; then extension instance sessions: `hello`'s `instance` and `element`, the `input` and `end` messages, and `emitEvent`; then `value` for any custom event whose `detail` is a string; then `hello`'s `platform`, which decides what a shortcut's `.command` means; then motion: the `animate` and `leave` ops, the `left` message, and `data-spar-transition`.
+**v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`; then plugin elements as custom elements, calls to their own methods, the `pluginLoadFailed` error, and `hello`'s `plugins` as the loadable namespaces; then extension instance sessions: `hello`'s `instance` and `element`, the `input` and `end` messages, and `emitEvent`; then `value` for any custom event whose `detail` is a string; then `hello`'s `platform`, which decides what a shortcut's `.command` means; then motion: the `animate` and `leave` ops, the `left` message, and `data-spar-transition`; then menus, which the renderer opens and moves through itself from their ARIA structure.
 v2 stays open through phase 2, collecting that phase's additions, and is frozen when phase 2 ends.

@@ -212,6 +212,11 @@ jobs:
         timeout-minutes: 4
         run: swift test --skip-build --filter "theEditMenuWorksInTextFields"
 
+      - name: "WebView2: the menu bar covers nothing"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: swift test --skip-build --filter theMenuBarCoversNothing
+
       - name: "WebView2: open and save dialogs answer the view that asked"
         if: ${{ !cancelled() }}
         timeout-minutes: 4
@@ -342,7 +347,7 @@ jobs:
         run: npm ci
 
       - name: Install browsers
-        run: npx playwright install --with-deps chromium webkit
+        run: npx playwright install --with-deps chromium webkit firefox
 
       - name: Build
         run: npm run build

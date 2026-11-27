@@ -7,6 +7,7 @@
  */
 import { eventMessage, type InputState } from "./events.ts";
 import { type Op, ProtocolError, type Value } from "./protocol.ts";
+import { Menus } from "./menus.ts";
 import { Motion } from "./motion.ts";
 import { LayoutOverlay } from "./overlay.ts";
 import { type PluginRegistry, pluginTag } from "./registry.ts";
@@ -175,6 +176,8 @@ export class Session {
   private readonly rootStyles = new Set<string>();
   /** Animated segments, entering and leaving elements. */
   private readonly motion: Motion;
+  /** The menus in this session's root, which the renderer opens and moves through itself. */
+  private readonly menus: Menus;
 
   constructor(
     root: Element,
@@ -190,6 +193,7 @@ export class Session {
     this.slots = embedding === undefined ? slots : undefined;
     this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
     this.motion = new Motion({ send }, root);
+    this.menus = new Menus(root, embedding === undefined);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
     // return the focus; the clicked element stands in.
     this.clickListener = (event) => {
@@ -230,6 +234,7 @@ export class Session {
     }
     this.document.removeEventListener("click", this.clickListener, true);
     this.motion.close();
+    this.menus.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();

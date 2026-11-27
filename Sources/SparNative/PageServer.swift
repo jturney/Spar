@@ -7,6 +7,9 @@
     import SparCore
     import SparRuntime
 
+    // The menu bar's layout, which every native host shows, comes with SparNative.
+    @_exported import SparMenus
+
     #if DEBUG
         import SparDevTools
     #endif

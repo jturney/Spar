@@ -227,6 +227,8 @@ final class ViewGraph: DependencyReader {
     var plugins = PluginRegistry()
     /// Plugin kinds already warned about, so each is reported once.
     private var warnedPluginKinds: Set<String> = []
+    /// The renderings' warnings already reported.
+    private var warnedRenderings: Set<String> = []
     /// Shortcuts the runtime handles itself, by name, such as the layout overlay's; they work
     /// whatever is on the page.
     var builtinShortcuts: [String: @MainActor () -> Void] = [:] {
@@ -579,8 +581,11 @@ final class ViewGraph: DependencyReader {
         }
         if let rendering = elementRendering(
             for: view, extraClasses: classes, isDisabled: context.isDisabled,
-            focus: context.focus, shortcut: context.shortcut)
+            focus: context.focus, shortcut: context.shortcut, platform: platform)
         {
+            for warning in rendering.warnings where warnedRenderings.insert(warning).inserted {
+                warn(warning)
+            }
             return .element(withTransition(rendering, context.transition))
         }
         if let tuple = view as? any TupleViewProtocol {

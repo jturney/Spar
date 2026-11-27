@@ -30,6 +30,6 @@ extension Never: View {
 ///
 /// The runtime renders primitive views directly and never evaluates their bodies, so reaching
 /// this is a bug in the caller, not a recoverable condition.
-func primitiveBody<V>(of type: V.Type) -> Never {
+package func primitiveBody<V>(of type: V.Type) -> Never {
     preconditionFailure("\(V.self) is a primitive view; its body is never evaluated")
 }

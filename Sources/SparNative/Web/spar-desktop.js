@@ -74,6 +74,406 @@ function valueOf(element) {
   return typeof value === "string" ? value : "";
 }
 
+// src/menus.ts
+var MENU_BUTTON = 'button[aria-haspopup="menu"]';
+var ITEM = '[role="menuitem"], [role="menuitemcheckbox"]';
+function menuOf(button) {
+  const next = button.nextElementSibling;
+  return next?.getAttribute("role") === "menu" ? next : null;
+}
+function isElement(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+function isFocusable(target) {
+  return isElement(target) && typeof target.focus === "function";
+}
+function isDisabled(item) {
+  return item.getAttribute("aria-disabled") === "true" || item.hasAttribute("disabled");
+}
+function enabledItems(menu) {
+  return [...menu.querySelectorAll(ITEM)].filter((item) => !isDisabled(item));
+}
+function keyShortcuts(element) {
+  return (element.getAttribute("aria-keyshortcuts") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+}
+var Menus = class {
+  root;
+  document;
+  /** The menu that's open, and the button it belongs to. */
+  open = null;
+  /** What had the focus before it moved into a menu bar, where a choice gives it back. */
+  returnFocus = null;
+  /** Set while the renderer clicks a chosen item itself, so its own click isn't a new choice. */
+  choosing = false;
+  /** Whether Alt went down with no other key since, so its release moves into the menu bar. */
+  altAlone = false;
+  listeners = [];
+  /** Whether F10 and Alt reach the menu bar from anywhere in the document. */
+  documentKeys;
+  /**
+   * @param documentKeys Whether F10 and Alt reach a menu bar from anywhere in the document, as
+   *   they do in an app's session; an extension instance's menus listen only within its root.
+   */
+  constructor(root2, documentKeys) {
+    this.root = root2;
+    this.document = root2.ownerDocument;
+    this.documentKeys = documentKeys;
+    this.listen(root2, "click", (event) => this.click(event), true);
+    this.listen(root2, "focusin", (event) => this.focusin(event), true);
+    this.listen(root2, "pointerover", (event) => this.pointerover(event), true);
+    const keys = documentKeys ? this.document : root2;
+    this.listen(keys, "keydown", (event) => this.keydown(event), true);
+    this.listen(keys, "keyup", (event) => this.keyup(event), true);
+    this.listen(this.root, "toggle", (event) => this.toggled(event), true);
+  }
+  /** Removes every listener, as the session closes. */
+  close() {
+    for (const [target, type, listener, capture] of this.listeners) {
+      target.removeEventListener(type, listener, capture);
+    }
+    this.listeners.length = 0;
+  }
+  listen(target, type, listener, capture) {
+    target.addEventListener(type, listener, capture);
+    this.listeners.push([target, type, listener, capture]);
+  }
+  inRoot(target) {
+    return isElement(target) && this.root.contains(target);
+  }
+  barOf(element) {
+    return element.closest('[role="menubar"]');
+  }
+  barButtons(bar) {
+    return [...bar.querySelectorAll(MENU_BUTTON)].filter((button) => this.barOf(button) === bar);
+  }
+  // MARK: Opening and closing
+  openMenu(button, focus) {
+    const menu = menuOf(button);
+    if (menu === null) {
+      return;
+    }
+    if (this.open?.button === button) {
+      if (focus !== "none") {
+        this.focusItem(menu, focus);
+      }
+      return;
+    }
+    this.closeMenu("none");
+    this.open = { button, menu };
+    button.setAttribute("aria-expanded", "true");
+    if (!menu.hasAttribute("tabindex")) {
+      menu.tabIndex = -1;
+    }
+    menu.showPopover?.();
+    this.place(button, menu);
+    if (focus === "none") {
+      menu.focus({ preventScroll: true });
+    } else {
+      this.focusItem(menu, focus);
+    }
+  }
+  /** Puts the menu below its button, inside the window: anchor positioning isn't everywhere. */
+  place(button, menu) {
+    const anchor = button.getBoundingClientRect();
+    const view = this.document.defaultView;
+    const width = view?.innerWidth ?? 0;
+    const height = view?.innerHeight ?? 0;
+    menu.style.position = "fixed";
+    menu.style.margin = "0";
+    const size = menu.getBoundingClientRect();
+    const left = Math.max(0, Math.min(anchor.left, width - size.width));
+    const below = anchor.bottom;
+    const top = below + size.height <= height || anchor.top < size.height ? below : anchor.top - size.height;
+    menu.style.left = `${left}px`;
+    menu.style.top = `${Math.max(0, top)}px`;
+  }
+  /**
+   * Closes the open menu, and moves the focus: to its button, or to what had the focus before
+   * the menu bar, or nowhere.
+   */
+  closeMenu(focus) {
+    const open = this.open;
+    if (open === null) {
+      return;
+    }
+    this.open = null;
+    open.button.setAttribute("aria-expanded", "false");
+    if (open.menu.matches(":popover-open")) {
+      open.menu.hidePopover?.();
+    }
+    if (focus === "button") {
+      open.button.focus();
+    } else if (focus === "return") {
+      const target = this.returnFocus;
+      this.returnFocus = null;
+      if (target !== null && target.isConnected) {
+        target.focus();
+      } else {
+        open.button.focus();
+      }
+    }
+  }
+  focusItem(menu, which) {
+    const items = enabledItems(menu);
+    (which === "first" ? items[0] : items.at(-1))?.focus();
+  }
+  /** Chooses an item: the menu closes, the focus goes back where it was, and Swift hears a click. */
+  choose(item) {
+    if (isDisabled(item)) {
+      return;
+    }
+    const inBar = this.open !== null && this.barOf(this.open.button) !== null;
+    this.closeMenu(inBar ? "return" : "button");
+    this.choosing = true;
+    try {
+      item.click();
+    } finally {
+      this.choosing = false;
+    }
+  }
+  // MARK: Events
+  click(event) {
+    const target = event.target;
+    if (!this.inRoot(target)) {
+      return;
+    }
+    const button = target.closest(MENU_BUTTON);
+    if (button !== null && this.root.contains(button)) {
+      if (this.open?.button === button) {
+        this.closeMenu("button");
+      } else {
+        if (this.barOf(button) !== null && !this.barOf(button).contains(this.document.activeElement)) {
+          this.rememberFocus();
+        }
+        this.openMenu(button, "first");
+      }
+      return;
+    }
+    const item = target.closest(ITEM);
+    if (item !== null && !this.choosing && this.open?.menu.contains(item)) {
+      if (isDisabled(item)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      const inBar = this.barOf(this.open.button) !== null;
+      this.closeMenu(inBar ? "return" : "button");
+    }
+  }
+  rememberFocus() {
+    const active = this.document.activeElement;
+    this.returnFocus = isFocusable(active) && active !== this.document.body ? active : null;
+  }
+  focusin(event) {
+    const target = event.target;
+    if (!this.inRoot(target)) {
+      return;
+    }
+    const bar = this.barOf(target);
+    const from = event.relatedTarget;
+    if (bar !== null && !(isElement(from) && bar.contains(from)) && this.open === null) {
+      if (isFocusable(from) && from.closest('[role="menu"]') === null) {
+        this.returnFocus = from;
+      }
+    }
+  }
+  pointerover(event) {
+    const open = this.open;
+    if (open === null || !this.inRoot(event.target)) {
+      return;
+    }
+    const button = event.target.closest(MENU_BUTTON);
+    const bar = this.barOf(open.button);
+    if (button !== null && button !== open.button && bar !== null && this.barOf(button) === bar) {
+      this.openMenu(button, "none");
+    }
+  }
+  toggled(event) {
+    const open = this.open;
+    if (open !== null && event.target === open.menu && event.newState === "closed") {
+      const active = this.document.activeElement;
+      const focusInside = active === null || active === this.document.body || open.menu.contains(active);
+      this.open = null;
+      open.button.setAttribute("aria-expanded", "false");
+      if (focusInside) {
+        open.button.focus();
+      }
+    }
+  }
+  keyup(event) {
+    if (event.key === "Alt" && this.altAlone) {
+      this.altAlone = false;
+      const bar = this.barWithKey("alt");
+      if (bar !== null) {
+        event.preventDefault();
+        this.toggleBarFocus(bar);
+      }
+    }
+  }
+  /** The menu bar whose `aria-keyshortcuts` names `key`. */
+  barWithKey(key) {
+    for (const bar of this.root.querySelectorAll('[role="menubar"]')) {
+      if (keyShortcuts(bar).includes(key)) {
+        return bar;
+      }
+    }
+    return null;
+  }
+  /** Moves the focus into the menu bar, or back out of it when it's there. */
+  toggleBarFocus(bar) {
+    if (bar.contains(this.document.activeElement)) {
+      this.closeMenu("none");
+      const target = this.returnFocus;
+      this.returnFocus = null;
+      target?.focus();
+      return;
+    }
+    this.rememberFocus();
+    this.barButtons(bar)[0]?.focus();
+  }
+  keydown(event) {
+    this.altAlone = event.key === "Alt" && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    if (!this.documentKeys && !this.inRoot(event.target)) {
+      return;
+    }
+    if (event.key === "F10" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      const bar = this.barWithKey("f10");
+      if (bar !== null) {
+        event.preventDefault();
+        this.toggleBarFocus(bar);
+        return;
+      }
+    }
+    if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.length === 1) {
+      const shortcut = `alt+${event.key.toLowerCase()}`;
+      for (const button2 of this.root.querySelectorAll(MENU_BUTTON)) {
+        if (keyShortcuts(button2).includes(shortcut)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (this.barOf(button2) !== null && !this.barOf(button2).contains(this.document.activeElement)) {
+            this.rememberFocus();
+          }
+          this.openMenu(button2, "first");
+          return;
+        }
+      }
+    }
+    const target = event.target;
+    if (!isElement(target)) {
+      return;
+    }
+    const open = this.open;
+    if (open !== null && open.menu.contains(target)) {
+      this.menuKey(event, open);
+      return;
+    }
+    const button = target.closest(MENU_BUTTON);
+    if (button !== null && button !== void 0 && this.root.contains(button)) {
+      this.buttonKey(event, button);
+    }
+  }
+  /** A key on a menu's button, or on a menu bar's. */
+  buttonKey(event, button) {
+    const bar = this.barOf(button);
+    switch (event.key) {
+      case "Enter":
+      case " ":
+      case "ArrowDown":
+        event.preventDefault();
+        this.openMenu(button, "first");
+        return;
+      case "ArrowUp":
+        event.preventDefault();
+        this.openMenu(button, "last");
+        return;
+      case "Escape":
+        if (bar !== null && this.returnFocus !== null) {
+          event.preventDefault();
+          this.toggleBarFocus(bar);
+        }
+        return;
+    }
+    if (bar !== null) {
+      const buttons = this.barButtons(bar);
+      const index = buttons.indexOf(button);
+      const next = (offset) => buttons[(index + offset + buttons.length) % buttons.length];
+      const move = { ArrowRight: next(1), ArrowLeft: next(-1), Home: buttons[0], End: buttons.at(-1) }[event.key];
+      if (move !== void 0) {
+        event.preventDefault();
+        move.focus();
+      }
+    }
+  }
+  /** A key inside an open menu. */
+  menuKey(event, open) {
+    const items = enabledItems(open.menu);
+    const current = items.indexOf(this.document.activeElement);
+    const focusAt = (index) => items[(index + items.length) % items.length]?.focus();
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        focusAt(current + 1);
+        return;
+      case "ArrowUp":
+        event.preventDefault();
+        focusAt(current < 0 ? -1 : current - 1);
+        return;
+      case "Home":
+        event.preventDefault();
+        focusAt(0);
+        return;
+      case "End":
+        event.preventDefault();
+        focusAt(-1);
+        return;
+      case "Enter":
+      case " ": {
+        event.preventDefault();
+        const item = this.document.activeElement?.closest(ITEM);
+        if (item !== null && item !== void 0 && open.menu.contains(item)) {
+          this.choose(item);
+        }
+        return;
+      }
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeMenu("button");
+        return;
+      case "Tab":
+        this.closeMenu("none");
+        return;
+      case "ArrowLeft":
+      case "ArrowRight": {
+        const bar = this.barOf(open.button);
+        if (bar === null) {
+          return;
+        }
+        event.preventDefault();
+        const buttons = this.barButtons(bar);
+        const index = buttons.indexOf(open.button);
+        const next = buttons[(index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
+        if (next !== void 0) {
+          this.openMenu(next, "first");
+        }
+        return;
+      }
+    }
+    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const letter = event.key.toLowerCase();
+      const start = current + 1;
+      for (let offset = 0; offset < items.length; offset++) {
+        const item = items[(start + offset) % items.length];
+        if (item?.textContent?.trim().toLowerCase().startsWith(letter)) {
+          event.preventDefault();
+          item.focus();
+          return;
+        }
+      }
+    }
+  }
+};
+
 // src/motion.ts
 function springTiming(duration, bounce) {
   if (!(duration > 0)) {
@@ -804,6 +1204,8 @@ var Session = class {
   rootStyles = /* @__PURE__ */ new Set();
   /** Animated segments, entering and leaving elements. */
   motion;
+  /** The menus in this session's root, which the renderer opens and moves through itself. */
+  menus;
   constructor(root2, send, registry, embedding, slots) {
     this.document = root2.ownerDocument;
     this.send = send;
@@ -812,6 +1214,7 @@ var Session = class {
     this.slots = embedding === void 0 ? slots : void 0;
     this.nodes.set(ROOT_NODE, record(root2, ROOT_KIND));
     this.motion = new Motion({ send }, root2);
+    this.menus = new Menus(root2, embedding === void 0);
     this.clickListener = (event) => {
       const target = event.target;
       this.lastClicked = target?.closest?.(FOCUSABLE) ?? target;
@@ -847,6 +1250,7 @@ var Session = class {
     }
     this.document.removeEventListener("click", this.clickListener, true);
     this.motion.close();
+    this.menus.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();

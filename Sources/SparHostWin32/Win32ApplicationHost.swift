@@ -41,8 +41,6 @@
     package final class Win32DesktopApplication {
         package let name: String
         package let scenes: SceneContents
-        package let keyWindow = KeyWindowValues()
-        package let menuBar: Win32MenuBar
         package private(set) var windows: [Win32DesktopWindow] = []
         package let plugins: [any FrameworkPlugin.Type]
         /// Each group's first window's saved placement.
@@ -61,11 +59,6 @@
             self.placements = placements
             self.userData = userData
             scenes = SceneContents(scene)
-            menuBar = Win32MenuBar(
-                appName: name, commandSources: scenes.commandSources, keyWindow: keyWindow)
-            menuBar.windows = { [weak self] in self?.windows.map(\.window.handle) ?? [] }
-            menuBar.activePage = { [weak self] in self?.activeWindow?.window.page }
-            menuBar.performStandard = { [weak self] command in self?.perform(command) }
         }
 
         /// The window that's active, or the newest when none is.
@@ -109,7 +102,6 @@
                 application: self, group: group, value: value, content: content,
                 autosaves: !windows.contains { $0.groupID == group.groupID })
             windows.append(window)
-            menuBar.install(in: window.window.handle)
             return window
         }
 
@@ -120,18 +112,26 @@
             }
         }
 
-        /// The standard commands the app carries out itself.
-        private func perform(_ command: StandardCommand) {
+        /// Carries out a standard command chosen in a window's menu bar: an editing command in
+        /// that window's page, or the app's own.
+        fileprivate func perform(_ command: StandardCommand, in window: Win32DesktopWindow) {
             switch command {
+            case .undo: window.window.page.edit("undo")
+            case .redo: window.window.page.edit("redo")
+            case .cut: window.window.page.edit("cut")
+            case .copy: window.window.page.edit("copy")
+            case .paste: window.window.page.edit("paste")
+            case .selectAll: window.window.page.edit("selectAll")
             case .quit:
-                for window in windows {
-                    window.close()
+                for open in windows {
+                    open.close()
                 }
             case .close:
-                activeWindow?.close()
+                window.close()
             case .about:
-                spar_win_about(activeWindow?.window.handle, name)
-            default:
+                spar_win_about(window.window.handle, name)
+            case .hide, .hideOthers, .showAll, .minimize, .zoom, .bringAllToFront:
+                // macOS's alone; Windows' layout has none of them.
                 break
             }
         }
@@ -149,6 +149,8 @@
         package let groupID: String
         package let value: AnyHashable?
         private let groupTitle: String
+        /// What the window's menu bar reads: its focused values, history and tools.
+        package let menuBarValues: KeyWindowValues
 
         fileprivate init(
             application: Win32DesktopApplication, group: any WindowGroupProtocol,
@@ -159,43 +161,36 @@
             self.value = value
             let actions = WindowEnvironment()
             let groupID = group.groupID
+            // The window's menu bar, drawn in its page: Windows' classic menu bar can't follow
+            // dark mode. It reads this window's focused values, history and tools.
+            let menuBarValues = KeyWindowValues()
+            self.menuBarValues = menuBarValues
+            let menuBar = CommandsMenuBar(
+                appName: application.name, commandSources: application.scenes.commandSources,
+                platform: .windows, keyWindow: menuBarValues,
+                performStandard: { [weak application] command in
+                    if let window = actions.window {
+                        application?.perform(command, in: window)
+                    }
+                })
             let window = Win32AppWindow(
                 title: group.groupTitle, plugins: application.plugins,
                 userData: application.userData,
                 placement: autosaves ? application.placements[groupID] : nil,
-                root: withWindowEnvironment(content, actions.values))
+                root: withMenuBar(menuBar, withWindowEnvironment(content, actions.values)))
             self.window = window
             actions.bind(to: self, application: application)
+            window.becomeKey(of: menuBarValues)
 
-            let keyWindow = application.keyWindow
-            let focusedValues = window.focusedValues
-            let menuBar = application.menuBar
-            window.onActiveChange = { [weak window] isActive in
-                guard let window else { return }
-                if isActive {
-                    window.becomeKey(of: keyWindow)
-                } else if keyWindow.store === focusedValues {
-                    Win32AppWindow.resignKey(of: keyWindow)
-                }
-            }
-            window.onCommand = { identifier in menuBar.perform(identifier: identifier) }
-            window.page.onAccelerator = { key, modifiers in
-                menuBar.perform(key: key, modifiers: modifiers)
-            }
             window.onCloseRequest = { [weak window, weak application] in
                 guard autosaves, let window else { return }
                 application?.placements[groupID] = window.placement
             }
             window.onDestroy = { [weak self, weak application] in
-                if keyWindow.store === focusedValues {
-                    Win32AppWindow.resignKey(of: keyWindow)
-                }
                 if let self {
                     application?.didClose(self)
                 }
             }
-            // The menus follow the newest window until Windows says which one is active.
-            window.becomeKey(of: keyWindow)
             observeTitle()
         }
 
@@ -226,8 +221,6 @@
         package let focusedValues = FocusedValueStore()
         /// Called when the window becomes active or stops being active.
         package var onActiveChange: (@MainActor (Bool) -> Void)?
-        /// Called with a menu item's command identifier when it's chosen.
-        package var onCommand: (@MainActor (UInt32) -> Void)?
         /// Called when the window is about to close, while it still has its placement.
         package var onCloseRequest: (@MainActor () -> Void)?
         /// Called once the window is gone.
@@ -355,7 +348,7 @@
             return (0..<Int(count)).compactMap { paths[$0].map { String(cString: $0) } }
         }
 
-        /// Makes this the window the menus follow: its focused values, history and tools.
+        /// Makes this the window a menu bar follows: its focused values, history and tools.
         package func becomeKey(of keyWindow: KeyWindowValues) {
             keyWindow.store = focusedValues
             keyWindow.history = page.server.navigationHistory
@@ -363,16 +356,6 @@
             #if DEBUG
                 let server = page.server
                 keyWindow.graphInspector = { server.graphInspector }
-            #endif
-        }
-
-        /// Leaves the menus following no window.
-        package static func resignKey(of keyWindow: KeyWindowValues) {
-            keyWindow.store = nil
-            keyWindow.history = nil
-            keyWindow.layoutOverlay = nil
-            #if DEBUG
-                keyWindow.graphInspector = nil
             #endif
         }
 
@@ -402,7 +385,7 @@
             @convention(c) (
                 UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UInt32, UInt, Int,
                 UnsafeMutablePointer<Int32>?
-            ) -> Int = { context, _, message, wparam, lparam, _ in
+            ) -> Int = { context, _, message, wparam, _, _ in
                 // Every message also goes on to Windows' default handling: the shim starts each
                 // one unhandled, and nothing here replaces what Windows does.
                 let number = Int(bitPattern: context)
@@ -417,9 +400,6 @@
                     case UInt32(SPAR_WM_ACTIVATE):
                         // The low word is WA_INACTIVE (0) when the window stops being active.
                         window.onActiveChange?(wparam & 0xFFFF != 0)
-                    case UInt32(SPAR_WM_COMMAND) where lparam == 0 && (wparam >> 16) == 0:
-                        // From a menu: the high word is 0, and there's no control.
-                        window.onCommand?(UInt32(wparam & 0xFFFF))
                     case UInt32(SPAR_WM_SETTINGCHANGE):
                         // The system's theme changed, among other settings.
                         spar_win_follow_theme(window.handle)
@@ -445,6 +425,9 @@
         }
 
         private let target = Target()
+
+        /// The window, once bound.
+        var window: Win32DesktopWindow? { target.window }
 
         func bind(to window: Win32DesktopWindow, application: Win32DesktopApplication) {
             target.window = window

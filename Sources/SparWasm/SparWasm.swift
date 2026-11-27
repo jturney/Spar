@@ -28,6 +28,15 @@
             plugins: [any FrameworkPlugin.Type] = [],
             _ makeRoot: @escaping @MainActor () -> any View
         ) {
+            run(plugins: plugins) { _ in makeRoot() }
+        }
+
+        /// Starts the app whose root view `makeRoot` returns for the page's runtime, which a root
+        /// that reads the page's focused values or history needs.
+        package static func run(
+            plugins: [any FrameworkPlugin.Type] = [],
+            withRuntime makeRoot: @escaping @MainActor (Runtime) -> any View
+        ) {
             JavaScriptEventLoop.installGlobalExecutor()
             #if DEBUG
                 DevTools.enable()
@@ -47,7 +56,7 @@
                     }
                 },
                 report: report,
-                mount: { runtime in runtime.mount(makeRoot()) })
+                mount: { runtime in mountRoot(makeRoot(runtime), in: runtime) })
             let onMessage = JSClosure { arguments in
                 MainActor.assumeIsolated {
                     if let text = arguments.first?.string {
@@ -59,6 +68,14 @@
             self.connection = connection
             self.onMessage = onMessage
             _ = host.connect.function?(this: host, onMessage)
+        }
+
+        /// Mounts a root of any type.
+        private static func mountRoot(_ root: any View, in runtime: Runtime) {
+            func mount<Root: View>(_ root: Root) {
+                runtime.mount(root)
+            }
+            mount(root)
         }
 
         fileprivate static func report(_ level: RendererConnection.Level, _ message: String) {

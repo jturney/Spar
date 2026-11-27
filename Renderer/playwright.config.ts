@@ -16,5 +16,7 @@ export default defineConfig({
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
     { name: "webkit", use: { ...devices["Desktop Safari"] } },
+    // Firefox for what a browser user meets and the hosts' engines don't: the menus.
+    { name: "firefox", use: { ...devices["Desktop Firefox"] }, testMatch: "menus.spec.ts" },
   ],
 });

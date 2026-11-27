@@ -61,6 +61,8 @@ struct ElementRendering {
     var takesFocus = false
     /// The shortcut that clicks this element, for a button.
     var shortcut: KeyboardShortcut?
+    /// Problems the element's view has, which the graph reports once each.
+    var warnings: [String] = []
 }
 
 /// The rendering with the `data-spar-transition` a `.transition` above it sets, if any.

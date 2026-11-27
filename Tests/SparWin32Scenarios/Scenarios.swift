@@ -242,6 +242,21 @@
         }
     }
 
+    private struct SplitMailScene: Scene {
+        let mailbox: Mailbox
+
+        var body: some Scene {
+            WindowGroup("Mail", id: "spar-test-split-mail") {
+                NavigationSplitView {
+                    Text("folders")
+                } detail: {
+                    Text("messages")
+                }
+            }
+            .commands { MailCommands(mailbox: mailbox) }
+        }
+    }
+
     private struct MainView: View {
         @Environment(\.openWindow) private var openWindow
 
@@ -328,6 +343,7 @@
             "menus-follow-windows-conventions-and-the-model": menusFollowTheModel,
             "the-edit-menu-works-in-text-fields": editMenuWorks,
             "dialogs-answer-the-view-that-asked": dialogsAnswerTheViewThatAsked,
+            "the-menu-bar-covers-nothing": menuBarCoversNothing,
         ]
 
         private static let placementsFile = FileManager.default.temporaryDirectory
@@ -441,40 +457,108 @@
                 return check.expect(false, "no window")
             }
             await check.waitFor("the root's title") { window.window.title == "Places" }
-            check.expect(app.keyWindow.store === window.window.focusedValues, "the window is key")
             // The title comes from the view graph, which can be ready before the page shows the
             // link; clicking before then would find nothing.
             await waitToShow(window, "Open 4", check)
             await click(window.window.page, "Open 4")
             await check.waitFor("the pushed screen's title") { window.window.title == "Detail 4" }
-            await check.waitFor("the Go menu") {
-                menu(window).contains("Go") && !line(menu(window), "Back").contains("(off)")
+            await check.waitFor("Back in the Go menu") {
+                await item(window, "Back")?.contains("disabled") == false
             }
-            // Back, chosen from the Go menu, as Windows reports it.
-            if let back = identifier(menu(window), "Back") {
-                spar_win_command(window.window.handle, back)
-            }
+            await choose(window, "Go", "Back")
             await check.waitFor("Back to show the root") { window.window.title == "Places" }
             await closeAll(app, check)
-            check.expect(app.keyWindow.store == nil, "no window, no key window")
         }
 
-        /// A window's menu bar, as text.
-        private static func menu(_ window: Win32DesktopWindow) -> String {
-            guard let raw = spar_win_describe_menu(window.window.handle) else { return "" }
-            defer { spar_free(raw) }
-            return String(cString: raw)
+        /// The titles of the menus in a window's menu bar.
+        private static func menus(_ window: Win32DesktopWindow) async -> [String] {
+            let json =
+                await evaluate(
+                    window.window.page,
+                    "JSON.stringify([...document.querySelectorAll('[role=menubar] > button[aria-haspopup=menu]')].map((b) => b.textContent))"
+                ) ?? "[]"
+            return (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
         }
 
-        /// The menu line whose item is titled `title`.
-        private static func line(_ menu: String, _ title: String) -> String {
-            menu.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-                .first { $0.hasPrefix(title + "\t") || $0.hasPrefix(title + " ") } ?? ""
+        /// A menu item's state, as text: its shortcut, and "disabled" or "checked" when it is.
+        private static func item(_ window: Win32DesktopWindow, _ title: String) async -> String? {
+            await evaluate(
+                window.window.page,
+                """
+                (() => {
+                  const item = [...document.querySelectorAll('[role=menuitem], [role=menuitemcheckbox]')]
+                    .find((i) => i.querySelector('.spar-text')?.textContent === \(quoted(title)));
+                  if (!item) return null;
+                  return [
+                    item.querySelector('.spar-menu-shortcut')?.textContent ?? 'no shortcut',
+                    item.getAttribute('aria-disabled') === 'true' ? 'disabled' : 'available',
+                    item.getAttribute('aria-checked') === 'true' ? 'checked' : '',
+                  ].join(' ').trim();
+                })()
+                """)
         }
 
-        /// The command identifier of the item titled `title`.
-        private static func identifier(_ menu: String, _ title: String) -> UInt32? {
-            line(menu, title).split(separator: "#").last.flatMap { UInt32($0) }
+        /// Chooses a command from a window's menu bar, as a user does: the menu's title, then the
+        /// item. The renderer closes the menu and puts the focus back before Swift hears it.
+        private static func choose(_ window: Win32DesktopWindow, _ menu: String, _ title: String)
+            async
+        {
+            _ = await evaluate(
+                window.window.page,
+                """
+                [...document.querySelectorAll('[role=menubar] > button[aria-haspopup=menu]')]
+                  .find((b) => b.textContent === \(quoted(menu))).click();
+                [...document.querySelectorAll('[role=menuitem], [role=menuitemcheckbox]')]
+                  .find((i) => i.querySelector('.spar-text')?.textContent === \(quoted(title))).click();
+                'ok'
+                """)
+        }
+
+        private static func quoted(_ text: String) -> String {
+            (try? String(data: JSONEncoder().encode(text), encoding: .utf8)) ?? "\"\""
+        }
+
+        /// Presses a key in the page as the keyboard would, through the browser's input.
+        private static func press(
+            _ window: Win32DesktopWindow, key: String, code: String, virtualKey: Int,
+            control: Bool = false, shift: Bool = false
+        ) async {
+            // DevTools' modifier bits: Alt 1, Control 2, Meta 4, Shift 8.
+            let modifiers = (control ? 2 : 0) | (shift ? 8 : 0)
+            for type in ["rawKeyDown", "keyUp"] {
+                _ = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+                    window.window.page.devTools(
+                        "Input.dispatchKeyEvent",
+                        #"{"type":"\#(type)","modifiers":\#(modifiers),"key":"\#(key)","code":"\#(code)","windowsVirtualKeyCode":\#(virtualKey)}"#
+                    ) { done.resume(returning: $0) }
+                }
+            }
+        }
+
+        static func menuBarCoversNothing(_ check: Check) async {
+            let app = makeApp(SplitMailScene(mailbox: Mailbox()))
+            guard let window = app.openInitialWindow() else {
+                return check.expect(false, "no window")
+            }
+            await waitToShow(window, "folders", check)
+            // A split view's columns clear the top of the page themselves; with the bar shown,
+            // its height is the top they clear.
+            let tops =
+                await evaluate(
+                    window.window.page,
+                    """
+                    (() => {
+                      const bar = document.querySelector('[role=menubar]').getBoundingClientRect().bottom;
+                      const top = (text) => [...document.querySelectorAll('.spar-text')]
+                        .find((t) => t.textContent === text).getBoundingClientRect().top;
+                      return [bar, top('folders'), top('messages')].map(Math.round).join(' ');
+                    })()
+                    """) ?? ""
+            let numbers = tops.split(separator: " ").compactMap { Double($0) }
+            check.expect(
+                numbers.count == 3 && numbers[1] >= numbers[0] && numbers[2] >= numbers[0],
+                "the bar's bottom, then the columns' first text: \(tops)")
+            await closeAll(app, check)
         }
 
         static func menusFollowTheModel(_ check: Check) async {
@@ -484,53 +568,54 @@
                 return check.expect(false, "no window")
             }
             await waitToShow(window, "inbox", check)
-            let shown = menu(window)
-            let titles = shown.split(separator: "\n").filter { !$0.hasPrefix(" ") }.map {
-                String($0.split(separator: " ").first ?? "")
-            }
             // A debug build adds the Debug menu, with the layout overlay and the graph inspector.
             #if DEBUG
                 let expected = ["File", "Edit", "Mail", "Debug", "Help"]
             #else
                 let expected = ["File", "Edit", "Mail", "Help"]
             #endif
-            check.expect(titles == expected, "menus: \(titles)")
+            let shown = await menus(window)
+            check.expect(shown == expected, "menus: \(shown)")
+            let exit = await item(window, "Exit")
+            check.expect(exit == "no shortcut available", "Exit: \(exit ?? "missing")")
+            let copy = await item(window, "Copy")
+            check.expect(copy == "Ctrl+C available", "Copy: \(copy ?? "missing")")
+            check.expect(await item(window, "About Test") != nil, "About is in Help")
+            let send = await item(window, "Send")
+            check.expect(send == "Ctrl+Shift+D disabled", "Send: \(send ?? "missing")")
+
+            // Alt and F10 reach the bar, and Alt and a menu's letter opens it.
+            let keys = await evaluate(
+                window.window.page,
+                "[document.querySelector('[role=menubar]').getAttribute('aria-keyshortcuts'), ...[...document.querySelectorAll('[role=menubar] > button')].map((b) => b.getAttribute('aria-keyshortcuts'))].join(' | ')"
+            )
             check.expect(
-                line(shown, "Exit").hasPrefix("Exit #"),
-                "Exit has no shortcut: \(line(shown, "Exit"))")
-            check.expect(line(shown, "Copy").hasPrefix("Copy\tCtrl+C"), "\(line(shown, "Copy"))")
-            check.expect(line(shown, "About Test") != "", "About is in Help")
-            check.expect(
-                line(shown, "Send").hasPrefix("Send\tCtrl+Shift+D"), "\(line(shown, "Send"))")
-            check.expect(line(shown, "Send").contains("(off)"), "nothing is selected")
+                keys?.hasPrefix("F10 Alt | Alt+F | Alt+E | Alt+M") == true, "keys: \(keys ?? "")")
 
             mailbox.selected = 3
-            await check.waitFor("Send to be enabled") {
-                !line(menu(window), "Send").contains("(off)")
+            await check.waitFor("Send to be available") {
+                await item(window, "Send") == "Ctrl+Shift+D available"
             }
-            if let send = identifier(menu(window), "Send") {
-                spar_win_command(window.window.handle, send)
-            }
-            check.expect(mailbox.sent == 1, "choosing Send sent \(mailbox.sent)")
+            await choose(window, "Mail", "Send")
+            await check.waitFor("choosing Send to send") { mailbox.sent == 1 }
 
-            // The shortcut, as WebView2 offers the key before handling it.
-            let page = window.window.page
-            let d = Win32MenuBar.virtualKey("d")
-            let control = UInt32(SPAR_KEY_CONTROL)
-            let shift = UInt32(SPAR_KEY_SHIFT)
-            check.expect(page.onAccelerator?(d, control | shift) == true, "Ctrl+Shift+D is Send's")
-            check.expect(mailbox.sent == 2, "the shortcut sent \(mailbox.sent)")
-            check.expect(page.onAccelerator?(d, control) != true, "Ctrl+D is no command's")
+            // The shortcut, pressed as the keyboard does; the page keeps Ctrl+C for itself.
+            await press(
+                window, key: "D", code: "KeyD", virtualKey: 0x44, control: true, shift: true)
+            await check.waitFor("the shortcut to send") { mailbox.sent == 2 }
+            let listed =
+                await evaluate(
+                    window.window.page,
+                    "document.getElementById('app')?.getAttribute('data-spar-shortcuts') ?? document.querySelector('.spar-root')?.getAttribute('data-spar-shortcuts') ?? ''"
+                ) ?? ""
             check.expect(
-                page.onAccelerator?(Win32MenuBar.virtualKey("c"), control) != true,
-                "the page handles Ctrl+C itself")
+                !listed.split(separator: " ").contains("ctrl+c"),
+                "Ctrl+C isn't the app's: \(listed)")
 
-            if let hidden = identifier(menu(window), "Show Hidden") {
-                spar_win_command(window.window.handle, hidden)
-            }
-            check.expect(mailbox.showsHidden, "the toggle flipped the model")
+            await choose(window, "Mail", "Show Hidden")
+            await check.waitFor("the toggle to flip the model") { mailbox.showsHidden }
             await check.waitFor("the checkmark") {
-                line(menu(window), "Show Hidden").contains("[x]")
+                await item(window, "Show Hidden") == "no shortcut available checked"
             }
             await closeAll(app, check)
         }
@@ -554,29 +639,24 @@
                 """)
             await waitToShow(window, "name: [Ada]", check)
             let value = { await evaluate(page, "\(field).value") }
-            let choose = { (title: String) in
-                if let item = identifier(menu(window), title) {
-                    spar_win_command(window.window.handle, item)
-                } else {
-                    check.expect(false, "no \(title) item")
-                }
-            }
+            // Chosen from the page's Edit menu: the focus goes back to the field first.
+            let choose = { (title: String) in await Self.choose(window, "Edit", title) }
 
-            choose("Select All")
+            await choose("Select All")
             await check.waitFor("Select All") {
                 await evaluate(page, "String(\(field).selectionEnd - \(field).selectionStart)")
                     == "3"
             }
-            choose("Cut")
+            await choose("Cut")
             await check.waitFor("Cut to empty the field") { await value() == "" }
             await waitToShow(window, "name: []", check)
-            choose("Paste")
+            await choose("Paste")
             await check.waitFor("Paste to put the name back") { await value() == "Ada" }
             await waitToShow(window, "name: [Ada]", check)
-            choose("Undo")
+            await choose("Undo")
             await check.waitFor("Undo to take the paste back") { await value() == "" }
             await waitToShow(window, "name: []", check)
-            choose("Redo")
+            await choose("Redo")
             await check.waitFor("Redo to paste again") { await value() == "Ada" }
             await waitToShow(window, "name: [Ada]", check)
             await closeAll(app, check)

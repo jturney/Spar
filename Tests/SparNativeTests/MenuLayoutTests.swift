@@ -20,7 +20,7 @@ import Testing
         }
     }
 
-    private func layout(_ platform: DesktopPlatform, history: Bool = false) -> [MenuLayoutMenu] {
+    private func layout(_ platform: MenuPlatform, history: Bool = false) -> [MenuLayoutMenu] {
         let keyWindow = KeyWindowValues()
         if history {
             let navigation = NavigationHistory()
@@ -80,6 +80,14 @@ import Testing
         #expect(
             go.flatMap { shortcut($0, "Back") }
                 == KeyboardShortcut(.leftArrow, modifiers: .option))
+    }
+
+    @Test func theWebHasOnlyTheAppsOwnCommands() {
+        let bar = layout(.web, history: true)
+        // No Close, Quit, Edit, Go or Window: the browser has its own; and no About.
+        #expect(bar.map(\.title) == ["File", "Mail", "Help"])
+        #expect(titles(bar[0]) == ["New Message"])
+        #expect(titles(bar[2]) == ["Mail Help"])
     }
 
     @Test func goingBackIsCommandBracketOnMacOSAndAltLeftOnLinux() {

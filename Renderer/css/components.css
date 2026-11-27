@@ -825,3 +825,130 @@ spar-devtools-inspector {
   margin: 0;
   color: var(--spar-color-text-secondary);
 }
+
+/* A Menu view's wrapper takes no box: its button sits in the stack as any button does. */
+.spar-menu-anchor {
+  display: contents;
+}
+
+/* Menus: a button that opens a list of commands, which the renderer opens, moves through and
+   closes itself; and the menu bar, a row of them across the top of the page. */
+.spar-menu {
+  inset: auto;
+  box-sizing: border-box;
+  min-width: var(--spar-menu-min-width);
+  margin: 0;
+  padding: var(--spar-space-1);
+  border: var(--spar-border-width) solid var(--spar-color-divider);
+  border-radius: var(--spar-radius-md);
+  background-color: var(--spar-color-elevated);
+  box-shadow: var(--spar-shadow-2);
+  color: var(--spar-color-text);
+  font: inherit;
+}
+
+.spar-menu:focus {
+  outline: none;
+}
+
+.spar-menu-item {
+  appearance: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--spar-space-6);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--spar-menu-item-height);
+  margin: 0;
+  padding: 0 var(--spar-space-2) 0 var(--spar-space-6);
+  border: 0;
+  border-radius: var(--spar-radius-sm);
+  background-color: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+
+.spar-menu-item:not([aria-disabled="true"]):is(:hover, :focus) {
+  outline: none;
+  background-color: var(--spar-color-accent);
+  color: var(--spar-color-text-on-accent);
+}
+
+.spar-menu-item[aria-disabled="true"] {
+  color: var(--spar-color-text-secondary);
+}
+
+.spar-menu-item:focus {
+  outline: none;
+}
+
+/* A checked item's checkmark, in the space before its title. */
+.spar-menu-item[aria-checked="true"]::before {
+  content: "\2713";
+  position: absolute;
+  inset-inline-start: var(--spar-space-2);
+}
+
+.spar-menu-shortcut {
+  margin-inline-start: auto;
+  color: var(--spar-color-text-secondary);
+}
+
+.spar-menu-item:not([aria-disabled="true"]):is(:hover, :focus) .spar-menu-shortcut {
+  color: inherit;
+}
+
+.spar-menu-separator {
+  height: var(--spar-border-width);
+  margin: var(--spar-space-1) 0;
+  background-color: var(--spar-color-divider);
+}
+
+.spar-menubar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--spar-menubar-height);
+  padding: 0 var(--spar-space-1);
+  border-bottom: var(--spar-border-width) solid var(--spar-color-divider);
+  background-color: var(--spar-color-surface);
+  color: var(--spar-color-text);
+}
+
+/* A shown menu bar is the top of the page's safe area: the content, a split view's columns and
+   sheets clear it as they clear a window's title bar. A hidden bar takes no room. */
+:root:has(.spar-menubar:not([hidden])) {
+  --spar-safe-area-top: var(--spar-menubar-height);
+}
+
+/* In the browser, nothing else clears it. */
+.spar-root:has(> .spar-menubar:not([hidden])) {
+  padding-top: var(--spar-safe-area-top);
+}
+
+.spar-menubar-item {
+  appearance: none;
+  height: 100%;
+  margin: 0;
+  padding: 0 var(--spar-space-2);
+  border: 0;
+  border-radius: var(--spar-radius-sm);
+  background-color: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+  user-select: none;
+}
+
+.spar-menubar-item:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  outline: none;
+  background-color: var(--spar-color-control-hover);
+}

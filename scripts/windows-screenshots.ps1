@@ -71,6 +71,8 @@ function Shoot([string]$App, [string]$Scheme) {
     $log = New-TemporaryFile
     $state = Join-Path ([System.IO.Path]::GetTempPath()) "spar-shots-$([guid]::NewGuid())"
     $env:SPAR_REPORT_READY = '1'
+    # What a slow or stuck start got to, shown when it doesn't become ready.
+    $env:SPAR_TRACE = '1'
     $env:LOCALAPPDATA_SAVED = $env:LOCALAPPDATA
     # A fresh place for the app's window placements and WebView2 profile.
     $env:LOCALAPPDATA = $state
@@ -80,7 +82,9 @@ function Shoot([string]$App, [string]$Scheme) {
         $env:LOCALAPPDATA = $env:LOCALAPPDATA_SAVED
     }
     $ready = $false
-    for ($i = 0; $i -lt 300 -and -not $ready; $i++) {
+    # Up to 90 seconds: a fresh WebView2 profile starts cold, and the heaviest example takes a
+    # while on a busy runner.
+    for ($i = 0; $i -lt 900 -and -not $ready; $i++) {
         Start-Sleep -Milliseconds 100
         $ready = (Get-Content $log -Raw -ErrorAction SilentlyContinue) -match '\[Spar\] ready'
     }
@@ -95,7 +99,7 @@ function Shoot([string]$App, [string]$Scheme) {
     $path = Join-Path (Resolve-Path $Out) "$App-$Scheme.png"
     [SparWindowShot]::Save($process.MainWindowHandle, $path)
     Stop-Process -Id $process.Id -Force
-    Get-Content $log | Where-Object { $_ -notmatch '\[Spar\] ready' } | Write-Host
+    Get-Content $log | Where-Object { $_ -notmatch '\[Spar\] (ready|trace)' } | Write-Host
     Remove-Item $log, $state -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host $path
 }
