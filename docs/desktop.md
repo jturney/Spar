@@ -2,6 +2,7 @@
 
 On macOS, a Spar app runs as a native process: Swift drives a `WKWebView` in a window of its own, and the same renderer as in the browser draws the page.
 `swift run Counter` opens Counter this way.
+A desktop app can also show an app that runs on a Spar server, with none of its code: `RemoteApp` (`docs/server.md`, "Desktop apps on a server").
 
 ## Scenes and windows
 

@@ -51,6 +51,12 @@ class Line {
 
 const reconnecting = (page: Page) => page.getByRole("status").filter({ hasText: "Reconnecting…" });
 
+/**
+ * How long a page may take to come back once its connection does: it tries again less often the
+ * longer it's been down, up to every 4 seconds, so its next try can be that far off.
+ */
+const backAgain = { timeout: 10_000 };
+
 test("Workspace on a server: what the user does while the connection is down happens when it's back", async ({ page }) => {
   const line = await Line.on(page);
   const problems = await openExample(page, "Workspace", "Choose a station");
@@ -64,7 +70,7 @@ test("Workspace on a server: what the user does while the connection is down hap
   await page.getByRole("button", { name: "Basalt Gap", exact: true }).click();
   line.restore();
 
-  await expect(page.getByText("1440 hourly readings")).toBeVisible();
+  await expect(page.getByText("1440 hourly readings")).toBeVisible(backAgain);
   await expect(reconnecting(page)).toBeHidden();
   // The session kept its state: the search is as the user left it.
   await expect(search).toHaveValue("gap");
@@ -82,7 +88,7 @@ test("Workspace on a server: frames the page missed when the connection dropped 
   await line.cut();
   line.restore();
 
-  await expect(page.getByText("1440 hourly readings")).toBeVisible();
+  await expect(page.getByText("1440 hourly readings")).toBeVisible(backAgain);
   // One screen, not two: nothing was applied twice.
   await expect(page.getByText("1440 hourly readings")).toHaveCount(1);
   expect(problems).toEqual([]);
@@ -101,7 +107,7 @@ test("Workspace on a server: a page that comes back after its session ended star
   line.restore();
 
   // The page reloads into a new session, whose search is empty.
-  await expect(page.locator(".spar-split-sidebar").getByRole("button")).toHaveCount(12);
+  await expect(page.locator(".spar-split-sidebar").getByRole("button")).toHaveCount(12, backAgain);
   await expect(search).toHaveValue("");
   await expect(reconnecting(page)).toBeHidden();
   expect(problems).toEqual([]);

@@ -156,6 +156,59 @@ static inline gboolean spar_decision_is_navigation(int type) {
     return type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION;
 }
 
+/// Adds `name/version` to the web view's user agent, as a remote app's web view tells its server
+/// it's in a desktop app.
+static inline void spar_web_view_add_user_agent(gpointer view, const char *name, const char *version) {
+    webkit_settings_set_user_agent_with_application_details(
+        webkit_web_view_get_settings(WEBKIT_WEB_VIEW(view)), name, version);
+}
+
+/// Lets the page's scripts ask for new windows without a click, so every such request reaches
+/// the "decide-policy" signal, which decides it; without this, WebKitGTK drops them unseen.
+static inline void spar_web_view_allow_scripted_windows(gpointer view) {
+    webkit_settings_set_javascript_can_open_windows_automatically(
+        webkit_web_view_get_settings(WEBKIT_WEB_VIEW(view)), TRUE);
+}
+
+/// The URI a navigation action asks for, owned by the action.
+static inline const char *spar_navigation_action_uri(gpointer action) {
+    return webkit_uri_request_get_uri(
+        webkit_navigation_action_get_request((WebKitNavigationAction *)action));
+}
+
+/// The web view's user agent, owned by the web view.
+static inline const char *spar_web_view_user_agent(gpointer view) {
+    return webkit_settings_get_user_agent(webkit_web_view_get_settings(WEBKIT_WEB_VIEW(view)));
+}
+
+/// Shows HTML in the web view, as a page of its own with no address.
+static inline void spar_web_view_load_html(gpointer view, const char *html) {
+    webkit_web_view_load_html(WEBKIT_WEB_VIEW(view), html, NULL);
+}
+
+/// The page's title, owned by the web view, or NULL.
+static inline const char *spar_web_view_title(gpointer view) {
+    return webkit_web_view_get_title(WEBKIT_WEB_VIEW(view));
+}
+
+/// The address the web view shows, owned by the web view, or NULL.
+static inline const char *spar_web_view_uri(gpointer view) {
+    return webkit_web_view_get_uri(WEBKIT_WEB_VIEW(view));
+}
+
+/// Whether a load failed only because it was cancelled, as a refused navigation or a newer load
+/// cancels it.
+static inline gboolean spar_error_is_cancellation(gpointer error) {
+    return g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED)
+        || g_error_matches(
+            error, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE);
+}
+
+/// Opens a URI in the user's default app for it, such as their browser.
+static inline void spar_open_uri(const char *uri) {
+    g_app_info_launch_default_for_uri(uri, NULL, NULL);
+}
+
 /// Allows or refuses a policy decision.
 static inline void spar_decide(gpointer decision, gboolean allow) {
     if (allow) {

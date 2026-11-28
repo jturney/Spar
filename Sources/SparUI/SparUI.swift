@@ -40,3 +40,35 @@ extension App {
         #endif
     }
 }
+
+// Not in the browser's Wasm build, which has no desktop to run on.
+#if !os(WASI)
+    import Foundation
+
+    /// A desktop app whose page, and the app behind it, come from a Spar server: it has none of the
+    /// app's own code, only the server's address (`docs/server.md`, "Desktop apps on a server").
+    ///
+    /// ```swift
+    /// RemoteApp.run(name: "Field Stations", server: URL(string: "https://stations.example")!)
+    /// ```
+    ///
+    /// Its window loads the server's page and signs in on the server's own pages, as a browser
+    /// does; `allowedNavigation` names the other origins the user may need, such as a single-sign-on
+    /// provider's, as `https://login.example`. Every other link opens in the user's browser. When
+    /// the server can't be reached, the window says so, with a button that tries again.
+    public enum RemoteApp {
+        /// Runs the app until the user quits. Doesn't return.
+        @MainActor public static func run(
+            name: String, server: URL, allowedNavigation: [String] = []
+        ) -> Never {
+            let policy = RemotePolicy(server: server, allowedOrigins: allowedNavigation)
+            #if os(macOS)
+                RemoteApplication.run(name: name, policy: policy)
+            #elseif os(Linux)
+                GtkRemoteApplication.run(name: name, policy: policy)
+            #else
+                Win32RemoteApplication.run(name: name, policy: policy)
+            #endif
+        }
+    }
+#endif

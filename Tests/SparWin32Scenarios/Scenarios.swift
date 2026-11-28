@@ -348,6 +348,7 @@
             "dialogs-answer-the-view-that-asked": dialogsAnswerTheViewThatAsked,
             "the-menu-bar-covers-nothing": menuBarCoversNothing,
             "an-extension-renders-and-tells-the-app": extensionRendersAndTellsTheApp,
+            "a-remote-app-shows-the-servers-page": remoteAppShowsTheServersPage,
         ]
 
         private static let placementsFile = FileManager.default.temporaryDirectory
@@ -785,6 +786,106 @@
 
     @MainActor
     extension Scenarios {
+        /// A desktop app whose page comes from a server: here a static page that Python's
+        /// `http.server` serves, since SparServer doesn't run on Windows. It says when the server
+        /// can't be reached, until it can; tells the server it's a desktop app; takes the page's
+        /// title; and opens other links outside.
+        static func remoteAppShowsTheServersPage(_ check: Check) async {
+            guard
+                // Windows names it `Path`, in any case.
+                let python =
+                    (ProcessInfo.processInfo.environment.first {
+                        $0.key.caseInsensitiveCompare("PATH") == .orderedSame
+                    }?.value ?? "")
+                    .split(separator: ";").map({
+                        URL(fileURLWithPath: String($0)).appendingPathComponent("python.exe")
+                    })
+                    .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
+            else {
+                return check.expect(false, "Python isn't on PATH to serve the page")
+            }
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-remote-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            do {
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true)
+                try Data(
+                    """
+                    <!doctype html><html><head><meta charset="utf-8"><title>Remote test</title></head>
+                    <body><p>Hello from the server</p></body></html>
+                    """.utf8
+                ).write(to: folder.appendingPathComponent("index.html"))
+            } catch {
+                return check.expect(false, "couldn't write the page: \(error)")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let address = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let remote = Win32RemoteApplication(
+                name: "Fixture",
+                policy: RemotePolicy(server: address),
+                userData: FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "spar-remote-profile-\(UUID().uuidString)", isDirectory: true))
+            var opened: [URL] = []
+            remote.openOutside = { opened.append($0) }
+            let text = { () async -> String in
+                await withCheckedContinuation { done in
+                    remote.evaluate("document.body ? document.body.innerText : ''") {
+                        done.resume(returning: $0 ?? "")
+                    }
+                }
+            }
+            let run = { (script: String) async -> String? in
+                await withCheckedContinuation { done in
+                    remote.evaluate(script) { done.resume(returning: $0) }
+                }
+            }
+            // Nothing answers yet.
+            remote.show()
+            await check.waitFor("the unreachable page") {
+                await text().contains("Can't reach Fixture")
+            }
+
+            let server = Process()
+            server.executableURL = python
+            server.arguments = [
+                "-m", "http.server", "\(port)", "--bind", "127.0.0.1", "--directory", folder.path,
+            ]
+            do {
+                try server.run()
+            } catch {
+                return check.expect(false, "the page's server didn't start: \(error)")
+            }
+            defer { server.terminate() }
+            // Try Again, as a person would, until the server has started and answers.
+            await check.waitFor("the server's page") {
+                let shown = await text()
+                if shown.contains("Can't reach") {
+                    _ = await run("document.querySelector('a.spar-button').click(); 'ok'")
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                return shown.contains("Hello from the server")
+            }
+            let agent = await run("navigator.userAgent") ?? ""
+            check.expect(
+                agent.contains(RemotePolicy.userAgentToken), "the user agent is \(agent)")
+            await check.waitFor("the page's title on the window") { remote.title == "Remote test" }
+
+            _ = await run("location.href = 'https://docs.example/help'; 'ok'")
+            _ = await run("window.open('https://news.example/'); 'ok'")
+            await check.waitFor("the links to open outside") { opened.count == 2 }
+            // Each opens on its own; the order they're decided in is WebView2's.
+            check.expect(
+                opened.map(\.absoluteString).sorted() == [
+                    "https://docs.example/help", "https://news.example/",
+                ], "opened \(opened)")
+            check.expect(
+                await text().contains("Hello from the server"), "the window left the server's page")
+            remote.close()
+        }
+
         static func extensionRendersAndTellsTheApp(_ check: Check) async {
             // A flat bundle of the real Stamps helper, signed with a key of the scenario's own.
             guard let products = Bundle.main.executableURL?.deletingLastPathComponent() else {

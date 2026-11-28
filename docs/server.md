@@ -148,6 +148,28 @@ Each session runs the helpers its page asks for, as children of its own process:
 The page asks for an extension, and each instance's frames and messages travel over the session's WebSocket, as "Transports" in `docs/protocol.md` describes; they're counted and replayed after a dropped connection like the app's own.
 Without `extensions`, a slot fails and says the server runs no extensions.
 
+## Desktop apps on a server
+
+A desktop app can show a server's app too, with none of the app's own code: `RemoteApp`, in SparUI, opens a window whose web view loads the server's page, on macOS, Linux and Windows.
+
+```swift
+// Examples/WorkspaceRemote/main.swift
+import SparUI
+
+RemoteApp.run(name: "Field Stations", server: URL(string: "https://stations.example")!)
+```
+
+It's a desktop app like any other, packaged the same way (`docs/packaging.md`), with its own icon and window; the app runs on the server, and its data stays there.
+
+- **The page comes from the server**, as in a browser, so signing in works as it does there: the server's own pages, or a single-sign-on provider's, set the cookie the authentication hook reads.
+  `allowedNavigation` names the other origins sign-in needs, such as `https://login.example`.
+- **The window goes nowhere else.** A link to any other web page, or a mail link, opens in the user's browser, and a link that would open a window does too, unless it's to an allowed origin, which loads in the window; anything else, such as a file, is refused.
+- **Its web view says it's a desktop app**, with `SparDesktop/1` in its user agent, and the server's session reports `.desktop` as its client.
+  It only describes the session: anyone can send that user agent, and authentication never relies on it.
+- **When the server can't be reached**, the window says so, in Spar's styles, with the server's name and a Try Again button.
+- The window takes the page's title.
+  The app's commands are in the page's menu bar, as in a browser; native menus, and more than one window, would need them carried over the wire.
+
 ## Deploying
 
 A server is one executable, with SparNative's resource bundle beside it, as `swift build -c release --static-swift-stdlib --product <Server>` makes them; with Swift's runtime linked in, it runs on a Linux machine without Swift, and without GTK or WebKitGTK.
@@ -206,12 +228,13 @@ Restarting a server ends its sessions; their pages start new ones when it's back
 
 - **Security review:** don't put real client data behind a server until it has been through one, and an external penetration test.
 - **TLS:** the server speaks plain HTTP; put it behind a reverse proxy that terminates TLS.
-- **Desktop apps on a server:** a native host whose page connects to a server instead of running the app's Swift itself.
+- **Native menus and windows in desktop apps on a server:** a desktop app shows the server's app in one window with the page's menu bar; native menus, and opening more windows, need them carried over the wire, which is a protocol addition.
 
 ## Tests
 
 `npm run test:server` in `Renderer/` runs the Workspace browser walk (`browser/workspace.spec.ts`) against `WorkspaceServer`, in Chromium and WebKit, with the same screenshots as the Wasm build.
 It also cuts the connection mid-session (`browser/server.spec.ts`): the user's click while it's down happens when it's back, frames the page missed are replayed once, and a page that's gone longer than the reconnect window (3 seconds in the tests) starts over.
+The desktop hosts test a remote app against the fixture server: `RemoteApplicationTests` on macOS, `GtkRemoteTests` on Linux and `aRemoteAppShowsTheServersPage` on Windows, which serves a static page with Python's `http.server`, since SparServer doesn't run on Windows.
 `browser/server-extensions.spec.ts` opens Atlas on `AtlasServer`, whose Stamps card comes from a helper on the server, and stamps it, before and after a dropped connection.
 `server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, messages that aren't the renderer's, binary and oversized messages, floods, too many sessions, idle and oversized sessions, signing out, and reauthentication; and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
 Build the servers first, with `swift build --product <Server>` for `WorkspaceServer`, `AtlasServer` and `ServerFixture`, and the signed Stamps bundle with `scripts/server-extensions.sh .build/server-extensions Stamps=stamps:card`; `SPAR_SERVER_EXTENSIONS` names another folder of them.

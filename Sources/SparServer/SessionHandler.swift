@@ -8,6 +8,7 @@
     import NIOHTTP1
     import NIOWebSocket
     import SparApp
+    import SparNative
 
     /// The open sessions, by token, and the rules for admitting clients and ending sessions.
     final class SessionRegistry: Sendable {
@@ -66,8 +67,12 @@
                 return .failure(
                     Refusal("You have too many windows open. Close one and reload this page."))
             }
+            // A desktop app's web view says so in its user agent; it only describes the session.
+            let isDesktop =
+                request.header("User-Agent")?.contains(RemotePolicy.userAgentToken) ?? false
             let description = ServerSession(
-                id: String(Self.newToken().prefix(16)), user: user, client: .browser)
+                id: String(Self.newToken().prefix(16)), user: user,
+                client: isDesktop ? .desktop : .browser)
             let session: ClientSession
             do {
                 session = try ClientSession(

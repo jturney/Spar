@@ -438,6 +438,8 @@ typedef struct Page {
     ICoreWebView2 *view;
     // What to do once the web view is ready.
     char *pending_url;
+    char *pending_html;
+    char *user_agent_token;
     WCHAR **scripts;
     int script_count;
     // The ids of the scripts added for the current set, and which set that is.
@@ -453,6 +455,8 @@ static void page_release(void *data) {
     Page *page = data;
     if (InterlockedDecrement(&page->references) == 0) {
         free(page->pending_url);
+        free(page->pending_html);
+        free(page->user_agent_token);
         for (int i = 0; i < page->script_count; i++) {
             free(page->scripts[i]);
         }
@@ -566,16 +570,80 @@ static HRESULT navigation_starting(void *data, void *sender, void *raw) {
 static HRESULT new_window_requested(void *data, void *sender, void *raw) {
     Page *page = data;
     ICoreWebView2NewWindowRequestedEventArgs *args = raw;
-    // Handled with no new window: nothing opens. The page hears of it, to report it.
+    // Handled with no new window: nothing opens. The page hears of it, to report it or to load
+    // it in place.
     args->lpVtbl->put_Handled(args, TRUE);
     LPWSTR uri = NULL;
-    if (!page->closed && page->callbacks.allows && SUCCEEDED(args->lpVtbl->get_Uri(args, &uri))) {
+    if (!page->closed && SUCCEEDED(args->lpVtbl->get_Uri(args, &uri))) {
         char *text = narrow(uri);
         CoTaskMemFree(uri);
-        page->callbacks.allows(page->callbacks.context, text);
+        if (page->callbacks.new_window) {
+            page->callbacks.new_window(page->callbacks.context, text);
+        } else if (page->callbacks.allows) {
+            page->callbacks.allows(page->callbacks.context, text);
+        }
         free(text);
     }
     return S_OK;
+}
+
+static HRESULT navigation_completed(void *data, void *sender, void *raw) {
+    Page *page = data;
+    ICoreWebView2NavigationCompletedEventArgs *args = raw;
+    BOOL succeeded = TRUE;
+    COREWEBVIEW2_WEB_ERROR_STATUS status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+    if (page->closed || !page->callbacks.navigation_failed
+        || FAILED(args->lpVtbl->get_IsSuccess(args, &succeeded)) || succeeded) {
+        return S_OK;
+    }
+    args->lpVtbl->get_WebErrorStatus(args, &status);
+    // A refused navigation, or one a newer load replaced, isn't a failure.
+    if (status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
+        page->callbacks.navigation_failed(page->callbacks.context, (int32_t)status);
+    }
+    return S_OK;
+}
+
+static HRESULT title_changed(void *data, void *sender, void *raw) {
+    Page *page = data;
+    LPWSTR title = NULL;
+    if (page->closed || !page->callbacks.title || !page->view
+        || FAILED(page->view->lpVtbl->get_DocumentTitle(page->view, &title))) {
+        return S_OK;
+    }
+    char *text = narrow(title);
+    CoTaskMemFree(title);
+    page->callbacks.title(page->callbacks.context, text ? text : "");
+    free(text);
+    return S_OK;
+}
+
+/// Adds the page's user-agent token, once its web view is ready.
+static void apply_user_agent(Page *page) {
+    if (!page->user_agent_token || !page->view) {
+        return;
+    }
+    ICoreWebView2Settings *settings = NULL;
+    ICoreWebView2Settings2 *settings2 = NULL;
+    if (SUCCEEDED(page->view->lpVtbl->get_Settings(page->view, &settings))
+        && SUCCEEDED(settings->lpVtbl->QueryInterface(
+            settings, &IID_ICoreWebView2Settings2, (void **)&settings2))) {
+        LPWSTR agent = NULL;
+        if (SUCCEEDED(settings2->lpVtbl->get_UserAgent(settings2, &agent))) {
+            char *current = narrow(agent);
+            CoTaskMemFree(agent);
+            size_t length = strlen(current ? current : "") + strlen(page->user_agent_token) + 2;
+            char *combined = malloc(length);
+            snprintf(combined, length, "%s %s", current ? current : "", page->user_agent_token);
+            WCHAR *wide_agent = wide(combined);
+            settings2->lpVtbl->put_UserAgent(settings2, wide_agent);
+            free(wide_agent);
+            free(combined);
+            free(current);
+        }
+    }
+    RELEASE(settings2);
+    RELEASE(settings);
 }
 
 static HRESULT message_received(void *data, void *sender, void *raw) {
@@ -703,6 +771,13 @@ static HRESULT controller_created(void *data, HRESULT result, void *value) {
     handler = page_handler(page, &IID_ICoreWebView2ProcessFailedEventHandler, process_failed);
     view->lpVtbl->add_ProcessFailed(view, (ICoreWebView2ProcessFailedEventHandler *)handler, &token);
     handler_release(handler);
+    handler = page_handler(page, &IID_ICoreWebView2NavigationCompletedEventHandler, navigation_completed);
+    view->lpVtbl->add_NavigationCompleted(view, (ICoreWebView2NavigationCompletedEventHandler *)handler, &token);
+    handler_release(handler);
+    handler = page_handler(page, &IID_ICoreWebView2DocumentTitleChangedEventHandler, title_changed);
+    view->lpVtbl->add_DocumentTitleChanged(view, (ICoreWebView2DocumentTitleChangedEventHandler *)handler, &token);
+    handler_release(handler);
+    apply_user_agent(page);
 
     spar_wv2_fit(page);
     controller->lpVtbl->put_IsVisible(controller, TRUE);
@@ -713,6 +788,12 @@ static HRESULT controller_created(void *data, HRESULT result, void *value) {
         page->pending_url = NULL;
         spar_wv2_navigate(page, url);
         free(url);
+    }
+    if (page->pending_html) {
+        char *html = page->pending_html;
+        page->pending_html = NULL;
+        spar_wv2_navigate_to_string(page, html);
+        free(html);
     }
     if (page->callbacks.ready) {
         page->callbacks.ready(page->callbacks.context, 1, 0);
@@ -746,6 +827,33 @@ void spar_wv2_navigate(void *raw, const char *url) {
     WCHAR *address = wide(url);
     page->view->lpVtbl->Navigate(page->view, address);
     free(address);
+}
+
+void spar_wv2_navigate_to_string(void *raw, const char *html) {
+    Page *page = raw;
+    if (page->closed) {
+        return;
+    }
+    if (!page->ready) {
+        free(page->pending_html);
+        page->pending_html = _strdup(html);
+        return;
+    }
+    WCHAR *text = wide(html);
+    page->view->lpVtbl->NavigateToString(page->view, text);
+    free(text);
+}
+
+void spar_wv2_add_user_agent(void *raw, const char *token) {
+    Page *page = raw;
+    if (page->closed) {
+        return;
+    }
+    free(page->user_agent_token);
+    page->user_agent_token = _strdup(token);
+    if (page->ready) {
+        apply_user_agent(page);
+    }
 }
 
 // MARK: Scripts

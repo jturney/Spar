@@ -108,8 +108,87 @@
     @MainActor
     enum Scenarios {
         static let all: [String: @MainActor (Check, UnsafeMutableRawPointer) async -> Void] = [
-            "an-extension-renders-and-tells-the-app": extensionRendersAndTellsTheApp
+            "an-extension-renders-and-tells-the-app": extensionRendersAndTellsTheApp,
+            "a-remote-app-shows-the-servers-app": remoteAppShowsTheServersApp,
         ]
+
+        /// A desktop app whose page comes from the fixture server, built beside the scenarios:
+        /// it shows the server's app as a desktop session, opens other links outside, and says
+        /// when the server can't be reached, until it can.
+        static func remoteAppShowsTheServersApp(
+            _ check: Check, _ application: UnsafeMutableRawPointer
+        ) async {
+            guard let products = Bundle.main.executableURL?.deletingLastPathComponent() else {
+                return check.expect(false, "no executable folder")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let server = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let remote = GtkRemoteApplication(
+                name: "Fixture", policy: RemotePolicy(server: server), application: application)
+            var opened: [URL] = []
+            remote.openOutside = { opened.append($0) }
+            let text = { () async -> String in
+                await withCheckedContinuation { done in
+                    remote.evaluate("document.body ? document.body.innerText : ''") {
+                        done.resume(returning: $0 ?? "")
+                    }
+                }
+            }
+            let run = { (script: String) async in
+                _ = await withCheckedContinuation { done in
+                    remote.evaluate(script) { done.resume(returning: $0) }
+                }
+            }
+            // Nothing answers yet.
+            remote.show()
+            await check.waitFor("the unreachable page") {
+                await text().contains("Can't reach Fixture")
+            }
+
+            let fixture = Process()
+            fixture.executableURL = products.appendingPathComponent("ServerFixture")
+            fixture.arguments = ["--port", "\(port)", "--open"]
+            do {
+                try fixture.run()
+            } catch {
+                return check.expect(false, "the fixture server didn't start: \(error)")
+            }
+            defer { fixture.terminate() }
+            // Try Again, as a person would, until the server has started and answers.
+            await check.waitFor("the server's app") {
+                let shown = await text()
+                if shown.contains("Can't reach") {
+                    await run("document.querySelector('a.spar-button').click(); 'ok'")
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                return shown.contains("Signed in as anonymous")
+            }
+            await check.waitFor("a desktop session") { await text().contains("Client desktop") }
+            check.expect(
+                remote.userAgent.contains(RemotePolicy.userAgentToken),
+                "the user agent is \(remote.userAgent)")
+            await check.waitFor("the page's title on the window") { remote.title == "Fixture" }
+
+            await run("location.href = 'https://docs.example/help'; 'ok'")
+            await run("window.open('https://news.example/'); 'ok'")
+            await check.waitFor("the links to open outside") { opened.count == 2 }
+            // Each opens on its own; the order they're decided in is WebKit's.
+            check.expect(
+                opened.map(\.absoluteString).sorted() == [
+                    "https://docs.example/help", "https://news.example/",
+                ],
+                "opened \(opened)")
+            check.expect(
+                remote.address?.host == "127.0.0.1",
+                "the window went to \(String(describing: remote.address))")
+            await run(
+                "[...document.querySelectorAll('button')].find((b) => b.innerText.startsWith('Count')).click(); 'ok'"
+            )
+            await check.waitFor("the app to answer") { await text().contains("Count 1") }
+            remote.close()
+        }
 
         static func extensionRendersAndTellsTheApp(
             _ check: Check, _ application: UnsafeMutableRawPointer

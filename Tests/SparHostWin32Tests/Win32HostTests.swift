@@ -98,6 +98,10 @@
             try await run("an-extension-renders-and-tells-the-app")
         }
 
+        @Test func aRemoteAppShowsTheServersPage() async throws {
+            try await run("a-remote-app-shows-the-servers-page")
+        }
+
         @Test func openAndSaveDialogsAnswerTheViewThatAsked() async throws {
             try await run("dialogs-answer-the-view-that-asked")
         }

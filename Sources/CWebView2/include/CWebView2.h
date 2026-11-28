@@ -34,6 +34,14 @@ typedef struct spar_wv2_callbacks {
     int (*allows)(void *context, const char *uri);
     /// The browser or renderer process failed, of the given kind.
     void (*process_failed)(void *context, int32_t kind);
+    /// The document's title changed. Optional.
+    void (*title)(void *context, const char *title);
+    /// A navigation failed, with WebView2's error status; a cancelled one isn't reported.
+    /// Optional.
+    void (*navigation_failed)(void *context, int32_t status);
+    /// The page asked for a new window, for `uri`; no window opens. Optional: without it,
+    /// `allows` hears of the request.
+    void (*new_window)(void *context, const char *uri);
 } spar_wv2_callbacks;
 
 /// Makes a page in a window: a WebView2 controller filling the window's client area, with the
@@ -44,6 +52,12 @@ void *spar_wv2_page_new(void *window, const char *user_data, const spar_wv2_call
 
 /// Loads `url` in the page, now or once it's ready.
 void spar_wv2_navigate(void *page, const char *url);
+
+/// Shows HTML in the page, as a document of its own, now or once it's ready.
+void spar_wv2_navigate_to_string(void *page, const char *html);
+
+/// Adds `token` to the end of the page's user agent, now or once it's ready.
+void spar_wv2_add_user_agent(void *page, const char *token);
 
 /// Replaces the scripts run at the start of every document, in order.
 void spar_wv2_set_scripts(void *page, const char *const *scripts, int count);

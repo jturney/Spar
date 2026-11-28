@@ -21,6 +21,7 @@ struct FixtureView: View {
         VStack(spacing: 8) {
             Text("Signed in as \(session?.user.name ?? session?.user.id ?? "nobody")")
             Text("Session \(ServerSession.current?.id ?? "none")")
+            Text("Client \(session?.client.rawValue ?? "none")")
             Button("Count \(count)") { count += 1 }
             Button("Sign out") {
                 if let session { session.endSessions(of: session.user.id) }

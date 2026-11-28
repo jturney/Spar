@@ -42,9 +42,10 @@ test("Atlas on a server: the extension's card survives a dropped connection", as
     await server.close({ code: 4000 });
     await pageSide.close({ code: 4000 });
   }
-  // The page reconnects, and the instance's session carries on through it.
+  // The page reconnects, and the instance's session carries on through it; the click waits in
+  // the page meanwhile.
   await card.getByRole("button", { name: "Stamp" }).click();
-  await expect(card).toContainText("Stamped once");
+  await expect(card).toContainText("Stamped once", { timeout: 10_000 });
   await expect(page.getByText("Stamped for Kyoto")).toBeVisible();
   expect(problems).toEqual([]);
 });

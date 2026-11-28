@@ -67,8 +67,14 @@ class Client {
   private readonly opened: Promise<void>;
   private readonly closed: Promise<number>;
 
-  constructor(port: number, options: { user?: string; origin?: string | null; query?: string } = {}) {
+  constructor(
+    port: number,
+    options: { user?: string; origin?: string | null; query?: string; userAgent?: string } = {},
+  ) {
     const headers: Record<string, string> = {};
+    if (options.userAgent !== undefined) {
+      headers["User-Agent"] = options.userAgent;
+    }
     if (options.origin !== null) {
       headers["Origin"] = options.origin ?? `http://127.0.0.1:${port}`;
     }
@@ -225,6 +231,16 @@ describe("who a Spar server admits", () => {
     const ada = await signIn(port, "ada");
     assert.match(ada.token, /^[0-9a-f]{32}$/);
     await ada.close();
+  });
+
+  test("a session knows whether its page is in a browser or a desktop app, by its user agent", async () => {
+    const browser = await signIn(port, "ada");
+    await browser.shows("Client browser");
+    await browser.close();
+    const desktop = new Client(port, { user: "ada", userAgent: "Mozilla/5.0 AppleWebKit/605.1.15 SparDesktop/1" });
+    await desktop.hello();
+    await desktop.shows("Client desktop");
+    await desktop.close();
   });
 
   test("a client nobody signed in is refused", async () => {

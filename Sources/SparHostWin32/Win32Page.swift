@@ -120,7 +120,7 @@
 
         /// Loads WebView2Loader.dll once: from beside the executable, where a packaged app keeps
         /// it, or from the SDK that scripts/fetch-webview2.ps1 fetched, for development.
-        private static func loadWebView2() -> Bool {
+        static func loadWebView2() -> Bool {
             if let loaded { return loaded }
             #if arch(arm64)
                 let architecture = "arm64"
@@ -260,7 +260,7 @@
     }
 
     /// A script's or DevTools method's completion, kept until WebView2 calls back.
-    private final class CompletionBox {
+    final class CompletionBox {
         let done: @MainActor (String?) -> Void
         let decodesStrings: Bool
 

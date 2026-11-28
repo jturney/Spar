@@ -104,6 +104,7 @@ let package = Package(
         .executable(name: "Stamps", targets: ["Stamps"]),
         .executable(name: "Ledger", targets: ["Ledger"]),
         .executable(name: "Workspace", targets: ["Workspace"]),
+        .executable(name: "WorkspaceRemote", targets: ["WorkspaceRemote"]),
     ] + serverProducts,
     dependencies: javaScriptKit + nio + [
         // Software updates for packaged macOS apps, in SparUpdates only; Jet approved it for
@@ -239,6 +240,9 @@ let package = Package(
         .executableTarget(
             name: "Workspace", dependencies: ["SparUI", "WorkspaceCore"], path: "Examples/Workspace"
         ),
+        // Workspace as a desktop app whose page comes from a Spar server: none of its own code.
+        .executableTarget(
+            name: "WorkspaceRemote", dependencies: ["SparUI"], path: "Examples/WorkspaceRemote"),
         // An extension Atlas loads at run time.
         .executableTarget(name: "Stamps", dependencies: ["SparApp"], path: "Examples/Stamps"),
 
