@@ -6,32 +6,35 @@
     /// What lets a client that lost its connection come back to its session: the frames the
     /// session keeps, and what the client asks for when it returns.
     @Suite struct SessionResumeTests {
-        @Test func theLogReplaysTheFramesAfterThoseTheClientHas() {
+        @Test func theLogReplaysTheMessagesAfterThoseTheClientHas() {
             var log = ReplayLog(byteLimit: 1000)
-            for byte in UInt8(1)...4 {
-                log.append([byte])
-            }
+            log.append(.binary([1]))
+            log.append(.text(#"{"loaded":{}}"#))
+            log.append(.binary([3]))
+            log.append(.binary([4]))
             #expect(log.sent == 4)
-            #expect(log.frames(after: 4) == [])
-            #expect(log.frames(after: 2) == [[3], [4]])
-            #expect(log.frames(after: 0) == [[1], [2], [3], [4]])
+            #expect(log.messages(after: 4) == [])
+            #expect(log.messages(after: 2) == [.binary([3]), .binary([4])])
+            #expect(
+                log.messages(after: 0)
+                    == [.binary([1]), .text(#"{"loaded":{}}"#), .binary([3]), .binary([4])])
         }
 
         @Test func theLogKeepsItsLatestFramesUpToItsLimitAndAlwaysTheLastOne() {
             var log = ReplayLog(byteLimit: 10)
-            log.append(Array(repeating: 1, count: 6))
-            log.append(Array(repeating: 2, count: 6))
+            log.append(.binary(Array(repeating: 1, count: 6)))
+            log.append(.binary(Array(repeating: 2, count: 6)))
             // The first frame was dropped to make room, so a client without it can't resume.
-            #expect(log.frames(after: 0) == nil)
-            #expect(log.frames(after: 1) == [Array(repeating: 2, count: 6)])
-            log.append(Array(repeating: 3, count: 20))
-            #expect(log.frames(after: 2) == [Array(repeating: 3, count: 20)])
+            #expect(log.messages(after: 0) == nil)
+            #expect(log.messages(after: 1) == [.binary(Array(repeating: 2, count: 6))])
+            log.append(.text(String(repeating: "x", count: 20)))
+            #expect(log.messages(after: 2) == [.text(String(repeating: "x", count: 20))])
         }
 
         @Test func aClientClaimingFramesNeverSentCantResume() {
             var log = ReplayLog(byteLimit: 100)
-            log.append([1])
-            #expect(log.frames(after: 2) == nil)
+            log.append(.binary([1]))
+            #expect(log.messages(after: 2) == nil)
         }
 
         @Test func aRequestIsNewOrAReturnWithAValidTokenAndCount() {

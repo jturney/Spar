@@ -4,7 +4,7 @@
 //   ServerFixture --port <n> [--reconnect-window <s>] [--rate <n>] [--burst <n>]
 //       [--sessions-per-user <n>] [--sessions <n>] [--idle <s>] [--memory <bytes>]
 //       [--message-size <bytes>] [--reauthenticate <s>] [--signed-out <file>]
-//       [--allowed-origin <origin>] [--open]
+//       [--allowed-origin <origin>] [--extensions <folder>] [--open]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
@@ -67,6 +67,13 @@ let authenticate: SparServer.Authenticate = { request in
     return ServerUser(id: id, name: id.capitalized)
 }
 
+let extensions = value("--extensions").map { path in
+    let folder = URL(fileURLWithPath: path, isDirectory: true)
+    let key = try? String(
+        contentsOf: folder.appendingPathComponent("extensions.pub"), encoding: .utf8)
+    return ServerExtensions(folder: folder, publicKey: key ?? "")
+}
+
 SparServer.run(
     FixtureApp.self,
     configuration: .init(
@@ -75,4 +82,5 @@ SparServer.run(
         allowedOrigins: value("--allowed-origin").map { [$0] } ?? [],
         authenticate: arguments.contains("--open") ? nil : authenticate,
         reauthenticateEvery: number("--reauthenticate").map { .seconds($0) },
-        limits: limits))
+        limits: limits,
+        extensions: extensions))

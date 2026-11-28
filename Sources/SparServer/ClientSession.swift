@@ -14,34 +14,49 @@
         let arguments: [String]
     }
 
-    /// The frames a session sent most recently, so a client that reconnects gets the ones it
-    /// missed. It keeps frames up to a number of bytes, and always the latest one.
+    /// What a session sends its page: a frame, for the app or an extension instance, as a binary
+    /// message, or a text message of its own, such as an extension that loaded. The page counts
+    /// these, but not the supervisor's own control messages.
+    enum Outgoing: Equatable {
+        case binary([UInt8])
+        case text(String)
+
+        var byteCount: Int {
+            switch self {
+            case .binary(let bytes): bytes.count
+            case .text(let text): text.utf8.count
+            }
+        }
+    }
+
+    /// The messages a session sent most recently, so a client that reconnects gets the ones it
+    /// missed. It keeps messages up to a number of bytes, and always the latest one.
     struct ReplayLog {
-        /// How many bytes of frames it keeps.
+        /// How many bytes of messages it keeps.
         let byteLimit: Int
-        /// How many frames the session has sent in all.
+        /// How many messages the session has sent in all.
         private(set) var sent = 0
-        private var frames = CircularBuffer<[UInt8]>()
+        private var messages = CircularBuffer<Outgoing>()
         private var bytes = 0
 
         init(byteLimit: Int) {
             self.byteLimit = byteLimit
         }
 
-        mutating func append(_ frame: [UInt8]) {
-            frames.append(frame)
+        mutating func append(_ message: Outgoing) {
+            messages.append(message)
             sent += 1
-            bytes += frame.count
-            while bytes > byteLimit, frames.count > 1 {
-                bytes -= frames.removeFirst().count
+            bytes += message.byteCount
+            while bytes > byteLimit, messages.count > 1 {
+                bytes -= messages.removeFirst().byteCount
             }
         }
 
-        /// The frames after the first `received`, or `nil` if the log no longer has them all, or
-        /// the client claims frames that were never sent.
-        func frames(after received: Int) -> [[UInt8]]? {
-            guard received >= sent - frames.count, received <= sent else { return nil }
-            return Array(frames.suffix(sent - received))
+        /// The messages after the first `received`, or `nil` if the log no longer has them all,
+        /// or the client claims messages that were never sent.
+        func messages(after received: Int) -> [Outgoing]? {
+            guard received >= sent - messages.count, received <= sent else { return nil }
+            return Array(messages.suffix(sent - received))
         }
     }
 
@@ -122,15 +137,15 @@
                         for record in try reader.append(data) {
                             switch record {
                             case .frame(_, let bytes):
-                                self?.send(bytes)
+                                self?.send(.binary(bytes))
+                            case .message(_, let text):
+                                self?.send(.text(text))
                             case .info(let text):
                                 if let request = try? JSONDecoder().decode(
                                     EndSessions.self, from: Data(text.utf8))
                                 {
                                     endSessions(request.endSessionsOf)
                                 }
-                            case .message:
-                                break
                             }
                         }
                     } catch {
@@ -155,12 +170,12 @@
             try process.run()
         }
 
-        /// Sends a frame from the session to the client, keeping it for a reconnect.
-        private func send(_ bytes: [UInt8]) {
+        /// Sends a message from the session to the client, keeping it for a reconnect.
+        private func send(_ message: Outgoing) {
             state.withLockedValue { state in
-                state.log.append(bytes)
+                state.log.append(message)
                 if let channel = state.channel {
-                    Self.write(binary: bytes, to: channel)
+                    Self.write(message, to: channel)
                 }
             }
         }
@@ -196,7 +211,7 @@
         func reattach(_ channel: any Channel, received: Int, request: ServerRequest) -> Bool {
             let (attached, previous) = state.withLockedValue {
                 state -> (Bool, (any Channel)?) in
-                guard !state.hasEnded, let missed = state.log.frames(after: received) else {
+                guard !state.hasEnded, let missed = state.log.messages(after: received) else {
                     return (false, nil)
                 }
                 let previous = state.channel
@@ -205,8 +220,8 @@
                 state.request = request
                 state.lastActive = .now()
                 Self.write(control: ["resume": ["received": state.received]], to: channel)
-                for frame in missed {
-                    Self.write(binary: frame, to: channel)
+                for message in missed {
+                    Self.write(message, to: channel)
                 }
                 return (true, previous)
             }
@@ -271,10 +286,17 @@
             }
         }
 
-        private static func write(binary bytes: [UInt8], to channel: any Channel) {
-            let message = WebSocketFrame(
-                fin: true, opcode: .binary, data: channel.allocator.buffer(bytes: bytes))
-            channel.writeAndFlush(message, promise: nil)
+        private static func write(_ message: Outgoing, to channel: any Channel) {
+            let frame =
+                switch message {
+                case .binary(let bytes):
+                    WebSocketFrame(
+                        fin: true, opcode: .binary, data: channel.allocator.buffer(bytes: bytes))
+                case .text(let text):
+                    WebSocketFrame(
+                        fin: true, opcode: .text, data: channel.allocator.buffer(string: text))
+                }
+            channel.writeAndFlush(frame, promise: nil)
         }
 
         /// Tells a page why it's turned away, or that its session expired, and closes its

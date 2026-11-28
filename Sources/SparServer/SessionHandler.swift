@@ -166,7 +166,7 @@
             for session in open {
                 if session.isIdle(since: idleSince) {
                     end(session)
-                } else if let resident = ProcessMemory.resident(session.processID),
+                } else if let resident = ProcessMemory.residentWithDescendants(session.processID),
                     resident > configuration.limits.memoryPerSession
                 {
                     FileHandle.standardError.write(

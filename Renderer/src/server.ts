@@ -1,4 +1,11 @@
-import { Switchboard } from "./extensions.ts";
+import {
+  checkInfo,
+  ExtensionError,
+  type ExtensionSource,
+  LoadedExtension,
+  parseInfo,
+  Switchboard,
+} from "./extensions.ts";
 import { Renderer } from "./renderer.ts";
 
 /** The part of a WebSocket the transport uses, so tests can stand in for one. */
@@ -34,12 +41,91 @@ export interface ServerOptions {
 /** How many sent messages the page keeps for the server to ask for again after a reconnect. */
 const keptMessages = 1000;
 
-/** A control message from the server: text, never a frame. */
+/** A control message from the server's supervisor: text, never a frame, and not counted. */
 type Control =
   | { session: string }
   | { resume: { received: number } }
   | { expired: true }
   | { refused: string };
+
+/** A text message from the page's session: counted, as its frames are. */
+type SessionText =
+  | { loaded: { id: string; info: string } }
+  | { loadFailed: { id: string; reason: string } }
+  | { instanceEnded: { session: string; reason: string } };
+
+const controlKeys = new Set(["session", "resume", "expired", "refused"]);
+
+/**
+ * The extensions a Spar server runs for the page, as helper processes beside its session: the
+ * page asks for one with `{"load":id}` and gets what it is, or why it can't run; an instance's
+ * messages go as `{"instance":session,"message":text}`, and its frames come back as binary
+ * messages marked with its session (`docs/protocol.md`, "Transports").
+ */
+export class ServerExtensionSource implements ExtensionSource {
+  private readonly send: (message: string) => void;
+  private readonly loads = new Map<
+    string,
+    { promise: Promise<LoadedExtension>; resolve: (loaded: LoadedExtension) => void; reject: (error: Error) => void }
+  >();
+  /** Which extension each open instance's session belongs to. */
+  private readonly instances = new Map<string, LoadedExtension>();
+
+  constructor(send: (message: string) => void) {
+    this.send = send;
+  }
+
+  load(id: string): Promise<LoadedExtension> {
+    const existing = this.loads.get(id);
+    if (existing !== undefined) {
+      return existing.promise;
+    }
+    let resolve: (loaded: LoadedExtension) => void = () => {};
+    let reject: (error: Error) => void = () => {};
+    const promise = new Promise<LoadedExtension>((onLoad, onFail) => {
+      resolve = onLoad;
+      reject = onFail;
+    });
+    this.loads.set(id, { promise, resolve, reject });
+    this.send(JSON.stringify({ load: id }));
+    return promise;
+  }
+
+  /** The server started an extension, which said what it is. */
+  loaded(id: string, text: string): void {
+    const pending = this.loads.get(id);
+    if (pending === undefined) {
+      return;
+    }
+    try {
+      const info = parseInfo(text);
+      checkInfo(id, info, "helper");
+      const extension: LoadedExtension = new LoadedExtension(
+        info,
+        (instance, message) => this.send(JSON.stringify({ instance, message })),
+        (instance) => this.instances.set(instance, extension),
+      );
+      pending.resolve(extension);
+    } catch (error) {
+      pending.reject(error instanceof Error ? error : new ExtensionError(String(error)));
+    }
+  }
+
+  /** The server couldn't run an extension. */
+  loadFailed(id: string, reason: string): void {
+    this.loads.get(id)?.reject(new ExtensionError(reason));
+  }
+
+  /** A frame for an instance. */
+  frame(session: string, frame: Uint8Array): void {
+    this.instances.get(session)?.receiveFrame(session, frame);
+  }
+
+  /** An instance's helper stopped; its extension's slots fail. */
+  ended(session: string, reason: string): void {
+    this.instances.get(session)?.crash(reason);
+  }
+}
 
 /**
  * The page's connection to its session on a Spar server, where the app's Swift runs.
@@ -50,8 +136,10 @@ type Control =
  * messages: the session's token first, and after a reconnect, how many of the page's messages
  * arrived, or that the session is gone.
  *
- * When the connection drops, the page reconnects with its token and how many frames it has, and
- * the server replays the frames it missed; the page sends again the messages the server didn't
+ * Extensions run on the server too, as `ServerExtensionSource` describes.
+ *
+ * When the connection drops, the page reconnects with its token and how many of its session's
+ * messages it has, and the server replays the ones it missed; the page sends again the messages the server didn't
  * get, and what the user did meanwhile. After `statusDelay`, the page says it's reconnecting.
  * If the session has ended, the page starts a new one. If the server turns the page away, as when
  * its user isn't signed in or has signed out, the page stops and shows why.
@@ -62,9 +150,10 @@ export class ServerConnection {
   private readonly renderer: Renderer;
   private readonly status: HTMLElement;
   private socket: ServerSocket | undefined;
+  private readonly extensions: ServerExtensionSource;
   private token: string | undefined;
-  /** How many frames have arrived. */
-  private framesReceived = 0;
+  /** How many of its session's messages have arrived: its frames and its own text messages. */
+  private received = 0;
   /** The messages sent most recently, which the server may not have, oldest first. */
   private kept: string[] = [];
   /** How many messages the page has sent in all. */
@@ -80,12 +169,12 @@ export class ServerConnection {
   constructor(options: ServerOptions & { plugins: Record<string, string> }) {
     this.options = options;
     this.url = options.url ?? sessionURL();
+    this.extensions = new ServerExtensionSource((message) => this.send(message));
     this.renderer = new Renderer({
       root: options.root,
       send: (message) => this.send(message),
       plugins: options.plugins,
-      // Extensions aren't served yet; their slots fail and say so.
-      slots: new Switchboard(undefined),
+      slots: new Switchboard(this.extensions),
     });
     this.status = options.status ?? statusElement(options.root.ownerDocument);
     this.status.hidden = true;
@@ -100,7 +189,7 @@ export class ServerConnection {
   }
 
   private open(): void {
-    const query = this.token === undefined ? "" : `?session=${this.token}&received=${this.framesReceived}`;
+    const query = this.token === undefined ? "" : `?session=${this.token}&received=${this.received}`;
     const socket = (this.options.connect ?? openSocket)(this.url + query);
     this.socket = socket;
     socket.binaryType = "arraybuffer";
@@ -114,10 +203,16 @@ export class ServerConnection {
     };
     socket.onmessage = (event) => {
       if (event.data instanceof ArrayBuffer) {
-        this.framesReceived += 1;
-        this.renderer.receive(new Uint8Array(event.data));
+        this.received += 1;
+        this.receive(new Uint8Array(event.data));
       } else if (typeof event.data === "string") {
-        this.control(JSON.parse(event.data) as Control);
+        const message = JSON.parse(event.data) as Record<string, unknown>;
+        if (Object.keys(message).some((key) => controlKeys.has(key))) {
+          this.control(message as Control);
+        } else {
+          this.received += 1;
+          this.sessionText(message as SessionText);
+        }
       }
     };
     socket.onclose = () => {
@@ -130,6 +225,29 @@ export class ServerConnection {
         this.reconnectLater();
       }
     };
+  }
+
+  /** A frame: the app's, or, marked by a zero byte and its session, an extension instance's. */
+  private receive(bytes: Uint8Array): void {
+    if (bytes[0] !== 0) {
+      this.renderer.receive(bytes);
+      return;
+    }
+    const end = bytes.indexOf(0, 1);
+    if (end > 1) {
+      const session = new TextDecoder().decode(bytes.subarray(1, end));
+      this.extensions.frame(session, bytes.subarray(end + 1));
+    }
+  }
+
+  private sessionText(message: SessionText): void {
+    if ("loaded" in message) {
+      this.extensions.loaded(message.loaded.id, message.loaded.info);
+    } else if ("loadFailed" in message) {
+      this.extensions.loadFailed(message.loadFailed.id, message.loadFailed.reason);
+    } else if ("instanceEnded" in message) {
+      this.extensions.ended(message.instanceEnded.session, message.instanceEnded.reason);
+    }
   }
 
   private control(message: Control): void {

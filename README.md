@@ -78,7 +78,7 @@ Add the package and depend on the `SparUI` product:
 
 Optional plugins are separate products: `SparForms`, `SparDataGrid` and `SparCharts`.
 `SparDevTools` adds development tools, `SparUpdates` handles macOS app updates, and `SparHeadless` renders views without a host, for tests.
-To run an app's Swift on a server as well, put its `App` in a library that depends on `SparApp` (SparUI without the hosts), and run it with `SparServer` (`docs/server.md`).
+To run an app's Swift on a server as well, put its `App` in a library that depends on `SparApp` (SparUI without the hosts), and run it with `SparServer` (`docs/server.md`); extensions import `SparApp` too.
 
 ## How it's built
 

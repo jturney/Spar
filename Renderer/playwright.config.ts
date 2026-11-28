@@ -4,7 +4,7 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "browser",
   // Server tests run against a Spar server, with their own configuration.
-  testIgnore: "server.spec.ts",
+  testIgnore: ["server.spec.ts", "server-extensions.spec.ts"],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
   // Screenshots differ by platform (font rendering), so each platform keeps its own baselines.

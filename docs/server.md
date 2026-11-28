@@ -124,6 +124,30 @@ The memory limit is on resident memory, read from `/proc` on Linux and the proce
 
 The server closes a connection with the WebSocket's closing handshake: it sends the reason and a close frame, and reads on until the page answers or two seconds pass, so the page gets the reason even while it's still sending.
 
+## Extensions
+
+A server runs extensions (`docs/extensions.md`) as helper processes, as the desktop hosts do, so an extension's code never reaches the browser.
+`extensions` in the configuration names a folder of signed bundles and the publisher's public key:
+
+```swift
+SparServer.run(
+    AtlasApp.self,
+    configuration: .init(
+        port: 8080,
+        extensions: ServerExtensions(
+            folder: URL(fileURLWithPath: "/opt/atlas/extensions", isDirectory: true),
+            publicKey: publisherKey)))
+```
+
+An extension imports `SparApp`, not `SparUI`, as a server's app code does, so its helper doesn't need GTK or WebKitGTK on a Linux server.
+The bundles are the flat ones the Linux and Windows apps ship, `<id>.sparextension` with its manifest, helper and `signature.json`, on Linux and macOS servers alike.
+`scripts/server-extensions.sh <folder> <Product>=<id>:<element>,...` builds and signs them into a folder, with the public key beside them as `extensions.pub`; `AtlasServer --extensions <folder>` reads both.
+Before a helper runs, its bundle's signature is checked against the key, so a bundle someone added to the folder, or one changed since it was signed, isn't run.
+
+Each session runs the helpers its page asks for, as children of its own process: clients share no extension state, a helper's memory counts toward its session's `memoryPerSession`, and a helper that exits fails only that session's slots.
+The page asks for an extension, and each instance's frames and messages travel over the session's WebSocket, as "Transports" in `docs/protocol.md` describes; they're counted and replayed after a dropped connection like the app's own.
+Without `extensions`, a slot fails and says the server runs no extensions.
+
 ## Deploying
 
 A server is one executable, with SparNative's resource bundle beside it, as `swift build -c release --static-swift-stdlib --product <Server>` makes them; with Swift's runtime linked in, it runs on a Linux machine without Swift, and without GTK or WebKitGTK.
@@ -181,7 +205,6 @@ Restarting a server ends its sessions; their pages start new ones when it's back
 ## Not done yet
 
 - **Security review:** don't put real client data behind a server until it has been through one, and an external penetration test.
-- **Extensions:** an extension's slot fails, saying so, until the server serves extensions.
 - **TLS:** the server speaks plain HTTP; put it behind a reverse proxy that terminates TLS.
 - **Desktop apps on a server:** a native host whose page connects to a server instead of running the app's Swift itself.
 
@@ -189,7 +212,8 @@ Restarting a server ends its sessions; their pages start new ones when it's back
 
 `npm run test:server` in `Renderer/` runs the Workspace browser walk (`browser/workspace.spec.ts`) against `WorkspaceServer`, in Chromium and WebKit, with the same screenshots as the Wasm build.
 It also cuts the connection mid-session (`browser/server.spec.ts`): the user's click while it's down happens when it's back, frames the page missed are replayed once, and a page that's gone longer than the reconnect window (3 seconds in the tests) starts over.
-`server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, messages that aren't the renderer's, binary and oversized messages, floods, too many sessions, idle and oversized sessions, signing out, and reauthentication.
-Build both servers first, with `swift build --product WorkspaceServer` and `swift build --product ServerFixture`.
+`browser/server-extensions.spec.ts` opens Atlas on `AtlasServer`, whose Stamps card comes from a helper on the server, and stamps it, before and after a dropped connection.
+`server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, messages that aren't the renderer's, binary and oversized messages, floods, too many sessions, idle and oversized sessions, signing out, and reauthentication; and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
+Build the servers first, with `swift build --product <Server>` for `WorkspaceServer`, `AtlasServer` and `ServerFixture`, and the signed Stamps bundle with `scripts/server-extensions.sh .build/server-extensions Stamps=stamps:card`; `SPAR_SERVER_EXTENSIONS` names another folder of them.
 `SPAR_SERVER_BIN` names the folder the servers are in, by default the debug build's.
 CI's Server job runs it against a debug build from the Linux job, with Swift's runtime linked in, on a machine with no GTK or WebKitGTK.

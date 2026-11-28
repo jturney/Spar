@@ -76,10 +76,35 @@
             #expect(send(4, at: start + .seconds(60)) == [true, true, true, false])
         }
 
+        @Test func anExtensionsFolderIsAbsolute() {
+            let relative = ServerExtensions(
+                folder: URL(fileURLWithPath: "../extensions", isDirectory: true), publicKey: "")
+            #expect(relative.folder.path.hasPrefix("/"))
+            #expect(!relative.folder.path.contains(".."))
+            let current = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            #expect(
+                relative.folder.path
+                    == current.deletingLastPathComponent().appendingPathComponent("extensions").path
+            )
+        }
+
         @Test func aProcessesResidentMemoryCanBeRead() throws {
             let resident = try #require(ProcessMemory.resident(getpid()))
             #expect(resident > 1 << 20)
             #expect(ProcessMemory.resident(-1) == nil)
+        }
+
+        @Test func aProcessesMemoryCountsTheProcessesItStarted() throws {
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            child.arguments = ["5"]
+            try child.run()
+            defer { child.terminate() }
+            let me = getpid()
+            #expect(ProcessMemory.children(of: me).contains(child.processIdentifier))
+            let own = try #require(ProcessMemory.resident(me))
+            let all = try #require(ProcessMemory.residentWithDescendants(me))
+            #expect(all > own)
         }
     }
 #endif

@@ -1,6 +1,7 @@
 // SparApp: the App protocol and everything an app's views and scenes need, with no host to run
-// them, so an app's code can be a library that the browser, the desktop and a server all use.
-// SparUI adds the hosts and `App.main()`.
+// them, so an app's code can be a library that the browser, the desktop and a server all use;
+// and `Extension.main()`, which runs an extension in the browser or as a helper, so an
+// extension imports this and links no desktop toolkit. SparUI adds the hosts and `App.main()`.
 
 // Observation too, so `@Observable` models need only this import: on macOS Foundation brings it
 // in, but in Wasm and on Linux nothing does.
@@ -11,6 +12,12 @@ import SparMenus
 
 #if DEBUG
     import SparDevTools
+#endif
+
+#if os(WASI)
+    import SparWasm
+#else
+    import SparNative
 #endif
 
 /// A Spar app: its scenes, and the entry point that runs them.
@@ -78,5 +85,24 @@ extension App {
                 keyWindow: page, isShown: scenes.browserMenuBar == .visible)
             return withMenuBar(bar, content)
         }
+    }
+}
+
+extension Extension {
+    /// Runs the extension on the current platform's backend.
+    ///
+    /// In WebAssembly, the module serves every instance of its elements that the page opens. On
+    /// macOS, Linux and Windows, it's the helper process a desktop host or a server's session
+    /// launches, serving the instances over its standard input and output. It's here, not in
+    /// SparUI, so a helper links no desktop toolkit and runs on a server without one.
+    @MainActor public static func main() {
+        #if os(WASI)
+            WasmExtensionHost.run(Self.self)
+        #elseif os(macOS) || os(Linux) || os(Windows)
+            ExtensionHelper.run(Self.self)
+        #else
+            print(
+                "\(Self.self) is a Spar extension: its app loads it (see docs/extensions.md)")
+        #endif
     }
 }

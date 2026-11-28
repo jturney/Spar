@@ -1,7 +1,7 @@
 // Stamps: a small extension. Its card shows the city it's given and stamps it on request,
 // telling the app each time; its count of stamps survives a change of city.
 
-import SparUI
+import SparApp
 
 /// What the app gives a card.
 struct StampInput: Codable {

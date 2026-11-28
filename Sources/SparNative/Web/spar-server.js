@@ -2307,6 +2307,106 @@ function platformOf(window) {
 }
 
 // src/extensions.ts
+var LoadedExtension = class {
+  info;
+  deliver;
+  onOpen;
+  sessions = /* @__PURE__ */ new Map();
+  memory;
+  /** Why the extension stopped, once it has crashed. */
+  crashed;
+  /** Called once, if the extension crashes, with the reason. */
+  onCrash = () => {
+  };
+  /**
+   * @param deliver Sends an instance's message to the extension.
+   * @param onOpen Called as each instance's session opens, after its `hello`.
+   */
+  constructor(info, deliver, onOpen = () => {
+  }) {
+    this.info = info;
+    this.deliver = deliver;
+    this.onOpen = onOpen;
+  }
+  /** @internal */
+  attach(memory) {
+    this.memory = memory;
+  }
+  /** Applies a frame Swift handed over for an instance, in place in Wasm memory. */
+  receive(instance, pointer, length) {
+    if (this.memory !== void 0) {
+      this.receiveFrame(instance, new Uint8Array(this.memory.buffer, pointer, length));
+    }
+  }
+  /** Applies a frame for an instance. */
+  receiveFrame(instance, frame) {
+    const session = this.sessions.get(instance);
+    if (session === void 0) {
+      return;
+    }
+    session.renderer.receive(frame);
+    session.onFrame();
+  }
+  /** Marks the extension crashed, failing every slot that shows it; only the first reason counts. */
+  crash(reason) {
+    if (this.crashed === void 0) {
+      this.crashed = reason;
+      this.onCrash(reason);
+    }
+  }
+  /**
+   * Opens a session for an instance: a renderer rooted at `root`, whose messages go to the
+   * extension. `onFrame` is called after each frame the instance applies.
+   */
+  open(id, element, root2, emit, onFrame) {
+    const renderer = new Renderer({
+      root: root2,
+      send: (message) => this.send(id, message),
+      instance: { id, element, emit }
+    });
+    this.sessions.set(id, { renderer, onFrame });
+    renderer.start();
+    this.onOpen(id);
+    return renderer;
+  }
+  /** Ends an instance's session. */
+  close(id, renderer) {
+    renderer.end();
+    this.sessions.delete(id);
+  }
+  send(instance, message) {
+    if (this.crashed !== void 0) {
+      return;
+    }
+    try {
+      this.deliver(instance, message);
+    } catch (error) {
+      this.crash(`extension ${JSON.stringify(this.info.id)} crashed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var ExtensionError = class extends Error {
+  name = "ExtensionError";
+};
+function checkInfo(id, info, what) {
+  const name = JSON.stringify(id);
+  if (info.id !== id) {
+    throw new ExtensionError(`extension ${name}'s ${what} is extension ${JSON.stringify(info.id)}`);
+  }
+  const [low, high] = info.protocol;
+  const version = FrameHeader.protocolVersion;
+  if (version < low || version > high) {
+    throw new ExtensionError(`extension ${name} speaks protocol ${low}...${high}, but this app speaks ${version}`);
+  }
+}
+function parseInfo(text) {
+  const value = JSON.parse(text);
+  return {
+    id: typeof value.id === "string" ? value.id : "",
+    protocol: Array.isArray(value.protocol) && value.protocol.length === 2 ? value.protocol : [0, 0],
+    elements: Array.isArray(value.elements) ? value.elements.filter((element) => typeof element === "string") : []
+  };
+}
 var SLOT_NAME = /^([a-z][a-z0-9-]*)\/([a-z][a-z0-9-]*)$/;
 var Switchboard = class {
   source;
@@ -2434,15 +2534,74 @@ function status(element, value) {
 
 // src/server.ts
 var keptMessages = 1e3;
+var controlKeys = /* @__PURE__ */ new Set(["session", "resume", "expired", "refused"]);
+var ServerExtensionSource = class {
+  send;
+  loads = /* @__PURE__ */ new Map();
+  /** Which extension each open instance's session belongs to. */
+  instances = /* @__PURE__ */ new Map();
+  constructor(send) {
+    this.send = send;
+  }
+  load(id) {
+    const existing = this.loads.get(id);
+    if (existing !== void 0) {
+      return existing.promise;
+    }
+    let resolve = () => {
+    };
+    let reject = () => {
+    };
+    const promise = new Promise((onLoad, onFail) => {
+      resolve = onLoad;
+      reject = onFail;
+    });
+    this.loads.set(id, { promise, resolve, reject });
+    this.send(JSON.stringify({ load: id }));
+    return promise;
+  }
+  /** The server started an extension, which said what it is. */
+  loaded(id, text) {
+    const pending = this.loads.get(id);
+    if (pending === void 0) {
+      return;
+    }
+    try {
+      const info = parseInfo(text);
+      checkInfo(id, info, "helper");
+      const extension = new LoadedExtension(
+        info,
+        (instance, message) => this.send(JSON.stringify({ instance, message })),
+        (instance) => this.instances.set(instance, extension)
+      );
+      pending.resolve(extension);
+    } catch (error) {
+      pending.reject(error instanceof Error ? error : new ExtensionError(String(error)));
+    }
+  }
+  /** The server couldn't run an extension. */
+  loadFailed(id, reason) {
+    this.loads.get(id)?.reject(new ExtensionError(reason));
+  }
+  /** A frame for an instance. */
+  frame(session, frame) {
+    this.instances.get(session)?.receiveFrame(session, frame);
+  }
+  /** An instance's helper stopped; its extension's slots fail. */
+  ended(session, reason) {
+    this.instances.get(session)?.crash(reason);
+  }
+};
 var ServerConnection = class {
   options;
   url;
   renderer;
   status;
   socket;
+  extensions;
   token;
-  /** How many frames have arrived. */
-  framesReceived = 0;
+  /** How many of its session's messages have arrived: its frames and its own text messages. */
+  received = 0;
   /** The messages sent most recently, which the server may not have, oldest first. */
   kept = [];
   /** How many messages the page has sent in all. */
@@ -2457,12 +2616,12 @@ var ServerConnection = class {
   constructor(options) {
     this.options = options;
     this.url = options.url ?? sessionURL();
+    this.extensions = new ServerExtensionSource((message) => this.send(message));
     this.renderer = new Renderer({
       root: options.root,
       send: (message) => this.send(message),
       plugins: options.plugins,
-      // Extensions aren't served yet; their slots fail and say so.
-      slots: new Switchboard(void 0)
+      slots: new Switchboard(this.extensions)
     });
     this.status = options.status ?? statusElement(options.root.ownerDocument);
     this.status.hidden = true;
@@ -2475,7 +2634,7 @@ var ServerConnection = class {
     this.socket?.close(1e3);
   }
   open() {
-    const query = this.token === void 0 ? "" : `?session=${this.token}&received=${this.framesReceived}`;
+    const query = this.token === void 0 ? "" : `?session=${this.token}&received=${this.received}`;
     const socket = (this.options.connect ?? openSocket)(this.url + query);
     this.socket = socket;
     socket.binaryType = "arraybuffer";
@@ -2488,10 +2647,16 @@ var ServerConnection = class {
     };
     socket.onmessage = (event) => {
       if (event.data instanceof ArrayBuffer) {
-        this.framesReceived += 1;
-        this.renderer.receive(new Uint8Array(event.data));
+        this.received += 1;
+        this.receive(new Uint8Array(event.data));
       } else if (typeof event.data === "string") {
-        this.control(JSON.parse(event.data));
+        const message = JSON.parse(event.data);
+        if (Object.keys(message).some((key) => controlKeys.has(key))) {
+          this.control(message);
+        } else {
+          this.received += 1;
+          this.sessionText(message);
+        }
       }
     };
     socket.onclose = () => {
@@ -2504,6 +2669,27 @@ var ServerConnection = class {
         this.reconnectLater();
       }
     };
+  }
+  /** A frame: the app's, or, marked by a zero byte and its session, an extension instance's. */
+  receive(bytes) {
+    if (bytes[0] !== 0) {
+      this.renderer.receive(bytes);
+      return;
+    }
+    const end = bytes.indexOf(0, 1);
+    if (end > 1) {
+      const session = new TextDecoder().decode(bytes.subarray(1, end));
+      this.extensions.frame(session, bytes.subarray(end + 1));
+    }
+  }
+  sessionText(message) {
+    if ("loaded" in message) {
+      this.extensions.loaded(message.loaded.id, message.loaded.info);
+    } else if ("loadFailed" in message) {
+      this.extensions.loadFailed(message.loadFailed.id, message.loadFailed.reason);
+    } else if ("instanceEnded" in message) {
+      this.extensions.ended(message.instanceEnded.session, message.instanceEnded.reason);
+    }
   }
   control(message) {
     if ("session" in message) {

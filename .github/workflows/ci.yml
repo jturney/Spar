@@ -134,10 +134,15 @@ jobs:
       - name: Build the Workspace server for the browser tests
         run: |
           swift build --static-swift-stdlib --product WorkspaceServer
+          swift build --static-swift-stdlib --product AtlasServer
           swift build --static-swift-stdlib --product ServerFixture
           bin=$(swift build --static-swift-stdlib --show-bin-path)
           mkdir -p server-build
-          cp "$bin/WorkspaceServer" "$bin/ServerFixture" server-build/
+          cp "$bin/WorkspaceServer" "$bin/AtlasServer" "$bin/ServerFixture" server-build/
+          # Atlas's Stamps extension, signed, for the server to run; and spar-sign, for the
+          # tests' other publisher.
+          scripts/server-extensions.sh server-build/extensions Stamps=stamps:card -- --static-swift-stdlib
+          cp "$bin/spar-sign" server-build/
           cp -R "$bin"/Spar_SparNative.* server-build/
 
       - uses: actions/upload-artifact@v7
@@ -271,10 +276,12 @@ jobs:
 
       # The Workspace walk from the Browser job, against Workspace's Swift on a server, and what
       # the server admits and refuses, over raw WebSockets.
-      - name: Test Workspace from its server, and the server's security
+      - name: Test Workspace and Atlas from their servers, and the servers' security
         run: |
-          chmod +x ../.build/workspace-server/WorkspaceServer ../.build/workspace-server/ServerFixture
-          SPAR_SERVER_BIN=$PWD/../.build/workspace-server npm run test:server
+          servers=$PWD/../.build/workspace-server
+          chmod +x "$servers"/WorkspaceServer "$servers"/AtlasServer "$servers"/ServerFixture \
+            "$servers"/spar-sign "$servers"/extensions/*.sparextension/Stamps
+          SPAR_SERVER_BIN=$servers SPAR_SERVER_EXTENSIONS=$servers/extensions npm run test:server
 
       - uses: actions/upload-artifact@v7
         if: failure()

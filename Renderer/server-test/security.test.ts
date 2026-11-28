@@ -6,8 +6,8 @@
  * the debug build's.
  */
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
-import { writeFileSync, mkdtempSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,9 @@ import { before, describe, test } from "node:test";
 import { decodeFrame } from "../src/decode.ts";
 
 const bin = process.env["SPAR_SERVER_BIN"] ?? new URL("../../.build/debug", import.meta.url).pathname;
+/** Signed extension bundles, as `scripts/server-extensions.sh` makes them, with Stamps. */
+const signedExtensions =
+  process.env["SPAR_SERVER_EXTENSIONS"] ?? new URL("../../.build/server-extensions", import.meta.url).pathname;
 let nextPort = 8790;
 
 /** The fixture servers started, each stopped when the test file's process ends. */
@@ -58,6 +61,8 @@ class Client {
   private readonly children = new Map<number, number[]>();
   private readonly clicks = new Map<number, number>();
   frames = 0;
+  /** Frames for extension instances, marked with their session. */
+  instanceFrames = 0;
   closedWith: number | undefined;
   private readonly opened: Promise<void>;
   private readonly closed: Promise<number>;
@@ -83,8 +88,13 @@ class Client {
       if (typeof event.data === "string") {
         this.controls.push(JSON.parse(event.data) as Record<string, unknown>);
       } else {
-        this.frames += 1;
-        this.read(new Uint8Array(event.data as ArrayBuffer));
+        const bytes = new Uint8Array(event.data as ArrayBuffer);
+        if (bytes[0] === 0) {
+          this.instanceFrames += 1;
+        } else {
+          this.frames += 1;
+          this.read(bytes);
+        }
       }
     });
   }
@@ -167,6 +177,23 @@ class Client {
     await this.until(() => this.controls.some((control) => "refused" in control), "a refusal", timeout);
     assert.equal(await this.closed, 1008);
     return this.controls.find((control) => "refused" in control)?.["refused"] as string;
+  }
+
+  /** The session's text message with `key`, once it arrives. */
+  async sessionText(key: string, timeout = 12_000): Promise<Record<string, unknown>> {
+    await this.until(
+      () => {
+        // Waiting for an extension to load ends at once if the server says it can't.
+        const failed = this.controls.find((control) => "loadFailed" in control && key === "loaded");
+        if (failed !== undefined) {
+          throw new Error(`the extension didn't load: ${JSON.stringify(failed)}`);
+        }
+        return this.controls.some((control) => key in control);
+      },
+      `"${key}"`,
+      timeout,
+    );
+    return this.controls.find((control) => key in control)?.[key] as Record<string, unknown>;
   }
 
   get token(): string {
@@ -393,5 +420,113 @@ describe("signing out", () => {
     const script = new Client(port, { origin: null });
     await script.hello();
     assert.equal(await script.refusal(), "This page can't open a session on this server.");
+  });
+});
+
+describe("extensions on a server", () => {
+  let port = 0;
+  let folder = "";
+  before(async () => {
+    // Stamps as built, and a copy whose manifest changed after it was signed.
+    folder = mkdtempSync(join(tmpdir(), "spar-server-extensions-"));
+    cpSync(signedExtensions, folder, { recursive: true });
+    const tampered = join(folder, "tampered.sparextension");
+    cpSync(join(folder, "stamps.sparextension"), tampered, { recursive: true });
+    const manifest = JSON.parse(readFileSync(join(tampered, "manifest.json"), "utf8")) as { id: string };
+    manifest.id = "tampered";
+    writeFileSync(join(tampered, "manifest.json"), JSON.stringify(manifest));
+    ({ port } = await startServer(["--extensions", folder]));
+  });
+
+  test("an extension the publisher signed loads, and its instance renders on the server", async () => {
+    const ada = await signIn(port, "ada");
+    ada.send({ load: "stamps" });
+    const loaded = await ada.sessionText("loaded");
+    assert.equal(loaded["id"], "stamps");
+    assert.deepEqual(JSON.parse(loaded["info"] as string).elements, ["card"]);
+    const hello = { t: "hello", protocol: [2, 2], plugins: [], platform: "other", instance: "x1", element: "stamps/card" };
+    ada.send({ instance: "x1", message: JSON.stringify(hello) });
+    ada.send({ instance: "x1", message: JSON.stringify({ t: "input", value: JSON.stringify({ city: "Kyoto" }) }) });
+    await ada.until(() => ada.instanceFrames > 0, "the instance's frames");
+    await ada.close();
+  });
+
+  test("an unknown extension, a malformed id and a bundle changed after signing are refused", async () => {
+    const ada = await signIn(port, "ada");
+    ada.send({ load: "nowhere" });
+    ada.send({ load: "../stamps" });
+    ada.send({ load: "tampered" });
+    await ada.until(() => ada.controls.filter((control) => "loadFailed" in control).length === 3, "three refusals");
+    const reasons = Object.fromEntries(
+      ada.controls
+        .filter((control) => "loadFailed" in control)
+        .map((control) => {
+          const failed = control["loadFailed"] as { id: string; reason: string };
+          return [failed.id, failed.reason];
+        }),
+    );
+    assert.match(reasons["nowhere"] ?? "", /isn't installed/);
+    assert.match(reasons["../stamps"] ?? "", /isn't an extension id/);
+    assert.match(reasons["tampered"] ?? "", /signature/);
+    await ada.close();
+  });
+
+  test("a bundle another publisher signed is refused", async () => {
+    const other = mkdtempSync(join(tmpdir(), "spar-server-extensions-"));
+    cpSync(signedExtensions, other, { recursive: true });
+    const keys = mkdtempSync(join(tmpdir(), "spar-other-keys-"));
+    const otherKey = execFileSync(join(bin, "spar-sign"), ["keys", keys]).toString().trim().split("\n").at(-1) ?? "";
+    writeFileSync(join(other, "extensions.pub"), otherKey);
+    const { port: otherPort } = await startServer(["--extensions", other]);
+    const ada = await signIn(otherPort, "ada");
+    ada.send({ load: "stamps" });
+    const failed = await ada.sessionText("loadFailed");
+    assert.match(failed["reason"] as string, /publisher/);
+    await ada.close();
+  });
+
+  test("a server without extensions says so", async () => {
+    const { port: plainPort } = await startServer();
+    const ada = await signIn(plainPort, "ada");
+    ada.send({ load: "stamps" });
+    const failed = await ada.sessionText("loadFailed");
+    assert.match(failed["reason"] as string, /runs no extensions/);
+    await ada.close();
+  });
+
+  test("messages for instances that don't exist, or that aren't the transport's, are ignored", async () => {
+    const ada = await signIn(port, "ada");
+    for (const message of [
+      { instance: "x9", message: JSON.stringify({ t: "input", value: "{}" }) },
+      { instance: "../x", message: "{}" },
+      { instance: "x1", message: 12 },
+      { load: 12 },
+      { load: "stamps", extra: true },
+      { instance: "x1" },
+    ]) {
+      ada.send(message);
+    }
+    ada.click("Count");
+    await ada.shows("Count 1");
+    assert.equal(ada.instanceFrames, 0);
+    assert.ok(!ada.controls.some((control) => "loaded" in control));
+    await ada.close();
+  });
+
+  test("a helper that dies ends its instances, and the session carries on", async () => {
+    const ada = await signIn(port, "ada");
+    ada.send({ load: "stamps" });
+    await ada.sessionText("loaded");
+    const hello = { t: "hello", protocol: [2, 2], plugins: [], platform: "other", instance: "x1", element: "stamps/card" };
+    ada.send({ instance: "x1", message: JSON.stringify(hello) });
+    ada.send({ instance: "x1", message: JSON.stringify({ t: "input", value: JSON.stringify({ city: "Lisbon" }) }) });
+    await ada.until(() => ada.instanceFrames > 0, "the instance's frames");
+    execFileSync("pkill", ["-9", "-f", join(folder, "stamps.sparextension", "Stamps")]);
+    const ended = await ada.sessionText("instanceEnded");
+    assert.equal(ended["session"], "x1");
+    assert.match(ended["reason"] as string, /extension "stamps"/);
+    ada.click("Count");
+    await ada.shows("Count 1");
+    await ada.close();
   });
 });

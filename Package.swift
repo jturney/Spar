@@ -51,6 +51,7 @@ import PackageDescription
     let serverProducts: [Product] = [
         .library(name: "SparServer", targets: ["SparServer"]),
         .executable(name: "WorkspaceServer", targets: ["WorkspaceServer"]),
+        .executable(name: "AtlasServer", targets: ["AtlasServer"]),
         // For the server tests in Renderer/server-test/.
         .executable(name: "ServerFixture", targets: ["ServerFixture"]),
     ]
@@ -59,7 +60,7 @@ import PackageDescription
             name: "SparServer",
             dependencies: [
                 // SparApp, not SparUI: a server has no desktop host, and doesn't link one.
-                "SparApp", "SparNative", "SparRuntime", "SparDevTools",
+                "SparApp", "SparNative", "SparRuntime", "SparDevTools", "SparBundleSigning",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
@@ -73,6 +74,10 @@ import PackageDescription
         .executableTarget(
             name: "ServerFixture", dependencies: ["SparServer", "SparApp"],
             path: "Tests/ServerFixture"),
+        // Atlas with its Swift on a server, and its Stamps extension's helper there too.
+        .executableTarget(
+            name: "AtlasServer", dependencies: ["SparServer", "AtlasCore"],
+            path: "Examples/AtlasServer"),
         // Workspace with its Swift on a server.
         .executableTarget(
             name: "WorkspaceServer", dependencies: ["SparServer", "WorkspaceCore"],
@@ -115,8 +120,15 @@ let package = Package(
         .target(name: "SparRuntime", dependencies: ["SparCore", "SparProtocol"]),
         // The App protocol and what an app's views and scenes need, with no host, so an app's
         // code can be a library that a server uses too.
+        // It also runs extensions, in the page or as helpers, which need no toolkit either.
         .target(
-            name: "SparApp", dependencies: ["SparCore", "SparRuntime", "SparMenus", "SparDevTools"]),
+            name: "SparApp",
+            dependencies: [
+                "SparCore", "SparRuntime", "SparMenus", "SparDevTools",
+                .target(name: "SparWasm", condition: .when(platforms: [.wasi])),
+                .target(
+                    name: "SparNative", condition: .when(platforms: [.macOS, .linux, .windows])),
+            ]),
         // SparApp with the hosts that run an app in the browser and on the desktop.
         .target(
             name: "SparUI",
@@ -212,7 +224,10 @@ let package = Package(
         .executableTarget(name: "Counter", dependencies: ["SparUI"], path: "Examples/Counter"),
         .executableTarget(
             name: "FormDemo", dependencies: ["SparUI", "SparForms"], path: "Examples/FormDemo"),
-        .executableTarget(name: "Atlas", dependencies: ["SparUI"], path: "Examples/Atlas"),
+        // Atlas's app is a library, so the browser and desktop app and the server share it.
+        .target(name: "AtlasCore", dependencies: ["SparApp"], path: "Examples/AtlasCore"),
+        .executableTarget(
+            name: "Atlas", dependencies: ["SparUI", "AtlasCore"], path: "Examples/Atlas"),
         .executableTarget(
             name: "Ledger", dependencies: ["SparUI", "SparDataGrid", "SparCharts"],
             path: "Examples/Ledger"),
@@ -225,7 +240,7 @@ let package = Package(
             name: "Workspace", dependencies: ["SparUI", "WorkspaceCore"], path: "Examples/Workspace"
         ),
         // An extension Atlas loads at run time.
-        .executableTarget(name: "Stamps", dependencies: ["SparUI"], path: "Examples/Stamps"),
+        .executableTarget(name: "Stamps", dependencies: ["SparApp"], path: "Examples/Stamps"),
 
         // Tests.
         .testTarget(name: "SparCoreTests", dependencies: ["SparCore"]),

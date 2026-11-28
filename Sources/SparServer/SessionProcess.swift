@@ -3,9 +3,10 @@
 
 #if !os(WASI) && !os(Windows)
     import Foundation
+    import SparApp
+    import SparBundleSigning
     import SparNative
     import SparRuntime
-    import SparApp
 
     #if DEBUG
         import SparDevTools
@@ -14,22 +15,31 @@
     /// Runs one client's session, talking to the supervisor over standard input and output.
     ///
     /// Each record names a window: a message from that window's page, or, going back, a frame
-    /// for it. The first message from a window, its `hello`, starts its runtime. Reports go to
-    /// standard error, which the supervisor shares. The session ends when its standard input
-    /// closes.
+    /// for it, or text the session sends the page. The first message from a window, its
+    /// `hello`, starts its runtime. The page's messages for extensions, to load one or for an
+    /// instance's session, go to the session's extension helpers, which it runs as the desktop
+    /// hosts do. Reports go to standard error, which the supervisor shares. The session ends
+    /// when its standard input closes.
     @MainActor
     enum SessionProcess {
         private static var connections: [String: RendererConnection] = [:]
         /// Makes a window's connection; set once the app is known.
         private static var makeConnection: ((String) -> RendererConnection)?
+        /// The session's extension helpers, and each window's page number with them.
+        private static var extensions: DesktopExtensions?
+        private static var extensionPages: [String: Int] = [:]
+        private static var records: FileHandle?
 
-        static func run<Application: App>(_ app: Application.Type, session: String) -> Never {
+        static func run<Application: App>(
+            _ app: Application.Type, session: String, extensions configured: ServerExtensions?
+        ) -> Never {
             // A write to a supervisor that has gone must fail, not kill the session.
             signal(SIGPIPE, SIG_IGN)
             // Records go out on what was standard output; anything the app prints goes to
             // standard error, so it can't corrupt them.
             let records = FileHandle(fileDescriptor: dup(STDOUT_FILENO), closeOnDealloc: true)
             dup2(STDERR_FILENO, STDOUT_FILENO)
+            self.records = records
 
             #if DEBUG
                 DevTools.enable()
@@ -47,6 +57,11 @@
                 write(.info(EndSessions(endSessionsOf: user).json), to: records)
             }
             guard let makeRoot = Application.browserRoot() else { exit(1) }
+            if let configured {
+                extensions = DesktopExtensions(
+                    directories: [configured.folder], trust: trust(configured), layout: .flat,
+                    report: report)
+            }
 
             makeConnection = { window in
                 RendererConnection(
@@ -77,7 +92,7 @@
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         for case .message(let window, let text) in received {
-                            connection(for: window)?.receive(text)
+                            route(text, from: window)
                         }
                     }
                 }
@@ -86,6 +101,89 @@
             while true {
                 RunLoop.main.run()
             }
+        }
+
+        /// Routes a message from a window's page: the renderer's own to the window's runtime, and
+        /// the transport's to the extensions.
+        private static func route(_ text: String, from window: String) {
+            guard let message = PageMessage(text) else {
+                report(.warning, "ignoring a message from the page that isn't valid")
+                return
+            }
+            switch message {
+            case .renderer:
+                connection(for: window)?.receive(text)
+            case .load(let id):
+                load(id, for: window)
+            case .instance(let session, let text):
+                guard PageServer.isSessionID(session), let extensions else { return }
+                extensions.receive(text, session: session, page: page(for: window, in: extensions))
+            }
+        }
+
+        /// Starts an extension for a window's page, and tells the page what it is, or why not.
+        private static func load(_ id: String, for window: String) {
+            guard let extensions else {
+                send(
+                    [
+                        "loadFailed": [
+                            "id": id,
+                            "reason":
+                                "extension \"\(id)\" can't run: this server runs no extensions",
+                        ]
+                    ],
+                    to: window)
+                return
+            }
+            _ = page(for: window, in: extensions)
+            Task {
+                switch await extensions.start(id) {
+                case .success(let info):
+                    send(["loaded": ["id": id, "info": info]], to: window)
+                case .failure(let failure):
+                    send(["loadFailed": ["id": id, "reason": failure.reason]], to: window)
+                }
+            }
+        }
+
+        /// A window's page with the extensions, attached when it first needs one: an instance's
+        /// frames go to the page as binary messages marked with the instance's session, and a
+        /// session that fails is reported to it.
+        private static func page(for window: String, in extensions: DesktopExtensions) -> Int {
+            if let number = extensionPages[window] { return number }
+            let number = extensions.attach(
+                DesktopExtensions.Page(
+                    sendFrames: { session, bytes in
+                        guard let records else { return }
+                        let marked = [0] + Array(session.utf8) + [0] + bytes
+                        write(.frame(instance: window, bytes: marked), to: records)
+                    },
+                    closeSession: { session, failure in
+                        guard let failure else { return }
+                        send(
+                            ["instanceEnded": ["session": session, "reason": failure]], to: window)
+                    }))
+            extensionPages[window] = number
+            return number
+        }
+
+        /// Sends the page a text message of the session's own.
+        private static func send(_ message: [String: Any], to window: String) {
+            guard let records,
+                let json = try? JSONSerialization.data(
+                    withJSONObject: message, options: [.sortedKeys])
+            else { return }
+            write(
+                .message(instance: window, text: String(decoding: json, as: UTF8.self)), to: records
+            )
+        }
+
+        /// What decides which extension bundles may run: the publisher's key.
+        private static func trust(_ configured: ServerExtensions) -> any ExtensionTrust {
+            guard let key = try? BundlePublicKey(base64: configured.publicKey) else {
+                return NoExtensionTrust("this server's publisher key isn't an Ed25519 key")
+            }
+            return BundleSignatureTrust(key: key)
         }
 
         /// A window's connection, made when its first message arrives.
@@ -131,6 +229,32 @@
 
         var json: String {
             (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        }
+    }
+
+    /// A text message from a page: one of the renderer's own, which always has `t`, or one of
+    /// the transport's for extensions (`docs/protocol.md`, "Transports").
+    enum PageMessage: Equatable {
+        case renderer
+        case load(String)
+        case instance(session: String, message: String)
+
+        init?(_ text: String) {
+            guard
+                let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8)))
+                    as? [String: Any]
+            else { return nil }
+            if object["t"] is String {
+                self = .renderer
+            } else if let id = object["load"] as? String, object.count == 1 {
+                self = .load(id)
+            } else if let session = object["instance"] as? String,
+                let message = object["message"] as? String, object.count == 2
+            {
+                self = .instance(session: session, message: message)
+            } else {
+                return nil
+            }
         }
     }
 #endif

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, mock, test } from "node:test";
 
-import { type ServerSocket, startServer } from "../src/server.ts";
+import { ServerExtensionSource, type ServerSocket, startServer } from "../src/server.ts";
 import { FrameBuilder } from "./encode.ts";
 import { serialize, setup } from "./fake-dom.ts";
 
@@ -202,5 +202,73 @@ describe("server transport", () => {
     latest().drop();
     t.mock.timers.tick(1000);
     assert.equal(sockets.length, 1);
+  });
+});
+
+describe("extensions on a server", () => {
+  const info = JSON.stringify({ id: "stamps", protocol: [2, 2], elements: ["card"] });
+
+  test("loading asks the server once, and gives every caller what it said", async () => {
+    const sent: string[] = [];
+    const source = new ServerExtensionSource((message) => sent.push(message));
+    const first = source.load("stamps");
+    const second = source.load("stamps");
+    assert.deepEqual(sent, ['{"load":"stamps"}']);
+    source.loaded("stamps", info);
+    const [one, two] = await Promise.all([first, second]);
+    assert.equal(one, two);
+    assert.deepEqual(one.info.elements, ["card"]);
+  });
+
+  test("a load the server refuses fails with its reason", async () => {
+    const source = new ServerExtensionSource(() => {});
+    const load = source.load("stamps");
+    source.loadFailed("stamps", 'extension "stamps" isn\'t signed by this app\'s publisher');
+    await assert.rejects(load, /isn't signed by this app's publisher/);
+  });
+
+  test("a helper that says it's something else is refused", async () => {
+    const source = new ServerExtensionSource(() => {});
+    const load = source.load("stamps");
+    source.loaded("stamps", JSON.stringify({ id: "other", protocol: [2, 2], elements: ["card"] }));
+    await assert.rejects(load);
+  });
+
+  test("an instance's messages go out addressed to it, and its ending crashes its extension", async () => {
+    const sent: string[] = [];
+    const source = new ServerExtensionSource((message) => sent.push(message));
+    const load = source.load("stamps");
+    source.loaded("stamps", info);
+    const extension = await load;
+    const context = setup();
+    const crashes: string[] = [];
+    extension.onCrash = (reason) => crashes.push(reason);
+    extension.open("s1", "stamps/card", context.root as unknown as Element, () => {}, () => {});
+    assert.equal(sent.length, 2);
+    const addressed = JSON.parse(sent[1] ?? "{}") as { instance: string; message: string };
+    assert.equal(addressed.instance, "s1");
+    assert.equal(JSON.parse(addressed.message).t, "hello");
+    // A frame for it renders; one for a session it doesn't know is dropped.
+    source.frame("s1", paragraph(new FrameBuilder(), 2, "stamp"));
+    source.frame("s9", paragraph(new FrameBuilder(), 2, "stray"));
+    assert.match(serialize(context.root), /"stamp"/);
+    source.ended("s1", 'extension "stamps" was killed by signal 9');
+    assert.deepEqual(crashes, ['extension "stamps" was killed by signal 9']);
+  });
+
+  test("the page routes marked frames and its session's text to the extensions, and counts them for a reconnect", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { latest } = await start();
+    const first = latest();
+    first.open();
+    first.control({ session: token });
+    first.frame(paragraph(new FrameBuilder(), 2, "app"));
+    // Text from the session counts; the supervisor's own doesn't.
+    first.control({ loadFailed: { id: "stamps", reason: "no" } });
+    const marked = new Uint8Array([0, ...new TextEncoder().encode("s1"), 0, ...paragraph(new FrameBuilder(), 2, "x")]);
+    first.frame(marked);
+    first.drop();
+    t.mock.timers.tick(10);
+    assert.equal(latest().url, `ws://spar.test/session?session=${token}&received=3`);
   });
 });

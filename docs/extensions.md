@@ -4,12 +4,12 @@ An extension is an isolated plugin, loaded at run time: it runs its own Spar run
 Its elements take a `Codable` input and send `Codable` events, and nothing else crosses between the app and the extension: no bindings, closures or environment.
 That suits self-contained pieces, such as a report or a tool panel; pieces that compose with an app's own views, such as form fields, are modules (`docs/plugins.md`).
 
-In the browser, each extension is a Wasm module of its own; on macOS, it's a signed helper process.
+In the browser, each extension is a Wasm module of its own; on the desktop and on a server, it's a signed helper process.
 Either way, it loads the first time one of its slots appears, once for all of them.
 
 ## Writing one
 
-An extension is an executable whose `@main` type conforms to `Extension`:
+An extension is an executable whose `@main` type conforms to `Extension`, importing `SparApp`, which runs it in the browser or as a helper and links no desktop toolkit, so its helper runs on a server too:
 
 ```swift
 struct StampInput: Codable {
@@ -168,6 +168,10 @@ swift run spar-sign verify stamps.sparextension "$public_key"
 
 The private key is base64 in a file only its owner reads, kept out of the repository.
 Unlike macOS, which checks a helper's signature again as it runs, the host checks the bundle just before it launches the helper: a process that can change the user's own extensions folder in between already runs as the user, and an extension shipped with the app is in its install folder, which the user can't change.
+
+### On a server
+
+A Spar server runs extensions as helpers too, one set per session, from a folder of flat bundles sealed with the publisher's key, on Linux and macOS servers alike; the page reaches them over its WebSocket (`docs/server.md`, "Extensions").
 
 ## Building them
 

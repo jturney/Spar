@@ -101,9 +101,17 @@
 
         /// A host's page: where its sessions' frames go, and how a session's stream ends, with
         /// the reason when the instance failed.
-        struct Page {
+        package struct Page {
             let sendFrames: @MainActor (_ session: String, _ bytes: [UInt8]) -> Void
             let closeSession: @MainActor (_ session: String, _ failure: String?) -> Void
+
+            package init(
+                sendFrames: @escaping @MainActor (_ session: String, _ bytes: [UInt8]) -> Void,
+                closeSession: @escaping @MainActor (_ session: String, _ failure: String?) -> Void
+            ) {
+                self.sendFrames = sendFrames
+                self.closeSession = closeSession
+            }
         }
 
         private var pages: [Int: Page] = [:]
@@ -139,7 +147,7 @@
         }
 
         /// Attaches a host's page, returning its number.
-        func attach(_ page: Page) -> Int {
+        package func attach(_ page: Page) -> Int {
             let number = nextPage
             nextPage += 1
             pages[number] = page
@@ -177,7 +185,7 @@
 
         /// Starts an extension unless it's running, and returns what it said it is, as the JSON
         /// of `ExtensionSessions.Info`, or why it can't run.
-        func start(_ id: String) async -> Result<String, ExtensionFailure> {
+        package func start(_ id: String) async -> Result<String, ExtensionFailure> {
             switch states[id] {
             case .running(let helper):
                 return .success(helper.info)
@@ -266,7 +274,7 @@
 
         /// Relays a message from an instance's renderer, in a host's page, to its extension's
         /// helper. The first message, `hello`, names the element, and so the extension.
-        func receive(_ text: String, session: String, page number: Int) {
+        package func receive(_ text: String, session: String, page number: Int) {
             let instance = "\(number)-\(session)"
             if sessions[instance] == nil {
                 guard case .hello(let hello)? = try? RendererMessage(json: text),
@@ -322,7 +330,7 @@
     }
 
     /// Why an extension can't run.
-    enum ExtensionFailure: Error, Equatable {
+    package enum ExtensionFailure: Error, Equatable {
         /// It isn't installed, or its folder is incomplete.
         case notFound(String)
         /// It's there, but its signature, manifest or protocol was refused.
@@ -331,7 +339,7 @@
         case crashed(String)
 
         /// The reason, naming the extension.
-        var reason: String {
+        package var reason: String {
             switch self {
             case .notFound(let reason), .refused(let reason), .crashed(let reason): reason
             }

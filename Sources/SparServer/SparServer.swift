@@ -59,6 +59,9 @@
             public var reauthenticateEvery: Duration?
             /// What a client may use.
             public var limits: Limits
+            /// The extensions the server runs for its pages, as helper processes beside each
+            /// session; `nil` runs none, and an extension's slot fails, saying why.
+            public var extensions: ServerExtensions?
 
             /// Creates a configuration.
             public init(
@@ -67,7 +70,8 @@
                 allowedOrigins: [String] = [],
                 authenticate: Authenticate? = nil,
                 reauthenticateEvery: Duration? = nil,
-                limits: Limits = Limits()
+                limits: Limits = Limits(),
+                extensions: ServerExtensions? = nil
             ) {
                 self.host = host
                 self.port = port
@@ -76,6 +80,7 @@
                 self.authenticate = authenticate
                 self.reauthenticateEvery = reauthenticateEvery
                 self.limits = limits
+                self.extensions = extensions
             }
         }
 
@@ -94,7 +99,8 @@
             public var sessions: Int
             /// How long a session may go without a message from its page before it ends.
             public var idleTime: Duration
-            /// How much memory a session process may have resident, in bytes, before it ends.
+            /// How much memory a session may have resident, in bytes, its extension helpers
+            /// included, before it ends.
             public var memoryPerSession: Int
 
             /// Creates limits.
@@ -127,7 +133,7 @@
             _ app: Application.Type, configuration: Configuration = Configuration()
         ) -> Never {
             if let session = ProcessInfo.processInfo.environment[sessionVariable] {
-                SessionProcess.run(app, session: session)
+                SessionProcess.run(app, session: session, extensions: configuration.extensions)
             }
             Supervisor.run(configuration)
         }
@@ -137,6 +143,28 @@
         /// session's own code, ``ServerSession/endSessions(of:)`` does the same.
         public nonisolated static func endSessions(of user: ServerUser.ID) {
             Supervisor.registry?.endSessions(of: user, reason: SessionRegistry.signedOut)
+        }
+    }
+
+    /// The extensions a server runs: a folder of extension bundles, `<id>.sparextension`, each
+    /// sealed with its publisher's Ed25519 key (`docs/extensions.md`), and that key.
+    ///
+    /// Each session runs the helpers its page asks for, as processes of its own, so clients
+    /// share no extension state, and an extension's code never reaches the browser. A bundle the
+    /// key didn't seal, or one that's changed since, isn't run.
+    public struct ServerExtensions: Sendable {
+        /// The folder the bundles are in.
+        public var folder: URL
+        /// The publisher's public key, base64, as `spar-sign keys` prints it.
+        public var publicKey: String
+
+        /// Creates the server's extensions. A relative folder is taken from the directory the
+        /// server starts in.
+        public init(folder: URL, publicKey: String) {
+            // The helpers launch from it, and a session might not resolve a relative path the
+            // way the supervisor did.
+            self.folder = folder.absoluteURL.standardizedFileURL
+            self.publicKey = publicKey
         }
     }
 

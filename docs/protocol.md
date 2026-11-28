@@ -303,9 +303,11 @@ A server carries them over a network, which can drop, so its transport can resum
 
 The page opens a WebSocket to `/session` on the server that served it (`docs/server.md`).
 
-- Each **binary** message from the server is one patch frame.
-- Each **text** message from the page is one renderer message, as above.
-- Each **text** message from the server is a control message, JSON, never a frame:
+- Each **binary** message from the server is one patch frame: the app's, which starts with the frame header's magic, or an extension instance's, marked by a zero byte, the instance's session id in UTF-8, and another zero byte before the frame.
+- Each **text** message from the page is one renderer message, as above, or one of the transport's for extensions, below.
+- Each **text** message from the server is JSON, never a frame: a control message from the server itself, or a message from the page's session about its extensions.
+
+The server's control messages:
 
 | Control message | When |
 | --- | --- |
@@ -314,7 +316,17 @@ The page opens a WebSocket to `/session` on the server that served it (`docs/ser
 | `{"expired":true}` | On a reconnect the server can't accept: the session has ended, or no longer has what the page missed; or when a session ends for sitting idle. The server closes the socket with 1000, and the page starts a new session. |
 | `{"refused":"<reason>"}` | When the server turns the client away: its authentication hook doesn't admit it, the page's origin isn't allowed, a limit was met, or its user's sessions were ended. The server closes the socket with 1008 (policy violation); the page stops, shows the reason, and doesn't reconnect. |
 
-Each side counts what it has received: the page, the frames; the server, the messages.
+Extensions run on the server, beside the page's session (`docs/server.md`, "Extensions"):
+
+| Message | Direction | Meaning |
+| --- | --- | --- |
+| `{"load":"<id>"}` | page → server | Start an extension, as the desktop page asks for `app://spar/extensions/<id>.json`. |
+| `{"loaded":{"id":"<id>","info":"<info>"}}` | server → page | It's running; `info` is the JSON text of what its helper says it is, as on the desktop. |
+| `{"loadFailed":{"id":"<id>","reason":"<reason>"}}` | server → page | It can't run, and why. |
+| `{"instance":"<session>","message":"<message>"}` | page → server | A message from an instance's renderer, as the desktop page posts it with its session. |
+| `{"instanceEnded":{"session":"<session>","reason":"<reason>"}}` | server → page | The instance's helper stopped; its extension's slots fail with the reason. |
+
+Each side counts what it has received: the page, its session's binary and text messages, but not the server's control messages; the server, the page's messages.
 When the connection drops, the page opens `/session?session=<token>&received=<frames>`.
 The server answers `resume` with its count, then sends again the frames after the page's count, then carries on.
 The page sends again its messages after the server's count, then the ones it queued while disconnected, then carries on.
