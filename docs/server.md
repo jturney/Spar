@@ -115,7 +115,7 @@ A client turned away gets a reason, which the page shows in place of "Reconnecti
 | --- | --- | --- |
 | `messageSize` | 1 MiB | The connection closes. |
 | `messagesPerSecond`, `messageBurst` | 200 a second, bursts of 400 | The session ends: a page that fast isn't a person. |
-| `sessionsPerUser` | 10 | Another session is refused. |
+| `sessionsPerUser` | 10 | Another session is refused. It doesn't apply without an authentication hook, where every client is anonymous. |
 | `sessions` | 500 | Another session is refused. |
 | `idleTime` | 30 minutes without a message from the page | The session ends, and the page starts a new one. |
 | `memoryPerSession` | 1 GiB resident | The session ends. The supervisor checks every 5 seconds. |

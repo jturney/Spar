@@ -175,6 +175,21 @@ private struct AlertHost: View {
         #expect(log.entries == ["dismissed"])
     }
 
+    @Test func escapeRightAfterAChangeSeesTheChange() throws {
+        // The change and Escape arrive together, as a server's session can get them: Escape
+        // must act on the sheet as the change left it, held open.
+        let log = Log()
+        let host = HeadlessHost()
+        try host.mount(SheetHost(log: log))
+        try click(host, "Open")
+        try host.deliverTogether {
+            try host.click(host.find(text: "Locked"))
+            try host.pressEscape()
+        }
+        #expect(host.topDialog != nil, "Escape closed a sheet its content held open")
+        #expect(log.entries.isEmpty)
+    }
+
     @Test func onlyTheTopmostDialogsShortcutsWork() throws {
         let log = Log()
         let host = HeadlessHost()

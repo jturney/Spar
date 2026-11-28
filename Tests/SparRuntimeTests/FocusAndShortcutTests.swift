@@ -154,6 +154,18 @@ import Testing
         #expect(host.find(text: "saves 200, sends 0, selects 0") != nil)
     }
 
+    @Test func aShortcutRightAfterAChangeSeesTheChange() throws {
+        // Lock and Command-S arrive together, as a server's session can get them: the key must
+        // go to the Save the lock left on, not the one it turned off.
+        let host = HeadlessHost()
+        try host.mount(Editor())
+        try host.deliverTogether {
+            try host.click(host.find(text: "Lock"))
+            _ = try host.press("s", modifiers: ["meta"])
+        }
+        #expect(host.find(text: "saves 100, sends 0, selects 0") != nil)
+    }
+
     @Test func aFocusedTextFieldKeepsTheKeysItNeeds() throws {
         let host = HeadlessHost()
         try host.mount(Editor())

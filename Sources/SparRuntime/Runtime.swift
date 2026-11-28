@@ -252,10 +252,24 @@ public final class Runtime {
 
     /// Runs the handler for an event the renderer forwarded. Any state it changes is applied in
     /// the next update pass.
+    ///
+    /// Escape on a dialog and a key press are decided by what the last pass rendered: whether
+    /// the sheet may close, and which shortcuts are on. So changes still waiting for a pass,
+    /// from events that came with them, are applied first, with their `onChange` work: events
+    /// usually come a frame apart, but a server's session can get several at once, such as
+    /// typing then Escape, and Escape must see what the typing changed.
     public func dispatch(handler: HandlerID, event: EventPayload) {
+        if Self.decidedByWhatWasRendered.contains(event.kind), graph.hasPendingUpdates {
+            passCount += 1
+            graph.runPass()
+            flush()
+        }
         graph.dispatch(handler: handler, event: event)
         flush()
     }
+
+    /// The events whose handling reads what the last pass rendered, rather than state alone.
+    private static let decidedByWhatWasRendered: Set<String> = ["cancel", "keydown"]
 
     /// Frees the elements the page reports have finished their exit transitions.
     package func finishLeaving(_ elements: [NodeID]) {

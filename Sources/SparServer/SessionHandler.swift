@@ -60,9 +60,12 @@
             guard open.count < configuration.limits.sessions else {
                 return .failure(Refusal("The server is busy. Try again in a few minutes."))
             }
+            // Without an authentication hook everyone is anonymous, and each anonymous client is
+            // someone of their own: only the total bounds them.
             guard
-                open.filter({ $0.description.user.id == user.id }).count
-                    < configuration.limits.sessionsPerUser
+                configuration.authenticate == nil
+                    || open.filter({ $0.description.user.id == user.id }).count
+                        < configuration.limits.sessionsPerUser
             else {
                 return .failure(
                     Refusal("You have too many windows open. Close one and reload this page."))

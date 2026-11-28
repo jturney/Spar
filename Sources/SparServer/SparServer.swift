@@ -93,7 +93,8 @@
             public var messagesPerSecond: Int
             /// How many messages a page may send at once, over the average.
             public var messageBurst: Int
-            /// How many sessions one user may have open; another is refused.
+            /// How many sessions one user may have open; another is refused. Without an
+            /// authentication hook, it doesn't apply, since every client is anonymous.
             public var sessionsPerUser: Int
             /// How many sessions the server runs at once; another is refused.
             public var sessions: Int

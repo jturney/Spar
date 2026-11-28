@@ -428,11 +428,16 @@ describe("signing out", () => {
   });
 
   test("without an authentication hook, everyone is anonymous, and only browsers are admitted", async () => {
-    const { port } = await startServer(["--open"]);
+    const { port } = await startServer(["--open", "--sessions-per-user", "1"]);
+    // Anonymous clients are each someone of their own: the per-user limit doesn't apply.
+    const first = new Client(port);
+    await first.hello();
+    await first.shows("Signed in as anonymous");
     const page = new Client(port);
     await page.hello();
     await page.shows("Signed in as anonymous");
     await page.close();
+    await first.close();
     const script = new Client(port, { origin: null });
     await script.hello();
     assert.equal(await script.refusal(), "This page can't open a session on this server.");

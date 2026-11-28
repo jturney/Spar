@@ -389,8 +389,24 @@ public final class HeadlessHost {
 
     private func dispatch(handler: HandlerID, event: EventPayload) {
         runtime?.dispatch(handler: handler, event: event)
-        // The event's turn is over; the frame that follows applies what it changed.
-        scheduler.runPendingFrames()
+        // The event's turn is over; the frame that follows applies what it changed. Events
+        // delivered together get no frame between them.
+        if !isDeliveringTogether {
+            scheduler.runPendingFrames()
+        }
+    }
+
+    private var isDeliveringTogether = false
+
+    /// Delivers the events `body` sends one after another, with no frame between them, as a
+    /// server's session gets them when they arrive in one read; then runs the frames they asked
+    /// for.
+    public func deliverTogether(_ body: () throws -> Void) throws {
+        isDeliveringTogether = true
+        defer { isDeliveringTogether = false }
+        try body()
+        isDeliveringTogether = false
+        try flushUpdates()
     }
 
     // MARK: Frames
