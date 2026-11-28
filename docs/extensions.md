@@ -156,6 +156,7 @@ The reasons name the extension and the problem: it isn't signed, isn't signed by
 An app packaged without a key runs no extensions, and says why, as an app signed ad hoc does on macOS.
 
 The host looks for extensions shipped with the app beside it, in `Extensions\` on Windows and in `../lib/<App>/extensions/` on Linux, then for those installed later in the user's data, `%LOCALAPPDATA%\<App>\Extensions\` on Windows and `$XDG_DATA_HOME/<App>/extensions/` (by default `~/.local/share/<App>/extensions/`) on Linux.
+In a Flatpak, `$XDG_DATA_HOME` is the app's own `~/.var/app/<app-id>/data` (`docs/packaging.md`).
 
 `spar-sign`, a tool in the package, makes the keys and the signatures:
 

@@ -27,7 +27,7 @@
             self.plugins = plugins
             scene = makeScene
             MainLoop.runMainQueueInGTK()
-            let identifier = "dev.spar.app." + name.filter { $0.isLetter || $0.isNumber }
+            let identifier = ApplicationID.forApp(named: name)
             let status = spar_application_run(
                 identifier, unsafeBitCast(activate, to: GCallback.self))
             exit(status)
@@ -102,6 +102,11 @@
                 URL(fileURLWithPath: $0).lastPathComponent
             }
             spar_set_application_name(name, program ?? name)
+            if ApplicationID.isPackaged() {
+                // The package installs its icon under the app's identifier; X11 windows carry it
+                // from here, and Wayland finds it through the desktop entry of the same name.
+                gtk_window_set_default_icon_name(ApplicationID.forApp(named: name))
+            }
             scenes = SceneContents(scene)
             menuBar = GtkMenuBar(
                 application: application, appName: name, commandSources: scenes.commandSources,

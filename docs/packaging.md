@@ -40,6 +40,7 @@ Once Jet's Developer ID is set up, `xcrun notarytool store-credentials <profile>
 ### The launch check
 
 `scripts/check-app.sh <Product>` launches the packaged app, waits for its window, and fails if it quits or the host reports an error or warning, such as a file the page asked for that the bundle doesn't have.
+`--start-link` opens it on a deep link (`docs/desktop.md`).
 It shows the window briefly and quits the app.
 
 ### Updates
@@ -127,3 +128,73 @@ It waits for the page to be ready and fails if the app quits, its window lacks t
 It shows the window briefly and quits the app.
 
 CI's "Package (Windows)" job packages Workspace and Atlas, with its Stamps extension, checks both, and keeps their zips and icons as the `windows-apps` artifact.
+
+## Linux
+
+`scripts/package-linux.sh` turns an example into a Flatpak on the GNOME runtime: `.build/apps/<Product>.flatpak`, a single-file bundle, made from the Flatpak repository `.build/flatpak/repo`.
+It runs wherever `flatpak` is, with Flathub as a remote and Flathub's flatpak-builder installed (`flatpak install flathub org.flatpak.Builder`): the build runs in the GNOME SDK with Flathub's Swift extension, so the machine needs no Swift of its own.
+A distribution's own `flatpak-builder` works too where its AppStream tools are new enough; Ubuntu 24.04's aren't.
+
+```sh
+scripts/package-linux.sh Workspace --name 'Field Stations' --glyph weather-overcast-symbolic
+scripts/package-linux.sh Atlas --glyph mark-location-symbolic --extension 'Stamps=stamps:card'
+flatpak install --user .build/apps/Workspace.flatpak
+```
+
+The script writes a manifest, `.build/flatpak/<Product>/<app-id>.json`, with one module: the repository, built by the script itself with `--stage` inside the SDK.
+Building needs the network, for SwiftPM to fetch the package's dependencies; Flathub's own builders would need them vendored instead.
+
+### What's in the app
+
+| Path | What |
+| --- | --- |
+| `/app/bin/<Product>` | The release executable, with Swift's runtime and Foundation linked in (`--static-swift-stdlib`) |
+| `/app/bin/Spar_SparNative.bundle/` | The page, renderer, stylesheet, font and plugin renderers, beside the executable, where SwiftPM's resource accessor looks for them; the graph inspector's renderer is left out |
+| `/app/bin/extensions.pub`, `/app/lib/<Product>/extensions/<id>.sparextension/` | The publisher's key and the extension bundles, from `--extension <Product>=<id>:<element>,...`, each signed with the key (`docs/extensions.md`) |
+| `/app/share/applications/<app-id>.desktop` | The desktop entry, with `--name` as the name the launcher shows |
+| `/app/share/icons/hicolor/scalable/apps/<app-id>.svg` | The icon |
+| `/app/share/metainfo/<app-id>.metainfo.xml` | The AppStream description software centers show, with `--summary`, `--description`, `--homepage`, `--publisher`, `--license` and `--version`, checked with `appstreamcli validate`, which fails the build on a warning |
+
+GTK 4, WebKitGTK and the rest come from the GNOME runtime, which Flatpak installs once for every app that uses it and updates on its own.
+The bundle names Flathub as where to get it.
+
+`--app-id` is the Flatpak's identifier, by default `dev.spar.examples.<Product>`, as on macOS.
+Inside a Flatpak the host registers the app under it (`FLATPAK_ID`), so the desktop matches its windows to its entry and icon.
+
+The extensions are signed after the build, in the built app, with the key in `--extension-keys <folder>` (by default `.build/extension-keys`, made there if there's none), so the private key never enters the manifest or the build's cache.
+Keep the private key out of the repository and keep it: an app trusts only extensions signed by the key it was packaged with.
+
+The script prints the Swift it built with and the executable's, the app's and the bundle's size; CI adds them to the job's summary.
+They're recorded, not budgeted.
+
+### The toolchain
+
+Flathub's Swift extension follows the latest patch release of its Swift for each Freedesktop SDK branch, and replaces it in place, so a build can't pin a patch release.
+The build requires the major and minor version in `.swift-version` and reports the patch it built with.
+
+### The icon
+
+The icon is an Adwaita symbolic icon in white on the accent color, drawn as an SVG by `scripts/make-icon-svg.py`, as `make-icon.swift` draws an SF Symbol for macOS and `make-icon.ps1` a Segoe Fluent Icons glyph for Windows.
+`--glyph` takes the symbolic icon's name, such as `weather-overcast-symbolic`; the default is `application-x-executable-symbolic`.
+`.build/apps/<Product>-icon.svg` keeps a copy.
+
+### The sandbox
+
+The app gets a display (Wayland, or X11 where there's no Wayland), GTK's shared memory and the GPU, and nothing else: file dialogs go through the desktop's portal, which gives the app only the files the user picks.
+`--network` lets it use the network.
+
+Inside the sandbox, `$XDG_DATA_HOME` is `~/.var/app/<app-id>/data`, so the extensions a user installs go in `~/.var/app/<app-id>/data/<Product>/extensions/`.
+
+### Updates
+
+**Not done yet:** `.build/flatpak/repo` is a Flatpak repository that can be hosted for updates, but it isn't hosted or signed with a GPG key yet.
+Once it is, users add it as a remote and Flatpak updates the app with the rest of their apps.
+
+### The launch check
+
+`scripts/check-app.sh <Product>` on Linux installs the bundle for the user and runs it with fresh data, as on a first launch.
+It needs an X display, as `xvfb-run` gives, and a D-Bus session.
+It waits for the page to be ready and fails if the app quits, its window lacks the app's icon, or the host reports an error or warning.
+`--start-link` opens it on a deep link, `--extension <id>` checks that the extension's helper is running from the app, and `--app-id` names a Flatpak packaged with another identifier.
+
+CI's "Package (Linux)" job installs Flatpak and Flathub's flatpak-builder on Ubuntu, packages Workspace and Atlas, with its Stamps extension, checks both, and keeps their bundles and icons as the `linux-apps` artifact.

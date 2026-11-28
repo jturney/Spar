@@ -264,6 +264,49 @@ jobs:
             .build/apps/*-icon.png
           if-no-files-found: ignore
 
+  package-linux:
+    name: Package (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Flatpak, Flathub and its flatpak-builder, and a virtual display and X11's tools for the launch check
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            flatpak xvfb xauth x11-utils dbus-x11 dbus-user-session
+          # Ubuntu keeps unprivileged programs from making user namespaces, which bubblewrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          # Flathub's flatpak-builder: Ubuntu's AppStream is too old to describe GNOME 51 apps.
+          flatpak install --user --noninteractive flathub org.flatpak.Builder
+          flatpak --version
+
+      - name: Package Workspace and Atlas, with its Stamps extension
+        timeout-minutes: 35
+        run: |
+          printf '| App | Swift | Executable | App | Bundle |\n| --- | --- | ---: | ---: | ---: |\n' >> "$GITHUB_STEP_SUMMARY"
+          scripts/package-linux.sh Workspace --name 'Field Stations' --glyph weather-overcast-symbolic
+          scripts/package-linux.sh Atlas --glyph mark-location-symbolic --extension 'Stamps=stamps:card'
+
+      - name: Workspace runs from its Flatpak
+        timeout-minutes: 3
+        run: xvfb-run -a dbus-run-session -- scripts/check-app.sh Workspace
+
+      - name: Atlas runs from its Flatpak and runs its signed extension
+        timeout-minutes: 3
+        run: xvfb-run -a dbus-run-session -- scripts/check-app.sh Atlas --start-link '[{"city":{"_0":"Kyoto"}}]' --extension stamps
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-apps
+          path: |
+            .build/apps/*.flatpak
+            .build/apps/*-icon.svg
+          if-no-files-found: ignore
+
   renderer:
     name: Renderer
     runs-on: ubuntu-24.04
