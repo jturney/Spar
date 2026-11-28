@@ -1,0 +1,246 @@
+import { Switchboard } from "./extensions.ts";
+import { Renderer } from "./renderer.ts";
+
+/** The part of a WebSocket the transport uses, so tests can stand in for one. */
+export interface ServerSocket {
+  binaryType: BinaryType;
+  onopen: ((event: Event) => void) | null;
+  onmessage: ((event: MessageEvent) => void) | null;
+  onclose: ((event: CloseEvent) => void) | null;
+  send(data: string): void;
+  close(code?: number): void;
+}
+
+/** What `startServer` needs from the page. */
+export interface ServerOptions {
+  /** The container element the app renders into. */
+  root: Element;
+  /** The session's WebSocket URL. Defaults to `/session` on the page's own server. */
+  url?: string;
+  /** Opens a socket; a parameter so tests can stand in for the server. */
+  connect?: (url: string) => ServerSocket;
+  /** The module URL of each plugin's renderer, by namespace. By default the server lists them in `/plugins.json`. */
+  plugins?: Record<string, string>;
+  /** Starts over with a new session, when the server says the page's is gone. Defaults to reloading the page. */
+  restart?: () => void;
+  /** How long to wait before each attempt to reconnect, in milliseconds; the last repeats. */
+  retryDelays?: readonly number[];
+  /** How long a dropped connection lasts before the page says it's reconnecting, in milliseconds. */
+  statusDelay?: number;
+  /** The element that says the page is reconnecting. Defaults to one added to the page's body. */
+  status?: HTMLElement;
+}
+
+/** How many sent messages the page keeps for the server to ask for again after a reconnect. */
+const keptMessages = 1000;
+
+/** A control message from the server: text, never a frame. */
+type Control =
+  | { session: string }
+  | { resume: { received: number } }
+  | { expired: true }
+  | { refused: string };
+
+/**
+ * The page's connection to its session on a Spar server, where the app's Swift runs.
+ *
+ * The page opens a WebSocket to `/session`. Each binary message from the server is one patch
+ * frame, and each message the renderer sends goes to the server as one text message; the patch
+ * protocol is the same as in the other backends. The server's text messages are control
+ * messages: the session's token first, and after a reconnect, how many of the page's messages
+ * arrived, or that the session is gone.
+ *
+ * When the connection drops, the page reconnects with its token and how many frames it has, and
+ * the server replays the frames it missed; the page sends again the messages the server didn't
+ * get, and what the user did meanwhile. After `statusDelay`, the page says it's reconnecting.
+ * If the session has ended, the page starts a new one. If the server turns the page away, as when
+ * its user isn't signed in or has signed out, the page stops and shows why.
+ */
+export class ServerConnection {
+  private readonly options: ServerOptions;
+  private readonly url: string;
+  private readonly renderer: Renderer;
+  private readonly status: HTMLElement;
+  private socket: ServerSocket | undefined;
+  private token: string | undefined;
+  /** How many frames have arrived. */
+  private framesReceived = 0;
+  /** The messages sent most recently, which the server may not have, oldest first. */
+  private kept: string[] = [];
+  /** How many messages the page has sent in all. */
+  private messagesSent = 0;
+  /** Whether messages go straight to the socket: it's open, and resumed if it's a reconnect. */
+  private isLive = false;
+  private attempts = 0;
+  /** Whether the connection has dropped and the page is reconnecting. */
+  private isReconnecting = false;
+  private statusTimer: ReturnType<typeof setTimeout> | undefined;
+  private isClosed = false;
+
+  constructor(options: ServerOptions & { plugins: Record<string, string> }) {
+    this.options = options;
+    this.url = options.url ?? sessionURL();
+    this.renderer = new Renderer({
+      root: options.root,
+      send: (message) => this.send(message),
+      plugins: options.plugins,
+      // Extensions aren't served yet; their slots fail and say so.
+      slots: new Switchboard(undefined),
+    });
+    this.status = options.status ?? statusElement(options.root.ownerDocument);
+    this.status.hidden = true;
+    this.open();
+  }
+
+  /** Closes the connection for good, as a page that's going away does; the session ends. */
+  close(): void {
+    this.isClosed = true;
+    clearTimeout(this.statusTimer);
+    this.socket?.close(1000);
+  }
+
+  private open(): void {
+    const query = this.token === undefined ? "" : `?session=${this.token}&received=${this.framesReceived}`;
+    const socket = (this.options.connect ?? openSocket)(this.url + query);
+    this.socket = socket;
+    socket.binaryType = "arraybuffer";
+    socket.onopen = () => {
+      this.attempts = 0;
+      if (this.token === undefined) {
+        // A new session: the renderer says hello, and its messages go straight out.
+        this.isLive = true;
+        this.renderer.start();
+      }
+    };
+    socket.onmessage = (event) => {
+      if (event.data instanceof ArrayBuffer) {
+        this.framesReceived += 1;
+        this.renderer.receive(new Uint8Array(event.data));
+      } else if (typeof event.data === "string") {
+        this.control(JSON.parse(event.data) as Control);
+      }
+    };
+    socket.onclose = () => {
+      if (this.socket !== socket) {
+        return;
+      }
+      this.socket = undefined;
+      this.isLive = false;
+      if (!this.isClosed) {
+        this.reconnectLater();
+      }
+    };
+  }
+
+  private control(message: Control): void {
+    if ("session" in message) {
+      this.token = message.session;
+    } else if ("resume" in message) {
+      this.resume(message.resume.received);
+    } else if ("expired" in message) {
+      this.restart();
+    } else if ("refused" in message) {
+      this.refuse(message.refused);
+    }
+  }
+
+  /** The server has the first `received` messages: the page sends the rest, and goes live. */
+  private resume(received: number): void {
+    const first = this.messagesSent - this.kept.length;
+    if (received < first || received > this.messagesSent) {
+      // The page no longer has every message the server missed.
+      this.restart();
+      return;
+    }
+    this.kept = this.kept.slice(received - first);
+    for (const message of this.kept) {
+      this.socket?.send(message);
+    }
+    this.isLive = true;
+    this.isReconnecting = false;
+    clearTimeout(this.statusTimer);
+    this.status.hidden = true;
+  }
+
+  private send(message: string): void {
+    this.kept.push(message);
+    this.messagesSent += 1;
+    if (this.kept.length > keptMessages) {
+      this.kept.shift();
+    }
+    if (this.isLive) {
+      this.socket?.send(message);
+    }
+  }
+
+  private reconnectLater(): void {
+    if (!this.isReconnecting) {
+      this.isReconnecting = true;
+      this.statusTimer = setTimeout(() => {
+        this.status.hidden = false;
+      }, this.options.statusDelay ?? 1000);
+    }
+    const delays = this.options.retryDelays ?? [250, 500, 1000, 2000, 4000];
+    const delay = delays[Math.min(this.attempts, delays.length - 1)] ?? 1000;
+    this.attempts += 1;
+    setTimeout(() => {
+      if (!this.isClosed && this.socket === undefined) {
+        this.open();
+      }
+    }, delay);
+  }
+
+  /** The server turned the page away: it stops, and says why until the person reloads it. */
+  private refuse(reason: string): void {
+    this.isClosed = true;
+    this.isLive = false;
+    clearTimeout(this.statusTimer);
+    this.status.textContent = reason;
+    this.status.hidden = false;
+  }
+
+  private restart(): void {
+    this.close();
+    (this.options.restart ?? (() => globalThis.location.reload()))();
+  }
+}
+
+/**
+ * Runs the renderer against a Spar server, where the app's Swift runs in a session of its own.
+ * See `ServerConnection`.
+ */
+export async function startServer(options: ServerOptions): Promise<ServerConnection> {
+  const plugins = options.plugins ?? (await serverPlugins());
+  return new ServerConnection({ ...options, plugins });
+}
+
+/** The element that says the page is reconnecting, at the end of the page's body. */
+function statusElement(document: Document): HTMLElement {
+  const status = document.createElement("div");
+  status.className = "spar-connection-status";
+  status.setAttribute("role", "status");
+  status.textContent = "Reconnecting…";
+  document.body.append(status);
+  return status;
+}
+
+/** The session endpoint on the server that served the page, over TLS when the page was. */
+function sessionURL(): string {
+  const location = globalThis.location;
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${scheme}//${location.host}/session`;
+}
+
+function openSocket(url: string): ServerSocket {
+  return new WebSocket(url);
+}
+
+/** The plugins the server serves; none if it lists none or can't be asked. */
+async function serverPlugins(): Promise<Record<string, string>> {
+  try {
+    const response = await fetch("/plugins.json", { cache: "no-store" });
+    return response.ok ? ((await response.json()) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}

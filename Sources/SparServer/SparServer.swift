@@ -1,0 +1,184 @@
+// SparServer: runs a Spar app's Swift on a server, with one session per client, streaming its
+// patch frames to the page's renderer over a WebSocket (docs/server.md).
+
+#if !os(WASI) && !os(Windows)
+    import Foundation
+    import SparApp
+
+    /// Runs a Spar app on a server.
+    ///
+    /// The process that `run(_:configuration:)` starts is the supervisor: it serves the page and
+    /// the renderer, and for each client that opens the page's WebSocket, it starts this same
+    /// executable again as that client's session process. The session runs the app as the
+    /// browser does, with the first ``WindowGroup`` without a value type and the app's commands
+    /// in a page menu bar, and its frames and the page's messages pass through the supervisor
+    /// unread. Clients share nothing: each session has its own process, memory and models.
+    ///
+    /// ```swift
+    /// import SparServer
+    /// import WorkspaceCore
+    ///
+    /// SparServer.run(
+    ///     WorkspaceApp.self,
+    ///     configuration: .init(
+    ///         port: 8080,
+    ///         authenticate: { request in
+    ///             guard let cookie = request.cookies["session"] else { return nil }
+    ///             return await accounts.user(signedInWith: cookie)
+    ///         }))
+    /// ```
+    @MainActor
+    public enum SparServer {
+        /// Decides who a client is, from the request that opens or reopens its session: the
+        /// user to admit, or `nil` to refuse. It runs in the supervisor, for every connection.
+        public typealias Authenticate = @Sendable (ServerRequest) async -> ServerUser?
+
+        /// How the server runs: where it listens, who it admits, and its limits.
+        public struct Configuration: Sendable {
+            /// The address to listen on. The default, `127.0.0.1`, takes connections from this
+            /// machine only, as a reverse proxy in front of the server does.
+            public var host: String
+            /// The port to listen on.
+            public var port: Int
+            /// How long a session waits for its client to come back after the connection drops,
+            /// before it ends. A page that closes on purpose, as closing its tab does, ends its
+            /// session at once.
+            public var reconnectWindow: Duration
+            /// The origins, such as `https://advisors.example`, whose pages may open sessions,
+            /// besides the server's own. A browser names its page's origin when it opens the
+            /// WebSocket; a request that names none isn't from a browser, and is admitted only
+            /// by ``authenticate``.
+            public var allowedOrigins: [String]
+            /// Who the server admits. It runs for every connection, new or reconnecting, and a
+            /// reconnect must be the same user. Without it, everyone is admitted as
+            /// ``ServerUser/anonymous``: for development only.
+            public var authenticate: Authenticate?
+            /// How often to run ``authenticate`` again for each connected session, with the
+            /// request its connection opened with; a session it refuses, or that's become
+            /// someone else, ends. `nil` checks only when a connection opens.
+            public var reauthenticateEvery: Duration?
+            /// What a client may use.
+            public var limits: Limits
+
+            /// Creates a configuration.
+            public init(
+                host: String = "127.0.0.1", port: Int = 8080,
+                reconnectWindow: Duration = .seconds(60),
+                allowedOrigins: [String] = [],
+                authenticate: Authenticate? = nil,
+                reauthenticateEvery: Duration? = nil,
+                limits: Limits = Limits()
+            ) {
+                self.host = host
+                self.port = port
+                self.reconnectWindow = reconnectWindow
+                self.allowedOrigins = allowedOrigins
+                self.authenticate = authenticate
+                self.reauthenticateEvery = reauthenticateEvery
+                self.limits = limits
+            }
+        }
+
+        /// What a client may use. A client past one of them is refused, or its session ends.
+        public struct Limits: Sendable {
+            /// The largest message a page may send, in bytes; a larger one closes its
+            /// connection.
+            public var messageSize: Int
+            /// How many messages a page may send a second, on average; more ends its session.
+            public var messagesPerSecond: Int
+            /// How many messages a page may send at once, over the average.
+            public var messageBurst: Int
+            /// How many sessions one user may have open; another is refused.
+            public var sessionsPerUser: Int
+            /// How many sessions the server runs at once; another is refused.
+            public var sessions: Int
+            /// How long a session may go without a message from its page before it ends.
+            public var idleTime: Duration
+            /// How much memory a session process may have resident, in bytes, before it ends.
+            public var memoryPerSession: Int
+
+            /// Creates limits.
+            public init(
+                messageSize: Int = 1 << 20,
+                messagesPerSecond: Int = 200,
+                messageBurst: Int = 400,
+                sessionsPerUser: Int = 10,
+                sessions: Int = 500,
+                idleTime: Duration = .seconds(30 * 60),
+                memoryPerSession: Int = 1 << 30
+            ) {
+                self.messageSize = messageSize
+                self.messagesPerSecond = messagesPerSecond
+                self.messageBurst = messageBurst
+                self.sessionsPerUser = sessionsPerUser
+                self.sessions = sessions
+                self.idleTime = idleTime
+                self.memoryPerSession = memoryPerSession
+            }
+        }
+
+        /// The environment variable that starts the executable as a session process, with the
+        /// session's description as JSON.
+        nonisolated static let sessionVariable = "SPAR_SERVER_SESSION"
+
+        /// Runs the app's server until the process is stopped, or, started by the server, one
+        /// client's session until the client goes away.
+        public static func run<Application: App>(
+            _ app: Application.Type, configuration: Configuration = Configuration()
+        ) -> Never {
+            if let session = ProcessInfo.processInfo.environment[sessionVariable] {
+                SessionProcess.run(app, session: session)
+            }
+            Supervisor.run(configuration)
+        }
+
+        /// Ends every session of a user, as when they sign out or lose access; their pages are
+        /// told why, and the authentication hook decides whether they're let back in. In a
+        /// session's own code, ``ServerSession/endSessions(of:)`` does the same.
+        public nonisolated static func endSessions(of user: ServerUser.ID) {
+            Supervisor.registry?.endSessions(of: user, reason: SessionRegistry.signedOut)
+        }
+    }
+
+    /// The request that opens or reopens a session's WebSocket, for the authentication hook.
+    public struct ServerRequest: Sendable {
+        /// The path and query the client asked for.
+        public var uri: String
+        /// The request's headers, in order; a name can appear more than once.
+        public var headers: [(name: String, value: String)]
+        /// The client's address, or the proxy's in front of it.
+        public var remoteAddress: String?
+
+        /// Creates a request.
+        public init(
+            uri: String, headers: [(name: String, value: String)], remoteAddress: String?
+        ) {
+            self.uri = uri
+            self.headers = headers
+            self.remoteAddress = remoteAddress
+        }
+
+        /// The first value of a header, by its name in any case.
+        public func header(_ name: String) -> String? {
+            headers.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value
+        }
+
+        /// The request's cookies, by name; the first of a name wins.
+        public var cookies: [String: String] {
+            var cookies: [String: String] = [:]
+            for header in headers
+            where header.name.caseInsensitiveCompare("Cookie") == .orderedSame {
+                for pair in header.value.split(separator: ";") {
+                    let parts = pair.split(
+                        separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                    guard parts.count == 2 else { continue }
+                    let name = parts[0].trimmingCharacters(in: .whitespaces)
+                    if !name.isEmpty, cookies[name] == nil {
+                        cookies[name] = parts[1].trimmingCharacters(in: .whitespaces)
+                    }
+                }
+            }
+            return cookies
+        }
+    }
+#endif

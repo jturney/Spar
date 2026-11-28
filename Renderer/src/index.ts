@@ -1,5 +1,6 @@
 /** Entry point of the Spar renderer bundle. */
 export { startSpar, type StartOptions } from "./host.ts";
+export { type ServerOptions, type ServerSocket, startServer } from "./server.ts";
 export { DesktopExtensionSource, type DesktopOptions, splitFrames, startDesktop } from "./desktop.ts";
 export { decodeFrame, type DecodedFrame } from "./decode.ts";
 export {

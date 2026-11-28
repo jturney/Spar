@@ -93,14 +93,20 @@ const exampleTypes: Record<string, string> = {
 };
 
 /**
+ * The Spar servers to open examples from instead of their Wasm builds, by product, as the
+ * server tests' configuration sets them (`playwright.server.config.ts`).
+ */
+function exampleServers(): Record<string, string> {
+  return JSON.parse(process.env["SPAR_EXAMPLE_SERVERS"] ?? "{}") as Record<string, string>;
+}
+
+/**
  * Opens an example built by `npm run example -- <Product>` into `.build/examples/<Product>/web/`,
- * serving its files from disk, and waits for its first render.
+ * serving its files from disk, and waits for its first render. Where the server tests name a
+ * server for the product, it opens the example from that server instead, with its Swift running
+ * there.
  */
 export async function openExample(page: Page, product: string, firstText: string, fragment = ""): Promise<string[]> {
-  const web = new URL(`${product}/web/`, examples);
-  if (!existsSync(fileURLToPath(web))) {
-    throw new Error(`${product} isn't built; run: npm run example -- ${product}`);
-  }
   const problems: string[] = [];
   page.on("console", (message) => {
     if (message.type() === "error" || message.type() === "warning") {
@@ -108,6 +114,16 @@ export async function openExample(page: Page, product: string, firstText: string
     }
   });
   page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
+  const server = exampleServers()[product];
+  if (server !== undefined) {
+    await page.goto(`${server}/${fragment}`);
+    await expect(page.getByText(firstText, { exact: true })).toBeVisible();
+    return problems;
+  }
+  const web = new URL(`${product}/web/`, examples);
+  if (!existsSync(fileURLToPath(web))) {
+    throw new Error(`${product} isn't built; run: npm run example -- ${product}`);
+  }
   // HTTPS, since only a secure context can check an extension's hash.
   await page.route("https://spar.test/**", async (route) => {
     const path = new URL(route.request().url()).pathname;

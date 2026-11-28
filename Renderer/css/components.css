@@ -952,3 +952,28 @@ spar-devtools-inspector {
   outline: none;
   background-color: var(--spar-color-control-hover);
 }
+
+/* A server page's connection status: shown when the connection to the app's session has dropped
+   for a moment, until the page has reconnected. Centered at the bottom, above the content and
+   clear of the menu bar. */
+.spar-connection-status {
+  position: fixed;
+  bottom: var(--spar-space-4);
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  padding: var(--spar-space-1) var(--spar-space-3);
+  border: var(--spar-border-width) solid var(--spar-color-divider);
+  border-radius: var(--spar-radius-full);
+  background-color: var(--spar-color-elevated);
+  box-shadow: var(--spar-shadow-2);
+  color: var(--spar-color-text);
+  font-family: var(--spar-font-family);
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+  font-weight: var(--spar-font-weight-medium);
+}
+
+.spar-connection-status[hidden] {
+  display: none;
+}

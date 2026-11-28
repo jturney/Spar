@@ -506,7 +506,7 @@
             return (try? encoder.encode(modules)) ?? Data("{}".utf8)
         }
 
-        package static func contentType(of name: String) -> String {
+        package nonisolated static func contentType(of name: String) -> String {
             switch URL(fileURLWithPath: name).pathExtension {
             case "html": "text/html; charset=utf-8"
             case "js": "text/javascript; charset=utf-8"

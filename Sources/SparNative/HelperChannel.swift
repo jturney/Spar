@@ -9,7 +9,7 @@
     ///
     /// A record that names an instance starts its payload with the instance's id, then a zero
     /// byte. `docs/extensions.md` ("On the desktop") describes the channel.
-    enum HelperRecord: Equatable {
+    package enum HelperRecord: Equatable, Sendable {
         /// What the extension is, sent once when it starts: the JSON of `ExtensionSessions.Info`.
         case info(String)
         /// A message from an instance's renderer, to the helper.
@@ -22,7 +22,7 @@
         private static let frameType: UInt8 = 0x03
 
         /// The records' wire bytes.
-        var encoded: Data {
+        package var encoded: Data {
             let type: UInt8
             var payload: [UInt8]
             switch self {
@@ -45,18 +45,22 @@
     }
 
     /// Splits a byte stream into records as the bytes arrive.
-    struct HelperRecordReader {
+    package struct HelperRecordReader {
         private var buffer: [UInt8] = []
 
         /// Why the stream can't be read.
-        enum Problem: Error, Equatable {
+        package enum Problem: Error, Equatable {
             case unknownType(UInt8)
             case missingInstance
             case invalidUTF8
         }
 
+        package init() {}
+
         /// Adds bytes, returning every record they complete.
-        mutating func append(_ bytes: some Sequence<UInt8>) throws(Problem) -> [HelperRecord] {
+        package mutating func append(_ bytes: some Sequence<UInt8>) throws(Problem)
+            -> [HelperRecord]
+        {
             buffer.append(contentsOf: bytes)
             var records: [HelperRecord] = []
             var offset = 0

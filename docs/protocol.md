@@ -5,7 +5,7 @@ Any new op or field means a protocol version bump and Jet's approval.
 
 Patches from Swift to the renderer are binary, because they're high-volume.
 Events from the renderer to Swift are small UTF-8 JSON messages, because they're low-volume and easy to debug.
-The same format is used in Wasm (shared memory) and on desktop (IPC); `docs/examples.md` and `docs/desktop.md` describe how each carries the bytes.
+The same format is used in Wasm (shared memory), on desktop (IPC) and from a server (a WebSocket); `docs/examples.md` and `docs/desktop.md` describe how the first two carry the bytes, and "Transports" below the third.
 
 ## Frame (Swift → renderer)
 
@@ -292,6 +292,41 @@ It assigns the value only when it differs from the current one, so the cursor do
 
 `Tests/ProtocolFixtures/` holds frames with their expected decoded form or error, shared by the Swift and TypeScript tests.
 Its `README.md` describes the file format.
+
+## Transports
+
+How a backend carries frames and messages is outside the patch protocol: it adds nothing to either, and changing it doesn't change the protocol's version.
+Wasm and the desktop hosts carry them within one machine, and nothing is lost between them.
+A server carries them over a network, which can drop, so its transport can resume a session.
+
+### WebSocket (server mode)
+
+The page opens a WebSocket to `/session` on the server that served it (`docs/server.md`).
+
+- Each **binary** message from the server is one patch frame.
+- Each **text** message from the page is one renderer message, as above.
+- Each **text** message from the server is a control message, JSON, never a frame:
+
+| Control message | When |
+| --- | --- |
+| `{"session":"<token>"}` | First, on a new session: the token the page reconnects with, 32 lowercase hexadecimal digits (128 random bits). |
+| `{"resume":{"received":<n>}}` | First, on a reconnect the server accepts: it has the page's first `n` messages. |
+| `{"expired":true}` | On a reconnect the server can't accept: the session has ended, or no longer has what the page missed; or when a session ends for sitting idle. The server closes the socket with 1000, and the page starts a new session. |
+| `{"refused":"<reason>"}` | When the server turns the client away: its authentication hook doesn't admit it, the page's origin isn't allowed, a limit was met, or its user's sessions were ended. The server closes the socket with 1008 (policy violation); the page stops, shows the reason, and doesn't reconnect. |
+
+Each side counts what it has received: the page, the frames; the server, the messages.
+When the connection drops, the page opens `/session?session=<token>&received=<frames>`.
+The server answers `resume` with its count, then sends again the frames after the page's count, then carries on.
+The page sends again its messages after the server's count, then the ones it queued while disconnected, then carries on.
+A page that gets `expired`, or whose own queue no longer reaches back to the server's count, starts a new session.
+
+Neither side acknowledges as it goes, so each keeps only what's recent: the server, its latest frames up to a number of bytes (8 MiB); the page, its latest 1,000 messages.
+A reconnect that needs more than they kept starts a new session.
+
+A session waits for its page to reconnect for the server's reconnect window (60 seconds by default).
+A page that closes its socket with code 1000 or 1001, as a browser does when the tab closes or navigates, has left on purpose, and its session ends at once; any other close, or none, waits.
+A page that reloads starts a new session.
+When the server closes a connection, it sends the control message and a close frame, and reads on until the page answers with its own close frame, or for two seconds, before closing the socket.
 
 ## Versioning
 

@@ -1,0 +1,65 @@
+#if !os(WASI) && !os(Windows)
+    import Foundation
+    import NIOCore
+    import Testing
+
+    @testable import SparServer
+
+    /// What a Spar server serves before any session starts: its page, the renderer and the
+    /// plugins, under a policy that allows nothing from anywhere else.
+    @Suite struct PageAssetsTests {
+        private let assets: PageAssets
+
+        init() throws {
+            assets = try PageAssets()
+        }
+
+        private func text(_ path: String) throws -> String {
+            let asset = try #require(assets.asset(at: path))
+            return String(buffer: asset.contents)
+        }
+
+        @Test func theRootIsTheServersPageWhichLoadsTheServerScript() throws {
+            let page = try text("/")
+            #expect(page.contains(#"<script type="module" src="spar-server.js"></script>"#))
+            #expect(assets.asset(at: "/")?.type == "text/html; charset=utf-8")
+            #expect(assets.asset(at: "/spar-server.js")?.type == "text/javascript; charset=utf-8")
+            #expect(assets.asset(at: "/spar.css") != nil)
+            #expect(assets.asset(at: "/InterVariable.woff2")?.type == "font/woff2")
+        }
+
+        @Test func theDesktopHostsPageIsntServed() {
+            #expect(assets.asset(at: "/index.html") == nil)
+            #expect(assets.asset(at: "/spar-desktop.js") == nil)
+            #expect(assets.asset(at: "/server.html") == nil)
+        }
+
+        @Test func pluginsAreListedAtPathsOnTheServer() throws {
+            let list = try JSONDecoder().decode(
+                [String: String].self, from: Data(try text("/plugins.json").utf8))
+            #expect(list["charts"] == "/plugins/charts.js")
+            for path in list.values {
+                #expect(assets.asset(at: path) != nil, "\(path) is listed but not served")
+            }
+        }
+
+        @Test func nothingOutsideTheAssetsCanBeReached() {
+            for path in ["/../Package.swift", "/plugins/../server.html", "/plugins", "/Web", ""] {
+                #expect(assets.asset(at: path) == nil, "\(path)")
+            }
+        }
+
+        @Test func thePolicyAllowsOnlyTheServerItselfAndItsWebSocket() {
+            let policy = PageAssets.contentSecurityPolicy(host: "advisors.example:8443")
+            #expect(
+                policy.contains(
+                    "connect-src 'self' ws://advisors.example:8443 wss://advisors.example:8443;"))
+            #expect(policy.contains("default-src 'none'"))
+            #expect(policy.contains("frame-ancestors 'none'"))
+            // A Host header that isn't a plain host name can't add to the policy.
+            let hostile = PageAssets.contentSecurityPolicy(host: "evil.example; script-src *")
+            #expect(hostile.contains("connect-src 'self';"))
+            #expect(!hostile.contains("evil"))
+        }
+    }
+#endif

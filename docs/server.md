@@ -1,0 +1,195 @@
+# Server mode
+
+A Spar app's Swift can run on a server instead of in the browser or on the desktop.
+The browser loads the same renderer, and the server streams it the same patch frames over a WebSocket; the page's events go back the same way.
+The app's code doesn't change: server mode is a way of deploying it, chosen by the executable that runs it.
+
+```sh
+swift run WorkspaceServer --port 8080
+# then open http://127.0.0.1:8080/
+```
+
+## An app on a server
+
+A server is its own executable target, which runs the app with `SparServer.run`:
+
+```swift
+// Examples/WorkspaceServer/main.swift
+import SparServer
+import WorkspaceCore
+
+SparServer.run(WorkspaceApp.self, configuration: .init(port: 8080))
+```
+
+The app's `App` type lives in a library target, here `WorkspaceCore`, so the browser and desktop executable (`Workspace`, whose `main.swift` calls `WorkspaceApp.main()`) and the server share it.
+That library imports `SparApp`, not `SparUI`: SparApp has the `App` protocol and everything an app's views and scenes need, with no host, and SparUI is SparApp with the browser and desktop hosts and `App.main()`.
+A server links SparApp only, so it needs no desktop toolkit; on Linux, it runs without GTK or WebKitGTK installed.
+An app that's a single executable, with `@main` on its `App`, keeps importing SparUI.
+Code only the server should have, such as database access or credentials, goes in modules that only the server target depends on: the Wasm build can't use them, because they aren't in it.
+
+A session shows the app as the browser does: the first `WindowGroup` without a value type, with the app's commands in a menu bar the page shows if the app asks (`.browserMenuBar(.visible)`), and their shortcuts either way.
+Deep links work through the URL's fragment, as in the browser.
+
+`SparServer.Configuration` has the address and the port to listen on.
+The address defaults to `127.0.0.1`, which takes connections from the same machine only, as a reverse proxy in front of the server does.
+
+## Processes
+
+The process `SparServer.run` starts is the supervisor.
+It serves the page, the renderer and the plugin renderers, read once at startup from the same assets the desktop hosts use, and accepts a WebSocket at `/session` from each client.
+
+For each client, the supervisor starts the same executable again as that client's session process, told by `SPAR_SERVER_SESSION` in its environment to run one session.
+The session process runs the app's runtime as a desktop app does, and talks to the supervisor over its standard input and output with the extension helpers' record framing (`docs/extensions.md`): each page message goes in as a message record, and each frame comes out as a frame record, both naming the window.
+The supervisor relays them without reading them.
+What the app prints goes to standard error with the session's reports, so it can't corrupt the records.
+
+A process per client keeps clients apart: each has its own memory and its own models, so a cache an app keeps in a global can't show one user's data to another, and a crash ends one session, not all of them.
+The cost is a process per open session.
+
+## Dropped connections
+
+When a client's connection drops, its session keeps running and waits for the page to come back, for `reconnectWindow` (60 seconds by default).
+The page reconnects on its own, trying again after a quarter of a second, then less often, up to every 4 seconds.
+It sends what the user did while it was disconnected, and the server replays the frames the page missed, so the page carries on exactly where it was.
+After a second without a connection, the page says "Reconnecting…" at the top, in a small status drawn with the theme's tokens, until it's back.
+
+A page that comes back after its session ended, or after more than the session kept for it, starts a new session by reloading; deep links in its URL take it back to the screen it was on, but not to unsaved state such as text being typed.
+A page that closes on purpose, as closing its tab does, ends its session at once.
+`docs/protocol.md` ("Transports") has the details.
+
+A session process hosts a window per renderer connection, so a client with several windows shares its models among them, as a desktop app's windows do; a browser tab has one.
+
+## The page
+
+The server's page is `server.html` from SparNative's `Web` assets, which loads `spar-server.js`, the renderer's server entry (`Renderer/src/server.ts`).
+It opens `ws://` or `wss://` to `/session` on the server that served it, whichever matches the page, and the renderer says `hello` once the socket is open.
+Each binary message from the server is one patch frame, and each message the renderer sends is one text message.
+The patch protocol is the same as in the other backends (`docs/protocol.md`).
+
+The page and its assets are served with a content security policy that allows scripts, styles, fonts, images and connections only from the server itself and its WebSocket, and nothing in frames.
+The desktop hosts' page and script aren't served.
+
+## Who the server admits
+
+`authenticate` in `SparServer.Configuration` decides who each client is, from the request that opens its WebSocket: its headers, cookies, path and address.
+It returns a `ServerUser` (an `id`, and a `name` to show) to admit the client, or `nil` to refuse it.
+It runs in the supervisor, for every connection: a new session, and every reconnect, which must be the same user, so a session's token alone gets no one in.
+Signing in is the app's, or a single-sign-on proxy's in front of the server; the hook reads the cookie or header that sign-in leaves.
+Without a hook, the server admits everyone as `ServerUser.anonymous`, which is for development only.
+
+```swift
+SparServer.run(
+    WorkspaceApp.self,
+    configuration: .init(
+        port: 8080,
+        allowedOrigins: ["https://advisors.example"],
+        authenticate: { request in
+            guard let cookie = request.cookies["session"] else { return nil }
+            return await accounts.user(signedInWith: cookie)
+        },
+        reauthenticateEvery: .seconds(5 * 60)))
+```
+
+Authentication is per connection, not per message: the page can only act on what its session rendered, since a message names a handler the session gave it, and the session ignores any other.
+What a user may do is the app's: build each screen from what `serverSession.user` may see, and check the user again in the server-only code that reads data, so a mistake in a view isn't a leak.
+
+`@Environment(\.serverSession)` gives a view its `ServerSession`: its `id` (for logs; it's not a secret), its `user`, and its `client` (a browser, or later a desktop app).
+Models read `ServerSession.current`, since a session process serves one client.
+Both are `nil` in the Wasm build and on the desktop.
+
+A session ends early when:
+- **The user signs out or loses access:** `serverSession.endSessions(of: user.id)` in the app's code, or `SparServer.endSessions(of:)` in the supervisor's, ends every session of that user.
+- **The hook no longer admits them:** with `reauthenticateEvery`, the supervisor runs the hook again at that interval, with the request each connection opened with, and ends the sessions it refuses or that have become someone else.
+
+A browser names its page's origin when it opens the WebSocket.
+The server admits pages from its own origin, and from `allowedOrigins`; anything else is refused, which stops another site's page from opening a session with a user's cookies.
+A request that names no origin isn't from a browser, and only the authentication hook can admit it.
+
+A client turned away gets a reason, which the page shows in place of "Reconnecting…", and stops: `You're not signed in.`, `You've been signed out.`, or the limit it met.
+
+## Limits
+
+`SparServer.Limits`, in the configuration, bounds what a client may use:
+
+| Limit | Default | Past it |
+| --- | --- | --- |
+| `messageSize` | 1 MiB | The connection closes. |
+| `messagesPerSecond`, `messageBurst` | 200 a second, bursts of 400 | The session ends: a page that fast isn't a person. |
+| `sessionsPerUser` | 10 | Another session is refused. |
+| `sessions` | 500 | Another session is refused. |
+| `idleTime` | 30 minutes without a message from the page | The session ends, and the page starts a new one. |
+| `memoryPerSession` | 1 GiB resident | The session ends. The supervisor checks every 5 seconds. |
+
+The memory limit is on resident memory, read from `/proc` on Linux and the process's task information on macOS, rather than an address-space limit, since Swift reserves much more address space than it uses.
+
+The server closes a connection with the WebSocket's closing handshake: it sends the reason and a close frame, and reads on until the page answers or two seconds pass, so the page gets the reason even while it's still sending.
+
+## Deploying
+
+A server is one executable, with SparNative's resource bundle beside it, as `swift build -c release --static-swift-stdlib --product <Server>` makes them; with Swift's runtime linked in, it runs on a Linux machine without Swift, and without GTK or WebKitGTK.
+Run it under a service manager that restarts it, behind a reverse proxy that terminates TLS and passes WebSockets through.
+
+With Caddy, which gets and renews the certificate itself:
+
+```
+advisors.example {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+With nginx, the WebSocket at `/session` needs its upgrade headers passed on, and a read timeout longer than a page stays quiet:
+
+```
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 1h;
+}
+```
+
+`$connection_upgrade` comes from the usual `map $http_upgrade $connection_upgrade { default upgrade; '' close; }` in the `http` block.
+The proxy must pass the `Host` header on, since the origin check compares the page's origin with it; or list the public origin in `allowedOrigins`.
+
+A systemd unit for it:
+
+```
+[Unit]
+Description=Field Stations
+After=network.target
+
+[Service]
+ExecStart=/opt/field-stations/WorkspaceServer --port 8080
+User=field-stations
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Each open session is a process, so a server needs memory for its supervisor plus, for each session, what the app uses: in a release build on macOS, Workspace's supervisor and each of its sessions hold about 15 MB resident, with a station's screen open. Measure your own app's on the machine it'll run on.
+`limits.sessions` and `limits.memoryPerSession` keep a server within the machine it's on.
+To serve more people, run several servers behind a load balancer that keeps each client on the server it started on (sticky sessions, by a cookie or the client's address), since a session lives in one server's processes; a page that lands on another server after a drop starts a new session.
+Restarting a server ends its sessions; their pages start new ones when it's back.
+
+## Not done yet
+
+- **Security review:** don't put real client data behind a server until it has been through one, and an external penetration test.
+- **Extensions:** an extension's slot fails, saying so, until the server serves extensions.
+- **TLS:** the server speaks plain HTTP; put it behind a reverse proxy that terminates TLS.
+- **Desktop apps on a server:** a native host whose page connects to a server instead of running the app's Swift itself.
+
+## Tests
+
+`npm run test:server` in `Renderer/` runs the Workspace browser walk (`browser/workspace.spec.ts`) against `WorkspaceServer`, in Chromium and WebKit, with the same screenshots as the Wasm build.
+It also cuts the connection mid-session (`browser/server.spec.ts`): the user's click while it's down happens when it's back, frames the page missed are replayed once, and a page that's gone longer than the reconnect window (3 seconds in the tests) starts over.
+`server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, messages that aren't the renderer's, binary and oversized messages, floods, too many sessions, idle and oversized sessions, signing out, and reauthentication.
+Build both servers first, with `swift build --product WorkspaceServer` and `swift build --product ServerFixture`.
+`SPAR_SERVER_BIN` names the folder the servers are in, by default the debug build's.
+CI's Server job runs it against a debug build from the Linux job, with Swift's runtime linked in, on a machine with no GTK or WebKitGTK.

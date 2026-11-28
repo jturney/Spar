@@ -1,0 +1,397 @@
+/**
+ * What a client may and may not do on a Spar server: who it admits, what a page that misbehaves
+ * gets, and the limits on sessions, run against the fixture server (`Tests/ServerFixture`) over
+ * raw WebSockets, as an attacker would talk to it. Build it first with
+ * `swift build --product ServerFixture`; `SPAR_SERVER_BIN` names the folder it's in, by default
+ * the debug build's.
+ */
+import assert from "node:assert/strict";
+import { type ChildProcess, spawn } from "node:child_process";
+import { writeFileSync, mkdtempSync } from "node:fs";
+import type { Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { before, describe, test } from "node:test";
+import { decodeFrame } from "../src/decode.ts";
+
+const bin = process.env["SPAR_SERVER_BIN"] ?? new URL("../../.build/debug", import.meta.url).pathname;
+let nextPort = 8790;
+
+/** The fixture servers started, each stopped when the test file's process ends. */
+const servers: ChildProcess[] = [];
+process.on("exit", () => {
+  for (const server of servers) {
+    server.kill();
+  }
+});
+
+/** A fixture server, started with `args`; it doesn't keep the test process alive. */
+async function startServer(args: string[] = []): Promise<{ port: number; process: ChildProcess }> {
+  const port = nextPort++;
+  const server = spawn(join(bin, "ServerFixture"), ["--port", String(port), ...args], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  servers.push(server);
+  await new Promise<void>((resolve, reject) => {
+    let output = "";
+    server.stderr?.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+      if (output.includes("[Spar] serving")) {
+        server.unref();
+        // A child's pipe is a socket, which can be unreferenced too.
+        (server.stderr as Socket | null)?.unref();
+        resolve();
+      }
+    });
+    server.on("exit", (code) => reject(new Error(`the fixture server exited (${code}): ${output}`)));
+  });
+  return { port, process: server };
+}
+
+/** A client talking to a server over a WebSocket, keeping what it receives. */
+class Client {
+  readonly socket: WebSocket;
+  readonly controls: Record<string, unknown>[] = [];
+  /** The text of every string the frames defined, by id, and the page's nodes. */
+  private readonly strings = new Map<number, string>();
+  private readonly texts = new Map<number, string>();
+  private readonly children = new Map<number, number[]>();
+  private readonly clicks = new Map<number, number>();
+  frames = 0;
+  closedWith: number | undefined;
+  private readonly opened: Promise<void>;
+  private readonly closed: Promise<number>;
+
+  constructor(port: number, options: { user?: string; origin?: string | null; query?: string } = {}) {
+    const headers: Record<string, string> = {};
+    if (options.origin !== null) {
+      headers["Origin"] = options.origin ?? `http://127.0.0.1:${port}`;
+    }
+    if (options.user !== undefined) {
+      headers["Cookie"] = `theme=dark; fixture-user=${options.user}`;
+    }
+    this.socket = new WebSocket(`ws://127.0.0.1:${port}/session${options.query ?? ""}`, { headers } as never);
+    this.socket.binaryType = "arraybuffer";
+    this.opened = new Promise((resolve) => this.socket.addEventListener("open", () => resolve()));
+    this.closed = new Promise((resolve) =>
+      this.socket.addEventListener("close", (event) => {
+        this.closedWith = event.code;
+        resolve(event.code);
+      }),
+    );
+    this.socket.addEventListener("message", (event) => {
+      if (typeof event.data === "string") {
+        this.controls.push(JSON.parse(event.data) as Record<string, unknown>);
+      } else {
+        this.frames += 1;
+        this.read(new Uint8Array(event.data as ArrayBuffer));
+      }
+    });
+  }
+
+  private read(bytes: Uint8Array): void {
+    for (const op of decodeFrame(bytes).ops) {
+      switch (op.op) {
+        case "defineString":
+          this.strings.set(op.sid, op.value);
+          break;
+        case "createText":
+          this.texts.set(op.node, this.strings.get(op.text) ?? "");
+          break;
+        case "setText":
+          this.texts.set(op.node, this.strings.get(op.text) ?? "");
+          break;
+        case "insert":
+          this.children.set(op.parent, [...(this.children.get(op.parent) ?? []), op.child]);
+          break;
+        case "listen":
+          if (this.strings.get(op.event) === "click") {
+            this.clicks.set(op.node, op.handler);
+          }
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  /** All the text in the page, in no particular order. */
+  get text(): string {
+    return [...this.texts.values()].join(" | ");
+  }
+
+  private textUnder(node: number): string {
+    return [this.texts.get(node) ?? "", ...(this.children.get(node) ?? []).map((child) => this.textUnder(child))].join("");
+  }
+
+  /** The click handler of the element whose text starts with `label`. */
+  handler(label: string): number {
+    for (const [node, handler] of this.clicks) {
+      if (this.textUnder(node).startsWith(label)) {
+        return handler;
+      }
+    }
+    throw new Error(`nothing clickable says ${label}; the page has ${this.text}`);
+  }
+
+  async hello(): Promise<void> {
+    await this.opened;
+    this.send({ t: "hello", protocol: [2, 2], plugins: [], platform: "other", location: "" });
+  }
+
+  send(message: unknown): void {
+    this.socket.send(typeof message === "string" ? message : JSON.stringify(message));
+  }
+
+  click(label: string): void {
+    this.send({ t: "event", h: this.handler(label), kind: "click" });
+  }
+
+  /** Waits until `check` holds, or fails after `timeout` milliseconds. */
+  async until(check: () => boolean, what: string, timeout = 5000): Promise<void> {
+    const start = Date.now();
+    while (!check()) {
+      if (Date.now() - start > timeout) {
+        throw new Error(`timed out waiting for ${what}; controls ${JSON.stringify(this.controls)}, text ${this.text}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
+  async shows(text: string): Promise<void> {
+    await this.until(() => this.text.includes(text), `"${text}"`);
+  }
+
+  /** Waits for the server to turn the client away, and returns why. */
+  async refusal(timeout = 5000): Promise<string> {
+    await this.until(() => this.controls.some((control) => "refused" in control), "a refusal", timeout);
+    assert.equal(await this.closed, 1008);
+    return this.controls.find((control) => "refused" in control)?.["refused"] as string;
+  }
+
+  get token(): string {
+    const control = this.controls.find((control) => "session" in control);
+    return control?.["session"] as string;
+  }
+
+  close(code = 1000): Promise<number> {
+    this.socket.close(code);
+    return this.closed;
+  }
+}
+
+/** A signed-in client whose page has rendered. */
+async function signIn(port: number, user: string, options: { origin?: string | null } = {}): Promise<Client> {
+  const client = new Client(port, { user, ...options });
+  await client.hello();
+  await client.shows(`Signed in as ${user[0]?.toUpperCase()}${user.slice(1)}`);
+  return client;
+}
+
+describe("who a Spar server admits", () => {
+  let port = 0;
+  before(async () => {
+    ({ port } = await startServer());
+  });
+
+  test("a signed-in user's session knows who they are", async () => {
+    const ada = await signIn(port, "ada");
+    assert.match(ada.token, /^[0-9a-f]{32}$/);
+    await ada.close();
+  });
+
+  test("a client nobody signed in is refused", async () => {
+    const client = new Client(port);
+    await client.hello();
+    assert.equal(await client.refusal(), "You're not signed in.");
+    assert.equal(client.frames, 0);
+  });
+
+  test("a page from another origin is refused, even for a signed-in user", async () => {
+    const client = new Client(port, { user: "ada", origin: "https://evil.example" });
+    await client.hello();
+    assert.equal(await client.refusal(), "This page can't open a session on this server.");
+    assert.equal(client.frames, 0);
+  });
+
+  test("a client that names no origin isn't a browser, and the authentication hook decides", async () => {
+    const ada = await signIn(port, "ada", { origin: null });
+    await ada.close();
+    const nobody = new Client(port, { origin: null });
+    await nobody.hello();
+    assert.equal(await nobody.refusal(), "You're not signed in.");
+  });
+
+  test("a made-up or malformed token can't reach a session", async () => {
+    for (const query of [
+      "?session=0123456789abcdef0123456789abcdef&received=0",
+      "?session=../../etc/passwd&received=0",
+      "?session=0123456789abcdef0123456789abcdef&received=-4",
+      "?session=0123456789abcdef0123456789abcdef",
+    ]) {
+      const client = new Client(port, { user: "ada", query });
+      await client.until(() => client.controls.length > 0, "an answer");
+      assert.deepEqual(client.controls, [{ expired: true }], query);
+      assert.equal(client.frames, 0);
+    }
+  });
+
+  test("someone else's token is refused, though it's real", async () => {
+    const ada = await signIn(port, "ada");
+    await ada.close(4000);
+    const grace = new Client(port, { user: "grace", query: `?session=${ada.token}&received=0` });
+    assert.equal(await grace.refusal(), "You've been signed out.");
+    assert.equal(grace.frames, 0);
+    // Ada can still come back to it.
+    const back = new Client(port, { user: "ada", query: `?session=${ada.token}&received=${ada.frames}` });
+    await back.until(() => back.controls.some((control) => "resume" in control), "the resume");
+    await back.close();
+  });
+
+  test("a page that closes normally ends its session at once; a drop leaves it waiting", async () => {
+    const left = await signIn(port, "ada");
+    await left.close(1000);
+    const after = new Client(port, { user: "ada", query: `?session=${left.token}&received=${left.frames}` });
+    await after.until(() => after.controls.length > 0, "an answer");
+    assert.deepEqual(after.controls, [{ expired: true }]);
+
+    const dropped = await signIn(port, "ada");
+    await dropped.close(4000);
+    const back = new Client(port, { user: "ada", query: `?session=${dropped.token}&received=${dropped.frames}` });
+    await back.until(() => back.controls.length > 0, "an answer");
+    assert.ok("resume" in (back.controls[0] ?? {}));
+    await back.close();
+  });
+});
+
+describe("what a misbehaving page gets", () => {
+  let port = 0;
+  before(async () => {
+    ({ port } = await startServer(["--message-size", "65536"]));
+  });
+
+  test("messages that aren't the renderer's are ignored, and the session carries on", async () => {
+    const ada = await signIn(port, "ada");
+    const grace = await signIn(port, "grace");
+    for (const message of [
+      "not json",
+      "{",
+      "[]",
+      "null",
+      JSON.stringify({ t: "event" }),
+      JSON.stringify({ t: "event", h: 999_999, kind: "click" }),
+      JSON.stringify({ t: "event", h: -1, kind: "click" }),
+      JSON.stringify({ t: "event", h: "1", kind: "click" }),
+      JSON.stringify({ t: "event", h: ada.handler("Count"), kind: "input", value: 12, seq: "x" }),
+      JSON.stringify({ t: "sizes", sizes: [{ h: 999_999, w: -1, height: "tall" }] }),
+      JSON.stringify({ t: "hello", protocol: [99, 99], plugins: [], platform: "other" }),
+      JSON.stringify({ t: "nonsense", payload: "x".repeat(10_000) }),
+    ]) {
+      ada.send(message);
+    }
+    ada.click("Count");
+    await ada.shows("Count 1");
+    // Another user's session never saw any of it.
+    grace.click("Count");
+    await grace.shows("Count 1");
+    await ada.close();
+    await grace.close();
+  });
+
+  test("a binary message or one over the size limit closes the connection", async () => {
+    const binary = await signIn(port, "ada");
+    binary.socket.send(new Uint8Array([0x55, 0x49, 0, 0]));
+    await binary.until(() => binary.closedWith !== undefined, "the connection to close");
+
+    const large = await signIn(port, "ada");
+    large.send(JSON.stringify({ t: "event", h: 1, kind: "input", value: "x".repeat(100_000) }));
+    await large.until(() => large.closedWith !== undefined, "the connection to close");
+    assert.notEqual(large.closedWith, 1000);
+  });
+});
+
+describe("the limits on sessions", () => {
+  test("a page that sends faster than its rate loses its session", async () => {
+    const { port } = await startServer(["--rate", "5", "--burst", "10"]);
+    const ada = await signIn(port, "ada");
+    for (let index = 0; index < 40; index += 1) {
+      ada.click("Count");
+    }
+    assert.equal(await ada.refusal(), "This page sent too much at once, so its session ended.");
+  });
+
+  test("a user may have so many sessions, and the server so many in all", async () => {
+    const { port } = await startServer(["--sessions-per-user", "2", "--sessions", "3"]);
+    const first = await signIn(port, "ada");
+    const second = await signIn(port, "ada");
+    const third = new Client(port, { user: "ada" });
+    await third.hello();
+    assert.equal(await third.refusal(), "You have too many windows open. Close one and reload this page.");
+    const grace = await signIn(port, "grace");
+    const linus = new Client(port, { user: "linus" });
+    await linus.hello();
+    assert.equal(await linus.refusal(), "The server is busy. Try again in a few minutes.");
+    // Closing one makes room.
+    await first.close();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const again = await signIn(port, "linus");
+    for (const client of [second, grace, again]) {
+      await client.close();
+    }
+  });
+
+  test("an idle session ends, and its page starts over", async () => {
+    const { port } = await startServer(["--idle", "1"]);
+    const ada = await signIn(port, "ada");
+    await ada.until(() => ada.controls.some((control) => "expired" in control), "the session to expire", 12_000);
+  });
+
+  test("a session over its memory ends, and its page is told why", async () => {
+    const { port } = await startServer(["--memory", "1000000"]);
+    const ada = await signIn(port, "ada");
+    assert.equal(await ada.refusal(12_000), "This session ran out of memory. Reload the page to start again.");
+  });
+});
+
+describe("signing out", () => {
+  test("a session can end all of its user's sessions, and no one else's", async () => {
+    const { port } = await startServer();
+    const ada = await signIn(port, "ada");
+    const adaAgain = await signIn(port, "ada");
+    const grace = await signIn(port, "grace");
+    ada.click("Sign out");
+    assert.equal(await ada.refusal(), "You've been signed out.");
+    assert.equal(await adaAgain.refusal(), "You've been signed out.");
+    grace.click("Count");
+    await grace.shows("Count 1");
+    await grace.close();
+  });
+
+  test("reauthenticating ends the sessions of someone the hook no longer admits", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "spar-server-test-"));
+    const signedOut = join(folder, "signed-out");
+    writeFileSync(signedOut, "");
+    const { port } = await startServer(["--reauthenticate", "1", "--signed-out", signedOut]);
+    const ada = await signIn(port, "ada");
+    const grace = await signIn(port, "grace");
+    writeFileSync(signedOut, "ada\n");
+    assert.equal(await ada.refusal(), "You've been signed out.");
+    const back = new Client(port, { user: "ada" });
+    await back.hello();
+    assert.equal(await back.refusal(), "You're not signed in.");
+    grace.click("Count");
+    await grace.shows("Count 1");
+    await grace.close();
+  });
+
+  test("without an authentication hook, everyone is anonymous, and only browsers are admitted", async () => {
+    const { port } = await startServer(["--open"]);
+    const page = new Client(port);
+    await page.hello();
+    await page.shows("Signed in as anonymous");
+    await page.close();
+    const script = new Client(port, { origin: null });
+    await script.hello();
+    assert.equal(await script.refusal(), "This page can't open a session on this server.");
+  });
+});

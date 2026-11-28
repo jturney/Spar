@@ -78,6 +78,7 @@ Add the package and depend on the `SparUI` product:
 
 Optional plugins are separate products: `SparForms`, `SparDataGrid` and `SparCharts`.
 `SparDevTools` adds development tools, `SparUpdates` handles macOS app updates, and `SparHeadless` renders views without a host, for tests.
+To run an app's Swift on a server as well, put its `App` in a library that depends on `SparApp` (SparUI without the hosts), and run it with `SparServer` (`docs/server.md`).
 
 ## How it's built
 
@@ -86,7 +87,7 @@ Optional plugins are separate products: `SparForms`, `SparDataGrid` and `SparCha
 - Views read design tokens only, so a theme changes every component.
 - The wire format between the runtime and the renderer is versioned and specified in `docs/protocol.md`.
 
-The `docs/` folder covers each part: layout, rendering, theming, the desktop hosts, plugins, motion, extensions, packaging and developer tools.
+The `docs/` folder covers each part: layout, rendering, theming, the desktop hosts, server mode, plugins, motion, extensions, packaging and developer tools.
 
 ## Status
 

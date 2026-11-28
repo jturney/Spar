@@ -1,0 +1,435 @@
+// Clients' WebSockets: who they are, the sessions they start or return to, and the limits on
+// them.
+
+#if !os(WASI) && !os(Windows)
+    import Foundation
+    import NIOConcurrencyHelpers
+    import NIOCore
+    import NIOHTTP1
+    import NIOWebSocket
+    import SparApp
+
+    /// The open sessions, by token, and the rules for admitting clients and ending sessions.
+    final class SessionRegistry: Sendable {
+        /// What a page is told when its user's sessions are ended or they're no longer admitted.
+        static let signedOut = "You've been signed out."
+        /// What a page is told when the authentication hook doesn't admit it.
+        static let notSignedIn = "You're not signed in."
+
+        private let launcher: SessionLauncher
+        private let configuration: SparServer.Configuration
+        private let replayLimit: Int
+        private let sessions = NIOLockedValueBox<[String: ClientSession]>([:])
+
+        init(
+            launcher: SessionLauncher, configuration: SparServer.Configuration, replayLimit: Int
+        ) {
+            self.launcher = launcher
+            self.configuration = configuration
+            self.replayLimit = replayLimit
+        }
+
+        // MARK: Admitting clients
+
+        /// Whether a browser's page at `origin` may open a session on a server it reached as
+        /// `host`: its own origin, or one the configuration allows. A request without an
+        /// origin isn't from a browser, and only an authentication hook can admit it.
+        func admits(origin: String?, host: String?) -> Bool {
+            guard let origin else { return configuration.authenticate != nil }
+            if configuration.allowedOrigins.contains(origin) { return true }
+            guard let host, let url = URL(string: origin),
+                let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                let originHost = url.host
+            else { return false }
+            let port = url.port.map { ":\($0)" } ?? ""
+            return "\(originHost)\(port)".lowercased() == host.lowercased()
+        }
+
+        /// Who the request is, by the authentication hook; anonymous without one.
+        func authenticate(_ request: ServerRequest) async -> ServerUser? {
+            guard let authenticate = configuration.authenticate else { return .anonymous }
+            return await authenticate(request)
+        }
+
+        /// Starts a session for a new client, attached to its WebSocket; or why it can't.
+        func start(
+            for user: ServerUser, request: ServerRequest, on channel: any Channel
+        ) -> Result<ClientSession, Refusal> {
+            let open = sessions.withLockedValue { Array($0.values) }
+            guard open.count < configuration.limits.sessions else {
+                return .failure(Refusal("The server is busy. Try again in a few minutes."))
+            }
+            guard
+                open.filter({ $0.description.user.id == user.id }).count
+                    < configuration.limits.sessionsPerUser
+            else {
+                return .failure(
+                    Refusal("You have too many windows open. Close one and reload this page."))
+            }
+            let description = ServerSession(
+                id: String(Self.newToken().prefix(16)), user: user, client: .browser)
+            let session: ClientSession
+            do {
+                session = try ClientSession(
+                    launcher, token: Self.newToken(), description: description, request: request,
+                    limits: configuration.limits, replayLimit: replayLimit,
+                    endSessions: { [weak self] user in
+                        self?.endSessions(of: user, reason: Self.signedOut)
+                    },
+                    ended: { [weak self] session in self?.remove(session) })
+            } catch {
+                FileHandle.standardError.write(
+                    Data("[Spar] error: a session couldn't start: \(error)\n".utf8))
+                return .failure(Refusal("The server couldn't start a session."))
+            }
+            sessions.withLockedValue { $0[session.token] = session }
+            guard session.attachNew(channel) else {
+                end(session)
+                return .failure(Refusal("The server couldn't start a session."))
+            }
+            return .success(session)
+        }
+
+        /// The session a returning client names, reattached to its new WebSocket, if it's the
+        /// same user's and can still replay what the page missed; `nil` if it has ended.
+        func resume(
+            _ token: String, received: Int, user: ServerUser, request: ServerRequest,
+            on channel: any Channel
+        ) -> Result<ClientSession, Refusal>? {
+            guard let session = sessions.withLockedValue({ $0[token] }) else { return nil }
+            guard session.description.user.id == user.id else {
+                return .failure(Refusal(Self.signedOut))
+            }
+            return session.reattach(channel, received: received, request: request)
+                ? .success(session) : nil
+        }
+
+        // MARK: Ending sessions
+
+        /// A client's WebSocket closed: its session waits for the client to come back, and ends
+        /// if it hasn't within the reconnect window.
+        func disconnected(_ session: ClientSession, from channel: any Channel) {
+            guard let attachments = session.detach(channel) else { return }
+            channel.eventLoop.scheduleTask(in: TimeAmount(configuration.reconnectWindow)) {
+                [weak self] in
+                guard session.isStillDetached(since: attachments) else { return }
+                self?.end(session)
+            }
+        }
+
+        /// Ends a session; its page, if connected, is told why, or that it expired.
+        func end(_ session: ClientSession, reason: String? = nil) {
+            remove(session)
+            session.end(reason: reason)
+        }
+
+        /// Ends every session of a user.
+        func endSessions(of user: ServerUser.ID, reason: String) {
+            let theirs = sessions.withLockedValue {
+                $0.values.filter { $0.description.user.id == user }
+            }
+            for session in theirs {
+                end(session, reason: reason)
+            }
+        }
+
+        private func remove(_ session: ClientSession) {
+            sessions.withLockedValue { sessions in
+                if sessions[session.token] === session {
+                    sessions[session.token] = nil
+                }
+            }
+        }
+
+        // MARK: Checking on sessions
+
+        /// Checks every few seconds that each session is within its memory and has been active
+        /// lately, and, as often as the configuration asks, that its user is still admitted.
+        func watch(on eventLoop: any EventLoop) {
+            eventLoop.scheduleRepeatedTask(initialDelay: .seconds(5), delay: .seconds(5)) {
+                [weak self] _ in
+                self?.checkSessions()
+            }
+            if let interval = configuration.reauthenticateEvery {
+                let amount = TimeAmount(interval)
+                eventLoop.scheduleRepeatedTask(initialDelay: amount, delay: amount) {
+                    [weak self] _ in
+                    guard let self else { return }
+                    Task { await self.reauthenticate() }
+                }
+            }
+        }
+
+        func checkSessions() {
+            let open = sessions.withLockedValue { Array($0.values) }
+            let idleSince = NIODeadline.now() - TimeAmount(configuration.limits.idleTime)
+            for session in open {
+                if session.isIdle(since: idleSince) {
+                    end(session)
+                } else if let resident = ProcessMemory.resident(session.processID),
+                    resident > configuration.limits.memoryPerSession
+                {
+                    FileHandle.standardError.write(
+                        Data(
+                            ("[Spar] warning: session \(session.description.id) ended: it used "
+                                + "\(resident) bytes, over its limit\n").utf8))
+                    end(
+                        session,
+                        reason: "This session ran out of memory. Reload the page to start again.")
+                }
+            }
+        }
+
+        /// Runs the authentication hook again for each session, with its latest request.
+        func reauthenticate() async {
+            let open = sessions.withLockedValue { Array($0.values) }
+            for session in open {
+                let user = await authenticate(session.request)
+                if user?.id != session.description.user.id {
+                    end(session, reason: Self.signedOut)
+                }
+            }
+        }
+
+        // MARK: Tokens
+
+        /// 128 random bits, as hexadecimal.
+        static func newToken() -> String {
+            var generator = SystemRandomNumberGenerator()
+            return (0..<2).map { _ in
+                let value = generator.next() as UInt64
+                let hex = String(value, radix: 16)
+                return String(repeating: "0", count: 16 - hex.count) + hex
+            }.joined()
+        }
+
+        /// Whether a token is one this server could have made.
+        static func isToken(_ token: String) -> Bool {
+            token.utf8.count == 32
+                && token.unicodeScalars.allSatisfy {
+                    ("0"..."9").contains($0) || ("a"..."f").contains($0)
+                }
+        }
+    }
+
+    /// Why a client is turned away, in words for the person using the page.
+    struct Refusal: Error, Equatable {
+        let reason: String
+
+        init(_ reason: String) {
+            self.reason = reason
+        }
+    }
+
+    /// What a client asks for when it opens `/session`: a new session, or to return to one.
+    enum SessionRequest: Equatable {
+        case new
+        case resume(token: String, received: Int)
+        /// Parameters that aren't a new session or a valid return.
+        case invalid
+
+        init(uri: String) {
+            let items = URLComponents(string: uri)?.queryItems ?? []
+            let token = items.first { $0.name == "session" }?.value
+            let received = items.first { $0.name == "received" }?.value
+            switch (token, received) {
+            case (nil, nil):
+                self = .new
+            case (let token?, let received?):
+                guard SessionRegistry.isToken(token), let count = Int(received), count >= 0 else {
+                    self = .invalid
+                    return
+                }
+                self = .resume(token: token, received: count)
+            default:
+                self = .invalid
+            }
+        }
+    }
+
+    /// A client's WebSocket: frames from its session go out as binary messages, and its text
+    /// messages go to the session.
+    ///
+    /// Before a session is attached, the handler checks the page's origin and asks the
+    /// authentication hook who the client is; messages that arrive meanwhile wait.
+    final class SessionHandler: ChannelInboundHandler {
+        typealias InboundIn = WebSocketFrame
+        typealias OutboundOut = WebSocketFrame
+
+        private let registry: SessionRegistry
+        private let head: HTTPRequestHead
+        private var session: ClientSession?
+        /// Messages that arrived before the session was attached; `nil` once there's no
+        /// session to wait for.
+        private var waiting: [String]? = []
+        private var isLeaving = false
+        /// Whether the server has sent its close frame, and waits for the page's.
+        private var isClosing = false
+
+        init(registry: SessionRegistry, head: HTTPRequestHead) {
+            self.registry = registry
+            self.head = head
+        }
+
+        func handlerAdded(context: ChannelHandlerContext) {
+            let channel = context.channel
+            guard
+                registry.admits(
+                    origin: head.headers.first(name: "Origin"),
+                    host: head.headers.first(name: "Host"))
+            else {
+                refuse("This page can't open a session on this server.", on: channel)
+                return
+            }
+            let request = ServerRequest(
+                uri: head.uri, headers: head.headers.map { ($0.name, $0.value) },
+                remoteAddress: channel.remoteAddress?.ipAddress)
+            let kind = SessionRequest(uri: head.uri)
+            let registry = self.registry
+            let promise = channel.eventLoop.makePromise(of: ServerUser?.self)
+            promise.completeWithTask { await registry.authenticate(request) }
+            let handler = NIOLoopBound(self, eventLoop: channel.eventLoop)
+            promise.futureResult.whenSuccess { user in
+                handler.value.admit(user, request: request, kind: kind, on: channel)
+            }
+        }
+
+        /// Starts or resumes the client's session, once the hook has said who it is.
+        private func admit(
+            _ user: ServerUser?, request: ServerRequest, kind: SessionRequest,
+            on channel: any Channel
+        ) {
+            guard channel.isActive else { return }
+            guard let user else {
+                refuse(SessionRegistry.notSignedIn, on: channel)
+                return
+            }
+            let result: Result<ClientSession, Refusal>?
+            switch kind {
+            case .new:
+                result = registry.start(for: user, request: request, on: channel)
+            case .resume(let token, let received):
+                result = registry.resume(
+                    token, received: received, user: user, request: request, on: channel)
+            case .invalid:
+                result = nil
+            }
+            switch result {
+            case .success(let session):
+                self.session = session
+                let waiting = self.waiting ?? []
+                self.waiting = nil
+                for message in waiting {
+                    receive(message, on: channel)
+                }
+            case .failure(let refusal):
+                refuse(refusal.reason, on: channel)
+            case nil:
+                waiting = nil
+                ClientSession.close(channel, reason: nil)
+            }
+        }
+
+        private func refuse(_ reason: String, on channel: any Channel) {
+            waiting = nil
+            ClientSession.close(channel, reason: reason)
+        }
+
+        /// Closes the connection as the WebSocket protocol asks: the reason, then a close frame,
+        /// then reading on until the page's close frame comes back, or two seconds pass. Closing
+        /// the socket at once, with the page's messages still unread, would reset it, and the
+        /// page could lose the reason.
+        func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+            guard let closing = event as? SessionClosing else {
+                context.fireUserInboundEventTriggered(event)
+                return
+            }
+            guard !isClosing, context.channel.isActive else { return }
+            isClosing = true
+            waiting = nil
+            session = nil
+            let channel = context.channel
+            ClientSession.writeClosing(closing, to: channel)
+            var code = channel.allocator.buffer(capacity: 2)
+            code.writeInteger(UInt16(closing.reason == nil ? 1000 : 1008))
+            context.writeAndFlush(
+                wrapOutboundOut(WebSocketFrame(fin: true, opcode: .connectionClose, data: code)),
+                promise: nil)
+            channel.eventLoop.scheduleTask(in: .seconds(2)) {
+                channel.close(promise: nil)
+            }
+        }
+
+        private func receive(_ message: String, on channel: any Channel) {
+            guard !isClosing else { return }
+            guard let session else {
+                // A page says hello and little else before it's admitted.
+                if let count = waiting?.count, count >= 64 {
+                    refuse("This page sent too much at once.", on: channel)
+                    return
+                }
+                waiting?.append(message)
+                return
+            }
+            if !session.receive(message) {
+                // A page sending that fast isn't a person using it.
+                FileHandle.standardError.write(
+                    Data(
+                        ("[Spar] warning: session \(session.description.id) ended: its page sent "
+                            + "messages faster than its limit\n").utf8))
+                self.session = nil
+                registry.end(
+                    session, reason: "This page sent too much at once, so its session ended.")
+            }
+        }
+
+        func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+            let message = unwrapInboundIn(data)
+            switch message.opcode {
+            case .text:
+                var data = message.unmaskedData
+                let text = data.readString(length: data.readableBytes) ?? ""
+                receive(text, on: context.channel)
+            case .ping:
+                let pong = WebSocketFrame(fin: true, opcode: .pong, data: message.unmaskedData)
+                context.writeAndFlush(wrapOutboundOut(pong), promise: nil)
+            case .connectionClose where isClosing:
+                // The page's answer to the server's close frame.
+                context.close(promise: nil)
+            case .connectionClose:
+                // A page that closes normally (1000) or goes away (1001), as closing its tab
+                // does, has left on purpose. A dropped connection sends nothing, and a proxy or
+                // anything else closing it says something else; their sessions wait for the
+                // client to come back.
+                var data = message.unmaskedData
+                let code = data.readInteger(as: UInt16.self)
+                isLeaving = code == 1000 || code == 1001
+                let reply = WebSocketFrame(
+                    fin: true, opcode: .connectionClose,
+                    data: context.channel.allocator.buffer(capacity: 0))
+                let channel = context.channel
+                context.writeAndFlush(wrapOutboundOut(reply)).whenComplete { _ in
+                    channel.close(promise: nil)
+                }
+            case .binary:
+                // The page sends only text; anything else is a client that isn't the renderer.
+                context.close(promise: nil)
+            default:
+                break
+            }
+        }
+
+        func channelInactive(context: ChannelHandlerContext) {
+            waiting = nil
+            if let session {
+                if isLeaving {
+                    registry.end(session)
+                } else {
+                    registry.disconnected(session, from: context.channel)
+                }
+            }
+            session = nil
+            context.fireChannelInactive()
+        }
+    }
+#endif

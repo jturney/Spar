@@ -6,7 +6,7 @@
 
     @testable import SparHostAppKit
     @testable import SparNative
-    @testable import Workspace
+    @testable import WorkspaceCore
 
     /// Walks the Workspace example as a native app: a real window and web view, the Station menu
     /// and the Go menu, with the user's clicks made in the page.

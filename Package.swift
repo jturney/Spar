@@ -37,11 +37,55 @@ import PackageDescription
     let gtkModule: [Target.Dependency] = []
 #endif
 
+// Server mode (SparServer, docs/server.md): SwiftNIO for its HTTP server and WebSockets, which Jet
+// approved for that module. Servers run on Linux, and on macOS for development; it's left out on
+// Windows, where SwiftNIO's support is partial.
+#if os(Windows)
+    let nio: [Package.Dependency] = []
+    let serverProducts: [Product] = []
+    let serverTargets: [Target] = []
+#else
+    let nio: [Package.Dependency] = [
+        .package(url: "https://github.com/apple/swift-nio.git", exact: "2.105.2")
+    ]
+    let serverProducts: [Product] = [
+        .library(name: "SparServer", targets: ["SparServer"]),
+        .executable(name: "WorkspaceServer", targets: ["WorkspaceServer"]),
+        // For the server tests in Renderer/server-test/.
+        .executable(name: "ServerFixture", targets: ["ServerFixture"]),
+    ]
+    let serverTargets: [Target] = [
+        .target(
+            name: "SparServer",
+            dependencies: [
+                // SparApp, not SparUI: a server has no desktop host, and doesn't link one.
+                "SparApp", "SparNative", "SparRuntime", "SparDevTools",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+                .product(name: "NIOWebSocket", package: "swift-nio"),
+            ]),
+        .testTarget(
+            name: "SparServerTests",
+            dependencies: ["SparServer", .product(name: "NIOCore", package: "swift-nio")]),
+        // A small app whose server's authentication and limits the server tests set.
+        .executableTarget(
+            name: "ServerFixture", dependencies: ["SparServer", "SparApp"],
+            path: "Tests/ServerFixture"),
+        // Workspace with its Swift on a server.
+        .executableTarget(
+            name: "WorkspaceServer", dependencies: ["SparServer", "WorkspaceCore"],
+            path: "Examples/WorkspaceServer"),
+    ]
+#endif
+
 let package = Package(
     name: "Spar",
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "SparUI", targets: ["SparUI"]),
+        .library(name: "SparApp", targets: ["SparApp"]),
         .library(name: "SparHeadless", targets: ["SparHeadless"]),
         .library(name: "SparWasm", targets: ["SparWasm"]),
         .library(name: "SparForms", targets: ["SparForms"]),
@@ -55,8 +99,8 @@ let package = Package(
         .executable(name: "Stamps", targets: ["Stamps"]),
         .executable(name: "Ledger", targets: ["Ledger"]),
         .executable(name: "Workspace", targets: ["Workspace"]),
-    ],
-    dependencies: javaScriptKit + [
+    ] + serverProducts,
+    dependencies: javaScriptKit + nio + [
         // Software updates for packaged macOS apps, in SparUpdates only; Jet approved it for
         // that module.
         .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1"),
@@ -69,12 +113,16 @@ let package = Package(
         .target(name: "SparProtocol"),
         .target(name: "SparCore"),
         .target(name: "SparRuntime", dependencies: ["SparCore", "SparProtocol"]),
+        // The App protocol and what an app's views and scenes need, with no host, so an app's
+        // code can be a library that a server uses too.
+        .target(
+            name: "SparApp", dependencies: ["SparCore", "SparRuntime", "SparMenus", "SparDevTools"]),
+        // SparApp with the hosts that run an app in the browser and on the desktop.
         .target(
             name: "SparUI",
             dependencies: [
-                "SparCore", "SparRuntime",
+                "SparApp",
                 .target(name: "SparWasm", condition: .when(platforms: [.wasi])),
-                .target(name: "SparMenus", condition: .when(platforms: [.wasi])),
                 .target(
                     name: "SparNative", condition: .when(platforms: [.macOS, .linux, .windows])),
                 .target(name: "SparHostAppKit", condition: .when(platforms: [.macOS])),
@@ -168,10 +216,14 @@ let package = Package(
         .executableTarget(
             name: "Ledger", dependencies: ["SparUI", "SparDataGrid", "SparCharts"],
             path: "Examples/Ledger"),
+        // Workspace's app is a library, so the browser and desktop app and the server share it.
+        .target(
+            name: "WorkspaceCore",
+            dependencies: ["SparApp", "SparForms", "SparDataGrid", "SparCharts", "SparUpdates"],
+            path: "Examples/WorkspaceCore"),
         .executableTarget(
-            name: "Workspace",
-            dependencies: ["SparUI", "SparForms", "SparDataGrid", "SparCharts", "SparUpdates"],
-            path: "Examples/Workspace"),
+            name: "Workspace", dependencies: ["SparUI", "WorkspaceCore"], path: "Examples/Workspace"
+        ),
         // An extension Atlas loads at run time.
         .executableTarget(name: "Stamps", dependencies: ["SparUI"], path: "Examples/Stamps"),
 
@@ -243,8 +295,8 @@ let package = Package(
         .testTarget(
             name: "SparHostAppKitTests",
             dependencies: [
-                "SparCore", "SparRuntime", "SparNative", "SparHostAppKit", "Workspace",
+                "SparCore", "SparRuntime", "SparNative", "SparHostAppKit", "WorkspaceCore",
             ]),
-    ] + gtk,
+    ] + gtk + serverTargets,
     swiftLanguageModes: [.v6]
 )

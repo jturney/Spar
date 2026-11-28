@@ -80,8 +80,8 @@ describe("the desktop host's committed assets", () => {
       assert.ok(existsSync(path), `${name} is missing`);
       assert.ok(Buffer.from(contents).equals(readFileSync(path)), `${name} is stale`);
     }
-    // index.html and page.css are written by hand; everything else is built.
-    const built = new Set([...fresh.keys(), "index.html", "page.css"]);
+    // The pages and page.css are written by hand; everything else is built.
+    const built = new Set([...fresh.keys(), "index.html", "server.html", "page.css"]);
     const present = readdirSync(webDirectory, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => join(entry.parentPath, entry.name).slice(webDirectory.length + 1));

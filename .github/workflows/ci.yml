@@ -128,6 +128,23 @@ jobs:
       - name: Check formatting
         run: swift format lint --strict --recursive --parallel Package.swift Sources Tests Examples
 
+      # The Workspace server for the Server job's browsers, which run outside this container:
+      # Swift's runtime is linked in, and its page and renderer go beside it. A debug build, as
+      # the Wasm builds the screenshots were taken from are, so the page has the Debug menu too.
+      - name: Build the Workspace server for the browser tests
+        run: |
+          swift build --static-swift-stdlib --product WorkspaceServer
+          swift build --static-swift-stdlib --product ServerFixture
+          bin=$(swift build --static-swift-stdlib --show-bin-path)
+          mkdir -p server-build
+          cp "$bin/WorkspaceServer" "$bin/ServerFixture" server-build/
+          cp -R "$bin"/Spar_SparNative.* server-build/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: workspace-server
+          path: server-build/
+
   native-windows:
     name: Native (Windows, with the WebView2 host)
     runs-on: windows-2025
@@ -223,6 +240,47 @@ jobs:
       - name: Test everything else
         timeout-minutes: 15
         run: swift test --skip-build --skip SparHostWin32Tests
+
+  server:
+    name: Server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: native-linux
+    defaults:
+      run:
+        working-directory: Renderer
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: Renderer/.nvmrc
+          cache: npm
+          cache-dependency-path: Renderer/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Install browsers
+        run: npx playwright install --with-deps chromium webkit
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: workspace-server
+          path: .build/workspace-server/
+
+      # The Workspace walk from the Browser job, against Workspace's Swift on a server, and what
+      # the server admits and refuses, over raw WebSockets.
+      - name: Test Workspace from its server, and the server's security
+        run: |
+          chmod +x ../.build/workspace-server/WorkspaceServer ../.build/workspace-server/ServerFixture
+          SPAR_SERVER_BIN=$PWD/../.build/workspace-server npm run test:server
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: server-test-results
+          path: Renderer/test-results/
 
   package-windows:
     name: Package (Windows)

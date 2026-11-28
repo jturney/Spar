@@ -1,6 +1,6 @@
 /**
- * The desktop host's web assets: the page script and the stylesheet with its font, built with
- * esbuild. `npm run build` writes them into `Sources/SparNative/Web/`, where they're committed as
+ * The native hosts' and the server's web assets: the page scripts and the stylesheet with its
+ * font, built with esbuild. `npm run build` writes them into `Sources/SparNative/Web/`, where they're committed as
  * SwiftPM resources; a renderer test fails if the committed files differ from a fresh build.
  */
 import { existsSync, readdirSync } from "node:fs";
@@ -56,6 +56,14 @@ export async function buildDesktopAssets(): Promise<Map<string, Uint8Array>> {
     target: "es2022",
     outfile: join(webDirectory, "spar-desktop.js"),
   });
+  // The page a Spar server serves, whose Swift runs on the server (docs/server.md).
+  const server = await build({
+    ...common,
+    entryPoints: ["src/server-entry.ts"],
+    format: "esm",
+    target: "es2022",
+    outfile: join(webDirectory, "spar-server.js"),
+  });
   const style = await build({
     ...common,
     entryPoints: ["css/spar.css"],
@@ -64,7 +72,7 @@ export async function buildDesktopAssets(): Promise<Map<string, Uint8Array>> {
     outfile: join(webDirectory, "spar.css"),
   });
   const files = new Map<string, Uint8Array>();
-  for (const output of [...script.outputFiles, ...style.outputFiles]) {
+  for (const output of [...script.outputFiles, ...server.outputFiles, ...style.outputFiles]) {
     files.set(output.path.slice(webDirectory.length + 1), output.contents);
   }
   for (const [name, contents] of await buildPlugins()) {

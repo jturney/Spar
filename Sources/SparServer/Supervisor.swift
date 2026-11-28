@@ -1,0 +1,245 @@
+// The server's own process: it serves the page and the renderer, and relays each client's
+// WebSocket to a session process of its own.
+
+#if !os(WASI) && !os(Windows)
+    import Foundation
+    import NIOCore
+    import NIOHTTP1
+    import NIOPosix
+    import NIOWebSocket
+    import SparNative
+
+    /// The supervisor: an HTTP server for the page, with a WebSocket at `/session` per client.
+    enum Supervisor {
+        /// How many bytes of its latest frames a session keeps for a client that reconnects.
+        static let replayLimit = 8 << 20
+
+        /// The server's sessions, once it's running, for ``SparServer/endSessions(of:)``.
+        nonisolated(unsafe) static var registry: SessionRegistry?
+
+        static func run(_ configuration: SparServer.Configuration) -> Never {
+            let assets: PageAssets
+            do {
+                assets = try PageAssets()
+            } catch {
+                fail("the page's assets can't be read: \(error)")
+            }
+            guard let executable = Bundle.main.executableURL else {
+                fail("the server can't find its own executable to start sessions with")
+            }
+            let registry = SessionRegistry(
+                launcher: SessionLauncher(
+                    executable: executable, arguments: Array(CommandLine.arguments.dropFirst())),
+                configuration: configuration, replayLimit: replayLimit)
+            self.registry = registry
+            let largestMessage = configuration.limits.messageSize
+
+            let upgrader = NIOWebSocketServerUpgrader(
+                maxFrameSize: largestMessage,
+                automaticErrorHandling: true,
+                shouldUpgrade: { channel, head in
+                    let path = URLComponents(string: head.uri)?.path
+                    return channel.eventLoop.makeSucceededFuture(
+                        path == "/session" ? HTTPHeaders() : nil)
+                },
+                upgradePipelineHandler: { channel, head in
+                    channel.eventLoop.makeCompletedFuture {
+                        let pipeline = channel.pipeline.syncOperations
+                        try pipeline.addHandler(
+                            NIOWebSocketFrameAggregator(
+                                minNonFinalFragmentSize: 1,
+                                maxAccumulatedFrameCount: 256,
+                                maxAccumulatedFrameSize: largestMessage))
+                        try pipeline.addHandler(SessionHandler(registry: registry, head: head))
+                    }
+                })
+
+            let bootstrap = ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+                .serverChannelOption(.backlog, value: 256)
+                .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
+                .childChannelInitializer { channel in
+                    channel.eventLoop.makeCompletedFuture {
+                        let pipeline = channel.pipeline.syncOperations
+                        // Once a request upgrades to the session's WebSocket, the page's
+                        // handler has nothing left to answer.
+                        try pipeline.configureHTTPServerPipeline(
+                            withServerUpgrade: (
+                                upgraders: [upgrader],
+                                completionHandler: { context in
+                                    context.pipeline.syncOperations.removeHandler(
+                                        name: PageHandler.name, promise: nil)
+                                }
+                            ))
+                        try pipeline.addHandler(PageHandler(assets: assets), name: PageHandler.name)
+                    }
+                }
+            registry.watch(on: MultiThreadedEventLoopGroup.singleton.next())
+            do {
+                let channel = try bootstrap.bind(
+                    host: configuration.host, port: configuration.port
+                ).wait()
+                let address = channel.localAddress.map { "\($0)" } ?? "?"
+                FileHandle.standardError.write(Data("[Spar] serving on \(address)\n".utf8))
+                try channel.closeFuture.wait()
+            } catch {
+                fail(
+                    "the server can't listen on \(configuration.host):\(configuration.port): \(error)"
+                )
+            }
+            exit(0)
+        }
+
+        static func fail(_ message: String) -> Never {
+            FileHandle.standardError.write(Data("[Spar] error: \(message)\n".utf8))
+            exit(1)
+        }
+    }
+
+    /// Answers the page's requests for itself and its assets, read once at startup.
+    final class PageHandler: ChannelInboundHandler, RemovableChannelHandler {
+        typealias InboundIn = HTTPServerRequestPart
+        typealias OutboundOut = HTTPServerResponsePart
+
+        /// Its name in the pipeline.
+        static let name = "spar.page"
+
+        private let assets: PageAssets
+        private var request: HTTPRequestHead?
+
+        init(assets: PageAssets) {
+            self.assets = assets
+        }
+
+        func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+            switch unwrapInboundIn(data) {
+            case .head(let head):
+                request = head
+            case .body:
+                break
+            case .end:
+                guard let head = request else { return }
+                request = nil
+                respond(to: head, context: context)
+            }
+        }
+
+        private func respond(to request: HTTPRequestHead, context: ChannelHandlerContext) {
+            let path = URLComponents(string: request.uri)?.path ?? ""
+            var headers = HTTPHeaders()
+            let status: HTTPResponseStatus
+            var body: ByteBuffer?
+            if request.method != .GET && request.method != .HEAD {
+                status = .methodNotAllowed
+                headers.add(name: "Allow", value: "GET, HEAD")
+            } else if let asset = assets.asset(at: path) {
+                status = .ok
+                headers.add(name: "Content-Type", value: asset.type)
+                body = asset.contents
+            } else {
+                status = .notFound
+            }
+            headers.add(name: "Content-Length", value: "\(body?.readableBytes ?? 0)")
+            headers.add(name: "Cache-Control", value: "no-cache")
+            headers.add(name: "X-Content-Type-Options", value: "nosniff")
+            headers.add(name: "Referrer-Policy", value: "no-referrer")
+            headers.add(
+                name: "Content-Security-Policy",
+                value: PageAssets.contentSecurityPolicy(host: request.headers.first(name: "Host")))
+            let keepAlive = request.isKeepAlive
+            if !keepAlive {
+                headers.add(name: "Connection", value: "close")
+            }
+            context.write(
+                wrapOutboundOut(
+                    .head(
+                        HTTPResponseHead(version: request.version, status: status, headers: headers)
+                    )),
+                promise: nil)
+            if let body, request.method == .GET {
+                context.write(wrapOutboundOut(.body(.byteBuffer(body))), promise: nil)
+            }
+            let written = context.writeAndFlush(wrapOutboundOut(.end(nil)))
+            if !keepAlive {
+                let channel = context.channel
+                written.whenComplete { _ in channel.close(promise: nil) }
+            }
+        }
+    }
+
+    /// The page and its assets, by the path the page asks for them at.
+    struct PageAssets: Sendable {
+        struct Asset: Sendable {
+            let type: String
+            let contents: ByteBuffer
+        }
+
+        private let assets: [String: Asset]
+
+        /// Reads the page, the server's renderer script, the stylesheets, the font and the plugin
+        /// renderers from SparNative's `Web` folder, with a list of the plugins.
+        init() throws {
+            guard let folder = WebAssets.folder else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            var assets: [String: Asset] = [:]
+            func add(_ path: String, _ file: URL) throws {
+                assets[path] = Asset(
+                    type: PageServer.contentType(of: file.lastPathComponent),
+                    contents: ByteBuffer(bytes: try Data(contentsOf: file)))
+            }
+            let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            // The desktop hosts' page and script aren't the server's.
+            for file in files
+            where PageServer.isPlainName(file)
+                && !["index.html", "server.html", "spar-desktop.js"].contains(file)
+            {
+                let url = folder.appendingPathComponent(file)
+                var isFolder: ObjCBool = false
+                if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder),
+                    !isFolder.boolValue
+                {
+                    try add("/\(file)", url)
+                }
+            }
+            try add("/", folder.appendingPathComponent("server.html"))
+            let plugins = folder.appendingPathComponent("plugins")
+            var modules: [String: String] = [:]
+            let pluginFiles =
+                (try? FileManager.default.contentsOfDirectory(atPath: plugins.path)) ?? []
+            for file in pluginFiles where file.hasSuffix(".js") && PageServer.isPlainName(file) {
+                #if !DEBUG
+                    // The graph inspector's renderer is for debug builds only.
+                    if file == "devtools.js" { continue }
+                #endif
+                try add("/plugins/\(file)", plugins.appendingPathComponent(file))
+                modules[String(file.dropLast(3))] = "/plugins/\(file)"
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            assets["/plugins.json"] = Asset(
+                type: "application/json", contents: ByteBuffer(bytes: try encoder.encode(modules)))
+            self.assets = assets
+        }
+
+        func asset(at path: String) -> Asset? {
+            assets[path]
+        }
+
+        /// The policy the page and its assets are served with: everything from the server
+        /// itself, the session's WebSocket included, and nothing else. The host is the one the
+        /// request named, when it's a plain host name or address and port.
+        static func contentSecurityPolicy(host: String?) -> String {
+            var connect = "'self'"
+            if let host, !host.isEmpty,
+                host.unicodeScalars.allSatisfy({
+                    CharacterSet.alphanumerics.contains($0) || ".-:[]".unicodeScalars.contains($0)
+                })
+            {
+                connect += " ws://\(host) wss://\(host)"
+            }
+            return "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+                + "img-src 'self' data:; connect-src \(connect); frame-ancestors 'none'; "
+                + "base-uri 'none'; form-action 'none'"
+        }
+    }
+#endif

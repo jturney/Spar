@@ -1,18 +1,10 @@
-// SparUI: the umbrella module apps import.
+// SparUI: the umbrella module apps import: SparApp, and the hosts that run an app in the
+// browser and on the desktop, with `App.main()` to pick one.
 
-// Observation too, so `@Observable` models need only `import SparUI`: on macOS Foundation
-// brings it in, but in Wasm and on Linux nothing does.
-@_exported import Observation
-@_exported import SparCore
-@_exported import SparRuntime
+@_exported import SparApp
 
 #if os(WASI)
-    import SparMenus
     import SparWasm
-
-    #if DEBUG
-        import SparDevTools
-    #endif
 #elseif os(macOS)
     import SparHostAppKit
     import SparNative
@@ -24,36 +16,7 @@
     import SparNative
 #endif
 
-/// A Spar app: its scenes, and the entry point that runs them.
-///
-/// ```swift
-/// @main
-/// struct CounterApp: App {
-///     var body: some Scene {
-///         WindowGroup("Counter") { Counter() }
-///     }
-/// }
-/// ```
-@MainActor
-public protocol App {
-    /// The type of the app's scenes.
-    associatedtype Body: Scene
-
-    /// Creates the app.
-    init()
-
-    /// The app's scenes: its kinds of window, and their commands.
-    @SceneBuilder var body: Body { get }
-
-    /// The plugin modules the app uses, such as charts; each must be registered for its elements
-    /// to show. None by default.
-    static var plugins: [any FrameworkPlugin.Type] { get }
-}
-
 extension App {
-    /// No plugins.
-    public static var plugins: [any FrameworkPlugin.Type] { [] }
-
     /// Runs the app on the current platform's backend.
     ///
     /// In WebAssembly, the page shows the first ``WindowGroup`` without a value type. On macOS,
@@ -62,29 +25,8 @@ extension App {
     /// and WebView2.
     @MainActor public static func main() {
         #if os(WASI)
-            let scenes = SceneContents(Self().body)
-            guard let group = scenes.windowGroups.first(where: { $0.groupValueType == nil }) else {
-                print("[Spar] error: \(Self.self) has no WindowGroup without a value type to show")
-                return
-            }
-            let name = Self.appName
-            WasmHost.run(plugins: Self.plugins) { runtime in
-                let content = group.makeView(for: nil) ?? EmptyView()
-                guard !scenes.commandSources.isEmpty else { return content }
-                // The app's commands, in a menu bar the page shows if the app asks; hidden, their
-                // shortcuts still work.
-                let page = KeyWindowValues()
-                page.store = runtime.focusedValues
-                page.history = runtime.navigationHistory
-                page.layoutOverlay = runtime.layoutOverlay
-                #if DEBUG
-                    page.graphInspector = { GraphInspector.of(runtime) }
-                #endif
-                let bar = CommandsMenuBar(
-                    appName: name, commandSources: scenes.commandSources, platform: .web,
-                    keyWindow: page, isShown: scenes.browserMenuBar == .visible)
-                return withMenuBar(bar, content)
-            }
+            guard let root = browserRoot() else { return }
+            WasmHost.run(plugins: Self.plugins, withRuntime: root)
         #elseif os(macOS)
             DesktopApplication.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #elseif os(Linux)
@@ -96,12 +38,6 @@ extension App {
                 "\(Self.self) runs in the browser: build it with the Swift SDK for WebAssembly "
                     + "(see docs/examples.md)")
         #endif
-    }
-
-    /// The type's name without a trailing "App": `CounterApp` is "Counter".
-    static var appName: String {
-        let name = "\(Self.self)"
-        return name.hasSuffix("App") && name.count > 3 ? String(name.dropLast(3)) : name
     }
 }
 
