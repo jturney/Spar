@@ -438,7 +438,13 @@ jobs:
         working-directory: Renderer
         run: npm ci
 
-      # Release builds with the pinned wasm-opt; each reports its brotli-compressed size.
+      # The page for the browser bundles a copy of JavaScriptKit's loader; it must match the
+      # loader JavaScriptKit generates.
+      - name: Check the copy of JavaScriptKit's loader is current
+        working-directory: Renderer
+        run: node scripts/javascriptkit-loader.ts --check
+
+      # Release builds through spar-web; each reports its brotli-compressed size.
       - name: Build the examples in release
         working-directory: Renderer
         run: |
@@ -459,13 +465,23 @@ jobs:
           npm run example -- Ledger
           npm run example -- Workspace
 
+      # spar-web as another package uses it, for the Browser job's web-downstream test.
+      - name: Build a package that depends on Spar for the browser
+        working-directory: Tests/WebDownstream
+        run: >-
+          swift package --swift-sdk swift-6.4.2-RELEASE_wasm --allow-writing-to-package-directory
+          spar-web --product Greeter --extension Badges=badges
+
       - uses: actions/upload-artifact@v7
         with:
           name: examples
-          # The pages, and the generated loaders the extension tests instantiate modules with.
-          path: |
-            .build/examples/*/web/
-            .build/examples/*/package/
+          path: .build/examples/*/web/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-downstream
+          path: Tests/WebDownstream/.build/spar-web/
           if-no-files-found: error
 
   browser:
@@ -498,6 +514,11 @@ jobs:
         with:
           name: examples
           path: .build/examples/
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-downstream
+          path: Tests/WebDownstream/.build/spar-web/
 
       - name: Test in Chromium and WebKit
         run: npm run test:browser

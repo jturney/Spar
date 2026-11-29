@@ -98,6 +98,7 @@ let package = Package(
         .library(name: "SparCharts", targets: ["SparCharts"]),
         .library(name: "SparDevTools", targets: ["SparDevTools"]),
         .library(name: "SparUpdates", targets: ["SparUpdates"]),
+        .plugin(name: "SparWeb", targets: ["SparWeb"]),
         .executable(name: "Counter", targets: ["Counter"]),
         .executable(name: "FormDemo", targets: ["FormDemo"]),
         .executable(name: "Atlas", targets: ["Atlas"]),
@@ -220,6 +221,19 @@ let package = Package(
         .target(
             name: "SparWasm",
             dependencies: ["SparRuntime", "SparProtocol", "SparDevTools", "SparMenus"] + wasmBridge),
+
+        // `swift package spar-web`: builds a product for the browser, with the page that runs it
+        // (docs/examples.md). Page/ holds the page script that `npm run build` writes.
+        .plugin(
+            name: "SparWeb",
+            capability: .command(
+                intent: .custom(
+                    verb: "spar-web",
+                    description: "Builds a product for the browser, with the page that runs it"),
+                permissions: [
+                    .writeToPackageDirectory(reason: "Writes the page to .build/spar-web/")
+                ]),
+            exclude: ["Page"]),
 
         // Examples.
         .executableTarget(name: "Counter", dependencies: ["SparUI"], path: "Examples/Counter"),

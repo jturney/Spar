@@ -1,5 +1,8 @@
 .DS_Store
 /.build/
+# The packages in Tests/ that depend on Spar, such as Tests/WebDownstream, build here.
+/Tests/*/.build/
+/Tests/*/Package.resolved
 /.swiftpm/
 *.xcodeproj
 /Renderer/node_modules/

@@ -1,19 +1,19 @@
 {
-  "description": "Each example's release .wasm, built with the pinned wasm-opt: compressed with brotli at its highest quality, which is what a browser downloads, and raw. Recorded by `npm run example -- <Product> --release`, not budgeted.",
+  "description": "Each example's release .wasm, built with `swift package spar-web --release`: compressed with brotli at its highest quality, which is what a browser downloads, and raw. Recorded by `npm run example -- <Product> --release`, not budgeted.",
   "compressed": {
-    "Counter": 1254193,
-    "FormDemo": 1294063,
-    "Atlas": 1260577,
-    "Stamps": 1255710,
-    "Ledger": 1306101,
-    "Workspace": 1334002
+    "Counter": 1851748,
+    "FormDemo": 1903747,
+    "Atlas": 1860084,
+    "Stamps": 1853688,
+    "Ledger": 1920039,
+    "Workspace": 1958641
   },
   "raw": {
-    "Counter": 4720419,
-    "FormDemo": 4859103,
-    "Atlas": 4743232,
-    "Stamps": 4722973,
-    "Ledger": 4884897,
-    "Workspace": 4992889
+    "Counter": 9973812,
+    "FormDemo": 10226103,
+    "Atlas": 10029472,
+    "Stamps": 9991899,
+    "Ledger": 10304530,
+    "Workspace": 10491005
   }
 }

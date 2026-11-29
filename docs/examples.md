@@ -27,15 +27,43 @@ The script needs:
 - the swift.org Swift toolchain at the version in `.swift-version`. Xcode's toolchain can't link Wasm because it has no `swift-autolink-extract`, so on macOS the script runs `swiftly run swift … +<version>`. Set `SPAR_SWIFT` to use another `swift` command;
 - the Swift SDK for WebAssembly of the same version (`swift sdk install`; see `docs/toolchain.md`). Set `SPAR_WASM_SDK` to use another SDK id.
 
-It builds into `.build/wasm`, apart from native builds, and writes the page to `.build/examples/<Product>/web/`.
+The script runs the `spar-web` command below, building into `.build/wasm`, apart from native builds, and writing the page to `.build/examples/<Product>/web/`.
 
-Plugin renderers from `Renderer/src/plugins/` are built into the page's `plugins/` folder, and the page loads each the first time one of its elements appears; see `docs/plugins.md`.
+## Building your own app for the browser
 
-### The Wasm stack
+A package that depends on Spar builds any of its executable products for the browser with Spar's `spar-web` command, with no Node and no other dependency:
 
-Every Spar Wasm app needs a larger stack than wasm-ld's default of 64 KB, which has nothing below it: a deep view tree in a debug build overflowed it and silently corrupted the heap.
-`Examples/wasm-toolset.json` links with a 1 MB stack placed first in memory, so there's room, and any overflow traps at once instead of corrupting data.
-The script passes it with `--toolset`, which applies it to the Wasm link only, not to host tools such as macros; an app built another way needs the same toolset.
+```
+swift package --swift-sdk swift-6.4.2-RELEASE_wasm --allow-writing-to-package-directory \
+  spar-web --product MyApp
+```
+
+It needs the same toolchain and SDK as the examples; on macOS, run it as `swiftly run swift package … +6.4.2`.
+It writes the page to `.build/spar-web/MyApp/`, which any static file server can serve.
+Its options:
+
+- `--release`: an optimized build, without the development tools or the modules' DWARF debug information.
+  The `name` section stays, so a stack trace still names Swift's functions.
+- `--output <directory>`: where to write the page instead, relative to the package.
+  Outside the package, also pass `--allow-writing-to-directory <directory>` to `swift package`.
+- `--extension <Product>=<id>`: compiles an extension product too, into `extensions/<id>/`, and lists it with its SHA-256 in `extensions.json` (`docs/extensions.md`).
+  Repeat it for each.
+  The page checks each module's hash before it runs it, which needs a secure context: `localhost` or HTTPS.
+- `--log-renders`: logs each view that re-renders, and why, to the browser console.
+
+The page is `index.html`, the app's module, `spar-browser.js`, `spar.css` with its font, and the plugin renderers in `plugins/`, which the page loads each the first time one of its elements appears (`docs/plugins.md`).
+`index.html` names what the page loads in its `#spar-page` element, which `spar-browser.js` reads.
+Rerunning the command replaces what it wrote, emptying only its own `plugins/` and `extensions/` folders.
+
+`spar-browser.js` is the renderer, the `uwasi` WASI shim and JavaScriptKit's loader in one file, so the page loads nothing from other servers.
+`npm run build` writes it into `Plugins/SparWeb/Page/`, and a renderer test fails if it differs from a fresh build.
+The loader that JavaScriptKit's `PackageToJS` plugin generates is the same for every product but for the module's name, so Spar keeps one copy in `Renderer/vendor/javascriptkit/`; the Wasm job in CI regenerates it with `node scripts/javascriptkit-loader.ts --check` and fails if a JavaScriptKit upgrade changed it.
+
+### How it links
+
+`spar-web` compiles and links with JavaScriptKit's settings (the standard library linked statically, and a reactor, whose `main` the loader calls), and with a larger stack than wasm-ld's default of 64 KB, which has nothing below it: a deep view tree in a debug build overflowed it and silently corrupted the heap.
+The stack is 1 MB, placed first in memory, so there's room, and any overflow traps at once instead of corrupting data.
+The command passes these settings itself, so an app's package declares nothing for them.
 
 ## How it fits together
 
@@ -52,8 +80,8 @@ struct CounterApp: App {
 
 In the browser, the page shows the first `WindowGroup` without a value type.
 
-1. JavaScriptKit's `PackageToJS` plugin compiles the product to Wasm and generates a loader. The script bundles that loader, the renderer and the `uwasi` WASI shim into one `app.js` with esbuild, so the page loads nothing from other servers.
-2. The page calls `startSpar({ root, load })`. It puts a host object at `globalThis.__sparHost`, then loads the module.
+1. `spar-web` compiles the product to Wasm and writes the page, whose `spar-browser.js` holds the renderer and JavaScriptKit's loader.
+2. The page script calls `startSpar({ root, load })`. It puts a host object at `globalThis.__sparHost`, then loads the module.
 3. The module's `main` (`App.main()`) installs JavaScriptKit's event loop, which runs Swift tasks on the browser's microtasks, and registers a message handler with the host.
 4. When loading is done, the renderer sends `hello`. Swift checks the protocol version and mounts the app.
 5. Each frame is handed to the host as an address and a length in Wasm memory. The renderer reads it in place, without a copy, and applies it before the call returns, so no view of the memory outlives a call.
@@ -64,8 +92,8 @@ On other platforms, `App.main()` prints that the app needs the Wasm SDK.
 
 ## Size
 
-Release builds run Binaryen's `wasm-opt` (`-Os`, and stripping debug info).
-The script downloads the pinned version into `.build/tools/` and checks its SHA-256 before using it.
+Release builds are the Swift compiler's optimized builds, with the DWARF debug information (every `.debug_` custom section) left out; nothing else, such as Binaryen's `wasm-opt`, shrinks them.
+A release build of an example fails if a debug section is left.
 
 `Examples/wasm-size.json` records what a browser downloads: each example's release `.wasm` compressed with brotli at its highest quality, as a server would precompress it, and its raw size.
 A release build updates it; sizes are recorded, not budgeted.
@@ -84,6 +112,8 @@ What costs most in Wasm, measured:
 `Renderer/browser/examples.spec.ts` drives the examples in Chromium and WebKit: clicks, the toggle, adding and removing list items, and fast typing, checking the field's value and cursor.
 Build the examples first, in debug, then run `npm run test:browser`: the tests use development tools that release builds leave out, such as the layout overlay's shortcut.
 In CI, the Wasm job builds them in release, reporting their sizes, then builds them in debug for the Browser job to test.
+
+`Renderer/browser/web-downstream.spec.ts` checks the `spar-web` command as another package uses it: `Tests/WebDownstream` is a package that depends on Spar, with an app and an extension, and the Wasm job builds it with the command for the test to open.
 
 In the Wasm build, an input event reaches Swift synchronously and frames follow on a microtask, so Swift never echoes stale text to a field and the typing test can't exercise the `seq` rule.
 The headless test with simulated latency covers that rule.

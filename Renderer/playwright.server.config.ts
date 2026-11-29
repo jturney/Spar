@@ -37,8 +37,10 @@ export default defineConfig({
   ],
   webServer: [
     {
-      // A short reconnect window, so a test can outlast it.
-      command: `${bin}/WorkspaceServer --port ${port} --reconnect-window 3`,
+      // A short reconnect window, so a test can outlast it, yet longer than the page's retries
+      // take to reach their 3.75 s try (browser/server.spec.ts), however long a slow browser
+      // keeps the line down before it's restored.
+      command: `${bin}/WorkspaceServer --port ${port} --reconnect-window 6`,
       url: `http://127.0.0.1:${port}/`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",

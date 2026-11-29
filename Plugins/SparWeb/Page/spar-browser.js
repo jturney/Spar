@@ -1,0 +1,4698 @@
+// vendor/javascriptkit/runtime.js
+var SwiftClosureDeallocator = class {
+  constructor(exports$1) {
+    if (typeof FinalizationRegistry === "undefined") {
+      throw new Error("The Swift part of JavaScriptKit was configured to require the availability of JavaScript WeakRefs. Please build with `-Xswiftc -DJAVASCRIPTKIT_WITHOUT_WEAKREFS` to disable features that use WeakRefs.");
+    }
+    this.functionRegistry = new FinalizationRegistry((id) => {
+      exports$1.swjs_free_host_function(id);
+    });
+  }
+  track(func, func_ref) {
+    this.functionRegistry.register(func, func_ref);
+  }
+};
+function assertNever(x, message) {
+  throw new Error(message);
+}
+var MAIN_THREAD_TID = -1;
+var decode = (kind, payload1, payload2, objectSpace) => {
+  switch (kind) {
+    case 0:
+      switch (payload1) {
+        case 0:
+          return false;
+        case 1:
+          return true;
+      }
+    // falls through
+    case 2:
+      return payload2;
+    case 1:
+    case 3:
+    case 7:
+    case 8:
+      return objectSpace.getObject(payload1);
+    case 4:
+      return null;
+    case 5:
+      return void 0;
+    default:
+      assertNever(kind, `JSValue Type kind "${kind}" is not supported`);
+  }
+};
+var decodeArray = (ptr, length, memory, objectSpace) => {
+  const basePtr = ptr >>> 0;
+  const count = length >>> 0;
+  if (count === 0) {
+    return [];
+  }
+  let result = [];
+  for (let index = 0; index < count; index++) {
+    const base = basePtr + 16 * index;
+    const kind = memory.getUint32(base, true);
+    const payload1 = memory.getUint32(base + 4, true);
+    const payload2 = memory.getFloat64(base + 8, true);
+    result.push(decode(kind, payload1, payload2, objectSpace));
+  }
+  return result;
+};
+var write = (value, kind_ptr, payload1_ptr, payload2_ptr, is_exception, memory, objectSpace) => {
+  const kind = writeAndReturnKindBits(value, payload1_ptr, payload2_ptr, is_exception, memory, objectSpace);
+  memory.setUint32(kind_ptr >>> 0, kind, true);
+};
+var writeAndReturnKindBits = (value, payload1_ptr, payload2_ptr, is_exception, memory, objectSpace) => {
+  const exceptionBit = (is_exception ? 1 : 0) << 31;
+  const payload1Offset = payload1_ptr >>> 0;
+  const payload2Offset = payload2_ptr >>> 0;
+  if (value === null) {
+    return exceptionBit | 4;
+  }
+  const writeRef = (kind) => {
+    memory.setUint32(payload1Offset, objectSpace.retain(value), true);
+    return exceptionBit | kind;
+  };
+  const type = typeof value;
+  switch (type) {
+    case "boolean": {
+      memory.setUint32(payload1Offset, value ? 1 : 0, true);
+      return exceptionBit | 0;
+    }
+    case "number": {
+      memory.setFloat64(payload2Offset, value, true);
+      return exceptionBit | 2;
+    }
+    case "string": {
+      return writeRef(
+        1
+        /* Kind.String */
+      );
+    }
+    case "undefined": {
+      return exceptionBit | 5;
+    }
+    case "object": {
+      return writeRef(
+        3
+        /* Kind.Object */
+      );
+    }
+    case "function": {
+      return writeRef(
+        3
+        /* Kind.Object */
+      );
+    }
+    case "symbol": {
+      return writeRef(
+        7
+        /* Kind.Symbol */
+      );
+    }
+    case "bigint": {
+      return writeRef(
+        8
+        /* Kind.BigInt */
+      );
+    }
+    default:
+      assertNever(type, `Type "${type}" is not supported yet`);
+  }
+  throw new Error("Unreachable");
+};
+function decodeObjectRefs(ptr, length, memory) {
+  const basePtr = ptr >>> 0;
+  const count = length >>> 0;
+  const result = new Array(count);
+  for (let i = 0; i < count; i++) {
+    result[i] = memory.getUint32(basePtr + 4 * i, true);
+  }
+  return result;
+}
+var ITCInterface = class {
+  constructor(memory) {
+    this.memory = memory;
+  }
+  send(sendingObject, transferringObjects, sendingContext) {
+    const object = this.memory.getObject(sendingObject);
+    const transfer = transferringObjects.map((ref) => this.memory.getObject(ref));
+    return { object, sendingContext, transfer };
+  }
+  sendObjects(sendingObjects, transferringObjects, sendingContext) {
+    const objects = sendingObjects.map((ref) => this.memory.getObject(ref));
+    const transfer = transferringObjects.map((ref) => this.memory.getObject(ref));
+    return { object: objects, sendingContext, transfer };
+  }
+  invokeRemoteJSObjectBody(invocationContext) {
+    return { object: void 0, transfer: [] };
+  }
+  release(objectRef) {
+    this.memory.release(objectRef);
+    return { object: void 0, transfer: [] };
+  }
+};
+var MessageBroker = class {
+  constructor(selfTid, threadChannel, handlers) {
+    this.selfTid = selfTid;
+    this.threadChannel = threadChannel;
+    this.handlers = handlers;
+  }
+  request(message) {
+    if (message.data.targetTid == this.selfTid) {
+      this.handlers.onRequest(message);
+    } else if ("postMessageToWorkerThread" in this.threadChannel) {
+      this.threadChannel.postMessageToWorkerThread(message.data.targetTid, message, []);
+    } else if ("postMessageToMainThread" in this.threadChannel) {
+      this.threadChannel.postMessageToMainThread(message, []);
+    } else {
+      throw new Error("unreachable");
+    }
+  }
+  reply(message) {
+    if (message.data.sourceTid == this.selfTid) {
+      this.handlers.onResponse(message);
+      return;
+    }
+    const transfer = message.data.response.ok ? message.data.response.value.transfer : [];
+    if ("postMessageToWorkerThread" in this.threadChannel) {
+      this.threadChannel.postMessageToWorkerThread(message.data.sourceTid, message, transfer);
+    } else if ("postMessageToMainThread" in this.threadChannel) {
+      this.threadChannel.postMessageToMainThread(message, transfer);
+    } else {
+      throw new Error("unreachable");
+    }
+  }
+  onReceivingRequest(message) {
+    if (message.data.targetTid == this.selfTid) {
+      this.handlers.onRequest(message);
+    } else if ("postMessageToWorkerThread" in this.threadChannel) {
+      this.threadChannel.postMessageToWorkerThread(message.data.targetTid, message, []);
+    } else if ("postMessageToMainThread" in this.threadChannel) {
+      throw new Error("unreachable");
+    }
+  }
+  onReceivingResponse(message) {
+    if (message.data.sourceTid == this.selfTid) {
+      this.handlers.onResponse(message);
+    } else if ("postMessageToWorkerThread" in this.threadChannel) {
+      const transfer = message.data.response.ok ? message.data.response.value.transfer : [];
+      this.threadChannel.postMessageToWorkerThread(message.data.sourceTid, message, transfer);
+    } else if ("postMessageToMainThread" in this.threadChannel) {
+      throw new Error("unreachable");
+    }
+  }
+};
+function serializeError(error) {
+  if (error instanceof Error) {
+    return {
+      isError: true,
+      value: {
+        message: error.message,
+        name: error.name,
+        stack: error.stack
+      }
+    };
+  }
+  return { isError: false, value: error };
+}
+function deserializeError(error) {
+  if (error.isError) {
+    return Object.assign(new Error(error.value.message), error.value);
+  }
+  return error.value;
+}
+var globalVariable = globalThis;
+var SLOT_BITS = 24;
+var SLOT_MASK = (1 << SLOT_BITS) - 1;
+var GEN_MASK = (1 << 32 - SLOT_BITS) - 1;
+var JSObjectSpace = class {
+  constructor() {
+    this._slotByValue = /* @__PURE__ */ new Map();
+    this._values = [];
+    this._stateBySlot = [];
+    this._freeSlotStack = [];
+    this._values[0] = void 0;
+    this._values[1] = globalVariable;
+    this._slotByValue.set(globalVariable, 1);
+    this._stateBySlot[1] = 1;
+  }
+  retain(value) {
+    const slot = this._slotByValue.get(value);
+    if (slot !== void 0) {
+      const state2 = this._stateBySlot[slot];
+      const nextState = state2 + 1 >>> 0;
+      if ((nextState & SLOT_MASK) === 0) {
+        throw new RangeError(`Reference count overflow at slot ${slot}`);
+      }
+      this._stateBySlot[slot] = nextState;
+      return (nextState & ~SLOT_MASK | slot) >>> 0;
+    }
+    let newSlot;
+    let state;
+    if (this._freeSlotStack.length > 0) {
+      newSlot = this._freeSlotStack.pop();
+      const gen = this._stateBySlot[newSlot] >>> SLOT_BITS;
+      state = (gen << SLOT_BITS | 1) >>> 0;
+    } else {
+      newSlot = this._values.length;
+      if (newSlot > SLOT_MASK) {
+        throw new RangeError(`Reference slot overflow: ${newSlot} exceeds ${SLOT_MASK}`);
+      }
+      state = 1;
+    }
+    this._stateBySlot[newSlot] = state;
+    this._values[newSlot] = value;
+    this._slotByValue.set(value, newSlot);
+    return (state & ~SLOT_MASK | newSlot) >>> 0;
+  }
+  retainByRef(reference) {
+    const state = this._getValidatedSlotState(reference);
+    const slot = reference & SLOT_MASK;
+    const nextState = state + 1 >>> 0;
+    if ((nextState & SLOT_MASK) === 0) {
+      throw new RangeError(`Reference count overflow at slot ${slot}`);
+    }
+    this._stateBySlot[slot] = nextState;
+    return reference;
+  }
+  release(reference) {
+    const state = this._getValidatedSlotState(reference);
+    const slot = reference & SLOT_MASK;
+    if ((state & SLOT_MASK) > 1) {
+      this._stateBySlot[slot] = state - 1 >>> 0;
+      return;
+    }
+    this._slotByValue.delete(this._values[slot]);
+    this._values[slot] = void 0;
+    const nextGen = (state >>> SLOT_BITS) + 1 & GEN_MASK;
+    this._stateBySlot[slot] = nextGen << SLOT_BITS >>> 0;
+    this._freeSlotStack.push(slot);
+  }
+  getObject(reference) {
+    this._getValidatedSlotState(reference);
+    return this._values[reference & SLOT_MASK];
+  }
+  // Returns the packed state for the slot, after validating the reference.
+  _getValidatedSlotState(reference) {
+    const slot = reference & SLOT_MASK;
+    if (slot === 0)
+      throw new ReferenceError(`Attempted to use invalid reference ${reference}`);
+    const state = this._stateBySlot[slot];
+    if (state === void 0 || (state & SLOT_MASK) === 0) {
+      throw new ReferenceError(`Attempted to use invalid reference ${reference}`);
+    }
+    if (state >>> SLOT_BITS !== reference >>> SLOT_BITS) {
+      throw new ReferenceError(`Attempted to use stale reference ${reference}`);
+    }
+    return state;
+  }
+};
+var SwiftRuntime = class {
+  constructor(options) {
+    this.version = 708;
+    this.textDecoder = new TextDecoder("utf-8");
+    this.textEncoder = new TextEncoder();
+    this.UnsafeEventLoopYield = UnsafeEventLoopYield;
+    this.importObjects = () => this.wasmImports;
+    this._instance = null;
+    this.memory = new JSObjectSpace();
+    this._closureDeallocator = null;
+    this.tid = null;
+    this.options = options || {};
+    this.getDataView = () => {
+      throw new Error("Please call setInstance() before using any JavaScriptKit APIs from Swift.");
+    };
+    this.getUint8Array = () => {
+      throw new Error("Please call setInstance() before using any JavaScriptKit APIs from Swift.");
+    };
+    this.wasmMemory = null;
+  }
+  setInstance(instance) {
+    this._instance = instance;
+    const wasmMemory = instance.exports.memory;
+    if (wasmMemory instanceof WebAssembly.Memory) {
+      let cachedDataView = new DataView(wasmMemory.buffer);
+      let cachedUint8Array = new Uint8Array(wasmMemory.buffer);
+      if (Object.getPrototypeOf(wasmMemory.buffer).constructor.name === "SharedArrayBuffer") {
+        this.getDataView = () => {
+          if (cachedDataView.buffer !== wasmMemory.buffer) {
+            cachedDataView = new DataView(wasmMemory.buffer);
+          }
+          return cachedDataView;
+        };
+        this.getUint8Array = () => {
+          if (cachedUint8Array.buffer !== wasmMemory.buffer) {
+            cachedUint8Array = new Uint8Array(wasmMemory.buffer);
+          }
+          return cachedUint8Array;
+        };
+      } else {
+        this.getDataView = () => {
+          if (cachedDataView.buffer.byteLength === 0) {
+            cachedDataView = new DataView(wasmMemory.buffer);
+          }
+          return cachedDataView;
+        };
+        this.getUint8Array = () => {
+          if (cachedUint8Array.byteLength === 0) {
+            cachedUint8Array = new Uint8Array(wasmMemory.buffer);
+          }
+          return cachedUint8Array;
+        };
+      }
+      this.wasmMemory = wasmMemory;
+    } else {
+      throw new Error("instance.exports.memory is not a WebAssembly.Memory!?");
+    }
+    if (typeof this.exports._start === "function") {
+      throw new Error(`JavaScriptKit supports only WASI reactor ABI.
+                Please make sure you are building with:
+                -Xswiftc -Xclang-linker -Xswiftc -mexec-model=reactor
+                `);
+    }
+    if (this.exports.swjs_library_version() != this.version) {
+      throw new Error(`The versions of JavaScriptKit are incompatible.
+                WebAssembly runtime ${this.exports.swjs_library_version()} != JS runtime ${this.version}`);
+    }
+  }
+  main() {
+    const instance = this.instance;
+    try {
+      if (typeof instance.exports.main === "function") {
+        instance.exports.main();
+      } else if (typeof instance.exports.__main_argc_argv === "function") {
+        instance.exports.__main_argc_argv(0, 0);
+      }
+    } catch (error) {
+      if (error instanceof UnsafeEventLoopYield) {
+        return;
+      }
+      throw error;
+    }
+  }
+  /**
+   * Start a new thread with the given `tid` and `startArg`, which
+   * is forwarded to the `wasi_thread_start` function.
+   * This function is expected to be called from the spawned Web Worker thread.
+   */
+  startThread(tid, startArg) {
+    this.tid = tid;
+    const instance = this.instance;
+    try {
+      if (typeof instance.exports.wasi_thread_start === "function") {
+        instance.exports.wasi_thread_start(tid, startArg);
+      } else {
+        throw new Error(`The WebAssembly module is not built for wasm32-unknown-wasip1-threads target.`);
+      }
+    } catch (error) {
+      if (error instanceof UnsafeEventLoopYield) {
+        return;
+      }
+      throw error;
+    }
+  }
+  get instance() {
+    if (!this._instance)
+      throw new Error("WebAssembly instance is not set yet");
+    return this._instance;
+  }
+  get exports() {
+    return this.instance.exports;
+  }
+  get closureDeallocator() {
+    if (this._closureDeallocator)
+      return this._closureDeallocator;
+    const features = this.exports.swjs_library_features();
+    const librarySupportsWeakRef = (features & 1) != 0;
+    if (librarySupportsWeakRef) {
+      this._closureDeallocator = new SwiftClosureDeallocator(this.exports);
+    }
+    return this._closureDeallocator;
+  }
+  callHostFunction(host_func_id, line, file, args) {
+    const argc = args.length;
+    const argv = this.exports.swjs_prepare_host_function_call(argc);
+    const memory = this.memory;
+    const dataView = this.getDataView();
+    for (let index = 0; index < args.length; index++) {
+      const argument = args[index];
+      const base = argv + 16 * index;
+      write(argument, base, base + 4, base + 8, false, dataView, memory);
+    }
+    let output;
+    const callback_func_ref = memory.retain((result) => {
+      output = result;
+    });
+    const alreadyReleased = this.exports.swjs_call_host_function(host_func_id, argv, argc, callback_func_ref);
+    if (alreadyReleased) {
+      throw new Error(`The JSClosure has been already released by Swift side. The closure is created at ${file}:${line} @${host_func_id}`);
+    }
+    this.exports.swjs_cleanup_host_function_call(argv);
+    return output;
+  }
+  get wasmImports() {
+    let broker = null;
+    const getMessageBroker = (threadChannel) => {
+      var _a;
+      if (broker)
+        return broker;
+      const itcInterface = new ITCInterface(this.memory);
+      const defaultRequestHandler = (message) => {
+        const request = message.data.request;
+        const result = itcInterface[request.method].apply(itcInterface, request.parameters);
+        return { ok: true, value: result };
+      };
+      const requestHandlers = {
+        invokeRemoteJSObjectBody: (message) => {
+          const invocationContext = message.data.request.parameters[0];
+          const hasError = this.exports.swjs_invoke_remote_jsobject_body(invocationContext);
+          return {
+            ok: true,
+            value: {
+              object: hasError,
+              sendingContext: message.data.context,
+              transfer: []
+            }
+          };
+        }
+      };
+      const defaultResponseHandler = (message) => {
+        if (message.data.response.ok) {
+          const object = this.memory.retain(message.data.response.value.object);
+          this.exports.swjs_receive_response(object, message.data.context);
+        } else {
+          const error = deserializeError(message.data.response.error);
+          const errorObject = this.memory.retain(error);
+          this.exports.swjs_receive_error(errorObject, message.data.context);
+        }
+      };
+      const responseHandlers = {
+        invokeRemoteJSObjectBody: (_message) => {
+        }
+      };
+      const newBroker = new MessageBroker((_a = this.tid) !== null && _a !== void 0 ? _a : -1, threadChannel, {
+        onRequest: (message) => {
+          var _a2;
+          let returnValue;
+          try {
+            const method = message.data.request.method;
+            const handler = (_a2 = requestHandlers[method]) !== null && _a2 !== void 0 ? _a2 : defaultRequestHandler;
+            returnValue = handler(message);
+          } catch (error) {
+            returnValue = {
+              ok: false,
+              error: serializeError(error)
+            };
+          }
+          const responseMessage = {
+            type: "response",
+            data: {
+              sourceTid: message.data.sourceTid,
+              context: message.data.context,
+              requestMethod: message.data.request.method,
+              response: returnValue
+            }
+          };
+          try {
+            newBroker.reply(responseMessage);
+          } catch (error) {
+            responseMessage.data.response = {
+              ok: false,
+              error: serializeError(new TypeError(`Failed to serialize message: ${error}`))
+            };
+            newBroker.reply(responseMessage);
+          }
+        },
+        onResponse: (message) => {
+          var _a2;
+          const method = message.data.requestMethod;
+          const handler = (_a2 = responseHandlers[method]) !== null && _a2 !== void 0 ? _a2 : defaultResponseHandler;
+          handler(message);
+        }
+      });
+      broker = newBroker;
+      return newBroker;
+    };
+    return {
+      swjs_set_prop: (ref, name, kind, payload1, payload2) => {
+        const memory = this.memory;
+        const obj = memory.getObject(ref);
+        const key = memory.getObject(name);
+        const value = decode(kind, payload1, payload2, memory);
+        obj[key] = value;
+      },
+      swjs_get_prop: (ref, name, payload1_ptr, payload2_ptr) => {
+        const memory = this.memory;
+        const obj = memory.getObject(ref);
+        const key = memory.getObject(name);
+        const result = obj[key];
+        return writeAndReturnKindBits(result, payload1_ptr, payload2_ptr, false, this.getDataView(), this.memory);
+      },
+      swjs_set_subscript: (ref, index, kind, payload1, payload2) => {
+        const memory = this.memory;
+        const obj = memory.getObject(ref);
+        const value = decode(kind, payload1, payload2, memory);
+        obj[index] = value;
+      },
+      swjs_get_subscript: (ref, index, payload1_ptr, payload2_ptr) => {
+        const obj = this.memory.getObject(ref);
+        const result = obj[index];
+        return writeAndReturnKindBits(result, payload1_ptr, payload2_ptr, false, this.getDataView(), this.memory);
+      },
+      swjs_encode_string: (ref, bytes_ptr_result) => {
+        const memory = this.memory;
+        const bytes = this.textEncoder.encode(memory.getObject(ref));
+        const bytes_ptr = memory.retain(bytes);
+        this.getDataView().setUint32(bytes_ptr_result >>> 0, bytes_ptr, true);
+        return bytes.length;
+      },
+      swjs_decode_string: (
+        // NOTE: TextDecoder can't decode typed arrays backed by SharedArrayBuffer
+        this.options.sharedMemory == true ? (bytes_ptr, length) => {
+          const bytesOffset = bytes_ptr >>> 0;
+          const byteLength = length >>> 0;
+          const bytes = this.getUint8Array().slice(bytesOffset, bytesOffset + byteLength);
+          const string = this.textDecoder.decode(bytes);
+          return this.memory.retain(string);
+        } : (bytes_ptr, length) => {
+          const bytesOffset = bytes_ptr >>> 0;
+          const byteLength = length >>> 0;
+          const bytes = this.getUint8Array().subarray(bytesOffset, bytesOffset + byteLength);
+          const string = this.textDecoder.decode(bytes);
+          return this.memory.retain(string);
+        }
+      ),
+      swjs_load_string: (ref, buffer) => {
+        const bytes = this.memory.getObject(ref);
+        this.getUint8Array().set(bytes, buffer >>> 0);
+      },
+      swjs_call_function: (ref, argv, argc, payload1_ptr, payload2_ptr) => {
+        const memory = this.memory;
+        const func = memory.getObject(ref);
+        let result;
+        try {
+          const args = decodeArray(argv, argc, this.getDataView(), memory);
+          result = func(...args);
+        } catch (error) {
+          return writeAndReturnKindBits(error, payload1_ptr, payload2_ptr, true, this.getDataView(), this.memory);
+        }
+        return writeAndReturnKindBits(result, payload1_ptr, payload2_ptr, false, this.getDataView(), this.memory);
+      },
+      swjs_call_function_no_catch: (ref, argv, argc, payload1_ptr, payload2_ptr) => {
+        const memory = this.memory;
+        const func = memory.getObject(ref);
+        const args = decodeArray(argv, argc, this.getDataView(), memory);
+        const result = func(...args);
+        return writeAndReturnKindBits(result, payload1_ptr, payload2_ptr, false, this.getDataView(), this.memory);
+      },
+      swjs_call_function_with_this: (obj_ref, func_ref, argv, argc, payload1_ptr, payload2_ptr) => {
+        const memory = this.memory;
+        const obj = memory.getObject(obj_ref);
+        const func = memory.getObject(func_ref);
+        let result;
+        try {
+          const args = decodeArray(argv, argc, this.getDataView(), memory);
+          result = func.apply(obj, args);
+        } catch (error) {
+          return writeAndReturnKindBits(error, payload1_ptr, payload2_ptr, true, this.getDataView(), this.memory);
+        }
+        return writeAndReturnKindBits(result, payload1_ptr, payload2_ptr, false, this.getDataView(), this.memory);
+      },
+      swjs_call_function_with_this_no_catch: (obj_ref, func_ref, argv, argc, payload1_ptr, payload2_ptr) => {
+        const memory = this.memory;
+        const obj = memory.getObject(obj_ref);
+        const func = memory.getObject(func_ref);
+        const args = decodeArray(argv, argc, this.getDataView(), memory);
+        const result = func.apply(obj, args);
+        return writeAndReturnKindBits(result, payload1_ptr, payload2_ptr, false, this.getDataView(), this.memory);
+      },
+      swjs_call_new: (ref, argv, argc) => {
+        const memory = this.memory;
+        const constructor = memory.getObject(ref);
+        const args = decodeArray(argv, argc, this.getDataView(), memory);
+        const instance = new constructor(...args);
+        return this.memory.retain(instance);
+      },
+      swjs_call_throwing_new: (ref, argv, argc, exception_kind_ptr, exception_payload1_ptr, exception_payload2_ptr) => {
+        let memory = this.memory;
+        const constructor = memory.getObject(ref);
+        let result;
+        try {
+          const args = decodeArray(argv, argc, this.getDataView(), memory);
+          result = new constructor(...args);
+        } catch (error) {
+          write(error, exception_kind_ptr, exception_payload1_ptr, exception_payload2_ptr, true, this.getDataView(), this.memory);
+          return -1;
+        }
+        memory = this.memory;
+        write(null, exception_kind_ptr, exception_payload1_ptr, exception_payload2_ptr, false, this.getDataView(), memory);
+        return memory.retain(result);
+      },
+      swjs_instanceof: (obj_ref, constructor_ref) => {
+        const memory = this.memory;
+        const obj = memory.getObject(obj_ref);
+        const constructor = memory.getObject(constructor_ref);
+        return obj instanceof constructor;
+      },
+      swjs_value_equals: (lhs_ref, rhs_ref) => {
+        const memory = this.memory;
+        const lhs = memory.getObject(lhs_ref);
+        const rhs = memory.getObject(rhs_ref);
+        return lhs == rhs;
+      },
+      swjs_create_function: (host_func_id, line, file) => {
+        var _a;
+        const fileString = this.memory.getObject(file);
+        const func = (...args) => this.callHostFunction(host_func_id, line, fileString, args);
+        const func_ref = this.memory.retain(func);
+        (_a = this.closureDeallocator) === null || _a === void 0 ? void 0 : _a.track(func, host_func_id);
+        return func_ref;
+      },
+      swjs_create_oneshot_function: (host_func_id, line, file) => {
+        const fileString = this.memory.getObject(file);
+        const func = (...args) => this.callHostFunction(host_func_id, line, fileString, args);
+        const func_ref = this.memory.retain(func);
+        return func_ref;
+      },
+      swjs_create_typed_array: (constructor_ref, elementsPtr, length) => {
+        const ArrayType = this.memory.getObject(constructor_ref);
+        if (length == 0) {
+          return this.memory.retain(new ArrayType());
+        }
+        const array = new ArrayType(this.wasmMemory.buffer, elementsPtr >>> 0, length >>> 0);
+        return this.memory.retain(array.slice());
+      },
+      swjs_create_object: () => {
+        return this.memory.retain({});
+      },
+      swjs_load_typed_array: (ref, buffer) => {
+        const memory = this.memory;
+        const typedArray = memory.getObject(ref);
+        const bytes = new Uint8Array(typedArray.buffer);
+        this.getUint8Array().set(bytes, buffer >>> 0);
+      },
+      swjs_release: (ref) => {
+        this.memory.release(ref);
+      },
+      swjs_release_remote: (tid, ref) => {
+        var _a;
+        if (!this.options.threadChannel) {
+          throw new Error("threadChannel is not set in options given to SwiftRuntime. Please set it to release objects on remote threads.");
+        }
+        const broker2 = getMessageBroker(this.options.threadChannel);
+        broker2.request({
+          type: "request",
+          data: {
+            sourceTid: (_a = this.tid) !== null && _a !== void 0 ? _a : MAIN_THREAD_TID,
+            targetTid: tid,
+            context: 0,
+            request: {
+              method: "release",
+              parameters: [ref]
+            }
+          }
+        });
+      },
+      swjs_i64_to_bigint: (value, signed) => {
+        return this.memory.retain(signed ? value : BigInt.asUintN(64, value));
+      },
+      swjs_bigint_to_i64: (ref, signed) => {
+        const object = this.memory.getObject(ref);
+        if (typeof object !== "bigint") {
+          throw new Error(`Expected a BigInt, but got ${typeof object}`);
+        }
+        if (signed) {
+          return object;
+        } else {
+          if (object < BigInt(0)) {
+            return BigInt(0);
+          }
+          return BigInt.asIntN(64, object);
+        }
+      },
+      swjs_i64_to_bigint_slow: (lower, upper, signed) => {
+        const value = BigInt.asUintN(32, BigInt(lower)) + (BigInt.asUintN(32, BigInt(upper)) << BigInt(32));
+        return this.memory.retain(signed ? BigInt.asIntN(64, value) : BigInt.asUintN(64, value));
+      },
+      swjs_unsafe_event_loop_yield: () => {
+        throw new UnsafeEventLoopYield();
+      },
+      swjs_send_job_to_main_thread: (unowned_job) => {
+        this.postMessageToMainThread({
+          type: "job",
+          data: unowned_job
+        });
+      },
+      swjs_listen_message_from_main_thread: () => {
+        const threadChannel = this.options.threadChannel;
+        if (!(threadChannel && "listenMessageFromMainThread" in threadChannel)) {
+          throw new Error("listenMessageFromMainThread is not set in options given to SwiftRuntime. Please set it to listen to wake events from the main thread.");
+        }
+        const broker2 = getMessageBroker(threadChannel);
+        threadChannel.listenMessageFromMainThread((message) => {
+          switch (message.type) {
+            case "wake":
+              this.exports.swjs_wake_worker_thread();
+              break;
+            case "request": {
+              broker2.onReceivingRequest(message);
+              break;
+            }
+            case "response": {
+              broker2.onReceivingResponse(message);
+              break;
+            }
+            default: {
+              const unknownMessage = message;
+              throw new Error(`Unknown message type: ${unknownMessage}`);
+            }
+          }
+        });
+      },
+      swjs_wake_up_worker_thread: (tid) => {
+        this.postMessageToWorkerThread(tid, { type: "wake" });
+      },
+      swjs_listen_message_from_worker_thread: (tid) => {
+        const threadChannel = this.options.threadChannel;
+        if (!(threadChannel && "listenMessageFromWorkerThread" in threadChannel)) {
+          throw new Error("listenMessageFromWorkerThread is not set in options given to SwiftRuntime. Please set it to listen to jobs from worker threads.");
+        }
+        const broker2 = getMessageBroker(threadChannel);
+        threadChannel.listenMessageFromWorkerThread(tid, (message) => {
+          switch (message.type) {
+            case "job":
+              this.exports.swjs_enqueue_main_job_from_worker(message.data);
+              break;
+            case "request": {
+              broker2.onReceivingRequest(message);
+              break;
+            }
+            case "response": {
+              broker2.onReceivingResponse(message);
+              break;
+            }
+            default: {
+              const unknownMessage = message;
+              throw new Error(`Unknown message type: ${unknownMessage}`);
+            }
+          }
+        });
+      },
+      swjs_terminate_worker_thread: (tid) => {
+        var _a;
+        const threadChannel = this.options.threadChannel;
+        if (threadChannel && "terminateWorkerThread" in threadChannel) {
+          (_a = threadChannel.terminateWorkerThread) === null || _a === void 0 ? void 0 : _a.call(threadChannel, tid);
+        }
+      },
+      swjs_get_worker_thread_id: () => {
+        return this.tid || -1;
+      },
+      swjs_request_sending_object: (sending_object, transferring_objects, transferring_objects_count, object_source_tid, sending_context) => {
+        var _a;
+        if (!this.options.threadChannel) {
+          throw new Error("threadChannel is not set in options given to SwiftRuntime. Please set it to request transferring objects.");
+        }
+        const broker2 = getMessageBroker(this.options.threadChannel);
+        const transferringObjects = decodeObjectRefs(transferring_objects, transferring_objects_count, this.getDataView());
+        broker2.request({
+          type: "request",
+          data: {
+            sourceTid: (_a = this.tid) !== null && _a !== void 0 ? _a : MAIN_THREAD_TID,
+            targetTid: object_source_tid,
+            context: sending_context,
+            request: {
+              method: "send",
+              parameters: [
+                sending_object,
+                transferringObjects,
+                sending_context
+              ]
+            }
+          }
+        });
+      },
+      swjs_request_sending_objects: (sending_objects, sending_objects_count, transferring_objects, transferring_objects_count, object_source_tid, sending_context) => {
+        var _a;
+        if (!this.options.threadChannel) {
+          throw new Error("threadChannel is not set in options given to SwiftRuntime. Please set it to request transferring objects.");
+        }
+        const broker2 = getMessageBroker(this.options.threadChannel);
+        const dataView = this.getDataView();
+        const sendingObjects = decodeObjectRefs(sending_objects, sending_objects_count, dataView);
+        const transferringObjects = decodeObjectRefs(transferring_objects, transferring_objects_count, dataView);
+        broker2.request({
+          type: "request",
+          data: {
+            sourceTid: (_a = this.tid) !== null && _a !== void 0 ? _a : MAIN_THREAD_TID,
+            targetTid: object_source_tid,
+            context: sending_context,
+            request: {
+              method: "sendObjects",
+              parameters: [
+                sendingObjects,
+                transferringObjects,
+                sending_context
+              ]
+            }
+          }
+        });
+      },
+      swjs_request_remote_jsobject_body: (object_source_tid, invocation_context) => {
+        var _a;
+        if (!this.options.threadChannel) {
+          throw new Error("threadChannel is not set in options given to SwiftRuntime. Please set it to request remote JSObject access.");
+        }
+        const broker2 = getMessageBroker(this.options.threadChannel);
+        broker2.request({
+          type: "request",
+          data: {
+            sourceTid: (_a = this.tid) !== null && _a !== void 0 ? _a : MAIN_THREAD_TID,
+            targetTid: object_source_tid,
+            context: invocation_context,
+            request: {
+              method: "invokeRemoteJSObjectBody",
+              parameters: [invocation_context]
+            }
+          }
+        });
+      }
+    };
+  }
+  postMessageToMainThread(message, transfer = []) {
+    const threadChannel = this.options.threadChannel;
+    if (!(threadChannel && "postMessageToMainThread" in threadChannel)) {
+      throw new Error("postMessageToMainThread is not set in options given to SwiftRuntime. Please set it to send messages to the main thread.");
+    }
+    threadChannel.postMessageToMainThread(message, transfer);
+  }
+  postMessageToWorkerThread(tid, message, transfer = []) {
+    const threadChannel = this.options.threadChannel;
+    if (!(threadChannel && "postMessageToWorkerThread" in threadChannel)) {
+      throw new Error("postMessageToWorkerThread is not set in options given to SwiftRuntime. Please set it to send messages to worker threads.");
+    }
+    threadChannel.postMessageToWorkerThread(tid, message, transfer);
+  }
+};
+var UnsafeEventLoopYield = class extends Error {
+};
+
+// vendor/javascriptkit/instantiate.js
+var MODULE_PATH = "app.wasm";
+async function createInstantiator(options, swift) {
+  return {
+    /**
+     * @param {WebAssembly.Imports} importObject
+     * @param {unknown} importsContext
+     */
+    addImports: (importObject, importsContext) => {
+      const unexpectedBjsCall = () => {
+        throw new Error("Unexpected call to BridgeJS function");
+      };
+      importObject["bjs"] = {
+        swift_js_return_string: unexpectedBjsCall,
+        swift_js_init_memory: unexpectedBjsCall,
+        swift_js_make_js_string: unexpectedBjsCall,
+        swift_js_init_memory_with_result: unexpectedBjsCall,
+        swift_js_throw: unexpectedBjsCall,
+        swift_js_retain: unexpectedBjsCall,
+        swift_js_release: unexpectedBjsCall,
+        swift_js_push_i32: unexpectedBjsCall,
+        swift_js_push_f32: unexpectedBjsCall,
+        swift_js_push_f64: unexpectedBjsCall,
+        swift_js_push_string: unexpectedBjsCall,
+        swift_js_pop_i32: unexpectedBjsCall,
+        swift_js_pop_f32: unexpectedBjsCall,
+        swift_js_pop_f64: unexpectedBjsCall,
+        swift_js_return_optional_bool: unexpectedBjsCall,
+        swift_js_return_optional_int: unexpectedBjsCall,
+        swift_js_return_optional_string: unexpectedBjsCall,
+        swift_js_return_optional_double: unexpectedBjsCall,
+        swift_js_return_optional_float: unexpectedBjsCall,
+        swift_js_return_optional_heap_object: unexpectedBjsCall,
+        swift_js_return_optional_object: unexpectedBjsCall,
+        swift_js_get_optional_int_presence: unexpectedBjsCall,
+        swift_js_get_optional_int_value: unexpectedBjsCall,
+        swift_js_get_optional_string: unexpectedBjsCall,
+        swift_js_get_optional_float_presence: unexpectedBjsCall,
+        swift_js_get_optional_float_value: unexpectedBjsCall,
+        swift_js_get_optional_double_presence: unexpectedBjsCall,
+        swift_js_get_optional_double_value: unexpectedBjsCall,
+        swift_js_get_optional_heap_object_pointer: unexpectedBjsCall,
+        swift_js_push_pointer: unexpectedBjsCall,
+        swift_js_pop_pointer: unexpectedBjsCall,
+        swift_js_push_i64: unexpectedBjsCall,
+        swift_js_pop_i64: unexpectedBjsCall,
+        swift_js_closure_unregister: unexpectedBjsCall,
+        swift_js_push_typed_array: unexpectedBjsCall,
+        swift_js_make_promise: unexpectedBjsCall,
+        bjs_core_register_type_handles: unexpectedBjsCall
+      };
+    },
+    /** @param {WebAssembly.Instance} instance */
+    setInstance: (instance) => {
+    },
+    /** @param {WebAssembly.Instance} instance */
+    createExports: (instance) => {
+      return {};
+    }
+  };
+}
+async function instantiate(options) {
+  const { instantiator, ...result } = await _instantiate(options);
+  options.wasi.initialize(result.instance);
+  result.swift.main();
+  return result;
+}
+async function _instantiate(options) {
+  const _WebAssembly = options.WebAssembly || WebAssembly;
+  const moduleSource = options.module;
+  const { wasi } = options;
+  const swift = new SwiftRuntime({});
+  const instantiator = await createInstantiator(options, swift);
+  const importObject = {
+    javascript_kit: swift.wasmImports,
+    wasi_snapshot_preview1: wasi.wasiImport
+  };
+  const importsContext = {
+    getInstance: () => instance,
+    getExports: () => exports,
+    _swift: swift
+  };
+  instantiator.addImports(importObject, importsContext);
+  options.addToCoreImports?.(importObject, importsContext);
+  let module;
+  let instance;
+  let exports;
+  if (moduleSource instanceof _WebAssembly.Module) {
+    module = moduleSource;
+    instance = await _WebAssembly.instantiate(module, importObject);
+  } else if (typeof Response === "function" && (moduleSource instanceof Response || moduleSource instanceof Promise)) {
+    if (typeof _WebAssembly.instantiateStreaming === "function") {
+      const result = await _WebAssembly.instantiateStreaming(
+        moduleSource,
+        importObject
+      );
+      module = result.module;
+      instance = result.instance;
+    } else {
+      const moduleBytes = await (await moduleSource).arrayBuffer();
+      module = await _WebAssembly.compile(moduleBytes);
+      instance = await _WebAssembly.instantiate(module, importObject);
+    }
+  } else {
+    module = await _WebAssembly.compile(moduleSource);
+    instance = await _WebAssembly.instantiate(module, importObject);
+  }
+  instance = options.instrumentInstance?.(instance, { _swift: swift }) ?? instance;
+  swift.setInstance(instance);
+  instantiator.setInstance(instance);
+  exports = instantiator.createExports(instance);
+  return {
+    instance,
+    swift,
+    exports,
+    instantiator
+  };
+}
+
+// node_modules/uwasi/lib/esm/abi.js
+var WASIAbi = class _WASIAbi {
+  constructor() {
+    this.encoder = new TextEncoder();
+    this.decoder = new TextDecoder();
+  }
+  writeString(memory, value, offset) {
+    const bytes = this.encoder.encode(value);
+    const buffer = new Uint8Array(memory.buffer, offset, bytes.length);
+    buffer.set(bytes);
+    return bytes.length;
+  }
+  readString(memory, ptr, len) {
+    const buffer = new Uint8Array(memory.buffer, ptr, len);
+    return this.decoder.decode(buffer);
+  }
+  byteLength(value) {
+    return this.encoder.encode(value).length;
+  }
+  iovViews(memory, iovs, iovsLen) {
+    const iovsBuffers = [];
+    let iovsOffset = iovs;
+    for (let i = 0; i < iovsLen; i++) {
+      const offset = memory.getUint32(iovsOffset + _WASIAbi.iovec_t.bufferOffset, true);
+      const len = memory.getUint32(iovsOffset + _WASIAbi.iovec_t.lengthOffset, true);
+      iovsBuffers.push(new Uint8Array(memory.buffer, offset, len));
+      iovsOffset += _WASIAbi.iovec_t.size;
+    }
+    return iovsBuffers;
+  }
+  readSubscriptions(memory, ptr, count) {
+    const subscriptions = [];
+    const layout = _WASIAbi.subscription_t;
+    for (let i = 0; i < count; i++) {
+      const base = ptr + i * layout.size;
+      const userdata = memory.getBigUint64(base + layout.userdataOffset, true);
+      const tag = memory.getUint8(base + layout.tagOffset);
+      switch (tag) {
+        case _WASIAbi.WASI_EVENTTYPE_CLOCK:
+          subscriptions.push({
+            userdata,
+            type: "clock",
+            clockId: memory.getUint32(base + layout.clock.idOffset, true),
+            timeout: memory.getBigUint64(base + layout.clock.timeoutOffset, true),
+            precision: memory.getBigUint64(base + layout.clock.precisionOffset, true),
+            flags: memory.getUint16(base + layout.clock.flagsOffset, true)
+          });
+          break;
+        case _WASIAbi.WASI_EVENTTYPE_FD_READ:
+        case _WASIAbi.WASI_EVENTTYPE_FD_WRITE:
+          subscriptions.push({
+            userdata,
+            type: tag === _WASIAbi.WASI_EVENTTYPE_FD_READ ? "fd_read" : "fd_write",
+            fd: memory.getUint32(base + layout.fdReadWrite.fdOffset, true)
+          });
+          break;
+        default:
+          subscriptions.push({ userdata, type: "unknown", tag });
+          break;
+      }
+    }
+    return subscriptions;
+  }
+  writeEvent(memory, ptr, event) {
+    var _a;
+    const layout = _WASIAbi.event_t;
+    memory.setBigUint64(ptr + layout.userdataOffset, event.userdata, true);
+    memory.setUint16(ptr + layout.errorOffset, event.error, true);
+    memory.setUint8(ptr + layout.typeOffset, event.type);
+    memory.setBigUint64(ptr + layout.fdReadWrite.nbytesOffset, (_a = event.nbytes) !== null && _a !== void 0 ? _a : BigInt(0), true);
+    memory.setUint16(ptr + layout.fdReadWrite.flagsOffset, event.hangup ? 1 : 0, true);
+  }
+  writeFilestat(memory, ptr, filetype, stat = {}) {
+    var _a, _b, _c, _d, _e, _f, _g;
+    memory.setBigUint64(ptr, (_a = stat.dev) !== null && _a !== void 0 ? _a : BigInt(0), true);
+    memory.setBigUint64(ptr + 8, (_b = stat.ino) !== null && _b !== void 0 ? _b : BigInt(0), true);
+    memory.setUint8(ptr + 16, filetype);
+    memory.setBigUint64(ptr + 24, (_c = stat.nlink) !== null && _c !== void 0 ? _c : BigInt(1), true);
+    memory.setBigUint64(ptr + 32, (_d = stat.size) !== null && _d !== void 0 ? _d : BigInt(0), true);
+    memory.setBigUint64(ptr + 40, (_e = stat.atim) !== null && _e !== void 0 ? _e : BigInt(0), true);
+    memory.setBigUint64(ptr + 48, (_f = stat.mtim) !== null && _f !== void 0 ? _f : BigInt(0), true);
+    memory.setBigUint64(ptr + 56, (_g = stat.ctim) !== null && _g !== void 0 ? _g : BigInt(0), true);
+  }
+  /**
+   * Serialize one `dirent` followed by its name into `ptr`, truncating at
+   * `bufferEnd`. Returns the number of bytes written (possibly partial, per
+   * `fd_readdir` semantics).
+   */
+  writeDirent(memory, ptr, bufferEnd, entry) {
+    const nameBytes = this.encoder.encode(entry.name);
+    const record2 = new Uint8Array(24 + nameBytes.length);
+    const view = new DataView(record2.buffer);
+    view.setBigUint64(0, entry.nextCookie, true);
+    view.setBigUint64(8, entry.ino, true);
+    view.setUint32(16, nameBytes.length, true);
+    view.setUint8(20, entry.type);
+    record2.set(nameBytes, 24);
+    const writable = Math.min(record2.length, bufferEnd - ptr);
+    new Uint8Array(memory.buffer, ptr, writable).set(record2.subarray(0, writable));
+    return writable;
+  }
+  writeFdstat(memory, ptr, filetype, flags) {
+    memory.setUint8(ptr, filetype);
+    memory.setUint16(ptr + 2, flags, true);
+    memory.setBigUint64(
+      ptr + 8,
+      /* rights_base */
+      BigInt(0),
+      true
+    );
+    memory.setBigUint64(
+      ptr + 16,
+      /* rights_inheriting */
+      BigInt(0),
+      true
+    );
+  }
+};
+WASIAbi.WASI_ESUCCESS = 0;
+WASIAbi.WASI_ERRNO_BADF = 8;
+WASIAbi.WASI_ENOSYS = 52;
+WASIAbi.WASI_ERRNO_NOTSUP = 58;
+WASIAbi.WASI_CLOCK_REALTIME = 0;
+WASIAbi.WASI_CLOCK_MONOTONIC = 1;
+WASIAbi.WASI_CLOCK_PROCESS_CPUTIME_ID = 2;
+WASIAbi.WASI_CLOCK_THREAD_CPUTIME_ID = 3;
+WASIAbi.WASI_EVENTTYPE_CLOCK = 0;
+WASIAbi.WASI_EVENTTYPE_FD_READ = 1;
+WASIAbi.WASI_EVENTTYPE_FD_WRITE = 2;
+WASIAbi.WASI_SUBCLOCKFLAGS_ABSTIME = 1;
+WASIAbi.WASI_ERRNO_ACCES = 2;
+WASIAbi.WASI_ERRNO_ISDIR = 31;
+WASIAbi.WASI_ERRNO_INVAL = 28;
+WASIAbi.WASI_ERRNO_FBIG = 22;
+WASIAbi.WASI_ERRNO_NOSPC = 51;
+WASIAbi.WASI_ERRNO_LOOP = 32;
+WASIAbi.WASI_ERRNO_MLINK = 34;
+WASIAbi.WASI_ERRNO_NAMETOOLONG = 37;
+WASIAbi.WASI_ERRNO_NOTDIR = 54;
+WASIAbi.WASI_ERRNO_NOTEMPTY = 55;
+WASIAbi.WASI_ERRNO_NOENT = 44;
+WASIAbi.WASI_ERRNO_EXIST = 20;
+WASIAbi.WASI_ERRNO_IO = 29;
+WASIAbi.WASI_ERRNO_PERM = 63;
+WASIAbi.WASI_ERRNO_NOTSOCK = 57;
+WASIAbi.WASI_ERRNO_SPIPE = 70;
+WASIAbi.WASI_ERRNO_NOTCAPABLE = 76;
+WASIAbi.WASI_FDFLAGS_APPEND = 1 << 0;
+WASIAbi.WASI_FDFLAGS_DSYNC = 1 << 1;
+WASIAbi.WASI_FDFLAGS_NONBLOCK = 1 << 2;
+WASIAbi.WASI_FDFLAGS_RSYNC = 1 << 3;
+WASIAbi.WASI_FDFLAGS_SYNC = 1 << 4;
+WASIAbi.WASI_FSTFLAGS_ATIM = 1 << 0;
+WASIAbi.WASI_FSTFLAGS_ATIM_NOW = 1 << 1;
+WASIAbi.WASI_FSTFLAGS_MTIM = 1 << 2;
+WASIAbi.WASI_FSTFLAGS_MTIM_NOW = 1 << 3;
+WASIAbi.WASI_LOOKUPFLAGS_SYMLINK_FOLLOW = 1 << 0;
+WASIAbi.WASI_WHENCE_SET = 0;
+WASIAbi.WASI_WHENCE_CUR = 1;
+WASIAbi.WASI_WHENCE_END = 2;
+WASIAbi.WASI_FILETYPE_CHARACTER_DEVICE = 2;
+WASIAbi.WASI_FILETYPE_DIRECTORY = 3;
+WASIAbi.WASI_FILETYPE_REGULAR_FILE = 4;
+WASIAbi.WASI_FILETYPE_SYMBOLIC_LINK = 7;
+WASIAbi.WASI_OFLAGS_CREAT = 1 << 0;
+WASIAbi.WASI_OFLAGS_DIRECTORY = 1 << 1;
+WASIAbi.WASI_OFLAGS_EXCL = 1 << 2;
+WASIAbi.WASI_OFLAGS_TRUNC = 1 << 3;
+WASIAbi.IMPORT_FUNCTIONS = [
+  "args_get",
+  "args_sizes_get",
+  "clock_res_get",
+  "clock_time_get",
+  "environ_get",
+  "environ_sizes_get",
+  "fd_advise",
+  "fd_allocate",
+  "fd_close",
+  "fd_datasync",
+  "fd_fdstat_get",
+  "fd_fdstat_set_flags",
+  "fd_fdstat_set_rights",
+  "fd_filestat_get",
+  "fd_filestat_set_size",
+  "fd_filestat_set_times",
+  "fd_pread",
+  "fd_prestat_dir_name",
+  "fd_prestat_get",
+  "fd_pwrite",
+  "fd_read",
+  "fd_readdir",
+  "fd_renumber",
+  "fd_seek",
+  "fd_sync",
+  "fd_tell",
+  "fd_write",
+  "path_create_directory",
+  "path_filestat_get",
+  "path_filestat_set_times",
+  "path_link",
+  "path_open",
+  "path_readlink",
+  "path_remove_directory",
+  "path_rename",
+  "path_symlink",
+  "path_unlink_file",
+  "poll_oneoff",
+  "proc_exit",
+  "proc_raise",
+  "random_get",
+  "sched_yield",
+  "sock_accept",
+  "sock_recv",
+  "sock_send",
+  "sock_shutdown"
+];
+WASIAbi.iovec_t = {
+  size: 8,
+  bufferOffset: 0,
+  lengthOffset: 4
+};
+WASIAbi.subscription_t = {
+  size: 48,
+  userdataOffset: 0,
+  // union tag byte of subscription_u
+  tagOffset: 8,
+  // payload of the union, 8-byte aligned after the tag
+  contentsOffset: 16,
+  clock: {
+    idOffset: 16,
+    timeoutOffset: 24,
+    precisionOffset: 32,
+    flagsOffset: 40
+  },
+  fdReadWrite: {
+    fdOffset: 16
+  }
+};
+WASIAbi.event_t = {
+  size: 32,
+  userdataOffset: 0,
+  errorOffset: 8,
+  typeOffset: 10,
+  fdReadWrite: {
+    nbytesOffset: 16,
+    flagsOffset: 24
+  }
+};
+var WASIProcExit = class {
+  constructor(code) {
+    this.code = code;
+  }
+  /** @deprecated Use 'code' instead.
+   *  Has been renamed to have loose compatibility
+   *  with other implementations **/
+  get exitCode() {
+    return this.code;
+  }
+};
+
+// node_modules/uwasi/lib/esm/features/args.js
+function useArgs() {
+  return (options, abi, memoryView) => {
+    const args = options.args || [];
+    return {
+      args_get: (argv, argvBuf) => {
+        let offsetOffset = argv;
+        let bufferOffset = argvBuf;
+        const view = memoryView();
+        for (const arg of args) {
+          view.setUint32(offsetOffset, bufferOffset, true);
+          offsetOffset += 4;
+          bufferOffset += abi.writeString(view, `${arg}\0`, bufferOffset);
+        }
+        return WASIAbi.WASI_ESUCCESS;
+      },
+      args_sizes_get: (argc, argvBufSize) => {
+        const view = memoryView();
+        view.setUint32(argc, args.length, true);
+        const bufferSize = args.reduce((acc, arg) => acc + abi.byteLength(arg) + 1, 0);
+        view.setUint32(argvBufSize, bufferSize, true);
+        return WASIAbi.WASI_ESUCCESS;
+      }
+    };
+  };
+}
+
+// node_modules/uwasi/lib/esm/features/clock.js
+function useClock() {
+  return (options, abi, memoryView) => {
+    return {
+      clock_res_get: (clockId, resolution) => {
+        let resolutionValue;
+        switch (clockId) {
+          case WASIAbi.WASI_CLOCK_MONOTONIC:
+          case WASIAbi.WASI_CLOCK_PROCESS_CPUTIME_ID:
+          case WASIAbi.WASI_CLOCK_THREAD_CPUTIME_ID: {
+            resolutionValue = 5e3;
+            break;
+          }
+          case WASIAbi.WASI_CLOCK_REALTIME: {
+            resolutionValue = 1e6;
+            break;
+          }
+          default:
+            return WASIAbi.WASI_ENOSYS;
+        }
+        const view = memoryView();
+        view.setBigUint64(resolution, BigInt(resolutionValue), true);
+        return WASIAbi.WASI_ESUCCESS;
+      },
+      clock_time_get: (clockId, precision, time) => {
+        let nowMs = 0;
+        switch (clockId) {
+          // CPU-time clocks are approximated with the monotonic clock: JS
+          // hosts expose no CPU-time source, and on a single-threaded host
+          // uptime is the closest observable value. This mirrors wasi-libc's
+          // own compatibility strategy after preview2 dropped these clocks
+          // (https://github.com/WebAssembly/wasi-clocks).
+          case WASIAbi.WASI_CLOCK_MONOTONIC:
+          case WASIAbi.WASI_CLOCK_PROCESS_CPUTIME_ID:
+          case WASIAbi.WASI_CLOCK_THREAD_CPUTIME_ID: {
+            nowMs = performance.now();
+            break;
+          }
+          case WASIAbi.WASI_CLOCK_REALTIME: {
+            nowMs = Date.now();
+            break;
+          }
+          default:
+            return WASIAbi.WASI_ENOSYS;
+        }
+        const view = memoryView();
+        if (BigInt) {
+          const msToNs2 = (ms) => {
+            const msInt = Math.trunc(ms);
+            const decimal = BigInt(Math.round((ms - msInt) * 1e6));
+            const ns = BigInt(msInt) * BigInt(1e6);
+            return ns + decimal;
+          };
+          const now = BigInt(msToNs2(nowMs));
+          view.setBigUint64(time, now, true);
+        } else {
+          const now = Date.now() * 1e6;
+          view.setUint32(time, now & 65535, true);
+          view.setUint32(time + 4, now & 4294901760, true);
+        }
+        return WASIAbi.WASI_ESUCCESS;
+      }
+    };
+  };
+}
+
+// node_modules/uwasi/lib/esm/features/environ.js
+function useEnviron() {
+  return (options, abi, memoryView) => {
+    return {
+      environ_get: (environ, environBuf) => {
+        let offsetOffset = environ;
+        let bufferOffset = environBuf;
+        const view = memoryView();
+        for (const key in options.env) {
+          const value = options.env[key];
+          view.setUint32(offsetOffset, bufferOffset, true);
+          offsetOffset += 4;
+          bufferOffset += abi.writeString(view, `${key}=${value}\0`, bufferOffset);
+        }
+        return WASIAbi.WASI_ESUCCESS;
+      },
+      environ_sizes_get: (environ, environBufSize) => {
+        const view = memoryView();
+        view.setUint32(environ, Object.keys(options.env || {}).length, true);
+        view.setUint32(environBufSize, Object.entries(options.env || {}).reduce((acc, [key, value]) => {
+          return acc + abi.byteLength(key) + 1 + abi.byteLength(value) + 1;
+        }, 0), true);
+        return WASIAbi.WASI_ESUCCESS;
+      }
+    };
+  };
+}
+
+// node_modules/uwasi/lib/esm/features/fd.js
+var WritableTextProxy = class {
+  constructor(handler, outputBuffers) {
+    this.handler = handler;
+    this.outputBuffers = outputBuffers;
+    this.decoder = new TextDecoder("utf-8");
+  }
+  writev(iovs) {
+    const totalBufferSize = iovs.reduce((acc, iov) => acc + iov.byteLength, 0);
+    let offset = 0;
+    const concatBuffer = new Uint8Array(totalBufferSize);
+    for (const buffer of iovs) {
+      concatBuffer.set(buffer, offset);
+      offset += buffer.byteLength;
+    }
+    if (this.outputBuffers) {
+      this.handler(concatBuffer);
+    } else {
+      const lines = this.decoder.decode(concatBuffer);
+      this.handler(lines);
+    }
+    return concatBuffer.length;
+  }
+  readv(_iovs) {
+    return 0;
+  }
+  close() {
+  }
+};
+var ReadableTextProxy = class {
+  constructor(consume) {
+    this.consume = consume;
+    this.encoder = new TextEncoder();
+    this.pending = null;
+  }
+  writev(_iovs) {
+    return 0;
+  }
+  consumePending(pending, requestLength) {
+    if (pending.byteLength < requestLength) {
+      this.pending = null;
+      return pending;
+    } else {
+      const result = pending.slice(0, requestLength);
+      this.pending = pending.slice(requestLength);
+      return result;
+    }
+  }
+  readv(iovs) {
+    let read = 0;
+    for (const buffer of iovs) {
+      let remaining = buffer.byteLength;
+      if (this.pending) {
+        const consumed = this.consumePending(this.pending, remaining);
+        buffer.set(consumed, 0);
+        remaining -= consumed.byteLength;
+        read += consumed.byteLength;
+      }
+      while (remaining > 0) {
+        const newData = this.consume();
+        let bytes;
+        if (newData instanceof Uint8Array) {
+          bytes = newData;
+        } else {
+          bytes = this.encoder.encode(newData);
+        }
+        if (bytes.length == 0) {
+          return read;
+        }
+        if (bytes.length > remaining) {
+          buffer.set(bytes.slice(0, remaining), buffer.byteLength - remaining);
+          this.pending = bytes.slice(remaining);
+          read += remaining;
+          remaining = 0;
+        } else {
+          buffer.set(bytes, buffer.byteLength - remaining);
+          read += bytes.length;
+          remaining -= bytes.length;
+        }
+      }
+    }
+    return read;
+  }
+  close() {
+  }
+};
+function lineBuffered(write2) {
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let pending = "";
+  const emitCompleteLines = () => {
+    var _a;
+    const lines = pending.split("\n");
+    pending = (_a = lines.pop()) !== null && _a !== void 0 ? _a : "";
+    for (const line of lines) {
+      write2(line);
+    }
+  };
+  const handler = (chunk) => {
+    if (typeof chunk === "string") {
+      pending += decoder.decode() + chunk;
+    } else {
+      pending += decoder.decode(chunk, { stream: true });
+    }
+    emitCompleteLines();
+  };
+  handler.flush = () => {
+    pending += decoder.decode();
+    if (pending.length > 0) {
+      write2(pending);
+      pending = "";
+    }
+  };
+  return handler;
+}
+function bindStdio(useOptions = {}) {
+  const outputBuffers = useOptions.outputBuffers || false;
+  return [
+    new ReadableTextProxy(useOptions.stdin || (() => {
+      return "";
+    })),
+    new WritableTextProxy(useOptions.stdout || console.log, outputBuffers),
+    new WritableTextProxy(useOptions.stderr || console.error, outputBuffers)
+  ];
+}
+function useStdio(useOptions = {}) {
+  return (options, abi, memoryView) => {
+    const fdTable = bindStdio(useOptions);
+    return {
+      fd_fdstat_get: (fd, buf) => {
+        const fdEntry = fdTable[fd];
+        if (!fdEntry)
+          return WASIAbi.WASI_ERRNO_BADF;
+        const view = memoryView();
+        abi.writeFdstat(view, buf, WASIAbi.WASI_FILETYPE_CHARACTER_DEVICE, 0);
+        return WASIAbi.WASI_ESUCCESS;
+      },
+      fd_filestat_get: (fd, buf) => {
+        const fdEntry = fdTable[fd];
+        if (!fdEntry)
+          return WASIAbi.WASI_ERRNO_BADF;
+        const view = memoryView();
+        abi.writeFilestat(view, buf, WASIAbi.WASI_FILETYPE_CHARACTER_DEVICE);
+        return WASIAbi.WASI_ESUCCESS;
+      },
+      fd_prestat_get: (fd, buf) => {
+        return WASIAbi.WASI_ERRNO_BADF;
+      },
+      fd_prestat_dir_name: (fd, buf) => {
+        return WASIAbi.WASI_ERRNO_BADF;
+      },
+      fd_write: (fd, iovs, iovsLen, nwritten) => {
+        const fdEntry = fdTable[fd];
+        if (!fdEntry)
+          return WASIAbi.WASI_ERRNO_BADF;
+        const view = memoryView();
+        const iovsBuffers = abi.iovViews(view, iovs, iovsLen);
+        const writtenValue = fdEntry.writev(iovsBuffers);
+        view.setUint32(nwritten, writtenValue, true);
+        return WASIAbi.WASI_ESUCCESS;
+      },
+      fd_read: (fd, iovs, iovsLen, nread) => {
+        const fdEntry = fdTable[fd];
+        if (!fdEntry)
+          return WASIAbi.WASI_ERRNO_BADF;
+        const view = memoryView();
+        const iovsBuffers = abi.iovViews(view, iovs, iovsLen);
+        const readValue = fdEntry.readv(iovsBuffers);
+        view.setUint32(nread, readValue, true);
+        return WASIAbi.WASI_ESUCCESS;
+      }
+    };
+  };
+}
+var RIGHTS = {
+  FD_DATASYNC: BigInt(1 << 0),
+  FD_READ: BigInt(1 << 1),
+  FD_SEEK: BigInt(1 << 2),
+  FD_FDSTAT_SET_FLAGS: BigInt(1 << 3),
+  FD_SYNC: BigInt(1 << 4),
+  FD_TELL: BigInt(1 << 5),
+  FD_WRITE: BigInt(1 << 6),
+  FD_ADVISE: BigInt(1 << 7),
+  FD_ALLOCATE: BigInt(1 << 8),
+  PATH_CREATE_DIRECTORY: BigInt(1 << 9),
+  PATH_CREATE_FILE: BigInt(1 << 10),
+  PATH_LINK_SOURCE: BigInt(1 << 11),
+  PATH_LINK_TARGET: BigInt(1 << 12),
+  PATH_OPEN: BigInt(1 << 13),
+  FD_READDIR: BigInt(1 << 14),
+  PATH_READLINK: BigInt(1 << 15),
+  PATH_RENAME_SOURCE: BigInt(1 << 16),
+  PATH_RENAME_TARGET: BigInt(1 << 17),
+  PATH_FILESTAT_GET: BigInt(1 << 18),
+  PATH_FILESTAT_SET_SIZE: BigInt(1 << 19),
+  PATH_FILESTAT_SET_TIMES: BigInt(1 << 20),
+  FD_FILESTAT_GET: BigInt(1 << 21),
+  FD_FILESTAT_SET_SIZE: BigInt(1 << 22),
+  FD_FILESTAT_SET_TIMES: BigInt(1 << 23),
+  PATH_SYMLINK: BigInt(1 << 24),
+  PATH_REMOVE_DIRECTORY: BigInt(1 << 25),
+  PATH_UNLINK_FILE: BigInt(1 << 26),
+  POLL_FD_READWRITE: BigInt(1 << 27),
+  SOCK_SHUTDOWN: BigInt(1 << 28),
+  SOCK_ACCEPT: BigInt(1 << 29)
+};
+var BIG_ZERO = BigInt(0);
+var ALL_RIGHTS = BigInt((1 << 30) - 1);
+var FILE_RIGHTS = RIGHTS.FD_DATASYNC | RIGHTS.FD_READ | RIGHTS.FD_SEEK | RIGHTS.FD_FDSTAT_SET_FLAGS | RIGHTS.FD_SYNC | RIGHTS.FD_TELL | RIGHTS.FD_WRITE | RIGHTS.FD_ADVISE | RIGHTS.FD_ALLOCATE | RIGHTS.FD_FILESTAT_GET | RIGHTS.FD_FILESTAT_SET_SIZE | RIGHTS.FD_FILESTAT_SET_TIMES | RIGHTS.POLL_FD_READWRITE;
+var DIRECTORY_RIGHTS = ALL_RIGHTS ^ (RIGHTS.FD_SEEK | RIGHTS.FD_TELL | RIGHTS.FD_WRITE | RIGHTS.FD_ALLOCATE | RIGHTS.FD_FILESTAT_SET_SIZE);
+var MEMFS_DEV = BigInt(1);
+var MAX_FILE_SIZE = Number.MAX_SAFE_INTEGER;
+
+// node_modules/uwasi/lib/esm/features/poll.js
+function defaultSleep(milliseconds) {
+  if (milliseconds <= 0)
+    return;
+  if (typeof SharedArrayBuffer !== "undefined" && typeof Atomics !== "undefined") {
+    try {
+      const shared = new Int32Array(new SharedArrayBuffer(4));
+      Atomics.wait(shared, 0, 0, milliseconds);
+      return;
+    } catch (_a) {
+    }
+  }
+  const deadline = performance.now() + milliseconds;
+  while (performance.now() < deadline) {
+  }
+}
+function clockNowNs(clockId) {
+  switch (clockId) {
+    case WASIAbi.WASI_CLOCK_MONOTONIC:
+    case WASIAbi.WASI_CLOCK_PROCESS_CPUTIME_ID:
+    case WASIAbi.WASI_CLOCK_THREAD_CPUTIME_ID:
+      return msToNs(performance.now());
+    case WASIAbi.WASI_CLOCK_REALTIME:
+      return msToNs(Date.now());
+    default:
+      return null;
+  }
+}
+function msToNs(ms) {
+  const msInt = Math.trunc(ms);
+  const decimal = BigInt(Math.round((ms - msInt) * 1e6));
+  return BigInt(msInt) * BigInt(1e6) + decimal;
+}
+function nsToMs(ns) {
+  return Number(ns) / 1e6;
+}
+function usePoll(useOptions = {}) {
+  return (options, abi, memoryView) => {
+    const sleep = useOptions.sleep || defaultSleep;
+    const fdReadiness = useOptions.fdReadiness;
+    return {
+      sched_yield: () => {
+        return WASIAbi.WASI_ESUCCESS;
+      },
+      poll_oneoff: (subscriptionsPtr, eventsPtr, nsubscriptions, neventsPtr) => {
+        if (nsubscriptions === 0)
+          return WASIAbi.WASI_ERRNO_INVAL;
+        const view = memoryView();
+        const subscriptions = abi.readSubscriptions(view, subscriptionsPtr, nsubscriptions);
+        const staticEvents = [];
+        const fdSubscriptions = [];
+        const clockWaits = [];
+        for (const subscription of subscriptions) {
+          switch (subscription.type) {
+            case "fd_read":
+            case "fd_write":
+              fdSubscriptions.push(subscription);
+              break;
+            case "clock": {
+              const now = clockNowNs(subscription.clockId);
+              if (now === null) {
+                staticEvents.push({
+                  userdata: subscription.userdata,
+                  error: WASIAbi.WASI_ENOSYS,
+                  type: WASIAbi.WASI_EVENTTYPE_CLOCK
+                });
+                break;
+              }
+              const isAbsolute = (subscription.flags & WASIAbi.WASI_SUBCLOCKFLAGS_ABSTIME) !== 0;
+              const deadline = isAbsolute ? subscription.timeout : now + subscription.timeout;
+              clockWaits.push({
+                subscription,
+                remainingNs: () => {
+                  const current = clockNowNs(subscription.clockId);
+                  return current === null ? BigInt(0) : deadline - current;
+                }
+              });
+              break;
+            }
+            case "unknown":
+              return WASIAbi.WASI_ERRNO_INVAL;
+          }
+        }
+        const readyFdEvents = () => {
+          var _a, _b, _c;
+          const events2 = [];
+          for (const subscription of fdSubscriptions) {
+            const isRead = subscription.type === "fd_read";
+            const probed = !fdReadiness ? null : isRead ? (_a = fdReadiness.read) === null || _a === void 0 ? void 0 : _a.call(fdReadiness, subscription.fd) : (_b = fdReadiness.write) === null || _b === void 0 ? void 0 : _b.call(fdReadiness, subscription.fd);
+            const state = probed || {
+              ready: true,
+              nbytes: isRead ? 1 : 65536
+            };
+            if (!state.ready)
+              continue;
+            events2.push({
+              userdata: subscription.userdata,
+              error: WASIAbi.WASI_ESUCCESS,
+              type: isRead ? WASIAbi.WASI_EVENTTYPE_FD_READ : WASIAbi.WASI_EVENTTYPE_FD_WRITE,
+              nbytes: BigInt((_c = state.nbytes) !== null && _c !== void 0 ? _c : isRead ? 1 : 65536),
+              hangup: state.hangup
+            });
+          }
+          return events2;
+        };
+        const expiredClockEvents = () => {
+          const events2 = [];
+          for (let i = clockWaits.length - 1; i >= 0; i--) {
+            if (clockWaits[i].remainingNs() <= BigInt(0)) {
+              events2.push({
+                userdata: clockWaits[i].subscription.userdata,
+                error: WASIAbi.WASI_ESUCCESS,
+                type: WASIAbi.WASI_EVENTTYPE_CLOCK
+              });
+              clockWaits.splice(i, 1);
+            }
+          }
+          return events2;
+        };
+        let events = [
+          ...staticEvents,
+          ...readyFdEvents(),
+          ...expiredClockEvents()
+        ];
+        while (events.length === 0) {
+          let timeoutMs = null;
+          if (clockWaits.length > 0) {
+            let earliestNs = clockWaits[0].remainingNs();
+            for (const wait of clockWaits) {
+              const remaining = wait.remainingNs();
+              if (remaining < earliestNs)
+                earliestNs = remaining;
+            }
+            timeoutMs = Math.ceil(nsToMs(earliestNs));
+          }
+          if (fdSubscriptions.length > 0 && (fdReadiness === null || fdReadiness === void 0 ? void 0 : fdReadiness.wait)) {
+            fdReadiness.wait(timeoutMs);
+          } else if (timeoutMs !== null) {
+            sleep(timeoutMs);
+          } else {
+            return WASIAbi.WASI_ERRNO_NOTSUP;
+          }
+          events = [...readyFdEvents(), ...expiredClockEvents()];
+        }
+        for (let i = 0; i < events.length; i++) {
+          abi.writeEvent(view, eventsPtr + i * WASIAbi.event_t.size, events[i]);
+        }
+        view.setUint32(neventsPtr, events.length, true);
+        return WASIAbi.WASI_ESUCCESS;
+      }
+    };
+  };
+}
+
+// node_modules/uwasi/lib/esm/features/proc.js
+function useProc() {
+  return (options, abi, memoryView) => {
+    return {
+      proc_exit: (code) => {
+        throw new WASIProcExit(code);
+      },
+      proc_raise: (signal) => {
+        throw new WASIProcExit(128 + signal);
+      }
+    };
+  };
+}
+
+// node_modules/uwasi/lib/esm/features/random.js
+function useRandom(useOptions = {}) {
+  const randomFillSync = useOptions.randomFillSync || ((buffer) => {
+    for (let offset = 0; offset < buffer.length; offset += 65536) {
+      crypto.getRandomValues(buffer.subarray(offset, offset + 65536));
+    }
+  });
+  return (options, abi, memoryView) => {
+    return {
+      random_get: (bufferOffset, length) => {
+        const view = memoryView();
+        const buffer = new Uint8Array(view.buffer, bufferOffset, length);
+        randomFillSync(buffer);
+        return WASIAbi.WASI_ESUCCESS;
+      }
+    };
+  };
+}
+
+// node_modules/uwasi/lib/esm/input_channel.js
+var HEADER_BYTES = 4 * Int32Array.BYTES_PER_ELEMENT;
+
+// node_modules/uwasi/lib/esm/index.js
+function isEmpty(value) {
+  for (const _ in value)
+    return false;
+  return true;
+}
+var WASI = class {
+  constructor(options) {
+    this.instance = null;
+    this.isStarted = false;
+    this.wasiImport = {};
+    const abi = new WASIAbi();
+    if (options && options.features) {
+      const importProviders = {};
+      for (const useFeature of options.features) {
+        const featureName = useFeature.name || "Unknown feature";
+        const imports = useFeature(options, abi, this.view.bind(this));
+        if (typeof imports === "function" && isEmpty(imports)) {
+          const name = useFeature.name;
+          throw new TypeError(name ? `uwasi: \`${name}\` was passed to the features array without being called. Write \`${name}(...)\`.` : "uwasi: a feature was passed to the features array without being called. Call it, and pass the result.");
+        }
+        for (const key in imports) {
+          importProviders[key] = featureName;
+        }
+        this.wasiImport = Object.assign(Object.assign({}, this.wasiImport), imports);
+      }
+    }
+    for (const key of WASIAbi.IMPORT_FUNCTIONS) {
+      if (!(key in this.wasiImport)) {
+        this.wasiImport[key] = () => {
+          return WASIAbi.WASI_ENOSYS;
+        };
+      }
+    }
+  }
+  view() {
+    if (!this.instance) {
+      throw new Error("wasi.start() or wasi.initialize() has not been called");
+    }
+    if (!this.instance.exports.memory) {
+      throw new Error("instance.exports.memory is undefined");
+    }
+    if (!(this.instance.exports.memory instanceof WebAssembly.Memory)) {
+      throw new Error("instance.exports.memory is not a WebAssembly.Memory");
+    }
+    return new DataView(this.instance.exports.memory.buffer);
+  }
+  /**
+   * Bind `instance` for syscalls without invoking `_start` or `_initialize`.
+   *
+   * `start()` and `initialize()` each run one and refuse a second call, so a
+   * host instantiating the same module again — one instance per thread — has
+   * no other way to point the syscalls at the new memory.
+   */
+  setInstance(instance) {
+    this.instance = instance;
+  }
+  /**
+   * Attempt to begin execution of `instance` as a WASI command by invoking its`_start()` export. If `instance` does not contain a `_start()` export, or if`instance` contains an `_initialize()`
+   * export, then an exception is thrown.
+   *
+   * `start()` requires that `instance` exports a [`WebAssembly.Memory`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WebAssembly/Memory) named`memory`. If
+   * `instance` does not have a `memory` export an exception is thrown.
+   *
+   * If `start()` is called more than once, an exception is thrown.
+   */
+  start(instance) {
+    if (this.isStarted) {
+      throw new Error("wasi.start() or wasi.initialize() has already been called");
+    }
+    this.isStarted = true;
+    this.instance = instance;
+    if (!this.instance.exports._start) {
+      throw new Error("instance.exports._start is undefined");
+    }
+    if (typeof this.instance.exports._start !== "function") {
+      throw new Error("instance.exports._start is not a function");
+    }
+    try {
+      this.instance.exports._start();
+      return WASIAbi.WASI_ESUCCESS;
+    } catch (e) {
+      if (e instanceof WASIProcExit) {
+        return e.code;
+      }
+      throw e;
+    }
+  }
+  /**
+   * Attempt to initialize `instance` as a WASI reactor by invoking its`_initialize()` export, if it is present. If `instance` contains a `_start()`export, then an exception is thrown.
+   *
+   * `initialize()` requires that `instance` exports a [`WebAssembly.Memory`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WebAssembly/Memory) named`memory`.
+   * If `instance` does not have a `memory` export an exception is thrown.
+   *
+   * If `initialize()` is called more than once, an exception is thrown.
+   */
+  initialize(instance) {
+    if (this.isStarted) {
+      throw new Error("wasi.start() or wasi.initialize() has already been called");
+    }
+    this.isStarted = true;
+    this.instance = instance;
+    if (!this.instance.exports._initialize) {
+      throw new Error("instance.exports._initialize is undefined");
+    }
+    if (typeof this.instance.exports._initialize !== "function") {
+      throw new Error("instance.exports._initialize is not a function");
+    }
+    this.instance.exports._initialize();
+  }
+};
+
+// vendor/javascriptkit/platforms/uwasi.js
+function browserMainThreadSleep() {
+  if (typeof document === "undefined") return void 0;
+  return (milliseconds) => {
+    throw new Error(
+      `A WASI poll_oneoff wait of ${milliseconds}ms cannot block the browser main thread. Run the guest in a worker to support blocking waits.`
+    );
+  };
+}
+function createUwasi(runtime, options) {
+  const args = options.args ?? [];
+  const onStdoutLine = options.onStdoutLine ?? ((line) => console.log(line));
+  const onStderrLine = options.onStderrLine ?? ((line) => console.error(line));
+  const stdio = {
+    stdin: () => "",
+    stdout: runtime.lineBuffered(onStdoutLine),
+    stderr: runtime.lineBuffered(onStderrLine),
+    outputBuffers: true
+  };
+  const fileSystem = runtime.MemoryFileSystem ? new runtime.MemoryFileSystem({ "/": "/" }) : void 0;
+  const wasi = new runtime.WASI({
+    args: [options.modulePath, ...args],
+    env: {},
+    features: [
+      fileSystem ? runtime.useMemoryFS({
+        withFileSystem: fileSystem,
+        withStdio: stdio
+      }) : runtime.useStdio(stdio),
+      runtime.useArgs(),
+      runtime.useEnviron(),
+      runtime.useClock(),
+      runtime.usePoll({ sleep: options.sleep }),
+      runtime.useProc(),
+      runtime.useRandom()
+    ]
+  });
+  if (fileSystem && options.withExtractFile) {
+    Object.assign(wasi, {
+      extractFile(filePath) {
+        const node = fileSystem.lookup(filePath);
+        return node && node.type === "file" ? node.content : void 0;
+      }
+    });
+  }
+  return { wasi, fileSystem };
+}
+
+// vendor/javascriptkit/platforms/browser.js
+var uwasiRuntime = { WASI, lineBuffered, useStdio, useArgs, useEnviron, useClock, usePoll, useProc, useRandom };
+async function defaultBrowserSetup(options) {
+  const args = options.args ?? [];
+  const onStdoutLine = options.onStdoutLine ?? ((line) => console.log(line));
+  const onStderrLine = options.onStderrLine ?? ((line) => console.error(line));
+  const { wasi } = createUwasi(uwasiRuntime, {
+    modulePath: MODULE_PATH,
+    args,
+    onStdoutLine,
+    onStderrLine,
+    sleep: browserMainThreadSleep()
+  });
+  return {
+    module: options.module,
+    wasi
+  };
+}
+
+// vendor/javascriptkit/index.js
+async function initBrowser(_options) {
+  const options = _options || {};
+  let module = options.module;
+  if (!module) {
+    module = fetch(new URL("app.wasm", import.meta.url));
+  }
+  const instantiateOptions = await defaultBrowserSetup({
+    module
+  });
+  return await instantiate(instantiateOptions);
+}
+async function init(options) {
+  return initBrowser(options);
+}
+
+// src/protocol.ts
+var FrameHeader = {
+  /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
+  magic: [85, 73],
+  /** The patch protocol version this renderer speaks. */
+  protocolVersion: 2,
+  /** The frame kind of a patch batch, the only kind in version 1. */
+  patchBatchKind: 1,
+  /** The size of the frame header in bytes. */
+  byteCount: 8
+};
+var Opcode = {
+  defineString: 1,
+  create: 2,
+  createText: 3,
+  setText: 4,
+  setProp: 5,
+  setStyle: 6,
+  setClass: 7,
+  insert: 8,
+  remove: 9,
+  listen: 10,
+  unlisten: 11,
+  call: 12,
+  setInputValue: 13,
+  animate: 14,
+  leave: 15
+};
+var MAX_UNSIGNED = Number.MAX_SAFE_INTEGER;
+var ProtocolError = class extends Error {
+  code;
+  offset;
+  constructor(code, offset, reason) {
+    super(`${reason ?? code} at offset ${offset}`);
+    this.name = "ProtocolError";
+    this.code = code;
+    this.offset = offset;
+  }
+};
+
+// src/events.ts
+var MODIFIERS = [
+  ["alt", "altKey"],
+  ["ctrl", "ctrlKey"],
+  ["meta", "metaKey"],
+  ["shift", "shiftKey"]
+];
+function eventMessage(handler, kind, event, element, state) {
+  switch (kind) {
+    case "input":
+      state.reportedSeq += 1;
+      return JSON.stringify({ t: "event", h: handler, kind, value: valueOf(element), seq: state.reportedSeq });
+    case "change":
+      return JSON.stringify({ t: "event", h: handler, kind, value: valueOf(element), seq: state.reportedSeq });
+    case "keydown":
+    case "keyup": {
+      const keyboard = event;
+      const mods = MODIFIERS.filter(([, property]) => keyboard[property]).map(([name]) => name);
+      return JSON.stringify({ t: "event", h: handler, kind, key: keyboard.key, mods });
+    }
+    case "popstate": {
+      const state2 = event.state;
+      const index = typeof state2?.spar === "number" ? String(state2.spar) : "";
+      return JSON.stringify({ t: "event", h: handler, kind, value: index });
+    }
+    default: {
+      const detail = event.detail;
+      return typeof detail === "string" ? JSON.stringify({ t: "event", h: handler, kind, value: detail }) : JSON.stringify({ t: "event", h: handler, kind });
+    }
+  }
+}
+function valueOf(element) {
+  const value = element.value;
+  return typeof value === "string" ? value : "";
+}
+
+// src/menus.ts
+var MENU_BUTTON = 'button[aria-haspopup="menu"]';
+var ITEM = '[role="menuitem"], [role="menuitemcheckbox"]';
+function menuOf(button) {
+  const next = button.nextElementSibling;
+  return next?.getAttribute("role") === "menu" ? next : null;
+}
+function isElement(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+function isFocusable(target) {
+  return isElement(target) && typeof target.focus === "function";
+}
+function isDisabled(item) {
+  return item.getAttribute("aria-disabled") === "true" || item.hasAttribute("disabled");
+}
+function enabledItems(menu) {
+  return [...menu.querySelectorAll(ITEM)].filter((item) => !isDisabled(item));
+}
+function keyShortcuts(element) {
+  return (element.getAttribute("aria-keyshortcuts") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+}
+var Menus = class {
+  root;
+  document;
+  /** The menu that's open, and the button it belongs to. */
+  open = null;
+  /** What had the focus before it moved into a menu bar, where a choice gives it back. */
+  returnFocus = null;
+  /** Set while the renderer clicks a chosen item itself, so its own click isn't a new choice. */
+  choosing = false;
+  /** Whether Alt went down with no other key since, so its release moves into the menu bar. */
+  altAlone = false;
+  listeners = [];
+  /** Whether F10 and Alt reach the menu bar from anywhere in the document. */
+  documentKeys;
+  /**
+   * @param documentKeys Whether F10 and Alt reach a menu bar from anywhere in the document, as
+   *   they do in an app's session; an extension instance's menus listen only within its root.
+   */
+  constructor(root, documentKeys) {
+    this.root = root;
+    this.document = root.ownerDocument;
+    this.documentKeys = documentKeys;
+    this.listen(root, "click", (event) => this.click(event), true);
+    this.listen(root, "focusin", (event) => this.focusin(event), true);
+    this.listen(root, "pointerover", (event) => this.pointerover(event), true);
+    const keys = documentKeys ? this.document : root;
+    this.listen(keys, "keydown", (event) => this.keydown(event), true);
+    this.listen(keys, "keyup", (event) => this.keyup(event), true);
+    this.listen(this.root, "toggle", (event) => this.toggled(event), true);
+  }
+  /** Removes every listener, as the session closes. */
+  close() {
+    for (const [target, type, listener, capture] of this.listeners) {
+      target.removeEventListener(type, listener, capture);
+    }
+    this.listeners.length = 0;
+  }
+  listen(target, type, listener, capture) {
+    target.addEventListener(type, listener, capture);
+    this.listeners.push([target, type, listener, capture]);
+  }
+  inRoot(target) {
+    return isElement(target) && this.root.contains(target);
+  }
+  barOf(element) {
+    return element.closest('[role="menubar"]');
+  }
+  barButtons(bar) {
+    return [...bar.querySelectorAll(MENU_BUTTON)].filter((button) => this.barOf(button) === bar);
+  }
+  // MARK: Opening and closing
+  openMenu(button, focus) {
+    const menu = menuOf(button);
+    if (menu === null) {
+      return;
+    }
+    if (this.open?.button === button) {
+      if (focus !== "none") {
+        this.focusItem(menu, focus);
+      }
+      return;
+    }
+    this.closeMenu("none");
+    this.open = { button, menu };
+    button.setAttribute("aria-expanded", "true");
+    if (!menu.hasAttribute("tabindex")) {
+      menu.tabIndex = -1;
+    }
+    menu.showPopover?.();
+    this.place(button, menu);
+    if (focus === "none") {
+      menu.focus({ preventScroll: true });
+    } else {
+      this.focusItem(menu, focus);
+    }
+  }
+  /** Puts the menu below its button, inside the window: anchor positioning isn't everywhere. */
+  place(button, menu) {
+    const anchor = button.getBoundingClientRect();
+    const view = this.document.defaultView;
+    const width = view?.innerWidth ?? 0;
+    const height = view?.innerHeight ?? 0;
+    menu.style.position = "fixed";
+    menu.style.margin = "0";
+    const size = menu.getBoundingClientRect();
+    const left = Math.max(0, Math.min(anchor.left, width - size.width));
+    const below = anchor.bottom;
+    const top = below + size.height <= height || anchor.top < size.height ? below : anchor.top - size.height;
+    menu.style.left = `${left}px`;
+    menu.style.top = `${Math.max(0, top)}px`;
+  }
+  /**
+   * Closes the open menu, and moves the focus: to its button, or to what had the focus before
+   * the menu bar, or nowhere.
+   */
+  closeMenu(focus) {
+    const open = this.open;
+    if (open === null) {
+      return;
+    }
+    this.open = null;
+    open.button.setAttribute("aria-expanded", "false");
+    if (open.menu.matches(":popover-open")) {
+      open.menu.hidePopover?.();
+    }
+    if (focus === "button") {
+      open.button.focus();
+    } else if (focus === "return") {
+      const target = this.returnFocus;
+      this.returnFocus = null;
+      if (target !== null && target.isConnected) {
+        target.focus();
+      } else {
+        open.button.focus();
+      }
+    }
+  }
+  focusItem(menu, which) {
+    const items = enabledItems(menu);
+    (which === "first" ? items[0] : items.at(-1))?.focus();
+  }
+  /** Chooses an item: the menu closes, the focus goes back where it was, and Swift hears a click. */
+  choose(item) {
+    if (isDisabled(item)) {
+      return;
+    }
+    const inBar = this.open !== null && this.barOf(this.open.button) !== null;
+    this.closeMenu(inBar ? "return" : "button");
+    this.choosing = true;
+    try {
+      item.click();
+    } finally {
+      this.choosing = false;
+    }
+  }
+  // MARK: Events
+  click(event) {
+    const target = event.target;
+    if (!this.inRoot(target)) {
+      return;
+    }
+    const button = target.closest(MENU_BUTTON);
+    if (button !== null && this.root.contains(button)) {
+      if (this.open?.button === button) {
+        this.closeMenu("button");
+      } else {
+        if (this.barOf(button) !== null && !this.barOf(button).contains(this.document.activeElement)) {
+          this.rememberFocus();
+        }
+        this.openMenu(button, "first");
+      }
+      return;
+    }
+    const item = target.closest(ITEM);
+    if (item !== null && !this.choosing && this.open?.menu.contains(item)) {
+      if (isDisabled(item)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      const inBar = this.barOf(this.open.button) !== null;
+      this.closeMenu(inBar ? "return" : "button");
+    }
+  }
+  rememberFocus() {
+    const active = this.document.activeElement;
+    this.returnFocus = isFocusable(active) && active !== this.document.body ? active : null;
+  }
+  focusin(event) {
+    const target = event.target;
+    if (!this.inRoot(target)) {
+      return;
+    }
+    const bar = this.barOf(target);
+    const from = event.relatedTarget;
+    if (bar !== null && !(isElement(from) && bar.contains(from)) && this.open === null) {
+      if (isFocusable(from) && from.closest('[role="menu"]') === null) {
+        this.returnFocus = from;
+      }
+    }
+  }
+  pointerover(event) {
+    const open = this.open;
+    if (open === null || !this.inRoot(event.target)) {
+      return;
+    }
+    const button = event.target.closest(MENU_BUTTON);
+    const bar = this.barOf(open.button);
+    if (button !== null && button !== open.button && bar !== null && this.barOf(button) === bar) {
+      this.openMenu(button, "none");
+    }
+  }
+  toggled(event) {
+    const open = this.open;
+    if (open !== null && event.target === open.menu && event.newState === "closed") {
+      const active = this.document.activeElement;
+      const focusInside = active === null || active === this.document.body || open.menu.contains(active);
+      this.open = null;
+      open.button.setAttribute("aria-expanded", "false");
+      if (focusInside) {
+        open.button.focus();
+      }
+    }
+  }
+  keyup(event) {
+    if (event.key === "Alt" && this.altAlone) {
+      this.altAlone = false;
+      const bar = this.barWithKey("alt");
+      if (bar !== null) {
+        event.preventDefault();
+        this.toggleBarFocus(bar);
+      }
+    }
+  }
+  /** The menu bar whose `aria-keyshortcuts` names `key`. */
+  barWithKey(key) {
+    for (const bar of this.root.querySelectorAll('[role="menubar"]')) {
+      if (keyShortcuts(bar).includes(key)) {
+        return bar;
+      }
+    }
+    return null;
+  }
+  /** Moves the focus into the menu bar, or back out of it when it's there. */
+  toggleBarFocus(bar) {
+    if (bar.contains(this.document.activeElement)) {
+      this.closeMenu("none");
+      const target = this.returnFocus;
+      this.returnFocus = null;
+      target?.focus();
+      return;
+    }
+    this.rememberFocus();
+    this.barButtons(bar)[0]?.focus();
+  }
+  keydown(event) {
+    this.altAlone = event.key === "Alt" && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    if (!this.documentKeys && !this.inRoot(event.target)) {
+      return;
+    }
+    if (event.key === "F10" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      const bar = this.barWithKey("f10");
+      if (bar !== null) {
+        event.preventDefault();
+        this.toggleBarFocus(bar);
+        return;
+      }
+    }
+    if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.length === 1) {
+      const shortcut = `alt+${event.key.toLowerCase()}`;
+      for (const button2 of this.root.querySelectorAll(MENU_BUTTON)) {
+        if (keyShortcuts(button2).includes(shortcut)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (this.barOf(button2) !== null && !this.barOf(button2).contains(this.document.activeElement)) {
+            this.rememberFocus();
+          }
+          this.openMenu(button2, "first");
+          return;
+        }
+      }
+    }
+    const target = event.target;
+    if (!isElement(target)) {
+      return;
+    }
+    const open = this.open;
+    if (open !== null && open.menu.contains(target)) {
+      this.menuKey(event, open);
+      return;
+    }
+    const button = target.closest(MENU_BUTTON);
+    if (button !== null && button !== void 0 && this.root.contains(button)) {
+      this.buttonKey(event, button);
+    }
+  }
+  /** A key on a menu's button, or on a menu bar's. */
+  buttonKey(event, button) {
+    const bar = this.barOf(button);
+    switch (event.key) {
+      case "Enter":
+      case " ":
+      case "ArrowDown":
+        event.preventDefault();
+        this.openMenu(button, "first");
+        return;
+      case "ArrowUp":
+        event.preventDefault();
+        this.openMenu(button, "last");
+        return;
+      case "Escape":
+        if (bar !== null && this.returnFocus !== null) {
+          event.preventDefault();
+          this.toggleBarFocus(bar);
+        }
+        return;
+    }
+    if (bar !== null) {
+      const buttons = this.barButtons(bar);
+      const index = buttons.indexOf(button);
+      const next = (offset) => buttons[(index + offset + buttons.length) % buttons.length];
+      const move = { ArrowRight: next(1), ArrowLeft: next(-1), Home: buttons[0], End: buttons.at(-1) }[event.key];
+      if (move !== void 0) {
+        event.preventDefault();
+        move.focus();
+      }
+    }
+  }
+  /** A key inside an open menu. */
+  menuKey(event, open) {
+    const items = enabledItems(open.menu);
+    const current = items.indexOf(this.document.activeElement);
+    const focusAt = (index) => items[(index + items.length) % items.length]?.focus();
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        focusAt(current + 1);
+        return;
+      case "ArrowUp":
+        event.preventDefault();
+        focusAt(current < 0 ? -1 : current - 1);
+        return;
+      case "Home":
+        event.preventDefault();
+        focusAt(0);
+        return;
+      case "End":
+        event.preventDefault();
+        focusAt(-1);
+        return;
+      case "Enter":
+      case " ": {
+        event.preventDefault();
+        const item = this.document.activeElement?.closest(ITEM);
+        if (item !== null && item !== void 0 && open.menu.contains(item)) {
+          this.choose(item);
+        }
+        return;
+      }
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeMenu("button");
+        return;
+      case "Tab":
+        this.closeMenu("none");
+        return;
+      case "ArrowLeft":
+      case "ArrowRight": {
+        const bar = this.barOf(open.button);
+        if (bar === null) {
+          return;
+        }
+        event.preventDefault();
+        const buttons = this.barButtons(bar);
+        const index = buttons.indexOf(open.button);
+        const next = buttons[(index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
+        if (next !== void 0) {
+          this.openMenu(next, "first");
+        }
+        return;
+      }
+    }
+    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const letter = event.key.toLowerCase();
+      const start2 = current + 1;
+      for (let offset = 0; offset < items.length; offset++) {
+        const item = items[(start2 + offset) % items.length];
+        if (item?.textContent?.trim().toLowerCase().startsWith(letter)) {
+          event.preventDefault();
+          item.focus();
+          return;
+        }
+      }
+    }
+  }
+};
+
+// src/motion.ts
+function springTiming(duration, bounce) {
+  if (!(duration > 0)) {
+    return { duration: 0, easing: "linear" };
+  }
+  const stiffness = (2 * Math.PI / duration) ** 2;
+  const damping = bounce >= 0 ? 4 * Math.PI * (1 - bounce) / duration : 4 * Math.PI / (duration * (1 + bounce));
+  const step = 1 / 600;
+  let position = 0;
+  let velocity = 0;
+  const samples = [0];
+  let settled = 0;
+  for (let time = step; time < duration * 5; time += step) {
+    const acceleration = stiffness * (1 - position) - damping * velocity;
+    velocity += acceleration * step;
+    position += velocity * step;
+    samples.push(position);
+    if (Math.abs(1 - position) < 1e-3 && Math.abs(velocity) < 0.01) {
+      settled += 1;
+      if (settled > 6) {
+        break;
+      }
+    } else {
+      settled = 0;
+    }
+  }
+  samples[samples.length - 1] = 1;
+  const seconds2 = (samples.length - 1) * step;
+  const points = Math.max(8, Math.min(80, Math.round(seconds2 * 60)));
+  const values = [];
+  for (let index = 0; index <= points; index++) {
+    const sample = samples[Math.round(index / points * (samples.length - 1))] ?? 1;
+    values.push(String(Math.round(sample * 1e4) / 1e4));
+  }
+  return { duration: Math.round(seconds2 * 1e3), easing: `linear(${values.join(", ")})` };
+}
+function relativeChange(before, after, parentBefore, parentAfter) {
+  const carriedX = parentBefore && parentAfter ? parentAfter.x - parentBefore.x : 0;
+  const carriedY = parentBefore && parentAfter ? parentAfter.y - parentBefore.y : 0;
+  return {
+    dx: before.x - (after.x - carriedX),
+    dy: before.y - (after.y - carriedY),
+    width: before.width,
+    height: before.height
+  };
+}
+function transitionEffects(attribute, entering) {
+  if (attribute === null || attribute.trim() === "") {
+    return ["opacity"];
+  }
+  const effects = [];
+  for (const token of attribute.trim().split(/\s+/)) {
+    if (token.startsWith("in:")) {
+      if (entering) effects.push(token.slice(3));
+    } else if (token.startsWith("out:")) {
+      if (!entering) effects.push(token.slice(4));
+    } else {
+      effects.push(token);
+    }
+  }
+  return effects;
+}
+function hiddenKeyframe(effects, rightToLeft) {
+  const transforms = [];
+  let opacity;
+  for (const effect of effects) {
+    switch (effect) {
+      case "opacity":
+        opacity = 0;
+        break;
+      case "scale":
+        transforms.push("scale(0.85)");
+        opacity = 0;
+        break;
+      case "move-top":
+        transforms.push("translateY(-100%)");
+        break;
+      case "move-bottom":
+        transforms.push("translateY(100%)");
+        break;
+      case "move-leading":
+        transforms.push(`translateX(${rightToLeft ? "" : "-"}100%)`);
+        break;
+      case "move-trailing":
+        transforms.push(`translateX(${rightToLeft ? "-" : ""}100%)`);
+        break;
+      default:
+        break;
+    }
+  }
+  if (transforms.length === 0 && opacity === void 0) {
+    return null;
+  }
+  const frame = {};
+  if (transforms.length > 0) {
+    frame["transform"] = transforms.join(" ");
+  }
+  if (opacity !== void 0) {
+    frame["opacity"] = opacity;
+  }
+  return frame;
+}
+var MEASURE_LIMIT = 2e3;
+var OUT_OF_FLOW = ["position", "left", "top", "width", "height", "margin", "pointer-events", "z-index"];
+var Motion = class {
+  host;
+  window;
+  /** The open segment's timing, or `null` outside one. */
+  current = null;
+  /** Elements measured this frame, before the segments' changes. */
+  measured = /* @__PURE__ */ new Map();
+  /** Elements that enter this frame, with their timing. */
+  entering = /* @__PURE__ */ new Map();
+  /** Elements created this frame: a child inserted into one enters with it, not on its own. */
+  created = /* @__PURE__ */ new Set();
+  leaving = /* @__PURE__ */ new Map();
+  /** Leaving elements that come back this frame. */
+  returning = /* @__PURE__ */ new Map();
+  /** Elements the page reports left, sent together. */
+  leftQueue = [];
+  /** Every animation of ours that hasn't ended. */
+  running = /* @__PURE__ */ new Set();
+  /** Our running move and resize animations, by element, so a new one replaces them. */
+  moves = /* @__PURE__ */ new WeakMap();
+  document;
+  /** Finishes every animation when the page is hidden. */
+  visibilityListener = () => {
+    if (this.document.visibilityState === "hidden") {
+      this.finishAll();
+    }
+  };
+  constructor(host, root) {
+    this.host = host;
+    this.document = root.ownerDocument;
+    this.window = root.ownerDocument.defaultView ?? null;
+    this.document.addEventListener?.("visibilitychange", this.visibilityListener);
+  }
+  /** Stops listening; the session is over. */
+  close() {
+    this.document.removeEventListener?.("visibilitychange", this.visibilityListener);
+  }
+  /**
+   * Whether changes animate: the page can animate, the user hasn't asked for less motion, and
+   * the page is showing. A hidden page's animation clock stands still, so an exit there would
+   * never end, and nobody would see it anyway.
+   */
+  get animates() {
+    const window = this.window;
+    if (!window || typeof window.Element?.prototype?.animate !== "function") {
+      return false;
+    }
+    if (this.document.visibilityState === "hidden") {
+      return false;
+    }
+    return !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  }
+  /** Ends every animation of ours at once, so leaving elements are reported left. */
+  finishAll() {
+    for (const animation of [...this.running]) {
+      animation.finish();
+    }
+  }
+  /** Plays keyframes on an element, keeping the animation until it ends. */
+  play(element, keyframes, options) {
+    const animation = element.animate(keyframes, options);
+    this.running.add(animation);
+    const done = () => this.running.delete(animation);
+    animation.addEventListener("finish", done);
+    animation.addEventListener("cancel", done);
+    return animation;
+  }
+  /** `create`: notes an element made this frame. */
+  noteCreated(element) {
+    this.created.add(element);
+  }
+  /**
+   * `animate`: opens a segment over `scope`, whose Swift-made elements are `elements`, or ends
+   * the open one when `scope` is `null`.
+   */
+  segment(scope, elements, spring) {
+    if (scope === null || !this.animates) {
+      this.current = null;
+      return;
+    }
+    const timing = this.timing(spring, scope);
+    this.current = timing;
+    const list = elements();
+    if (list.length > MEASURE_LIMIT) {
+      return;
+    }
+    for (const { element, parent } of list) {
+      if (!this.measured.has(element) && !this.created.has(element)) {
+        this.measured.set(element, { box: boxOf(element), timing, parent });
+      }
+    }
+  }
+  /** `insert`: an element made this frame enters; a leaving one comes back. */
+  inserted(element, parent) {
+    if (this.leaving.has(element)) {
+      this.returning.set(element, this.current);
+      return;
+    }
+    if (this.current !== null && this.created.has(element) && !this.created.has(parent)) {
+      this.entering.set(element, this.current);
+    }
+  }
+  /** `leave`: the element starts leaving, in the open segment's spring or the tokens'. */
+  leave(element, node) {
+    if (this.leaving.has(element)) {
+      this.returning.delete(element);
+      return;
+    }
+    const measured = this.measured.get(element);
+    const record2 = {
+      node,
+      box: this.animates ? measured?.box ?? boxOf(element) : null,
+      saved: null,
+      animation: null,
+      started: false
+    };
+    this.leaving.set(element, record2);
+    this.returning.delete(element);
+    if (this.current !== null) {
+      this.exitTiming.set(element, this.current);
+    }
+    element.setAttribute("inert", "");
+    element.setAttribute("aria-hidden", "true");
+    if (!this.animates) {
+      element.style?.setProperty("display", "none");
+      this.queueLeft(node);
+    }
+  }
+  /** `remove` or a removed ancestor: the element is gone. */
+  forget(element) {
+    const record2 = this.leaving.get(element);
+    if (record2) {
+      record2.animation?.cancel();
+      this.leaving.delete(element);
+    }
+    this.returning.delete(element);
+    this.entering.delete(element);
+  }
+  /** The frame's ops are applied: animate what the segments changed. */
+  finishFrame() {
+    this.current = null;
+    try {
+      this.settle();
+    } finally {
+      this.measured.clear();
+      this.entering.clear();
+      this.created.clear();
+      this.returning.clear();
+    }
+  }
+  settle() {
+    for (const [element, timing] of this.returning) {
+      this.comeBack(element, timing);
+    }
+    const starting = [...this.leaving].filter(([, record2]) => !record2.started);
+    if (this.measured.size === 0 && this.entering.size === 0 && starting.length === 0) {
+      return;
+    }
+    for (const [element, record2] of starting) {
+      this.takeOutOfFlow(element, record2);
+    }
+    for (const element of this.measured.keys()) {
+      this.moves.get(element)?.cancel();
+    }
+    const after = /* @__PURE__ */ new Map();
+    for (const element of this.measured.keys()) {
+      if (element.isConnected && !this.leaving.has(element)) {
+        after.set(element, boxOf(element));
+      }
+    }
+    for (const [element, { box, timing, parent }] of this.measured) {
+      const now = after.get(element);
+      if (now) {
+        this.flip(element, box, now, parent ? this.measured.get(parent)?.box : void 0, parent ? after.get(parent) : void 0, timing);
+      }
+    }
+    for (const [element, timing] of this.entering) {
+      if (element.isConnected) {
+        this.enter(element, timing);
+      }
+    }
+    for (const [element, record2] of starting) {
+      this.exit(element, record2);
+    }
+  }
+  flip(element, before, after, parentBefore, parentAfter, timing) {
+    if (timing.duration === 0 || isEmpty2(before) || isEmpty2(after)) {
+      return;
+    }
+    const change = relativeChange(before, after, parentBefore, parentAfter);
+    const moved = Math.abs(change.dx) >= 0.5 || Math.abs(change.dy) >= 0.5;
+    const resized = Math.abs(before.width - after.width) >= 0.5 || Math.abs(before.height - after.height) >= 0.5;
+    if (!moved && !resized) {
+      return;
+    }
+    const from = {};
+    const to = {};
+    if (moved) {
+      from["transform"] = `translate(${round(change.dx)}px, ${round(change.dy)}px)`;
+      to["transform"] = "translate(0px, 0px)";
+      from["composite"] = "add";
+      to["composite"] = "add";
+    }
+    if (resized) {
+      const style = this.window?.getComputedStyle(element);
+      const inset = style?.boxSizing === "border-box" ? { x: 0, y: 0 } : edges(style);
+      from["width"] = `${round(before.width - inset.x)}px`;
+      from["height"] = `${round(before.height - inset.y)}px`;
+      to["width"] = `${round(after.width - inset.x)}px`;
+      to["height"] = `${round(after.height - inset.y)}px`;
+      from["overflow"] = "clip";
+      to["overflow"] = "clip";
+    }
+    const animation = this.play(element, [from, to], { duration: timing.duration, easing: timing.easing });
+    this.moves.set(element, animation);
+    animation.addEventListener("finish", () => {
+      if (this.moves.get(element) === animation) {
+        this.moves.delete(element);
+      }
+    });
+  }
+  enter(element, timing) {
+    const hidden = hiddenKeyframe(transitionEffects(element.getAttribute("data-spar-transition"), true), this.isRightToLeft(element));
+    if (hidden === null || timing.duration === 0) {
+      return;
+    }
+    this.play(element, [hidden, {}], {
+      duration: timing.duration,
+      easing: timing.easing
+    });
+  }
+  takeOutOfFlow(element, record2) {
+    const html = element;
+    if (record2.box === null || !html.style) {
+      return;
+    }
+    record2.saved = new Map(OUT_OF_FLOW.map((name) => [name, html.style.getPropertyValue(name)]));
+    html.style.setProperty("position", "absolute");
+    html.style.setProperty("margin", "0");
+    html.style.setProperty("pointer-events", "none");
+    html.style.setProperty("width", `${record2.box.width}px`);
+    html.style.setProperty("height", `${record2.box.height}px`);
+    const container = html.offsetParent ?? element.ownerDocument.documentElement;
+    const origin = boxOf(container);
+    const left = record2.box.x - origin.x - container.clientLeft + container.scrollLeft;
+    const top = record2.box.y - origin.y - container.clientTop + container.scrollTop;
+    html.style.setProperty("left", `${round(left)}px`);
+    html.style.setProperty("top", `${round(top)}px`);
+  }
+  exit(element, record2) {
+    record2.started = true;
+    if (record2.box === null) {
+      return;
+    }
+    const timing = this.timing({ duration: null, bounce: null }, element, this.exitTiming.get(element));
+    const hidden = hiddenKeyframe(transitionEffects(element.getAttribute("data-spar-transition"), false), this.isRightToLeft(element));
+    if (hidden === null || timing.duration === 0) {
+      this.queueLeft(record2.node);
+      return;
+    }
+    const animation = this.play(element, [{}, hidden], { duration: timing.duration, easing: timing.easing, fill: "forwards" });
+    record2.animation = animation;
+    animation.finished.then(
+      () => {
+        if (this.leaving.get(element) === record2 && animation.playbackRate > 0) {
+          this.queueLeft(record2.node);
+        }
+      },
+      // Cancelled: it came back, or it was removed.
+      () => {
+      }
+    );
+  }
+  /** The timing each leaving element was given by the segment it left in. */
+  exitTiming = /* @__PURE__ */ new WeakMap();
+  comeBack(element, timing) {
+    const record2 = this.leaving.get(element);
+    if (!record2) {
+      return;
+    }
+    this.leaving.delete(element);
+    element.removeAttribute("inert");
+    element.removeAttribute("aria-hidden");
+    const html = element;
+    html.style?.removeProperty("display");
+    const box = record2.started && record2.box ? boxOf(element) : record2.box;
+    if (record2.saved) {
+      for (const [name, value] of record2.saved) {
+        if (value === "") {
+          html.style.removeProperty(name);
+        } else {
+          html.style.setProperty(name, value);
+        }
+      }
+    }
+    const animation = record2.animation;
+    if (animation && timing !== null) {
+      animation.updatePlaybackRate(-1);
+      animation.addEventListener("finish", () => animation.cancel(), { once: true });
+    } else {
+      animation?.cancel();
+    }
+    if (box && timing !== null && !this.measured.has(element)) {
+      this.measured.set(element, { box, timing, parent: element.parentElement });
+    }
+  }
+  queueLeft(node) {
+    if (this.leftQueue.length === 0) {
+      queueMicrotask(() => {
+        const nodes = this.leftQueue;
+        this.leftQueue = [];
+        if (nodes.length > 0) {
+          this.host.send(JSON.stringify({ t: "left", nodes }));
+        }
+      });
+    }
+    this.leftQueue.push(node);
+  }
+  timing(spring, element, fallback) {
+    if (spring.duration === null && spring.bounce === null && fallback) {
+      return fallback;
+    }
+    const style = this.window?.getComputedStyle(element.ownerDocument.documentElement);
+    const duration = spring.duration ?? seconds(style?.getPropertyValue("--spar-motion-spring-duration"), 0.4);
+    const bounce = spring.bounce ?? (Number.parseFloat(style?.getPropertyValue("--spar-motion-spring-bounce") ?? "") || 0);
+    return springTiming(duration, bounce);
+  }
+  isRightToLeft(element) {
+    return this.window?.getComputedStyle(element).direction === "rtl";
+  }
+};
+function boxOf(element) {
+  const rect = element.getBoundingClientRect?.();
+  return rect ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height } : { x: 0, y: 0, width: 0, height: 0 };
+}
+function isEmpty2(box) {
+  return box.width === 0 && box.height === 0;
+}
+function edges(style) {
+  if (!style) {
+    return { x: 0, y: 0 };
+  }
+  const px = (name) => Number.parseFloat(style.getPropertyValue(name)) || 0;
+  return {
+    x: px("padding-left") + px("padding-right") + px("border-left-width") + px("border-right-width"),
+    y: px("padding-top") + px("padding-bottom") + px("border-top-width") + px("border-bottom-width")
+  };
+}
+function seconds(token, fallback) {
+  const text = token?.trim() ?? "";
+  const value = Number.parseFloat(text);
+  if (!Number.isFinite(value)) {
+    return fallback;
+  }
+  return text.endsWith("ms") ? value / 1e3 : value;
+}
+function round(value) {
+  return Math.round(value * 100) / 100;
+}
+
+// src/overlay.ts
+var NAMES = {
+  "spar-root": "root",
+  "spar-vstack": "VStack",
+  "spar-hstack": "HStack",
+  "spar-text": "Text",
+  "spar-button": "Button",
+  "spar-toggle": "Toggle",
+  "spar-textfield": "TextField",
+  "spar-spacer": "Spacer",
+  "spar-divider": "Divider",
+  "spar-padding": "padding",
+  "spar-frame": "frame",
+  "spar-split": "NavigationSplitView",
+  "spar-split-sidebar": "sidebar",
+  "spar-split-detail": "detail",
+  "spar-measured": "SizeReader",
+  "spar-sheet": "sheet",
+  "spar-alert": "alert"
+};
+function describe(element) {
+  const classes = [...element.classList];
+  const name = classes.map((each) => NAMES[each]).find((each) => each !== void 0) ?? element.localName;
+  const rect = element.getBoundingClientRect();
+  const size = `${Math.round(rect.width)}\xD7${Math.round(rect.height)}`;
+  const parent = element.parentElement;
+  let offered = "\u2014";
+  if (parent !== null) {
+    const style = getComputedStyle(parent);
+    const width = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const height = parent.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    offered = `${Math.round(width)}\xD7${Math.round(height)}`;
+  }
+  const fillsWidth = classes.includes("spar-fill-h");
+  const fillsHeight = classes.includes("spar-fill-v");
+  const fills = fillsWidth && fillsHeight ? "both" : fillsWidth ? "width" : fillsHeight ? "height" : "\u2014";
+  return `${name} ${size} \xB7 offered ${offered} \xB7 fills ${fills}`;
+}
+var LayoutOverlay = class {
+  root;
+  layer;
+  canvas;
+  highlight;
+  label;
+  pointer = null;
+  frame = 0;
+  onPointer = (event) => {
+    this.pointer = { x: event.clientX, y: event.clientY };
+  };
+  onLeave = () => {
+    this.pointer = null;
+  };
+  constructor(root) {
+    this.root = root;
+    const document2 = root.ownerDocument;
+    this.layer = document2.createElement("div");
+    this.layer.className = "spar-layout-overlay";
+    this.layer.setAttribute("aria-hidden", "true");
+    this.canvas = document2.createElement("canvas");
+    this.highlight = document2.createElement("div");
+    this.highlight.className = "spar-layout-overlay-highlight";
+    this.label = document2.createElement("div");
+    this.label.className = "spar-layout-overlay-label";
+    this.layer.append(this.canvas, this.highlight, this.label);
+    document2.body.append(this.layer);
+    document2.addEventListener("pointermove", this.onPointer, { capture: true, passive: true });
+    document2.documentElement.addEventListener("pointerleave", this.onLeave);
+    this.draw();
+  }
+  /** Removes the overlay and stops drawing. */
+  remove() {
+    cancelAnimationFrame(this.frame);
+    const document2 = this.root.ownerDocument;
+    document2.removeEventListener("pointermove", this.onPointer, { capture: true });
+    document2.documentElement.removeEventListener("pointerleave", this.onLeave);
+    this.layer.remove();
+  }
+  /** Redraws every frame while shown, so it follows layout, scrolling and resizing. */
+  draw() {
+    const view = this.root.ownerDocument.defaultView;
+    if (view === null) {
+      return;
+    }
+    const ratio = view.devicePixelRatio;
+    const width = view.innerWidth;
+    const height = view.innerHeight;
+    if (this.canvas.width !== width * ratio || this.canvas.height !== height * ratio) {
+      this.canvas.width = width * ratio;
+      this.canvas.height = height * ratio;
+    }
+    const context = this.canvas.getContext("2d");
+    if (context !== null) {
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      context.clearRect(0, 0, width, height);
+      context.strokeStyle = getComputedStyle(this.layer).color;
+      context.lineWidth = 1;
+      for (const element of this.root.querySelectorAll("[class*='spar-']")) {
+        const rect = element.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) {
+          context.strokeRect(rect.x + 0.5, rect.y + 0.5, Math.max(rect.width - 1, 0), Math.max(rect.height - 1, 0));
+        }
+      }
+    }
+    this.showHovered();
+    this.frame = view.requestAnimationFrame(() => this.draw());
+  }
+  showHovered() {
+    const hit = this.pointer === null ? null : this.root.ownerDocument.elementFromPoint(this.pointer.x, this.pointer.y);
+    const element = hit?.closest("[class*='spar-']") ?? null;
+    if (element === null || !this.root.contains(element) || element === this.root) {
+      this.highlight.hidden = true;
+      this.label.hidden = true;
+      return;
+    }
+    const rect = element.getBoundingClientRect();
+    Object.assign(this.highlight.style, {
+      left: `${rect.x}px`,
+      top: `${rect.y}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`
+    });
+    this.highlight.hidden = false;
+    this.label.textContent = describe(element);
+    this.label.hidden = false;
+    const above = rect.y - this.label.offsetHeight;
+    Object.assign(this.label.style, {
+      left: `${Math.max(rect.x, 0)}px`,
+      top: `${above >= 0 ? above : rect.bottom}px`
+    });
+  }
+};
+
+// src/registry.ts
+var PluginRegistry = class {
+  modules;
+  importModule;
+  loading = /* @__PURE__ */ new Map();
+  /**
+   * @param modules The module URL of each plugin's renderer, by namespace.
+   * @param importModule Loads a module; `import()` by default.
+   */
+  constructor(modules = {}, importModule = (url) => import(
+    /* @vite-ignore */
+    url
+  )) {
+    this.modules = new Map(Object.entries(modules));
+    this.importModule = importModule;
+  }
+  /** The namespaces announced in the `hello` message: the plugins this page can load. */
+  get namespaces() {
+    return [...this.modules.keys()].sort();
+  }
+  /** Whether a namespace has a renderer. */
+  has(namespace) {
+    return this.modules.has(namespace);
+  }
+  /**
+   * Loads a namespace's renderer, once; later calls get the same promise. It rejects with the
+   * reason if the module can't be loaded.
+   */
+  load(namespace) {
+    let pending = this.loading.get(namespace);
+    if (pending === void 0) {
+      const url = this.modules.get(namespace);
+      pending = url === void 0 ? Promise.reject(new Error(`no renderer for plugin ${JSON.stringify(namespace)}`)) : this.importModule(url).then(() => void 0);
+      this.loading.set(namespace, pending);
+    }
+    return pending;
+  }
+};
+function pluginTag(kind) {
+  return `spar-${kind.replace("/", "-")}`;
+}
+
+// src/apply.ts
+var ROOT_NODE = 1;
+var SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+var HTML_KIND = /^[a-z][a-z0-9-]*$/;
+var SVG_KIND = /^svg:[a-zA-Z][a-zA-Z0-9-]*$/;
+var PLUGIN_KIND = /^([a-z][a-z0-9-]*)\/[a-z][a-z0-9-]*$/;
+var FORBIDDEN_KINDS = /* @__PURE__ */ new Set(["script", "iframe", "object", "embed", "base", "link", "meta", "style"]);
+var ATTRIBUTE_NAME = /^[A-Za-z_:][-A-Za-z0-9_:.]*$/;
+var PROPERTY_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+var FORBIDDEN_PROPERTIES = /* @__PURE__ */ new Set(["innerhtml", "outerhtml", "srcdoc"]);
+var URL_NAMES = /* @__PURE__ */ new Set(["href", "xlink:href", "src", "action", "formaction"]);
+var METHODS = /* @__PURE__ */ new Set([
+  "focus",
+  "blur",
+  "scrollIntoView",
+  "select",
+  "pushHistory",
+  "replaceHistory",
+  "showModal",
+  "close"
+]);
+var FOCUSABLE = "button, input, textarea, select, a[href], [tabindex]";
+var DIALOG_METHODS = /* @__PURE__ */ new Set(["showModal", "close"]);
+var ROOT_METHODS = /* @__PURE__ */ new Set(["pushHistory", "replaceHistory"]);
+var EMIT_METHOD = "emitEvent";
+var TEXT_INPUT_KINDS = /* @__PURE__ */ new Set(["input", "textarea"]);
+var TEXT_KIND = "#text";
+var ROOT_KIND = "#root";
+function shortcutName(event) {
+  const parts = [];
+  if (event.altKey) parts.push("alt");
+  if (event.ctrlKey) parts.push("ctrl");
+  if (event.metaKey) parts.push("meta");
+  if (event.shiftKey) parts.push("shift");
+  const physical = event.altKey ? /^(?:Key([A-Z])|Digit([0-9]))$/.exec(event.code ?? "") : null;
+  const key = physical ? (physical[1] ?? physical[2] ?? "").toLowerCase() : event.key;
+  parts.push(key === " " ? "space" : key.toLowerCase());
+  return parts.join("+");
+}
+function isListedShortcut(root, event) {
+  const listed = (root.getAttribute("data-spar-shortcuts") ?? "").split(" ");
+  return listed.includes(shortcutName(event));
+}
+var EDITING_KEYS = /* @__PURE__ */ new Set(["a", "c", "v", "x", "z", "y"]);
+function fieldKeepsKey(event) {
+  const target = event.target;
+  const isTextField = target?.localName === "input" || target?.localName === "textarea" || target?.isContentEditable === true;
+  if (!isTextField) {
+    return false;
+  }
+  if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+    return true;
+  }
+  return (event.metaKey || event.ctrlKey) && EDITING_KEYS.has(event.key.toLowerCase());
+}
+var Session = class {
+  /** Records for nodes that exist; removed nodes are forgotten. */
+  nodes = /* @__PURE__ */ new Map();
+  /** Every id ever created, since ids are never reused. `0` means "none" and is never valid. */
+  usedIDs = /* @__PURE__ */ new Set([0, ROOT_NODE]);
+  strings = [];
+  document;
+  send;
+  registry;
+  /** The element last clicked, a dialog's opener when nothing has the focus. */
+  lastClicked = null;
+  /** Where each open dialog returns the focus when it closes. */
+  openers = /* @__PURE__ */ new WeakMap();
+  /** The plugins whose renderers have started loading. */
+  startedPlugins = /* @__PURE__ */ new Set();
+  /** Calls on plugin elements waiting for their element to be defined, chained in order. */
+  pendingCalls = /* @__PURE__ */ new WeakMap();
+  /** The layout overlay, while the root's `data-spar-overlay` asks for it. */
+  overlay = null;
+  /** Watches the elements Swift listens to for `resize`, created when the first one is. */
+  resizeObserver = null;
+  /** The handler for each watched element. */
+  resizeHandlers = /* @__PURE__ */ new Map();
+  /** Set for an extension instance's session. */
+  embedding;
+  /** Records the last click, for `showModal`. */
+  clickListener;
+  /** Hears about extension slots, in an app's session. */
+  slots;
+  /** Each element that has been a slot, by node id, and those a frame changed. */
+  slotNodes = /* @__PURE__ */ new Map();
+  changedSlots = /* @__PURE__ */ new Set();
+  /** The attributes and styles frames set on the root, removed when the session closes. */
+  rootAttributes = /* @__PURE__ */ new Set();
+  rootStyles = /* @__PURE__ */ new Set();
+  /** Animated segments, entering and leaving elements. */
+  motion;
+  /** The menus in this session's root, which the renderer opens and moves through itself. */
+  menus;
+  constructor(root, send, registry, embedding, slots) {
+    this.document = root.ownerDocument;
+    this.send = send;
+    this.registry = registry;
+    this.embedding = embedding;
+    this.slots = embedding === void 0 ? slots : void 0;
+    this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
+    this.motion = new Motion({ send }, root);
+    this.menus = new Menus(root, embedding === void 0);
+    this.clickListener = (event) => {
+      const target = event.target;
+      this.lastClicked = target?.closest?.(FOCUSABLE) ?? target;
+    };
+    this.document.addEventListener("click", this.clickListener, true);
+  }
+  /** Whether this session renders an extension instance rather than an app. */
+  get isEmbedded() {
+    return this.embedding !== void 0;
+  }
+  /**
+   * Ends the session: removes everything it rendered and every listener it added, so nothing
+   * of it is left on the page.
+   */
+  close() {
+    const root = this.nodes.get(ROOT_NODE);
+    if (root === void 0) {
+      return;
+    }
+    for (const child of root.children) {
+      this.nodes.get(child)?.dom.remove();
+    }
+    this.forget(ROOT_NODE);
+    const element = root.dom;
+    for (const name of this.rootAttributes) {
+      element.removeAttribute(name);
+    }
+    for (const name of this.rootStyles) {
+      element.style.removeProperty(name);
+    }
+    if (this.rootStyles.size > 0 && element.getAttribute("style") === "") {
+      element.removeAttribute("style");
+    }
+    this.document.removeEventListener("click", this.clickListener, true);
+    this.motion.close();
+    this.menus.close();
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.overlay?.remove();
+    this.overlay = null;
+  }
+  /**
+   * Validates a whole frame without changing anything.
+   *
+   * @returns the strings the frame defines, to pass to `commit`.
+   * @throws {ProtocolError} for the first op that cannot be applied.
+   */
+  validate(ops, offsets) {
+    const stage = new Stage(this);
+    ops.forEach((op, index) => stage.check(op, offsets[index] ?? 0));
+    return stage.newStrings;
+  }
+  /**
+   * Applies a validated frame.
+   *
+   * @returns errors from DOM property assignments that threw. Those assignments are skipped;
+   *   the rest of the frame is applied.
+   */
+  commit(ops, offsets, newStrings) {
+    this.strings.push(...newStrings);
+    const failures = [];
+    ops.forEach((op, index) => {
+      const failure = this.applyOp(op, offsets[index] ?? 0);
+      if (failure) {
+        failures.push(failure);
+      }
+    });
+    this.motion.finishFrame();
+    this.reportSlots();
+    return failures;
+  }
+  /** Tells the slot observer how each slot the frame changed stands now. */
+  reportSlots() {
+    if (this.changedSlots.size === 0) {
+      return;
+    }
+    const states = [];
+    for (const element of this.changedSlots) {
+      const id = this.slotNodes.get(element);
+      const exists = id !== void 0 && this.nodes.get(id)?.dom === element;
+      const name = exists ? element.getAttribute("data-spar-extension") : null;
+      states.push({ element, name, input: name === null ? null : element.getAttribute("data-spar-input") });
+      if (name === null) {
+        this.slotNodes.delete(element);
+      }
+    }
+    this.changedSlots.clear();
+    this.slots?.update(states);
+  }
+  string(sid) {
+    return this.strings[sid - 1] ?? "";
+  }
+  node(id) {
+    const node = this.nodes.get(id);
+    if (!node) {
+      throw new Error(`renderer invariant broken: node ${id} missing after validation`);
+    }
+    return node;
+  }
+  element(id) {
+    return this.node(id).dom;
+  }
+  /**
+   * Loads a plugin's renderer unless its element is already defined, starting each plugin's
+   * load once; reports a failure once.
+   */
+  loadPlugin(namespace, tag) {
+    const registry = this.document.defaultView?.customElements;
+    if (registry?.get(tag) !== void 0 || this.startedPlugins.has(namespace)) {
+      return;
+    }
+    this.startedPlugins.add(namespace);
+    this.registry.load(namespace).catch((error) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.send(JSON.stringify({
+        t: "error",
+        code: "pluginLoadFailed",
+        offset: 0,
+        detail: `the renderer for plugin ${JSON.stringify(namespace)} didn't load: ${reason}`
+      }));
+    });
+  }
+  /**
+   * Calls a method a plugin element defines. Before the element is defined, the call waits,
+   * behind any earlier ones for the same element, so calls always run in order.
+   */
+  callPluginElement(element, method, args) {
+    const registry = this.document.defaultView?.customElements;
+    const call = () => {
+      const target = element[method];
+      if (typeof target === "function") {
+        target.apply(element, args);
+      }
+    };
+    const earlier = this.pendingCalls.get(element);
+    const defined = registry?.get(element.localName) !== void 0;
+    if (defined && earlier === void 0) {
+      call();
+      return;
+    }
+    const ready = earlier ?? registry?.whenDefined(element.localName).then(() => void 0) ?? Promise.resolve();
+    const next = ready.then(call);
+    this.pendingCalls.set(element, next);
+    void next.finally(() => {
+      if (this.pendingCalls.get(element) === next) {
+        this.pendingCalls.delete(element);
+      }
+    });
+  }
+  watchSize(element, handler) {
+    if (this.resizeObserver === null) {
+      const Observer = this.document.defaultView?.ResizeObserver;
+      if (Observer === void 0) {
+        return;
+      }
+      this.resizeObserver = new Observer((entries) => this.reportSizes(entries));
+    }
+    this.resizeHandlers.set(element, handler);
+    this.resizeObserver.observe(element);
+  }
+  unwatchSize(element) {
+    this.resizeHandlers.delete(element);
+    this.resizeObserver?.unobserve(element);
+  }
+  /**
+   * Sends the sizes that changed in one rendering frame as one message. An element that isn't
+   * rendered, such as one on a hidden screen, isn't reported, so it keeps its last size.
+   */
+  reportSizes(entries) {
+    const sizes = [];
+    for (const entry of entries) {
+      const handler = this.resizeHandlers.get(entry.target);
+      if (handler === void 0 || entry.target.getClientRects().length === 0) {
+        continue;
+      }
+      sizes.push({ h: handler, width: entry.contentRect.width, height: entry.contentRect.height });
+    }
+    if (sizes.length > 0) {
+      this.send(JSON.stringify({ t: "sizes", sizes }));
+    }
+  }
+  applyOp(op, offset) {
+    switch (op.op) {
+      case "defineString":
+        return;
+      case "create": {
+        const kind = this.string(op.kind);
+        const plugin = PLUGIN_KIND.exec(kind);
+        if (plugin !== null) {
+          const element = this.document.createElement(pluginTag(kind));
+          this.nodes.set(op.node, record(element, kind));
+          this.usedIDs.add(op.node);
+          this.motion.noteCreated(element);
+          this.loadPlugin(plugin[1] ?? "", pluginTag(kind));
+          return;
+        }
+        const dom = kind === "svg" ? this.document.createElementNS(SVG_NAMESPACE, "svg") : kind.startsWith("svg:") ? this.document.createElementNS(SVG_NAMESPACE, kind.slice(4)) : this.document.createElement(kind);
+        this.nodes.set(op.node, record(dom, kind));
+        this.usedIDs.add(op.node);
+        this.motion.noteCreated(dom);
+        return;
+      }
+      case "createText":
+        this.nodes.set(op.node, record(this.document.createTextNode(this.string(op.text)), TEXT_KIND));
+        this.usedIDs.add(op.node);
+        return;
+      case "setText":
+        this.node(op.node).dom.data = this.string(op.text);
+        return;
+      case "setProp": {
+        const key = this.string(op.key);
+        const element = this.element(op.node);
+        if (this.slots !== void 0 && (key === "data-spar-extension" || key === "data-spar-input")) {
+          this.slotNodes.set(element, op.node);
+          this.changedSlots.add(element);
+        }
+        return this.setProp(element, key, this.jsValue(op.value), offset);
+      }
+      case "setStyle": {
+        const style = this.element(op.node).style;
+        const key = this.string(op.key);
+        if (op.node === ROOT_NODE) {
+          this.rootStyles.add(key);
+        }
+        const value = this.jsValue(op.value);
+        if (value === null) {
+          style.removeProperty(key);
+        } else {
+          style.setProperty(key, String(value));
+        }
+        return;
+      }
+      case "setClass":
+        if (op.node === ROOT_NODE) {
+          this.rootAttributes.add("class");
+        }
+        this.element(op.node).setAttribute("class", this.string(op.classes));
+        return;
+      case "insert": {
+        const parent = this.node(op.parent);
+        const child = this.node(op.child);
+        const before = op.before === 0 ? null : this.node(op.before).dom;
+        parent.dom.insertBefore(child.dom, before);
+        this.nodes.get(child.parent)?.children.delete(op.child);
+        parent.children.add(op.child);
+        child.parent = op.parent;
+        if (child.kind !== TEXT_KIND) {
+          this.motion.inserted(child.dom, parent.dom);
+        }
+        return;
+      }
+      case "remove": {
+        const node = this.node(op.node);
+        node.dom.remove();
+        this.nodes.get(node.parent)?.children.delete(op.node);
+        this.forget(op.node);
+        return;
+      }
+      case "listen": {
+        const node = this.node(op.node);
+        const kind = this.string(op.event);
+        const existing = node.listeners.get(kind);
+        if (existing) {
+          existing.target.removeEventListener(kind, existing.listener);
+        }
+        const handler = op.handler;
+        const element = node.dom;
+        if (kind === "resize") {
+          this.watchSize(element, handler);
+          const target = { removeEventListener: () => this.unwatchSize(element) };
+          node.listeners.set(kind, { handler, listener: () => {
+          }, target });
+          return;
+        }
+        if (kind === "cancel" && node.kind === "dialog") {
+          const listener2 = (event) => {
+            if (event.type === "keydown") {
+              const keyboard = event;
+              if (keyboard.key !== "Escape" || keyboard.isComposing || keyboard.defaultPrevented) {
+                return;
+              }
+              keyboard.stopPropagation();
+            }
+            event.preventDefault();
+            this.send(eventMessage(handler, kind, event, element, node));
+          };
+          element.addEventListener("keydown", listener2);
+          element.addEventListener("cancel", listener2);
+          const target = {
+            removeEventListener: () => {
+              element.removeEventListener("keydown", listener2);
+              element.removeEventListener("cancel", listener2);
+            }
+          };
+          node.listeners.set(kind, { handler, listener: listener2, target });
+          return;
+        }
+        if (op.node === ROOT_NODE && kind === "popstate" && !this.isEmbedded) {
+          const target = this.document.defaultView;
+          if (target === null) {
+            return;
+          }
+          const listener2 = (event) => this.send(eventMessage(handler, kind, event, element, node));
+          target.addEventListener(kind, listener2);
+          node.listeners.set(kind, { handler, listener: listener2, target });
+          return;
+        }
+        if (op.node === ROOT_NODE && (kind === "keydown" || kind === "keyup")) {
+          const target = this.isEmbedded ? element : this.document;
+          const listener2 = (event) => {
+            const keyboard = event;
+            if (!isListedShortcut(element, keyboard) || fieldKeepsKey(keyboard)) {
+              return;
+            }
+            keyboard.preventDefault();
+            this.send(eventMessage(handler, kind, event, element, node));
+          };
+          target.addEventListener(kind, listener2);
+          node.listeners.set(kind, { handler, listener: listener2, target });
+          return;
+        }
+        const listener = (event) => this.send(eventMessage(handler, kind, event, element, node));
+        node.dom.addEventListener(kind, listener);
+        node.listeners.set(kind, { handler, listener, target: node.dom });
+        return;
+      }
+      case "unlisten": {
+        const node = this.node(op.node);
+        const kind = this.string(op.event);
+        const existing = node.listeners.get(kind);
+        if (existing) {
+          existing.target.removeEventListener(kind, existing.listener);
+          node.listeners.delete(kind);
+        }
+        return;
+      }
+      case "call": {
+        const element = this.element(op.node);
+        const args = op.args.map((arg) => this.jsValue(arg));
+        if (this.nodes.get(op.node)?.kind.includes("/")) {
+          this.callPluginElement(element, this.string(op.method), args);
+          return;
+        }
+        switch (this.string(op.method)) {
+          case "focus":
+            element.focus();
+            return;
+          case "blur":
+            element.blur();
+            return;
+          case "scrollIntoView":
+            element.scrollIntoView(...args);
+            return;
+          case "select":
+            element.select();
+            return;
+          case "showModal": {
+            const dialog = element;
+            if (dialog.open) {
+              return;
+            }
+            const active = this.document.activeElement;
+            const opener = active !== null && active !== this.document.body ? active : this.lastClicked;
+            if (opener !== null) {
+              this.openers.set(dialog, opener);
+            }
+            dialog.showModal();
+            return;
+          }
+          case "close": {
+            const dialog = element;
+            dialog.close();
+            const opener = this.openers.get(dialog);
+            this.openers.delete(dialog);
+            const active = this.document.activeElement;
+            const lost = active === null || active === this.document.body || dialog.contains(active);
+            if (opener !== void 0 && opener.isConnected !== false && lost) {
+              opener.focus();
+            }
+            return;
+          }
+          case EMIT_METHOD:
+            this.embedding?.emit(args[0]);
+            return;
+          case "pushHistory":
+          case "replaceHistory": {
+            const [url, index] = args;
+            const history = this.document.defaultView?.history;
+            if (this.string(op.method) === "pushHistory") {
+              history?.pushState({ spar: index }, "", url);
+            } else {
+              history?.replaceState({ spar: index }, "", url);
+            }
+            return;
+          }
+        }
+        return;
+      }
+      case "setInputValue": {
+        const node = this.node(op.node);
+        const input = node.dom;
+        const value = this.string(op.value);
+        if (op.seq >= node.reportedSeq && input.value !== value) {
+          input.value = value;
+        }
+        return;
+      }
+      case "animate": {
+        const scope = op.scope === 0 ? null : this.element(op.scope);
+        this.motion.segment(scope, () => this.elementsIn(op.scope), {
+          duration: this.number(op.duration),
+          bounce: this.number(op.bounce)
+        });
+        return;
+      }
+      case "leave":
+        this.motion.leave(this.element(op.node), op.node);
+        return;
+    }
+  }
+  /** The Swift-made elements in a node's subtree, the node first, each with its parent. */
+  elementsIn(id) {
+    const found = [];
+    const visit = (node, parent) => {
+      const record2 = this.nodes.get(node);
+      if (!record2 || record2.kind === TEXT_KIND) {
+        return;
+      }
+      const element = record2.dom;
+      found.push({ element, parent });
+      for (const child of record2.children) {
+        visit(child, element);
+      }
+    };
+    visit(id, null);
+    return found;
+  }
+  number(value) {
+    return value.type === "int" || value.type === "float" ? value.value : null;
+  }
+  setProp(element, key, value, offset) {
+    if (key.startsWith(".")) {
+      const name = key.slice(1);
+      try {
+        element[name] = value;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        return new ProtocolError("invalidValue", offset, `assigning property ${name} failed (${reason})`);
+      }
+      return;
+    }
+    if (element === this.nodes.get(ROOT_NODE)?.dom) {
+      this.rootAttributes.add(key);
+    }
+    if (value === null || value === false) {
+      element.removeAttribute(key);
+    } else {
+      element.setAttribute(key, value === true ? "" : String(value));
+    }
+    if (element !== this.nodes.get(ROOT_NODE)?.dom || this.isEmbedded) {
+      return;
+    }
+    if (key === "data-spar-title" && typeof value === "string") {
+      this.document.title = value;
+    }
+    if (key === "data-spar-overlay") {
+      if (value === "layout" && this.overlay === null) {
+        this.overlay = new LayoutOverlay(element);
+      } else if (value !== "layout" && this.overlay !== null) {
+        this.overlay.remove();
+        this.overlay = null;
+      }
+    }
+    return;
+  }
+  jsValue(value) {
+    switch (value.type) {
+      case "null":
+        return null;
+      case "bool":
+      case "int":
+      case "float":
+        return value.value;
+      case "string":
+        return this.string(value.sid);
+    }
+  }
+  forget(id) {
+    const node = this.nodes.get(id);
+    if (!node) {
+      return;
+    }
+    this.nodes.delete(id);
+    if (node.kind !== TEXT_KIND) {
+      this.motion.forget(node.dom);
+    }
+    if (this.slotNodes.has(node.dom)) {
+      this.changedSlots.add(node.dom);
+    }
+    for (const [kind, listener] of node.listeners) {
+      listener.target.removeEventListener(kind, listener.listener);
+    }
+    for (const child of node.children) {
+      this.forget(child);
+    }
+  }
+  /** Whether every element has a member of this name, as `remove` and `focus` are. */
+  isBuiltInElementMember(name) {
+    const prototype = this.document.defaultView?.HTMLElement?.prototype;
+    return prototype !== void 0 && name in prototype;
+  }
+  /** Whether a namespaced kind has a plugin renderer. */
+  hasPlugin(namespace) {
+    return this.registry.has(namespace);
+  }
+};
+function record(dom, kind) {
+  return { dom, kind, parent: 0, children: /* @__PURE__ */ new Set(), listeners: /* @__PURE__ */ new Map(), reportedSeq: 0 };
+}
+var Stage = class {
+  newStrings = [];
+  session;
+  created = /* @__PURE__ */ new Map();
+  parents = /* @__PURE__ */ new Map();
+  removed = /* @__PURE__ */ new Set();
+  constructor(session) {
+    this.session = session;
+  }
+  check(op, offset) {
+    switch (op.op) {
+      case "defineString": {
+        const next = this.session.strings.length + this.newStrings.length + 1;
+        if (op.sid !== next) {
+          throw new ProtocolError("stringOutOfOrder", offset, `string ${op.sid} defined, expected ${next}`);
+        }
+        this.newStrings.push(op.value);
+        return;
+      }
+      case "create": {
+        this.checkNewNode(op.node, offset);
+        const kind = this.string(op.kind, offset);
+        this.checkKind(kind, offset);
+        this.created.set(op.node, { kind });
+        this.parents.set(op.node, 0);
+        return;
+      }
+      case "createText":
+        this.checkNewNode(op.node, offset);
+        this.string(op.text, offset);
+        this.created.set(op.node, { kind: TEXT_KIND });
+        this.parents.set(op.node, 0);
+        return;
+      case "setText":
+        if (this.node(op.node, offset).kind !== TEXT_KIND) {
+          throw new ProtocolError("wrongNodeType", offset, `setText on element ${op.node}`);
+        }
+        this.string(op.text, offset);
+        return;
+      case "setProp":
+        this.element(op.node, offset);
+        this.checkProp(this.string(op.key, offset), this.value(op.value, offset), offset);
+        return;
+      case "setStyle": {
+        this.element(op.node, offset);
+        this.string(op.key, offset);
+        if (op.value.type === "bool") {
+          throw new ProtocolError("invalidValue", offset, "a style value cannot be a bool");
+        }
+        this.value(op.value, offset);
+        return;
+      }
+      case "setClass":
+        this.element(op.node, offset);
+        this.string(op.classes, offset);
+        return;
+      case "insert":
+        this.checkInsert(op.parent, op.child, op.before, offset);
+        this.parents.set(op.child, op.parent);
+        return;
+      case "remove":
+        this.node(op.node, offset);
+        if (op.node === ROOT_NODE) {
+          throw new ProtocolError("invalidInsert", offset, "the root cannot be removed");
+        }
+        this.removed.add(op.node);
+        return;
+      case "listen":
+        this.element(op.node, offset);
+        if (this.string(op.event, offset) === "") {
+          throw new ProtocolError("invalidValue", offset, "empty event name");
+        }
+        return;
+      case "unlisten":
+        this.element(op.node, offset);
+        this.string(op.event, offset);
+        return;
+      case "call": {
+        const node = this.element(op.node, offset);
+        const method = this.string(op.method, offset);
+        if (node.kind.includes("/")) {
+          const builtIn = this.session.isBuiltInElementMember(method);
+          if (!PROPERTY_NAME.test(method) || builtIn) {
+            throw new ProtocolError("unknownMethod", offset, `${JSON.stringify(method)} isn't a plugin element's method`);
+          }
+          op.args.forEach((arg) => this.value(arg, offset));
+          return;
+        }
+        if (method === EMIT_METHOD) {
+          if (!this.session.isEmbedded) {
+            throw new ProtocolError("unknownMethod", offset, `${method} is only for an extension instance's root`);
+          }
+          if (op.node !== ROOT_NODE) {
+            throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+          }
+          const [event] = op.args;
+          if (op.args.length !== 1 || event?.type !== "string" || !isJSON(this.string(event.sid, offset))) {
+            throw new ProtocolError("invalidValue", offset, `${method} takes the event's JSON text`);
+          }
+          return;
+        }
+        if (!METHODS.has(method)) {
+          throw new ProtocolError("unknownMethod", offset, `unknown method ${JSON.stringify(method)}`);
+        }
+        if (method === "select" && !TEXT_INPUT_KINDS.has(node.kind)) {
+          throw new ProtocolError("wrongNodeType", offset, `select on ${node.kind}`);
+        }
+        if (DIALOG_METHODS.has(method) && node.kind !== "dialog") {
+          throw new ProtocolError("wrongNodeType", offset, `${method} on ${node.kind}`);
+        }
+        if (ROOT_METHODS.has(method) !== (op.node === ROOT_NODE)) {
+          throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+        }
+        if (ROOT_METHODS.has(method) && this.session.isEmbedded) {
+          throw new ProtocolError("unknownMethod", offset, `${method} isn't available to an extension instance`);
+        }
+        if (ROOT_METHODS.has(method)) {
+          const [url, index] = op.args;
+          if (op.args.length !== 2 || url?.type !== "string" || index?.type !== "int") {
+            throw new ProtocolError("invalidValue", offset, `${method} takes a URL and an index`);
+          }
+        }
+        op.args.forEach((arg) => this.value(arg, offset));
+        return;
+      }
+      case "setInputValue":
+        if (!TEXT_INPUT_KINDS.has(this.element(op.node, offset).kind)) {
+          throw new ProtocolError("wrongNodeType", offset, `setInputValue on node ${op.node}`);
+        }
+        this.string(op.value, offset);
+        return;
+      case "animate": {
+        if (op.scope !== 0) {
+          this.element(op.scope, offset);
+        }
+        const duration = this.value(op.duration, offset);
+        const bounce = this.value(op.bounce, offset);
+        const valid = duration === null && bounce === null || typeof duration === "number" && Number.isFinite(duration) && duration >= 0 && typeof bounce === "number" && Number.isFinite(bounce);
+        if (!valid) {
+          throw new ProtocolError("invalidValue", offset, "animate takes a duration of at least 0 and a bounce, or neither");
+        }
+        return;
+      }
+      case "leave":
+        this.element(op.node, offset);
+        if (op.node === ROOT_NODE) {
+          throw new ProtocolError("invalidInsert", offset, "the root cannot leave");
+        }
+        return;
+    }
+  }
+  string(sid, offset) {
+    const existing = this.session.strings.length;
+    const value = sid >= 1 && sid <= existing ? this.session.strings[sid - 1] : this.newStrings[sid - existing - 1];
+    if (value === void 0) {
+      throw new ProtocolError("unknownString", offset, `string ${sid} is not defined`);
+    }
+    return value;
+  }
+  value(value, offset) {
+    switch (value.type) {
+      case "null":
+        return null;
+      case "bool":
+      case "int":
+      case "float":
+        return value.value;
+      case "string":
+        return this.string(value.sid, offset);
+    }
+  }
+  parentOf(id) {
+    return this.parents.get(id) ?? this.session.nodes.get(id)?.parent ?? 0;
+  }
+  /** The node as staged, if it exists and no ancestor of it has been removed. */
+  node(id, offset) {
+    const shape = this.created.get(id) ?? this.session.nodes.get(id);
+    let exists = shape !== void 0;
+    for (let current = id; exists && current !== 0; current = this.parentOf(current)) {
+      exists = !this.removed.has(current);
+    }
+    if (!shape || !exists) {
+      throw new ProtocolError("unknownNode", offset, `node ${id} does not exist`);
+    }
+    return shape;
+  }
+  element(id, offset) {
+    const shape = this.node(id, offset);
+    if (shape.kind === TEXT_KIND) {
+      throw new ProtocolError("wrongNodeType", offset, `node ${id} is a text node`);
+    }
+    return shape;
+  }
+  checkNewNode(id, offset) {
+    if (this.session.usedIDs.has(id) || this.created.has(id)) {
+      throw new ProtocolError("duplicateNode", offset, `node id ${id} was used before`);
+    }
+  }
+  checkKind(kind, offset) {
+    const slash = kind.indexOf("/");
+    if (slash >= 0) {
+      if (!PLUGIN_KIND.test(kind)) {
+        throw new ProtocolError("forbiddenKind", offset, `plugin kind ${JSON.stringify(kind)} isn't namespace/name`);
+      }
+      if (!this.session.hasPlugin(kind.slice(0, slash))) {
+        throw new ProtocolError("unknownPlugin", offset, `no plugin renders ${JSON.stringify(kind)}`);
+      }
+      return;
+    }
+    const valid = kind === "svg" || HTML_KIND.test(kind) || SVG_KIND.test(kind);
+    const name = kind.startsWith("svg:") ? kind.slice(4) : kind;
+    if (!valid || FORBIDDEN_KINDS.has(name)) {
+      throw new ProtocolError("forbiddenKind", offset, `kind ${JSON.stringify(kind)} is not allowed`);
+    }
+  }
+  checkProp(key, value, offset) {
+    const isProperty = key.startsWith(".");
+    const name = isProperty ? key.slice(1) : key;
+    if (!(isProperty ? PROPERTY_NAME : ATTRIBUTE_NAME).test(name)) {
+      throw new ProtocolError("invalidValue", offset, `invalid ${isProperty ? "property" : "attribute"} name ${JSON.stringify(name)}`);
+    }
+    const lower = name.toLowerCase();
+    const forbidden = lower.startsWith("on") || FORBIDDEN_PROPERTIES.has(lower) || URL_NAMES.has(lower) && typeof value === "string" && isScriptURL(value);
+    if (forbidden) {
+      throw new ProtocolError("forbiddenProp", offset, `${JSON.stringify(key)} is not allowed`);
+    }
+  }
+  checkInsert(parentID, childID, beforeID, offset) {
+    if (this.node(parentID, offset).kind === TEXT_KIND) {
+      throw new ProtocolError("wrongNodeType", offset, `cannot insert into text node ${parentID}`);
+    }
+    this.node(childID, offset);
+    if (childID === ROOT_NODE) {
+      throw new ProtocolError("invalidInsert", offset, "the root cannot be inserted");
+    }
+    if (beforeID !== 0) {
+      this.node(beforeID, offset);
+      if (beforeID === childID || this.parentOf(beforeID) !== parentID) {
+        throw new ProtocolError("invalidInsert", offset, `node ${beforeID} is not another child of ${parentID}`);
+      }
+    }
+    for (let current = parentID; current !== 0; current = this.parentOf(current)) {
+      if (current === childID) {
+        throw new ProtocolError("invalidInsert", offset, `inserting ${childID} into ${parentID} makes a cycle`);
+      }
+    }
+  }
+};
+function isJSON(text) {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function isScriptURL(url) {
+  return url.replace(/[\x00-\x20]/g, "").toLowerCase().startsWith("javascript:");
+}
+
+// src/decode.ts
+var utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+function decodeFrame(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < FrameHeader.byteCount) {
+    throw new ProtocolError("truncated", bytes.length);
+  }
+  if (view.getUint8(0) !== FrameHeader.magic[0] || view.getUint8(1) !== FrameHeader.magic[1]) {
+    throw new ProtocolError("badMagic", 0);
+  }
+  if (view.getUint8(2) !== FrameHeader.protocolVersion) {
+    throw new ProtocolError("unsupportedVersion", 2, `unsupported version ${view.getUint8(2)}`);
+  }
+  if (view.getUint8(3) !== FrameHeader.patchBatchKind) {
+    throw new ProtocolError("unknownFrameKind", 3, `unknown frame kind ${hexByte(view.getUint8(3))}`);
+  }
+  const end = FrameHeader.byteCount + view.getUint32(4, true);
+  if (bytes.length < end) {
+    throw new ProtocolError("truncated", bytes.length);
+  }
+  if (bytes.length > end) {
+    throw new ProtocolError("lengthMismatch", end);
+  }
+  const reader = new Reader(bytes, view, FrameHeader.byteCount, end);
+  const ops = [];
+  const offsets = [];
+  while (reader.offset < end) {
+    offsets.push(reader.offset);
+    ops.push(reader.op());
+  }
+  return { ops, offsets };
+}
+var Reader = class {
+  offset;
+  bytes;
+  view;
+  end;
+  constructor(bytes, view, offset, end) {
+    this.bytes = bytes;
+    this.view = view;
+    this.offset = offset;
+    this.end = end;
+  }
+  op() {
+    const start2 = this.offset;
+    const code = this.byte();
+    switch (code) {
+      case Opcode.defineString:
+        return { op: "defineString", sid: this.varint(), value: this.string() };
+      case Opcode.create:
+        return { op: "create", node: this.varint(), kind: this.varint() };
+      case Opcode.createText:
+        return { op: "createText", node: this.varint(), text: this.varint() };
+      case Opcode.setText:
+        return { op: "setText", node: this.varint(), text: this.varint() };
+      case Opcode.setProp:
+        return { op: "setProp", node: this.varint(), key: this.varint(), value: this.value() };
+      case Opcode.setStyle:
+        return { op: "setStyle", node: this.varint(), key: this.varint(), value: this.value() };
+      case Opcode.setClass:
+        return { op: "setClass", node: this.varint(), classes: this.varint() };
+      case Opcode.insert:
+        return { op: "insert", parent: this.varint(), child: this.varint(), before: this.varint() };
+      case Opcode.remove:
+        return { op: "remove", node: this.varint() };
+      case Opcode.listen:
+        return { op: "listen", node: this.varint(), event: this.varint(), handler: this.varint() };
+      case Opcode.unlisten:
+        return { op: "unlisten", node: this.varint(), event: this.varint() };
+      case Opcode.call: {
+        const node = this.varint();
+        const method = this.varint();
+        const count = this.varint();
+        const args = [];
+        for (let index = 0; index < count; index++) {
+          args.push(this.value());
+        }
+        return { op: "call", node, method, args };
+      }
+      case Opcode.setInputValue:
+        return { op: "setInputValue", node: this.varint(), value: this.varint(), seq: this.varint() };
+      case Opcode.animate:
+        return { op: "animate", scope: this.varint(), duration: this.value(), bounce: this.value() };
+      case Opcode.leave:
+        return { op: "leave", node: this.varint() };
+      default:
+        throw new ProtocolError("unknownOp", start2, `unknown op ${hexByte(code)}`);
+    }
+  }
+  value() {
+    const start2 = this.offset;
+    const tag = this.byte();
+    switch (tag) {
+      case 0:
+        return { type: "null" };
+      case 1:
+        return { type: "bool", value: false };
+      case 2:
+        return { type: "bool", value: true };
+      case 3:
+        return { type: "int", value: this.signedVarint() };
+      case 4:
+        return this.float64();
+      case 5:
+        return { type: "string", sid: this.varint() };
+      default:
+        throw new ProtocolError("unknownValueTag", start2, `unknown value tag ${tag}`);
+    }
+  }
+  byte() {
+    if (this.offset >= this.end) {
+      throw new ProtocolError("truncated", this.end);
+    }
+    return this.view.getUint8(this.offset++);
+  }
+  /** Reads a shortest-form unsigned varint no larger than `2^53 - 1`. */
+  varint() {
+    const start2 = this.offset;
+    let value = 0;
+    let scale = 1;
+    let count = 0;
+    for (; ; ) {
+      if (count === 8) {
+        throw new ProtocolError("varintOverflow", start2);
+      }
+      const byte = this.byte();
+      count++;
+      value += (byte & 127) * scale;
+      scale *= 128;
+      if ((byte & 128) === 0) {
+        if (count > 1 && byte === 0) {
+          throw new ProtocolError("overlongVarint", start2);
+        }
+        break;
+      }
+    }
+    if (value > MAX_UNSIGNED) {
+      throw new ProtocolError("varintOverflow", start2);
+    }
+    return value;
+  }
+  /**
+   * Reads a zigzag varint within `±(2^53 - 1)`.
+   *
+   * The zigzag form needs up to 54 bits, more than a `Number` holds exactly, so this
+   * accumulates `raw >> 1` and the sign bit separately; each fits exactly.
+   */
+  signedVarint() {
+    const start2 = this.offset;
+    let half = 0;
+    let negative = false;
+    let scale = 1;
+    let count = 0;
+    for (; ; ) {
+      if (count === 8) {
+        throw new ProtocolError("varintOverflow", start2);
+      }
+      const byte = this.byte();
+      const group = byte & 127;
+      if (count === 0) {
+        negative = (group & 1) === 1;
+        half = group >>> 1;
+        scale = 64;
+      } else {
+        half += group * scale;
+        scale *= 128;
+      }
+      count++;
+      if ((byte & 128) === 0) {
+        if (count > 1 && byte === 0) {
+          throw new ProtocolError("overlongVarint", start2);
+        }
+        break;
+      }
+    }
+    if (half > MAX_UNSIGNED || half === MAX_UNSIGNED && negative) {
+      throw new ProtocolError("varintOverflow", start2);
+    }
+    return negative ? -half - 1 : half;
+  }
+  float64() {
+    if (this.end - this.offset < 8) {
+      throw new ProtocolError("truncated", this.end);
+    }
+    const low = this.view.getUint32(this.offset, true);
+    const high = this.view.getUint32(this.offset + 4, true);
+    const value = this.view.getFloat64(this.offset, true);
+    this.offset += 8;
+    return { type: "float", value, bits: hex32(high) + hex32(low) };
+  }
+  string() {
+    const length = this.varint();
+    if (length > this.end - this.offset) {
+      throw new ProtocolError("truncated", this.end);
+    }
+    const start2 = this.offset;
+    let slice = this.bytes.subarray(start2, start2 + length);
+    if (typeof SharedArrayBuffer !== "undefined" && slice.buffer instanceof SharedArrayBuffer) {
+      slice = slice.slice();
+    }
+    let value;
+    try {
+      value = utf8.decode(slice);
+    } catch {
+      throw new ProtocolError("invalidUTF8", start2);
+    }
+    this.offset += length;
+    return value;
+  }
+};
+function hexByte(byte) {
+  return "0x" + byte.toString(16).toUpperCase().padStart(2, "0");
+}
+function hex32(word) {
+  return word.toString(16).padStart(8, "0");
+}
+
+// src/renderer.ts
+var Renderer = class {
+  send;
+  registry;
+  session;
+  root;
+  instance;
+  ended = false;
+  constructor(options) {
+    this.send = options.send;
+    this.registry = options.registry ?? new PluginRegistry(options.plugins);
+    this.root = options.root;
+    this.instance = options.instance;
+    options.root.classList.add("spar-root");
+    const embedding = options.instance === void 0 ? void 0 : { emit: options.instance.emit };
+    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots);
+  }
+  /** Sends the `hello` message Swift waits for before sending patches. */
+  start() {
+    const version = FrameHeader.protocolVersion;
+    const hello = {
+      t: "hello",
+      protocol: [version, version],
+      plugins: this.registry.namespaces,
+      platform: platformOf(this.root.ownerDocument.defaultView)
+    };
+    if (this.instance === void 0) {
+      hello["location"] = this.root.ownerDocument.defaultView?.location.hash ?? "";
+    } else {
+      hello["instance"] = this.instance.id;
+      hello["element"] = this.instance.element;
+    }
+    this.send(JSON.stringify(hello));
+  }
+  /** Sends an extension instance a new input, the JSON text of its value. */
+  sendInput(json) {
+    if (this.instance !== void 0 && !this.ended) {
+      this.send(JSON.stringify({ t: "input", value: json }));
+    }
+  }
+  /**
+   * Ends an extension instance's session: tells Swift, and removes everything the session
+   * rendered and every listener it added. Later frames are ignored.
+   */
+  end() {
+    if (this.instance === void 0 || this.ended) {
+      return;
+    }
+    this.ended = true;
+    this.send(JSON.stringify({ t: "end" }));
+    this.session.close();
+    this.root.classList.remove("spar-root");
+    if (this.root.getAttribute("class") === "") {
+      this.root.removeAttribute("class");
+    }
+  }
+  /**
+   * Applies one frame, all or nothing.
+   *
+   * A frame that fails to decode, or holds any op that cannot be applied, changes nothing and is
+   * reported in one `error` message. A DOM property assignment that throws is skipped and
+   * reported after the rest of the frame is applied.
+   *
+   * @returns the errors reported, empty when the frame applied cleanly.
+   */
+  receive(frame) {
+    if (this.ended) {
+      return [];
+    }
+    let errors;
+    try {
+      const { ops, offsets } = decodeFrame(frame);
+      const newStrings = this.session.validate(ops, offsets);
+      errors = this.session.commit(ops, offsets, newStrings);
+    } catch (error) {
+      if (!(error instanceof ProtocolError)) {
+        throw error;
+      }
+      errors = [error];
+    }
+    for (const error of errors) {
+      this.send(JSON.stringify({ t: "error", code: error.code, offset: error.offset, detail: error.message }));
+    }
+    return errors;
+  }
+};
+function platformOf(window) {
+  const navigator = window?.navigator;
+  const name = navigator?.userAgentData?.platform || navigator?.platform || "";
+  if (name === "") {
+    return "apple";
+  }
+  return /mac|iphone|ipad|ipod|ios/i.test(name) ? "apple" : "other";
+}
+
+// src/extensions.ts
+var LoadedExtension = class {
+  info;
+  deliver;
+  onOpen;
+  sessions = /* @__PURE__ */ new Map();
+  memory;
+  /** Why the extension stopped, once it has crashed. */
+  crashed;
+  /** Called once, if the extension crashes, with the reason. */
+  onCrash = () => {
+  };
+  /**
+   * @param deliver Sends an instance's message to the extension.
+   * @param onOpen Called as each instance's session opens, after its `hello`.
+   */
+  constructor(info, deliver, onOpen = () => {
+  }) {
+    this.info = info;
+    this.deliver = deliver;
+    this.onOpen = onOpen;
+  }
+  /** @internal */
+  attach(memory) {
+    this.memory = memory;
+  }
+  /** Applies a frame Swift handed over for an instance, in place in Wasm memory. */
+  receive(instance, pointer, length) {
+    if (this.memory !== void 0) {
+      this.receiveFrame(instance, new Uint8Array(this.memory.buffer, pointer, length));
+    }
+  }
+  /** Applies a frame for an instance. */
+  receiveFrame(instance, frame) {
+    const session = this.sessions.get(instance);
+    if (session === void 0) {
+      return;
+    }
+    session.renderer.receive(frame);
+    session.onFrame();
+  }
+  /** Marks the extension crashed, failing every slot that shows it; only the first reason counts. */
+  crash(reason) {
+    if (this.crashed === void 0) {
+      this.crashed = reason;
+      this.onCrash(reason);
+    }
+  }
+  /**
+   * Opens a session for an instance: a renderer rooted at `root`, whose messages go to the
+   * extension. `onFrame` is called after each frame the instance applies.
+   */
+  open(id, element, root, emit, onFrame) {
+    const renderer = new Renderer({
+      root,
+      send: (message) => this.send(id, message),
+      instance: { id, element, emit }
+    });
+    this.sessions.set(id, { renderer, onFrame });
+    renderer.start();
+    this.onOpen(id);
+    return renderer;
+  }
+  /** Ends an instance's session. */
+  close(id, renderer) {
+    renderer.end();
+    this.sessions.delete(id);
+  }
+  send(instance, message) {
+    if (this.crashed !== void 0) {
+      return;
+    }
+    try {
+      this.deliver(instance, message);
+    } catch (error) {
+      this.crash(`extension ${JSON.stringify(this.info.id)} crashed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+};
+var ExtensionError = class extends Error {
+  name = "ExtensionError";
+};
+var ExtensionLoader = class {
+  options;
+  document;
+  index;
+  loads = /* @__PURE__ */ new Map();
+  /** Modules start one at a time, since each finds its host object in the same global. */
+  queue = Promise.resolve();
+  constructor(options, document2) {
+    this.options = options;
+    this.document = document2;
+  }
+  /** The extension, loaded the first time it's asked for. */
+  load(id) {
+    let load = this.loads.get(id);
+    if (load === void 0) {
+      load = this.fetchAndStart(id);
+      this.loads.set(id, load);
+    }
+    return load;
+  }
+  async fetchAndStart(id) {
+    const name = JSON.stringify(id);
+    const origin = this.document.defaultView?.location.origin;
+    const indexURL = new URL(this.options.index, this.document.baseURI);
+    if (indexURL.origin !== origin) {
+      throw new ExtensionError(`the extension index ${indexURL.href} isn't on the page's origin`);
+    }
+    this.index ??= fetch(indexURL).then(async (response2) => {
+      if (!response2.ok) {
+        throw new ExtensionError(`the extension index didn't load: ${response2.status}`);
+      }
+      return await response2.json();
+    });
+    const entry = Object.hasOwn(await this.index, id) ? (await this.index)[id] : void 0;
+    if (entry === void 0 || typeof entry.module !== "string" || typeof entry.sha256 !== "string") {
+      throw new ExtensionError(`extension ${name} isn't in the extension index`);
+    }
+    const moduleURL = new URL(entry.module, indexURL);
+    if (moduleURL.origin !== origin) {
+      throw new ExtensionError(`extension ${name}'s module isn't on the page's origin`);
+    }
+    const response = await fetch(moduleURL);
+    if (!response.ok) {
+      throw new ExtensionError(`extension ${name}'s module didn't load: ${response.status}`);
+    }
+    const bytes = await response.arrayBuffer();
+    if (await sha256(bytes) !== entry.sha256.toLowerCase()) {
+      throw new ExtensionError(`extension ${name}'s module doesn't match its SHA-256 in the extension index`);
+    }
+    const module = await WebAssembly.compile(bytes);
+    const start2 = this.queue.then(() => this.start(id, module));
+    this.queue = start2.catch(() => {
+    });
+    return start2;
+  }
+  /** Instantiates a module with a host object of its own, and checks what it says it is. */
+  async start(id, module) {
+    const name = JSON.stringify(id);
+    let loaded;
+    let info;
+    const bridge = {
+      connectExtension(text, onMessage) {
+        info = text;
+        loaded = new LoadedExtension(parseInfo(text), onMessage);
+      },
+      receive(instance2, pointer, length) {
+        loaded?.receive(instance2, pointer, length);
+      }
+    };
+    const global = globalThis;
+    const previous = global.__sparHost;
+    global.__sparHost = bridge;
+    let instance;
+    try {
+      ({ instance } = await this.options.instantiate(module));
+    } catch (error) {
+      throw new ExtensionError(`extension ${name} didn't start: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      global.__sparHost = previous;
+    }
+    if (loaded === void 0 || info === void 0) {
+      throw new ExtensionError(`extension ${name}'s module isn't a Spar extension`);
+    }
+    checkInfo(id, loaded.info, "module");
+    const memory = instance.exports["memory"];
+    if (!(memory instanceof WebAssembly.Memory)) {
+      throw new ExtensionError(`extension ${name}'s module exports no memory`);
+    }
+    loaded.attach(memory);
+    return loaded;
+  }
+};
+function checkInfo(id, info, what) {
+  const name = JSON.stringify(id);
+  if (info.id !== id) {
+    throw new ExtensionError(`extension ${name}'s ${what} is extension ${JSON.stringify(info.id)}`);
+  }
+  const [low, high] = info.protocol;
+  const version = FrameHeader.protocolVersion;
+  if (version < low || version > high) {
+    throw new ExtensionError(`extension ${name} speaks protocol ${low}...${high}, but this app speaks ${version}`);
+  }
+}
+function parseInfo(text) {
+  const value = JSON.parse(text);
+  return {
+    id: typeof value.id === "string" ? value.id : "",
+    protocol: Array.isArray(value.protocol) && value.protocol.length === 2 ? value.protocol : [0, 0],
+    elements: Array.isArray(value.elements) ? value.elements.filter((element) => typeof element === "string") : []
+  };
+}
+async function sha256(bytes) {
+  if (globalThis.crypto?.subtle === void 0) {
+    throw new ExtensionError("this page isn't a secure context, so it can't check extensions' hashes");
+  }
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+var SLOT_NAME = /^([a-z][a-z0-9-]*)\/([a-z][a-z0-9-]*)$/;
+var Switchboard = class {
+  source;
+  slots = /* @__PURE__ */ new Map();
+  nextID = 1;
+  /** With no source, the page loads no extensions, and every slot fails. */
+  constructor(source) {
+    this.source = source;
+  }
+  update(states) {
+    queueMicrotask(() => {
+      for (const state of states) {
+        this.apply(state);
+      }
+    });
+  }
+  apply(state) {
+    const slot = this.slots.get(state.element);
+    if (slot !== void 0 && slot.name !== state.name) {
+      this.remove(state.element, slot);
+    }
+    if (state.name === null) {
+      return;
+    }
+    if (slot !== void 0 && slot.name === state.name) {
+      if (slot.input !== state.input) {
+        slot.input = state.input;
+        if (state.input !== null) {
+          slot.renderer?.sendInput(state.input);
+        }
+      }
+      return;
+    }
+    this.add(state.element, state.name, state.input);
+  }
+  add(element, name, input) {
+    const root = element.ownerDocument.createElement("div");
+    root.className = "spar-extension-root";
+    element.append(root);
+    const slot = { id: `x${this.nextID++}`, name, input, root, status: "loading", gone: false };
+    this.slots.set(element, slot);
+    status(element, "loading");
+    const match = SLOT_NAME.exec(name);
+    if (match === null) {
+      this.fail(element, slot, `${JSON.stringify(name)} isn't an extension element: it must be <extension id>/<element>`);
+      return;
+    }
+    const [, id = "", elementName = ""] = match;
+    if (this.source === void 0) {
+      this.fail(element, slot, `this page loads no extensions, so it can't show ${JSON.stringify(name)}`);
+      return;
+    }
+    this.source.load(id).then(
+      (extension) => {
+        if (slot.gone) {
+          return;
+        }
+        if (extension.crashed !== void 0) {
+          this.fail(element, slot, extension.crashed);
+          return;
+        }
+        if (!extension.info.elements.includes(elementName)) {
+          this.fail(element, slot, `extension ${JSON.stringify(id)} has no element ${JSON.stringify(elementName)}`);
+          return;
+        }
+        this.watchCrash(extension);
+        slot.extension = extension;
+        slot.renderer = extension.open(
+          slot.id,
+          name,
+          root,
+          (json) => queueMicrotask(() => element.dispatchEvent(new CustomEvent("spar-extension-event", { detail: json }))),
+          () => {
+            if (slot.status === "loading") {
+              slot.status = "ready";
+              status(element, "ready");
+            }
+          }
+        );
+        if (slot.input !== null) {
+          slot.renderer.sendInput(slot.input);
+        }
+      },
+      (error) => {
+        if (!slot.gone) {
+          this.fail(element, slot, error instanceof Error ? error.message : String(error));
+        }
+      }
+    );
+  }
+  /** Once per extension: a crash fails every slot that shows it. */
+  watched = /* @__PURE__ */ new WeakSet();
+  watchCrash(extension) {
+    if (this.watched.has(extension)) {
+      return;
+    }
+    this.watched.add(extension);
+    extension.onCrash = (reason) => {
+      for (const [element, slot] of this.slots) {
+        if (slot.extension === extension) {
+          this.fail(element, slot, reason);
+        }
+      }
+    };
+  }
+  fail(element, slot, reason) {
+    if (slot.status === "failed") {
+      return;
+    }
+    slot.status = "failed";
+    status(element, `failed: ${reason}`);
+  }
+  remove(element, slot) {
+    slot.gone = true;
+    this.slots.delete(element);
+    if (slot.extension !== void 0 && slot.renderer !== void 0) {
+      slot.extension.close(slot.id, slot.renderer);
+    }
+    slot.root.remove();
+  }
+};
+function status(element, value) {
+  queueMicrotask(() => element.dispatchEvent(new CustomEvent("spar-extension-status", { detail: value })));
+}
+
+// src/host.ts
+async function startSpar(options) {
+  let deliver;
+  let memory;
+  let renderer;
+  const host = {
+    logRenders: options.logRenders ?? false,
+    connect(onMessage) {
+      deliver = onMessage;
+    },
+    receive(pointer, length) {
+      if (renderer === void 0 || memory === void 0) {
+        throw new Error("Spar sent a frame before the renderer started");
+      }
+      renderer.receive(new Uint8Array(memory.buffer, pointer, length));
+    }
+  };
+  globalThis.__sparHost = host;
+  const { instance } = await options.load();
+  const exported = instance.exports["memory"];
+  if (!(exported instanceof WebAssembly.Memory)) {
+    throw new Error("the Wasm module exports no memory");
+  }
+  memory = exported;
+  const send = deliver;
+  if (send === void 0) {
+    throw new Error("the app didn't connect to the host; is it a Spar App?");
+  }
+  const loader = options.extensions === void 0 ? void 0 : new ExtensionLoader(options.extensions, options.root.ownerDocument);
+  renderer = new Renderer({
+    root: options.root,
+    send,
+    slots: new Switchboard(loader),
+    ...options.registry === void 0 ? {} : { registry: options.registry },
+    ...options.plugins === void 0 ? {} : { plugins: options.plugins }
+  });
+  renderer.start();
+  return renderer;
+}
+
+// src/browser-entry.ts
+function settings() {
+  const text = document.getElementById("spar-page")?.textContent;
+  if (text === void 0 || text === null) {
+    throw new Error("the page has no #spar-page settings");
+  }
+  return JSON.parse(text);
+}
+function fromPage(url) {
+  return new URL(url, document.baseURI).href;
+}
+async function start() {
+  const root = document.getElementById("app");
+  if (root === null) {
+    throw new Error("the page has no #app element");
+  }
+  const page = settings();
+  const plugins = {};
+  for (const [namespace, url] of Object.entries(page.plugins ?? {})) {
+    plugins[namespace] = fromPage(url);
+  }
+  await startSpar({
+    root,
+    load: () => init({ module: fetch(fromPage(page.module)) }),
+    plugins,
+    logRenders: page.logRenders ?? false,
+    ...page.extensions === void 0 ? {} : { extensions: { index: fromPage(page.extensions), instantiate: (module) => init({ module }) } }
+  });
+}
+start().catch((error) => console.error("[Spar]", error));

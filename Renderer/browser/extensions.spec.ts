@@ -32,15 +32,14 @@ const page = `<!doctype html>
   </script>
 </body></html>`;
 
-/** The page's Spar loader: PackageToJS's, bundled with its WASI shim. */
+/** The page's Spar loader: JavaScriptKit's, as Spar's page for the browser bundles it, with its WASI shim. */
 async function loader(): Promise<string> {
   const result = await build({
-    entryPoints: [fileURLToPath(new URL("package/index.js", atlas))],
+    entryPoints: [fileURLToPath(new URL("../vendor/javascriptkit/index.js", import.meta.url))],
     bundle: true,
     write: false,
     format: "esm",
     target: "es2022",
-    nodePaths: [fileURLToPath(new URL("../node_modules", import.meta.url))],
   });
   return result.outputFiles[0]?.text ?? "";
 }

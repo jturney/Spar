@@ -54,6 +54,10 @@ const reconnecting = (page: Page) => page.getByRole("status").filter({ hasText: 
 /**
  * How long a page may take to come back once its connection does: it tries again less often the
  * longer it's been down, up to every 4 seconds, so its next try can be that far off.
+ *
+ * While the line is down, the page tries 0.25, 0.75, 1.75 and 3.75 seconds after it dropped. A
+ * test that keeps it down past 1.75 s (as a slow browser can, waiting for the reconnecting status
+ * and the click) is next tried at 3.75 s, which the server's reconnect window must outlast.
  */
 const backAgain = { timeout: 10_000 };
 
@@ -102,8 +106,8 @@ test("Workspace on a server: a page that comes back after its session ended star
   await expect(page.locator(".spar-split-sidebar").getByRole("button")).toHaveText(["Basalt Gap"]);
 
   await line.cut();
-  // Longer than the server's reconnect window.
-  await page.waitForTimeout(4000);
+  // Longer than the server's reconnect window of 6 seconds.
+  await page.waitForTimeout(7000);
   line.restore();
 
   // The page reloads into a new session, whose search is empty.

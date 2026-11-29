@@ -10,6 +10,12 @@ import { build } from "esbuild";
 
 export const renderer = fileURLToPath(new URL("..", import.meta.url));
 export const webDirectory = join(renderer, "..", "Sources", "SparNative", "Web");
+/**
+ * Where the `spar-web` command finds the page script for an app built for the browser. It sits
+ * with the command's plugin, not in `webDirectory`, so desktop apps don't carry it as a resource;
+ * the command copies the stylesheet, font and plugin renderers from `webDirectory`.
+ */
+export const browserPageDirectory = join(renderer, "..", "Plugins", "SparWeb", "Page");
 
 /** The plugin renderers in `src/plugins/`, by namespace: `charts.ts` is the `charts` plugin. */
 export function pluginSources(): Map<string, string> {
@@ -77,6 +83,28 @@ export async function buildDesktopAssets(): Promise<Map<string, Uint8Array>> {
   }
   for (const [name, contents] of await buildPlugins()) {
     files.set(name, contents);
+  }
+  return files;
+}
+
+/**
+ * Builds the page script for an app built for the browser: the renderer with JavaScriptKit's
+ * loader (`vendor/javascriptkit/`) and its WASI shim, file name to contents.
+ */
+export async function buildBrowserPage(): Promise<Map<string, Uint8Array>> {
+  const script = await build({
+    absWorkingDir: renderer,
+    entryPoints: ["src/browser-entry.ts"],
+    bundle: true,
+    write: false,
+    logLevel: "warning",
+    format: "esm",
+    target: "es2022",
+    outfile: join(browserPageDirectory, "spar-browser.js"),
+  });
+  const files = new Map<string, Uint8Array>();
+  for (const output of script.outputFiles) {
+    files.set(output.path.slice(browserPageDirectory.length + 1), output.contents);
   }
   return files;
 }

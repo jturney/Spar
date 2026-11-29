@@ -175,6 +175,7 @@ A Spar server runs extensions as helpers too, one set per session, from a folder
 
 ## Building them
 
-`npm run example -- <Product>` builds the extensions an example uses, listed in `Renderer/scripts/example.ts`, into the example's `web/extensions/<id>/`, and writes `web/extensions.json` with each module's SHA-256.
+`swift package spar-web --product <App> --extension <Product>=<id>` builds an extension with the app, into the page's `extensions/<id>/`, and writes `extensions.json` with each module's SHA-256 (`docs/examples.md`).
+`npm run example -- <Product>` passes the extensions an example uses, listed in `Renderer/scripts/example.ts`.
 Atlas uses Stamps.
 In release builds, each extension's compressed size is recorded in `Examples/wasm-size.json`, as an app's is.

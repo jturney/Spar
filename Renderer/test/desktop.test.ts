@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 
 import { splitFrames, startDesktop } from "../src/desktop.ts";
-import { buildDesktopAssets, webDirectory } from "../scripts/desktop-assets.ts";
+import { browserPageDirectory, buildBrowserPage, buildDesktopAssets, webDirectory } from "../scripts/desktop-assets.ts";
 import { FrameBuilder } from "./encode.ts";
 import { serialize, setup } from "./fake-dom.ts";
 
@@ -86,5 +86,16 @@ describe("the desktop host's committed assets", () => {
       .filter((entry) => entry.isFile())
       .map((entry) => join(entry.parentPath, entry.name).slice(webDirectory.length + 1));
     assert.deepEqual(present.filter((name) => !built.has(name)), [], "no stray files");
+  });
+});
+
+describe("the browser page's committed script", () => {
+  test("matches a fresh build (run npm run build after changing the renderer)", async () => {
+    const fresh = await buildBrowserPage();
+    for (const [name, contents] of fresh) {
+      const path = join(browserPageDirectory, name);
+      assert.ok(existsSync(path), `${name} is missing`);
+      assert.ok(Buffer.from(contents).equals(readFileSync(path)), `${name} is stale`);
+    }
   });
 });
