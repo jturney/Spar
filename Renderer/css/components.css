@@ -385,6 +385,15 @@ spar-datagrid-header {
   white-space: nowrap;
 }
 
+/* Text too long for its column ends in an ellipsis; the grid gives the cell its full text to
+   show on hover. */
+:is(spar-datagrid-cell, spar-datagrid-header) > .spar-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Numbers line up: right-aligned, every digit the same width. */
 :is(spar-datagrid-cell, spar-datagrid-header)[numeric] {
   justify-content: flex-end;

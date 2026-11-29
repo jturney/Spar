@@ -605,6 +605,12 @@ spar-datagrid-header {
   overflow: hidden;
   white-space: nowrap;
 }
+:is(spar-datagrid-cell, spar-datagrid-header) > .spar-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 :is(spar-datagrid-cell, spar-datagrid-header)[numeric] {
   justify-content: flex-end;
   font-variant-numeric: tabular-nums;

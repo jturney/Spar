@@ -40,6 +40,7 @@ var Table = class extends SparElement {
       }
     });
     this.addEventListener("focusin", (event) => this.onFocus(event));
+    this.addEventListener("pointerover", (event) => this.showFullText(event));
     this.observer = new MutationObserver(() => {
       this.updateTabStops();
       this.focusPending();
@@ -146,6 +147,27 @@ var Table = class extends SparElement {
     }
     this.lastReported = range;
     this.dispatchEvent(new CustomEvent("spar-range", { detail: range }));
+  }
+  // MARK: Clipped text
+  /** The cells whose title the grid set to their clipped text. */
+  titled = /* @__PURE__ */ new WeakSet();
+  /**
+   * Gives a cell under the pointer whose text ends in an ellipsis its full text as its title, so
+   * hovering shows it; a cell whose text fits loses a title the grid gave it.
+   */
+  showFullText(event) {
+    const cell = event.target?.closest?.(CELL);
+    if (cell === null || cell === void 0 || !this.contains(cell)) {
+      return;
+    }
+    const text = cell.querySelector(":scope > .spar-text");
+    if (text !== null && text.scrollWidth > text.clientWidth) {
+      cell.title = text.textContent ?? "";
+      this.titled.add(cell);
+    } else if (this.titled.has(cell)) {
+      cell.removeAttribute("title");
+      this.titled.delete(cell);
+    }
   }
   // MARK: The focus
   cellAt(row, column) {

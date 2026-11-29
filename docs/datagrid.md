@@ -25,6 +25,8 @@ The API follows SwiftUI's `Table`, so code written for it reads the same.
 - `.numeric()` right-aligns a column and gives its digits one width, so numbers line up.
 - `.width(_:)` fixes a column's width in points; `.width(min:ideal:max:)` gives a range, and a column with neither takes an equal share of the room, at least 80 points.
 - The table fills the space it's offered and scrolls inside it.
+- Text too long for its column ends in an ellipsis, in cells and headers alike; hovering a cell whose text is cut shows all of it, as the cell's title.
+  Assistive technology reads the whole text either way, since it's all in the page.
 
 ## Sorting
 

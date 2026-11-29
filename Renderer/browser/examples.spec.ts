@@ -633,6 +633,35 @@ test("Ledger: with 10,000 rows, only the rows in view and a margin are in the pa
   expect(problems).toEqual([]);
 });
 
+test("Ledger: text too long for its column ends in an ellipsis, and hovering shows all of it", async ({ page }) => {
+  // A narrow window, whose payee column is narrower than the name.
+  await page.setViewportSize({ width: 520, height: 700 });
+  const problems = await open(page, "Ledger", "10,000 transactions");
+  const cell = page.locator("spar-datagrid-body spar-datagrid-row").first().locator("spar-datagrid-cell").nth(1);
+  const text = cell.locator(".spar-text");
+  // A name longer than the payee column, as an app's data can have.
+  const long = "Marcus and Elena Brar Household Trust";
+  await text.evaluate((element, value) => (element.textContent = value), long);
+  const shown = await text.evaluate((element) => ({
+    clipped: element.scrollWidth > element.clientWidth,
+    ellipsis: getComputedStyle(element).textOverflow,
+  }));
+  expect(shown).toEqual({ clipped: true, ellipsis: "ellipsis" });
+  await cell.hover();
+  await expect(cell).toHaveAttribute("title", long);
+
+  // Text that fits has no title, and loses the one the grid gave it.
+  await text.evaluate((element) => (element.textContent = "Grocer"));
+  await page.getByText("10,000 transactions").hover();
+  await cell.hover();
+  await expect(cell).not.toHaveAttribute("title");
+  // A header's text gets the ellipsis too.
+  expect(
+    await page.locator("spar-datagrid-header .spar-text").first().evaluate((element) => getComputedStyle(element).textOverflow),
+  ).toBe("ellipsis");
+  expect(problems).toEqual([]);
+});
+
 test("Ledger: sorting is stable, and the selection stays with its row through a sort", async ({ page }) => {
   const problems = await open(page, "Ledger", "10,000 transactions");
   const rows = page.locator("spar-datagrid-body > spar-datagrid-row");
