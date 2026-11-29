@@ -34,6 +34,8 @@
         case perform(StandardCommand)
         /// The page's session has gone.
         case ended
+        /// One of the app's file calls, which the desktop app runs with its own panels.
+        case files(RemoteFileCall)
 
         package init?(json: String) {
             guard
@@ -63,6 +65,12 @@
             case "closeWindow":
                 guard let window = value as? String, Self.isWindow(window) else { return nil }
                 self = .closeWindow(window)
+            case "files":
+                guard let data = try? JSONSerialization.data(withJSONObject: value),
+                    let call = try? JSONDecoder().decode(RemoteFileCall.self, from: data),
+                    call.isValid
+                else { return nil }
+                self = .files(call)
             case "perform":
                 guard let name = value as? String, let command = StandardCommand(rawValue: name)
                 else { return nil }
@@ -112,7 +120,7 @@
                   const post = \(post);
                   const bridge = {
                     version: 1, platform: \(Self.jsonString(platform)), menus: \(nativeMenus),
-                    windows: true, join: \(joining),
+                    windows: true, files: true, join: \(joining),
                     post: (message) => post(String(message)),
                     receive: undefined,
                   };
@@ -150,6 +158,10 @@
         func bringToFront()
         /// Closes it: its page is told it's leaving, so its session lets it go at once.
         func close()
+        /// Asks for files to open, over it; none when the user cancels.
+        func openPanel(types: [String], allowsMultiple: Bool) async -> [String]
+        /// Asks where to save, over it; `nil` when the user cancels.
+        func savePanel(name: String, types: [String]) async -> String?
     }
 
     /// The windows of a desktop app showing a server's app, and what their pages pass it: the
@@ -163,6 +175,8 @@
         package private(set) var menus: RemoteMenuBar?
         /// The window that's key, if one of the app's is.
         package private(set) var key: Window?
+        /// The files each window's page opened and is saving, made when it first asks.
+        private var files: [ObjectIdentifier: RemoteFiles] = [:]
 
         /// Makes and shows a window that joins the session as `identity`.
         private let makeWindow:
@@ -191,6 +205,7 @@
         /// A window closed.
         package func remove(_ window: Window) {
             windows.removeAll { $0 === window }
+            files[ObjectIdentifier(window)] = nil
             if key === window {
                 key = nil
             }
@@ -250,6 +265,8 @@
                 }
             case .perform(let command):
                 perform(command, window)
+            case .files(let call):
+                self.files(for: window).run(call)
             case .ended:
                 // The session has gone: the windows it opened close, and the first starts
                 // afresh, as its page reloads.
@@ -263,7 +280,24 @@
                     window.identity = .first
                     menus = nil
                 }
+                // The page starts afresh, and its files with it.
+                files[ObjectIdentifier(window)] = nil
             }
+        }
+
+        /// A window's files, which answer its page.
+        private func files(for window: Window) -> RemoteFiles {
+            if let files = files[ObjectIdentifier(window)] { return files }
+            let files = RemoteFiles(
+                openPanel: { [weak window] types, multiple in
+                    await window?.openPanel(types: types, allowsMultiple: multiple) ?? []
+                },
+                savePanel: { [weak window] name, types in
+                    await window?.savePanel(name: name, types: types)
+                },
+                answer: { [weak window] answer in window?.deliver(["fileAnswer": answer]) })
+            self.files[ObjectIdentifier(window)] = files
+            return files
         }
     }
 #endif

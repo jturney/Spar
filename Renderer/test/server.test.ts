@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, mock, test } from "node:test";
 
-import { ServerExtensionSource, type ServerSocket, startServer } from "../src/server.ts";
+import { type DesktopBridge, ServerExtensionSource, type ServerOptions, type ServerSocket, startServer } from "../src/server.ts";
+import type { Value } from "../src/protocol.ts";
 import { FrameBuilder } from "./encode.ts";
 import { serialize, setup } from "./fake-dom.ts";
 
@@ -50,7 +51,7 @@ const token = "0123456789abcdef0123456789abcdef";
 const paragraph = (builder: FrameBuilder, id: number, text: string, before = 0) =>
   builder.create(id, "p").text(id + 1, text).insert(id, id + 1).insert(1, id, before).frame();
 
-async function start(options: { restart?: () => void } = {}) {
+async function start(options: Partial<ServerOptions> = {}) {
   const context = setup();
   const sockets: FakeSocket[] = [];
   const status = { hidden: false } as HTMLElement;
@@ -272,3 +273,67 @@ describe("extensions on a server", () => {
     assert.equal(latest().url, `ws://spar.test/session?session=${token}&received=3`);
   });
 });
+
+describe("files on a server", () => {
+  /** A desktop app's bridge that records what the page posts, and runs its file calls. */
+  function bridge() {
+    const posted: Record<string, unknown>[] = [];
+    const desktop: DesktopBridge = {
+      version: 1,
+      platform: "macOS",
+      menus: false,
+      windows: false,
+      files: true,
+      post: (message) => posted.push(JSON.parse(message) as Record<string, unknown>),
+    };
+    const files = () => posted.filter((message) => "files" in message).map((message) => message["files"]);
+    return { desktop, files, answer: (answer: object) => desktop.receive?.({ fileAnswer: answer }) };
+  }
+
+  /** A frame calling a file method on the root. */
+  const call = (builder: FrameBuilder, method: string, args: Value[]) =>
+    builder.push({ op: "call", node: 1, method: builder.sid(method), args }).frame();
+  const int = (value: number): Value => ({ type: "int", value });
+
+  test("a page in a desktop app hands it the app's file calls, with a chunk's bytes as base64", async () => {
+    const { desktop, files } = bridge();
+    const { latest } = await start({ desktop });
+    const socket = latest();
+    socket.open();
+    socket.control({ session: token });
+    const frames = new FrameBuilder();
+    socket.frame(call(frames, "chooseFiles", [int(1), frames.str("csv"), { type: "bool", value: false }]));
+    socket.frame(call(frames, "writeFile", [int(2), int(9), int(0), { type: "bytes", bytes: new Uint8Array([1, 2, 255]) }]));
+    assert.deepEqual(files(), [
+      { method: "chooseFiles", args: [1, "csv", false] },
+      { method: "writeFile", args: [2, 9, 0, "AQL/"] },
+    ]);
+  });
+
+  test("a read's answer goes to the server uncounted and isn't kept to send again", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { desktop, answer } = bridge();
+    const { latest } = await start({ desktop });
+    const first = latest();
+    first.open();
+    first.control({ session: token });
+    const frames = new FrameBuilder();
+    first.frame(call(frames, "readFile", [int(5), int(1), int(0), int(4)]));
+    answer({ id: 5, bytes: "YWJj" });
+    const reads = (socket: FakeSocket) => socket.sent.filter((message) => message.startsWith('{"fileRead":'));
+    assert.deepEqual(reads(first), [JSON.stringify({ fileRead: JSON.stringify({ id: 5, bytes: "YWJj" }) })]);
+
+    // Dropped: an answer while the page is away is lost, and the session asks again.
+    first.drop();
+    first.frame(call(frames, "readFile", [int(6), int(1), int(4), int(4)]));
+    answer({ id: 6, bytes: "" });
+    t.mock.timers.tick(10);
+    const second = latest();
+    second.open();
+    // The server has both hellos, the desktop app's and the renderer's; the read answers were
+    // never among the page's messages.
+    second.control({ resume: { received: 2 } });
+    assert.deepEqual(second.sent, []);
+  });
+});
+

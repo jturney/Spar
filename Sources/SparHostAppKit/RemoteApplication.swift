@@ -317,6 +317,14 @@
             }
         }
 
+        package func openPanel(types: [String], allowsMultiple: Bool) async -> [String] {
+            await FilePanels.open(over: window, types: types, allowsMultiple: allowsMultiple)
+        }
+
+        package func savePanel(name: String, types: [String]) async -> String? {
+            await FilePanels.save(over: window, name: name, types: types)
+        }
+
         /// Tells the page it's leaving, then runs `done`.
         fileprivate func leave(then done: @escaping @MainActor () -> Void) {
             guard application.policy.isServerPage(webView.url),

@@ -276,6 +276,21 @@
         }
 
         fileprivate func openPanel(types: [String], allowsMultiple: Bool) async -> [String] {
+            await FilePanels.open(over: window, types: types, allowsMultiple: allowsMultiple)
+        }
+
+        fileprivate func savePanel(name: String, types: [String]) async -> String? {
+            await FilePanels.save(over: window, name: name, types: types)
+        }
+    }
+
+    /// The system's panels for choosing files, as sheets over a window.
+    @MainActor
+    enum FilePanels {
+        /// Asks for files to open; none when the user cancels.
+        static func open(over window: NSWindow, types: [String], allowsMultiple: Bool) async
+            -> [String]
+        {
             let panel = NSOpenPanel()
             panel.canChooseFiles = true
             panel.canChooseDirectories = false
@@ -287,7 +302,8 @@
             return response == .OK ? panel.urls.map(\.path) : []
         }
 
-        fileprivate func savePanel(name: String, types: [String]) async -> String? {
+        /// Asks where to save; `nil` when the user cancels.
+        static func save(over window: NSWindow, name: String, types: [String]) async -> String? {
             let panel = NSSavePanel()
             panel.nameFieldStringValue = name
             if !types.isEmpty {

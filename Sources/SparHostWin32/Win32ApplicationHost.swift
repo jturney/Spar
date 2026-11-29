@@ -336,36 +336,17 @@
         /// Asks for files to open, in the system's dialog over this window; none when the user
         /// cancels.
         package func openPanel(types: [String], allowsMultiple: Bool) -> [String] {
-            showFileDialog(save: false, multiple: allowsMultiple, types: types, name: "")
+            Win32FileDialogs.show(
+                over: handle, save: false, multiple: allowsMultiple, types: types, name: "")
         }
 
         /// Asks where to save, in the system's dialog over this window; `nil` when the user
         /// cancels.
         package func savePanel(name: String, types: [String]) -> String? {
-            showFileDialog(save: true, multiple: false, types: types, name: name).first
-        }
-
-        /// Shows a file dialog, which runs its own message loop until the user answers.
-        private func showFileDialog(save: Bool, multiple: Bool, types: [String], name: String)
-            -> [String]
-        {
-            let suffixes = types.map { $0.hasPrefix(".") ? String($0.dropFirst()) : $0 }
-            let filterName = suffixes.map { "*.\($0)" }.joined(separator: ", ")
-            var paths: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?
-            let count = withCStrings(suffixes) { pointers in
-                spar_file_dialog(
-                    handle, save ? 1 : 0, multiple ? 1 : 0, pointers, Int32(suffixes.count),
-                    filterName, name, &paths)
-            }
-            guard count > 0, let paths else {
-                if count < 0 {
-                    FileHandle.standardError.write(
-                        Data("[Spar] error: \(String(cString: spar_wv2_error()))\n".utf8))
-                }
-                return []
-            }
-            defer { spar_free_strings(paths, count) }
-            return (0..<Int(count)).compactMap { paths[$0].map { String(cString: $0) } }
+            Win32FileDialogs.show(
+                over: handle, save: true, multiple: false, types: types, name: name
+            )
+            .first
         }
 
         /// Makes this the window a menu bar follows: its focused values, history and tools.
@@ -488,5 +469,34 @@
                 .environment(\.saveFile, files.1)
         }
         return wrap(content)
+    }
+
+    /// The system's file dialogs, over a window.
+    @MainActor
+    enum Win32FileDialogs {
+        /// Shows a file dialog over the window `handle`, which runs its own message loop until
+        /// the user answers.
+        static func show(
+            over handle: UnsafeMutableRawPointer, save: Bool, multiple: Bool, types: [String],
+            name: String
+        ) -> [String] {
+            let suffixes = types.map { $0.hasPrefix(".") ? String($0.dropFirst()) : $0 }
+            let filterName = suffixes.map { "*.\($0)" }.joined(separator: ", ")
+            var paths: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?
+            let count = withCStrings(suffixes) { pointers in
+                spar_file_dialog(
+                    handle, save ? 1 : 0, multiple ? 1 : 0, pointers, Int32(suffixes.count),
+                    filterName, name, &paths)
+            }
+            guard count > 0, let paths else {
+                if count < 0 {
+                    FileHandle.standardError.write(
+                        Data("[Spar] error: \(String(cString: spar_wv2_error()))\n".utf8))
+                }
+                return []
+            }
+            defer { spar_free_strings(paths, count) }
+            return (0..<Int(count)).compactMap { paths[$0].map { String(cString: $0) } }
+        }
     }
 #endif

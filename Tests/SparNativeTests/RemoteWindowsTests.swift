@@ -11,6 +11,9 @@
         var delivered: [[String: Any]] = []
         var broughtToFront = 0
         var isClosed = false
+        /// What its panels answer: the files chosen to open, and where to save.
+        var chosen: [String] = []
+        var saveTo: String?
 
         init(_ identity: RemoteWindowIdentity) {
             self.identity = identity
@@ -19,6 +22,27 @@
         func deliver(_ message: [String: Any]) { delivered.append(message) }
         func bringToFront() { broughtToFront += 1 }
         func close() { isClosed = true }
+        func openPanel(types: [String], allowsMultiple: Bool) async -> [String] { chosen }
+        func savePanel(name: String, types: [String]) async -> String? { saveTo }
+
+        /// The file answers its page was given, as JSON text, in order.
+        var fileAnswers: [String] {
+            delivered.compactMap { message in
+                guard let answer = message["fileAnswer"] else { return nil }
+                return String(
+                    decoding: (try? JSONSerialization.data(
+                        withJSONObject: answer, options: .sortedKeys)) ?? Data(), as: UTF8.self)
+            }
+        }
+
+        /// Waits until its page has had `count` file answers, as the files are read and written
+        /// off the main actor.
+        func waitForFileAnswers(_ count: Int) async {
+            for _ in 0..<2000 where fileAnswers.count < count {
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+            #expect(fileAnswers.count >= count, "waiting for \(count) file answers")
+        }
 
         /// What the window's page was told, as JSON text, for comparing.
         var told: [String] {
@@ -65,6 +89,12 @@
             #expect(try message(#"{"closeWindow":"3"}"#) == .closeWindow("3"))
             #expect(try message(#"{"perform":"cut"}"#) == .perform(.cut))
             #expect(
+                try message(#"{"files":{"method":"chooseFiles","args":[1,"csv,txt",true]}}"#)
+                    == .files(
+                        RemoteFileCall(
+                            method: "chooseFiles", args: [.int(1), .string("csv,txt"), .bool(true)])
+                    ))
+            #expect(
                 try message(
                     #"{"openWindow":{"window":"2","group":"Int","title":"Note","session":"\#(Self.token)"}}"#
                 )
@@ -80,6 +110,9 @@
                 #"{"openWindow":{"window":"2","group":"g","title":"t","session":"short"}}"#,
                 #"{"openWindow":{"window":"x","group":"g","title":"t","session":"\#(Self.token)"}}"#,
                 #"{"ready":true,"ended":true}"#,
+                #"{"files":{"method":"readFile","args":[1,2,3]}}"#,
+                #"{"files":{"method":"writeFile","args":[1,2,0,[1,2]]}}"#,
+                #"{"files":{"method":"launch","args":[]}}"#,
             ] {
                 #expect(RemoteBridgeMessage(json: json) == nil, "\(json)")
             }
@@ -157,6 +190,91 @@
             #expect(shell.drawn.map(\.version) == [5, 1])
         }
 
+        private func files(_ method: String, _ args: [RemoteFileCall.Argument])
+            -> RemoteBridgeMessage
+        {
+            .files(RemoteFileCall(method: method, args: args))
+        }
+
+        @Test func aPageReadsAFileItsUserChoseInThePanelASliceAtATime() async throws {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+                "spar-remote-files-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let log = folder.appendingPathComponent("log.csv")
+            try Data("a,b\n1,2\n".utf8).write(to: log)
+
+            let shell = Shell()
+            shell.first.chosen = [log.path]
+            shell.windows.received(
+                files("chooseFiles", [.int(1), .string("csv"), .bool(false)]), from: shell.first)
+            await shell.first.waitForFileAnswers(1)
+            #expect(
+                shell.first.fileAnswers == [
+                    #"{"files":[{"file":1,"name":"log.csv","size":8}],"id":1}"#
+                ])
+
+            shell.windows.received(
+                files("readFile", [.int(2), .int(1), .int(4), .int(100)]), from: shell.first)
+            await shell.first.waitForFileAnswers(2)
+            // "1,2\n"
+            #expect(shell.first.fileAnswers.last == #"{"bytes":"MSwyCg==","id":2}"#)
+
+            // Once let go, it can't be read.
+            shell.windows.received(files("releaseFile", [.int(1)]), from: shell.first)
+            shell.windows.received(
+                files("readFile", [.int(3), .int(1), .int(0), .int(4)]), from: shell.first)
+            await shell.first.waitForFileAnswers(3)
+            #expect(shell.first.fileAnswers.last == #"{"error":"the file isn't open","id":3}"#)
+        }
+
+        @Test func aPageSavesAFileInOrderTakingAChunkThatCameTwiceOnce() async throws {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+                "spar-remote-files-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let notes = folder.appendingPathComponent("notes.txt")
+
+            let shell = Shell()
+            shell.first.saveTo = notes.path
+            shell.windows.received(
+                files("saveFile", [.int(1), .string("x.txt"), .string("txt")]), from: shell.first)
+            await shell.first.waitForFileAnswers(1)
+            #expect(shell.first.fileAnswers == [#"{"id":1,"name":"notes.txt"}"#])
+
+            // "ab", "cd", then "ab" again, as after a reconnect, then a chunk past a gap.
+            for (id, offset, chunk) in [
+                (2, 0, "YWI="), (3, 2, "Y2Q="), (4, 0, "YWI="), (5, 9, "eg=="),
+            ] {
+                shell.windows.received(
+                    files("writeFile", [.int(id), .int(1), .int(offset), .string(chunk)]),
+                    from: shell.first)
+            }
+            await shell.first.waitForFileAnswers(5)
+            let writes = Set(shell.first.fileAnswers.dropFirst())
+            #expect(writes.contains(#"{"id":2}"#))
+            #expect(writes.contains(#"{"id":3}"#))
+            #expect(writes.contains(#"{"id":4}"#))
+            #expect(
+                writes.contains(
+                    #"{"error":"the file can't be written: a chunk at 9 came, at 4 was next","id":5}"#
+                ))
+            // Nothing is there until it's finished.
+            #expect(!FileManager.default.fileExists(atPath: notes.path))
+
+            shell.windows.received(files("finishFile", [.int(6), .int(1)]), from: shell.first)
+            await shell.first.waitForFileAnswers(6)
+            #expect(shell.first.fileAnswers.last == #"{"id":6}"#)
+            #expect(try String(contentsOf: notes, encoding: .utf8) == "abcd")
+
+            // A save the user cancelled in the panel answers with no name.
+            shell.first.saveTo = nil
+            shell.windows.received(
+                files("saveFile", [.int(7), .string(""), .string("")]), from: shell.first)
+            await shell.first.waitForFileAnswers(7)
+            #expect(shell.first.fileAnswers.last == #"{"id":7}"#)
+        }
+
         @Test func theBridgeIsOnlyForTheServersOwnTopFrame() {
             let policy = RemotePolicy(server: URL(string: "https://stations.example/")!)
             let script = policy.bridgeScript(
@@ -168,6 +286,8 @@
                     #"if (window.top !== window || location.origin !== "https://stations.example") return;"#
                 ))
             #expect(script.contains(#"join: {"session":"\#(Self.token)","window":"3"}"#))
+            // The desktop app opens and saves the app's files with its own panels.
+            #expect(script.contains("files: true"))
             #expect(policy.isServerPage(URL(string: "https://stations.example/a")))
             #expect(!policy.isServerPage(URL(string: "https://login.example/")))
             #expect(!policy.isServerPage(URL(string: "http://stations.example/")))

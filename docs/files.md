@@ -67,12 +67,17 @@ A browser shows a file chooser or save picker only soon after the user does some
 
 ## On a server
 
-Not done yet: in a server's session, `openFiles` and `saveFile` report a warning and return nothing.
-They come next, through the browser's chooser and downloads, and through a desktop app's panels for a server's app (`docs/server.md`).
+A server's session opens and saves files through its page as the browser's Wasm does: with the browser's chooser and save picker, or a download, or, for a page in a desktop app, with the desktop app's own panels, which read and write the files on the user's machine (`docs/server.md`, "Desktop apps on a server").
+The file's bytes cross the network a chunk at a time, as the app asks for them, so the server holds no more of a file than the app does.
+
+- A read's answer can be large, so the page doesn't keep it to send again after a dropped connection; when the page comes back, the session asks again for each read still unanswered.
+- A save's chunks travel with the session's frames, which the server replays after a drop, and each says where it goes, so a chunk that arrives twice is written once.
+- `SparServer.Limits` caps how fast a session reads (`fileBytesPerSecond`; its reads wait once it's past the rate) and how many files it holds at once (`openFiles`; the app gets no more until it lets one go).
 
 ## Tests
 
-`Tests/SparRuntimeTests/PageFilesTests.swift` plays the page for a runtime: reads pulled a slice at a time, a save that keeps four chunks on their way and waits for the page, failures, and cancelling.
+`Tests/SparRuntimeTests/PageFilesTests.swift` plays the page for a runtime: reads pulled a slice at a time, a save that keeps four chunks on their way and waits for the page, failures, cancelling, reads asked for again, the open-file limit and the read rate.
+`Renderer/browser/server-files.spec.ts` and `Tests/SparNativeTests/RemoteWindowsTests.swift` test files on a server (`docs/server.md`, "Tests").
 `Renderer/browser/examples.spec.ts` opens a file in FormDemo through the browser's chooser, in Chromium and WebKit, and saves one through a stand-in save picker and as a download.
 `Tests/SparNativeTests/LocalFilesTests.swift` reads a file in chunks, bounds `data(upTo:)`, and checks that a save appears only once it's finished, that a cancelled or failed one leaves what was there, and that saving at once writes and finishes.
 The Linux and Windows hosts' dialog tests read a file and write one in pieces through their real dialogs.

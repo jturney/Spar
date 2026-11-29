@@ -119,6 +119,8 @@ A client turned away gets a reason, which the page shows in place of "Reconnecti
 | `sessions` | 500 | Another session is refused. |
 | `idleTime` | 30 minutes without a message from the page | The session ends, and the page starts a new one. |
 | `memoryPerSession` | 1 GiB resident | The session ends. The supervisor checks every 5 seconds. |
+| `fileBytesPerSecond` | 8 MiB a second | The session's reads of the user's files wait. A page that sends more than twice that at once, and a message, ends its session: it's sending what the session didn't ask for. |
+| `openFiles` | 32 | The app opens or saves no more files until it lets one go: `openFiles` and `saveFile` return nothing, and the session reports a warning. Chosen files past the limit are let go at once. |
 
 The memory limit is on resident memory, read from `/proc` on Linux and the process's task information on macOS, rather than an address-space limit, since Swift reserves much more address space than it uses.
 
@@ -183,6 +185,9 @@ The session then behaves as the desktop hosts do:
   A session opens at most 20 windows.
 - **Closing a window** tells its page it's leaving first, so the session lets the window go at once; quitting the app does the same for every window, and the session ends with its last window.
   When the session has gone, the windows it opened close, and the first starts a new session.
+- **Files open and save with the desktop app's panels.** The bridge says `files: true`, and the page hands it the app's file calls (`docs/protocol.md`, "Files") as `{"files":{"method","args"}}`, with a chunk's bytes as base64.
+  The desktop app shows its own panels over the window, reads and writes the files on the user's machine with the code a desktop app's own files use (`docs/files.md`), and hands the page each answer as `{"fileAnswer":<answer>}`, which goes on to the session as the browser's would.
+  A save is written into a hidden file beside the destination, which takes its place only when it's finished.
 
 WebKitGTK and WebView2 don't say which frame posted to the bridge, so the Linux and Windows apps hear it only while the web view shows the server's page; the server's page has no frames, and the bridge is given only to the top frame.
 macOS checks the frame and its origin as well.
@@ -247,7 +252,6 @@ Restarting a server ends its sessions; their pages start new ones when it's back
 
 - **Security review:** don't put real client data behind a server until it has been through one, and an external penetration test.
 - **TLS:** the server speaks plain HTTP; put it behind a reverse proxy that terminates TLS.
-- **File panels in desktop apps on a server:** `openPanel` and `savePanel` report a warning and return nothing, as in a browser.
 
 ## Tests
 
@@ -256,8 +260,10 @@ It also cuts the connection mid-session (`browser/server.spec.ts`): the user's c
 The desktop hosts test a remote app against the fixture server: `RemoteApplicationTests` on macOS, `GtkRemoteTests` on Linux and `aRemoteAppShowsTheServersPage` on Windows, which serves a static page with Python's `http.server`, since SparServer doesn't run on Windows.
 Each also checks the session's menus and windows: the macOS and Linux tests against the fixture server's Fixture menu and note windows, and `aRemoteAppOpensTheWindowsItsPageAsksFor` on Windows through the bridge of a static page.
 `browser/server-desktop.spec.ts` stands in for a desktop app's bridge in Chromium and WebKit.
+`browser/server-files.spec.ts` opens a file on the fixture server through the browser's chooser, which the session reads 4 bytes at a time, also when the connection drops under a read's answer; saves one through a stand-in save picker; and opens and saves through a stand-in desktop app's bridge.
+`Tests/SparNativeTests/RemoteWindowsTests.swift` runs a page's file calls through a desktop app's files, with stand-in panels and real files.
 `browser/server-extensions.spec.ts` opens Atlas on `AtlasServer`, whose Stamps card comes from a helper on the server, and stamps it, before and after a dropped connection.
-`server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, joining a window the session never opened or another user's, messages that aren't the renderer's, binary and oversized messages, floods, too many sessions, idle and oversized sessions, signing out, and reauthentication; and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
+`server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, joining a window the session never opened or another user's, messages that aren't the renderer's, binary and oversized messages, floods, read answers nobody asked for and floods of them, too many sessions, idle and oversized sessions, signing out, and reauthentication; and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
 Build the servers first, with `swift build --product <Server>` for `WorkspaceServer`, `AtlasServer` and `ServerFixture`, and the signed Stamps bundle with `scripts/server-extensions.sh .build/server-extensions Stamps=stamps:card`; `SPAR_SERVER_EXTENSIONS` names another folder of them.
 `SPAR_SERVER_BIN` names the folder the servers are in, by default the debug build's.
 CI's Server job runs it against a debug build from the Linux job, with Swift's runtime linked in, on a machine with no GTK or WebKitGTK.

@@ -2477,7 +2477,7 @@ var FILE_CALLS = {
   readFile: ["int", "int", "int", "int"],
   releaseFile: ["int"],
   saveFile: ["int", "string", "string"],
-  writeFile: ["int", "int", "bytes"],
+  writeFile: ["int", "int", "int", "bytes"],
   finishFile: ["int", "int"],
   cancelFile: ["int"]
 };
@@ -2487,11 +2487,30 @@ var PageFiles = class {
   opened = /* @__PURE__ */ new Map();
   nextFile = 1;
   saves = /* @__PURE__ */ new Map();
-  constructor(root) {
+  options;
+  /** How many answers each read still has coming: a read Swift asked for again has two. */
+  reads = /* @__PURE__ */ new Map();
+  constructor(root, options = {}) {
     this.root = root;
+    this.options = options;
+    if (options.host !== void 0) {
+      options.host.answer = (answer) => this.answer(answer);
+    }
   }
   /** Runs a file call whose arguments the renderer has checked. */
   call(method, args) {
+    if (method === "readFile") {
+      const id = args[0];
+      this.reads.set(id, (this.reads.get(id) ?? 0) + 1);
+    }
+    const host = this.options.host;
+    if (host !== void 0) {
+      host.call(
+        method,
+        args.map((arg) => arg instanceof Uint8Array ? base64(arg) : arg)
+      );
+      return;
+    }
     switch (method) {
       case "chooseFiles":
         this.choose(args[0], args[1], args[2]);
@@ -2506,7 +2525,7 @@ var PageFiles = class {
         void this.save(args[0], args[1], args[2]);
         return;
       case "writeFile":
-        void this.write(args[0], args[1], args[2]);
+        void this.write(args[0], args[1], args[2], args[3]);
         return;
       case "finishFile":
         void this.finish(args[0], args[1]);
@@ -2516,8 +2535,21 @@ var PageFiles = class {
         return;
     }
   }
-  /** Answers a call, as a `sparfile` event on the root. */
+  /** Answers a call: a read the way the options say, and the rest as a `sparfile` event on the root. */
   answer(answer) {
+    const id = answer["id"];
+    const reads = typeof id === "number" ? this.reads.get(id) : void 0;
+    if (typeof id === "number" && reads !== void 0) {
+      if (reads > 1) {
+        this.reads.set(id, reads - 1);
+      } else {
+        this.reads.delete(id);
+      }
+      if (this.options.answerRead !== void 0) {
+        this.options.answerRead(JSON.stringify(answer));
+        return;
+      }
+    }
     const event = new (this.root.ownerDocument.defaultView?.CustomEvent ?? CustomEvent)("sparfile", {
       detail: JSON.stringify(answer)
     });
@@ -2577,7 +2609,7 @@ var PageFiles = class {
   async save(id, suggestedName, types) {
     const picker = this.root.ownerDocument.defaultView?.showSaveFilePicker;
     if (picker === void 0) {
-      this.saves.set(id, { kind: "download", name: suggestedName || "download", chunks: [] });
+      this.saves.set(id, { kind: "download", name: suggestedName || "download", chunks: [], written: 0 });
       this.answer({ id, name: suggestedName || "download" });
       return;
     }
@@ -2587,18 +2619,28 @@ var PageFiles = class {
         suggestedName,
         ...extensions.length === 0 ? {} : { types: [{ accept: { "application/octet-stream": extensions.map((type) => `.${type}`) } }] }
       });
-      this.saves.set(id, { kind: "stream", writable: await handle.createWritable() });
+      this.saves.set(id, { kind: "stream", writable: await handle.createWritable(), written: 0 });
       this.answer({ id, name: handle.name });
     } catch {
       this.answer({ id });
     }
   }
-  async write(id, save, bytes) {
+  /** Writes a chunk at `offset`: one that came before is taken once, and one out of order fails. */
+  async write(id, save, offset, bytes) {
     const destination = this.saves.get(save);
     if (destination === void 0) {
       this.answer({ id, error: "the file isn't being saved" });
       return;
     }
+    if (offset + bytes.length <= destination.written) {
+      this.answer({ id });
+      return;
+    }
+    if (offset !== destination.written) {
+      this.answer({ id, error: `the file can't be written: a chunk at ${offset} came, at ${destination.written} was next` });
+      return;
+    }
+    destination.written += bytes.length;
     try {
       if (destination.kind === "stream") {
         await destination.writable.write(bytes);
@@ -3395,8 +3437,10 @@ var Session = class {
   menus;
   /** The files the app opens and saves through the page, made when it first asks. */
   files;
-  constructor(root, send, registry, embedding, slots) {
+  fileOptions;
+  constructor(root, send, registry, embedding, slots, files) {
     this.document = root.ownerDocument;
+    this.fileOptions = files;
     this.send = send;
     this.registry = registry;
     this.embedding = embedding;
@@ -3748,7 +3792,7 @@ var Session = class {
           return;
         }
         if (FILE_METHODS.has(this.string(op.method))) {
-          this.files ??= new PageFiles(element);
+          this.files ??= new PageFiles(element, this.fileOptions);
           this.files.call(this.string(op.method), args);
           return;
         }
@@ -4451,7 +4495,7 @@ var Renderer = class {
     this.instance = options.instance;
     options.root.classList.add("spar-root");
     const embedding = options.instance === void 0 ? void 0 : { emit: options.instance.emit };
-    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots);
+    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots, options.files);
   }
   /** Sends the `hello` message Swift waits for before sending patches. */
   start() {

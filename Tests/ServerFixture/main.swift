@@ -3,7 +3,8 @@
 //
 //   ServerFixture --port <n> [--reconnect-window <s>] [--rate <n>] [--burst <n>]
 //       [--sessions-per-user <n>] [--sessions <n>] [--idle <s>] [--memory <bytes>]
-//       [--message-size <bytes>] [--reauthenticate <s>] [--signed-out <file>]
+//       [--message-size <bytes>] [--file-rate <bytes>] [--open-files <n>]
+//       [--reauthenticate <s>] [--signed-out <file>]
 //       [--allowed-origin <origin>] [--extensions <folder>] [--open]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
@@ -12,6 +13,9 @@
 // For a desktop app showing it (Renderer/browser/server-desktop.spec.ts), it has a Fixture menu
 // whose commands change a model every window shares and follow the frontmost window, and a group
 // of note windows that the main window opens by number and each note closes itself.
+//
+// Its files (Renderer/browser/server-files.spec.ts) open and save through the page: a file opened
+// is read 4 bytes at a time, so even a short one takes many reads.
 
 import Foundation
 import SparApp
@@ -67,6 +71,54 @@ struct NoteView: View {
     }
 }
 
+struct FixtureFiles: View {
+    @Environment(\.openFiles) private var openFiles
+    @Environment(\.saveFile) private var saveFile
+    @State private var opened = "Nothing opened"
+    @State private var saved = "Nothing saved"
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Button("Open file") { Task { await open() } }
+            Text(opened)
+            Button("Save file") { Task { await save() } }
+            Text(saved)
+        }
+    }
+
+    private func open() async {
+        guard let file = await openFiles(types: ["txt"]).first else {
+            opened = "Nothing opened"
+            return
+        }
+        var bytes: [UInt8] = []
+        do {
+            for try await chunk in file.bytes(chunkSize: 4) {
+                bytes += chunk
+            }
+            opened = "Opened \(file.name): \(String(decoding: bytes, as: UTF8.self))"
+        } catch {
+            opened = "\(file.name) couldn't be read: \(error)"
+        }
+    }
+
+    private func save() async {
+        guard let destination = await saveFile(suggestedName: "Notes.txt", types: ["txt"]) else {
+            saved = "Nothing saved"
+            return
+        }
+        do {
+            for piece in ["one ", "two ", "three"] {
+                try await destination.write(Array(piece.utf8))
+            }
+            try await destination.finish()
+            saved = "Saved \(destination.name)"
+        } catch {
+            saved = "\(destination.name) couldn't be saved: \(error)"
+        }
+    }
+}
+
 struct FixtureView: View {
     @Environment(\.serverSession) private var session
     @Environment(\.openWindow) private var openWindow
@@ -84,6 +136,7 @@ struct FixtureView: View {
             Text("Shared \(FixtureModel.current.shared)")
             Button("Open note 1") { openWindow(value: 1) }
             Button("Open note 2") { openWindow(value: 2) }
+            FixtureFiles()
         }
         .focusedSceneValue(\.fixtureWindow, "Main")
     }
@@ -116,6 +169,8 @@ limits.sessions = number("--sessions") ?? limits.sessions
 limits.idleTime = number("--idle").map { .seconds($0) } ?? limits.idleTime
 limits.memoryPerSession = number("--memory") ?? limits.memoryPerSession
 limits.messageSize = number("--message-size") ?? limits.messageSize
+limits.fileBytesPerSecond = number("--file-rate") ?? limits.fileBytesPerSecond
+limits.openFiles = number("--open-files") ?? limits.openFiles
 
 let signedOut = value("--signed-out")
 let authenticate: SparServer.Authenticate = { request in

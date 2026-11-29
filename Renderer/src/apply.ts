@@ -8,7 +8,7 @@
 import { eventMessage, type InputState } from "./events.ts";
 import { type Op, ProtocolError, type Value } from "./protocol.ts";
 import { Menus } from "./menus.ts";
-import { FILE_CALLS, PageFiles } from "./files.ts";
+import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
 import { Motion } from "./motion.ts";
 import { LayoutOverlay } from "./overlay.ts";
 import { type PluginRegistry, pluginTag } from "./registry.ts";
@@ -183,6 +183,7 @@ export class Session {
   private readonly menus: Menus;
   /** The files the app opens and saves through the page, made when it first asks. */
   private files: PageFiles | undefined;
+  private readonly fileOptions: FileOptions | undefined;
 
   constructor(
     root: Element,
@@ -190,8 +191,10 @@ export class Session {
     registry: PluginRegistry,
     embedding?: Embedding,
     slots?: SlotObserver,
+    files?: FileOptions,
   ) {
     this.document = root.ownerDocument;
+    this.fileOptions = files;
     this.send = send;
     this.registry = registry;
     this.embedding = embedding;
@@ -576,7 +579,7 @@ export class Session {
           return;
         }
         if (FILE_METHODS.has(this.string(op.method))) {
-          this.files ??= new PageFiles(element);
+          this.files ??= new PageFiles(element, this.fileOptions);
           this.files.call(this.string(op.method), args);
           return;
         }

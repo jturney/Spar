@@ -103,6 +103,9 @@
             /// The request the client's latest connection opened with, for reauthentication.
             var request: ServerRequest
             var rate: MessageRate
+            /// The bytes of read answers the pages may send, which a page that sends more than its
+            /// session asked for runs out of.
+            var fileBytes: MessageRate
         }
 
         private let state: NIOLockedValueBox<State>
@@ -126,7 +129,13 @@
                     windows: [Self.firstWindow: Link(log: ReplayLog(byteLimit: replayLimit))],
                     request: request,
                     rate: MessageRate(
-                        perSecond: limits.messagesPerSecond, burst: limits.messageBurst)))
+                        perSecond: limits.messagesPerSecond, burst: limits.messageBurst),
+                    // The session asks for a second's worth at most, and may ask again for what a
+                    // dropped connection lost: twice that, and one more answer, is never an
+                    // honest page's.
+                    fileBytes: MessageRate(
+                        perSecond: limits.fileBytesPerSecond,
+                        burst: 2 * limits.fileBytesPerSecond + limits.messageSize)))
             let process = Process()
             process.executableURL = launcher.executable
             process.arguments = launcher.arguments
@@ -265,6 +274,14 @@
                 return (true, link.channel)
             }
             previous?.close(promise: nil)
+            if attached {
+                // Read answers aren't replayed: the session asks again for those still missing.
+                let record = HelperRecord.info(#"{"windowReturned":"\#(window)"}"#).encoded
+                let input = self.input
+                writes.async {
+                    try? input.write(contentsOf: record)
+                }
+            }
             return attached
         }
 
@@ -309,12 +326,20 @@
         }
 
         /// Sends a message from a window's page to the session; `false`, sending nothing, if the
-        /// client's pages have sent more than their rate allows.
+        /// client's pages have sent more than their rate allows. A read's answer isn't counted
+        /// among the page's messages, which the page doesn't keep to send again, but its bytes
+        /// are counted against the file rate.
         func receive(_ message: String, from window: String) -> Bool {
+            let isFileRead = PageMessage.isFileRead(message)
             let allowed = state.withLockedValue { state in
                 guard state.windows[window] != nil else { return true }
-                guard state.rate.take(at: .now()) else { return false }
-                state.windows[window]?.received += 1
+                let now = NIODeadline.now()
+                guard state.rate.take(at: now) else { return false }
+                if isFileRead {
+                    guard state.fileBytes.take(message.utf8.count, at: now) else { return false }
+                } else {
+                    state.windows[window]?.received += 1
+                }
                 state.lastActive = .now()
                 return true
             }
@@ -415,15 +440,15 @@
             tokens = Double(burst)
         }
 
-        /// Takes one message's worth, if there is one, at `now`.
-        mutating func take(at now: NIODeadline) -> Bool {
+        /// Takes `count` messages' worth, if there's that much, at `now`.
+        mutating func take(_ count: Int = 1, at now: NIODeadline) -> Bool {
             if let refilled {
                 let seconds = Double((now - refilled).nanoseconds) / 1_000_000_000
                 tokens = min(Double(burst), tokens + seconds * Double(perSecond))
             }
             refilled = now
-            guard tokens >= 1 else { return false }
-            tokens -= 1
+            guard tokens >= Double(count) else { return false }
+            tokens -= Double(count)
             return true
         }
     }

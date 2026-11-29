@@ -278,6 +278,18 @@
             spar_win_close(handle)
         }
 
+        package func openPanel(types: [String], allowsMultiple: Bool) async -> [String] {
+            Win32FileDialogs.show(
+                over: handle, save: false, multiple: allowsMultiple, types: types, name: "")
+        }
+
+        package func savePanel(name: String, types: [String]) async -> String? {
+            Win32FileDialogs.show(
+                over: handle, save: true, multiple: false, types: types, name: name
+            )
+            .first
+        }
+
         /// Destroys the window at once, without its page leaving.
         fileprivate func destroy() {
             guard !isClosed else { return }

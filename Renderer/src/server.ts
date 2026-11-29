@@ -6,6 +6,7 @@ import {
   parseInfo,
   Switchboard,
 } from "./extensions.ts";
+import type { FileHost } from "./files.ts";
 import { Renderer } from "./renderer.ts";
 
 /** The part of a WebSocket the transport uses, so tests can stand in for one. */
@@ -32,6 +33,8 @@ export interface DesktopBridge {
   readonly menus: boolean;
   /** Whether it opens more windows when the session asks. */
   readonly windows: boolean;
+  /** Whether it opens and saves the app's files with its own panels, as `files.ts` describes. */
+  readonly files?: boolean;
   /** For a window the session opened, the session and window the page joins. */
   readonly join?: { readonly session: string; readonly window: string };
   /** Sends the desktop app a message, as JSON text. */
@@ -201,6 +204,8 @@ export class ServerConnection {
   private readonly desktop: DesktopBridge | undefined;
   /** The session's window this page is: the first, or one the session opened. */
   private readonly window: string;
+  /** The desktop app's panels and files, when it offers them. */
+  private readonly fileHost: FileHost | undefined;
 
   constructor(options: ServerOptions & { plugins: Record<string, string> }) {
     this.options = options;
@@ -209,11 +214,22 @@ export class ServerConnection {
     this.desktop = desktop?.version === 1 ? desktop : undefined;
     this.window = this.desktop?.join?.window ?? "1";
     this.extensions = new ServerExtensionSource((message) => this.send(message));
+    const desktopFiles = this.desktop?.files === true ? this.desktop : undefined;
+    this.fileHost =
+      desktopFiles === undefined
+        ? undefined
+        : { call: (method, args) => desktopFiles.post(JSON.stringify({ files: { method, args } })) };
     this.renderer = new Renderer({
       root: options.root,
       send: (message) => this.send(message),
       plugins: options.plugins,
       slots: new Switchboard(this.extensions),
+      files: {
+        // A read's answer can be large, and Swift asks again for one lost with the connection, so
+        // it isn't kept to send again (docs/server.md, "Files").
+        answerRead: (answer) => this.sendUncounted(JSON.stringify({ fileRead: answer })),
+        ...(this.fileHost === undefined ? {} : { host: this.fileHost }),
+      },
     });
     this.status = options.status ?? statusElement(options.root.ownerDocument);
     this.status.hidden = true;
@@ -336,6 +352,8 @@ export class ServerConnection {
       this.send(JSON.stringify({ desktop: { key: fields["key"] } }));
     } else if (typeof fields["command"] === "string") {
       this.send(JSON.stringify({ desktop: { command: fields["command"] } }));
+    } else if (typeof fields["fileAnswer"] === "object" && fields["fileAnswer"] !== null) {
+      this.fileHost?.answer?.(fields["fileAnswer"] as Record<string, unknown>);
     } else if (fields["leaving"] === true) {
       // The desktop app is closing the window: the page leaves on purpose, so the session lets
       // the window go at once.
@@ -379,6 +397,13 @@ export class ServerConnection {
     if (this.kept.length > keptMessages) {
       this.kept.shift();
     }
+    if (this.isLive) {
+      this.socket?.send(message);
+    }
+  }
+
+  /** Sends a message the server doesn't count, and the page doesn't keep: dropped while the page isn't live. */
+  private sendUncounted(message: string): void {
     if (this.isLive) {
       this.socket?.send(message);
     }

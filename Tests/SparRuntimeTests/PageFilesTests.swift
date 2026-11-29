@@ -103,7 +103,9 @@ import Testing
         let writes = page.calls.filter { $0.method == "writeFile" }
         #expect(writes.count == 4)
         #expect(written == 4)
-        #expect(writes.first?.arguments.dropFirst() == [.int(Int64(save)), .bytes([0])])
+        #expect(writes.first?.arguments.dropFirst() == [.int(Int64(save)), .int(0), .bytes([0])])
+        // Each chunk says where it goes.
+        #expect(writes.last?.arguments.dropFirst() == [.int(Int64(save)), .int(3), .bytes([3])])
 
         // The page takes the first: the fifth goes; then the rest.
         let first = try #require(
@@ -162,6 +164,87 @@ import Testing
         #expect(page.calls.last?.method == "cancelFile")
         #expect(page.calls.last?.arguments == [.int(Int64(save))])
         await #expect(throws: FileError.self) { try await destination.write([1]) }
+    }
+
+    @Test func readsStillUnansweredAreAskedForAgainAndAnAnswerThatComesTwiceIsIgnored() async throws {
+        let page = Page()
+        let (openFiles, _) = page.files.actions
+        let opening = Task { await openFiles(types: [], allowsMultiple: false) }
+        await calls(1, on: page)
+        page.answer(
+            #"{"id":\#(try #require(page.id(of: "chooseFiles"))),"files":[{"file":4,"name":"a"}]}"#)
+        let file = try #require(await opening.value.first)
+        let reading = Task { try await file.data(upTo: 10) }
+        await calls(2, on: page)
+        let read = try #require(page.id(of: "readFile"))
+        let asked = page.calls.last?.arguments
+
+        // The page came back: the read goes again, with the same id.
+        page.files.askAgain()
+        #expect(page.calls.count == 3)
+        #expect(page.calls.last?.method == "readFile")
+        #expect(page.calls.last?.arguments == asked)
+        page.answer(#"{"id":\#(read),"bytes":"YQ=="}"#)
+        page.answer(#"{"id":\#(read),"bytes":"YQ=="}"#)
+        await calls(4, on: page)
+        page.answer(#"{"id":\#(try #require(page.id(of: "readFile"))),"bytes":""}"#)
+        #expect(try await reading.value == Array("a".utf8))
+        // Nothing is left to ask for.
+        page.files.askAgain()
+        #expect(page.calls.count == 4)
+    }
+
+    @Test func pastTheOpenFileLimitTheAppGetsNoMoreAndThePageLetsTheRestGo() async throws {
+        let page = Page()
+        var reports: [String] = []
+        page.files.limits = PageFiles.Limits(openFiles: 2, bytesPerSecond: 1 << 20)
+        page.files.report = { reports.append($0) }
+        let (openFiles, saveFile) = page.files.actions
+        let opening = Task { await openFiles(types: [], allowsMultiple: true) }
+        await calls(1, on: page)
+        page.answer(
+            #"{"id":\#(try #require(page.id(of: "chooseFiles"))),"files":[{"file":1,"name":"a"},{"file":2,"name":"b"},{"file":3,"name":"c"}]}"#
+        )
+        let files = await opening.value
+        #expect(files.map(\.name) == ["a", "b"])
+        #expect(page.calls.last?.method == "releaseFile")
+        #expect(page.calls.last?.arguments == [.int(3)])
+        #expect(reports == ["c wasn't opened: the app has 2 files open"])
+
+        // Neither another file nor a save, without asking the user.
+        #expect(await openFiles(types: [], allowsMultiple: false).isEmpty)
+        #expect(await saveFile(suggestedName: "x", types: []) == nil)
+        #expect(page.calls.count == 2)
+        #expect(reports.count == 3)
+    }
+
+    @Test func readsWaitOncePastTheirRate() async throws {
+        let page = Page()
+        // A second's worth is a chunk: the first read goes at once, and the next waits.
+        page.files.limits = PageFiles.Limits(openFiles: 8, bytesPerSecond: 256 * 1024 * 10)
+        let (openFiles, _) = page.files.actions
+        let opening = Task { await openFiles(types: [], allowsMultiple: false) }
+        await calls(1, on: page)
+        page.answer(
+            #"{"id":\#(try #require(page.id(of: "chooseFiles"))),"files":[{"file":1,"name":"a"}]}"#)
+        let file = try #require(await opening.value.first)
+        let clock = ContinuousClock()
+        let start = clock.now
+        let reading = Task {
+            var total = 0
+            for try await chunk in file.bytes() { total += chunk.count }
+            return total
+        }
+        // A tenth of a second at that rate is a chunk; eleven chunks need at least that long.
+        let chunk = String(repeating: "A", count: 256 * 1024 / 3 * 4)
+        for answered in 0..<11 {
+            await calls(2 + answered, on: page)
+            page.answer(#"{"id":\#(try #require(page.id(of: "readFile"))),"bytes":"\#(chunk)"}"#)
+        }
+        await calls(13, on: page)
+        page.answer(#"{"id":\#(try #require(page.id(of: "readFile"))),"bytes":""}"#)
+        _ = try await reading.value
+        #expect(start.duration(to: clock.now) >= .milliseconds(90))
     }
 
     @Test func base64DecodesWhatBrowsersWriteAndRefusesTheRest() {

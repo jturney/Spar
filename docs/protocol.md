@@ -234,11 +234,13 @@ The page answers each call that has a request id with a `sparfile` event on the 
 | `readFile` | id, file, offset, length (ints) | `{"id","bytes"}`: up to `length` bytes from `offset`, at most 512 KiB, as base64; none at the end of the file; or `{"id","error"}` |
 | `releaseFile` | file | none: the page lets the file go |
 | `saveFile` | id, suggested name, extensions (strings) | `{"id","name"}`, the name the user chose, or `{"id"}` if they cancelled; the id names the save in later calls |
-| `writeFile` | id, save (ints), bytes | `{"id"}` once the chunk is written, or `{"id","error"}` |
+| `writeFile` | id, save, offset (ints), bytes | `{"id"}` once the chunk is written at `offset`, or `{"id","error"}`; a chunk that ends at or before what's written already is answered without writing it again, and one at any other offset fails |
 | `finishFile` | id, save | `{"id"}` once the file is complete, or `{"id","error"}` |
 | `cancelFile` | save | none: what was written is discarded |
 
 A save goes to the file the user picks with the browser's save picker where there is one, written as chunks come; otherwise the page keeps the chunks and downloads them as the suggested name when the save finishes.
+
+A server's page answers reads apart from its counted messages, and a page in a desktop app hands the calls to the desktop app; "Transports" below has both.
 
 **Extension instance sessions.** An instance's session owns only its root, not the page:
 
@@ -343,6 +345,10 @@ Extensions run on the server, beside the page's session (`docs/server.md`, "Exte
 | `{"instance":"<session>","message":"<message>"}` | page → server | A message from an instance's renderer, as the desktop page posts it with its session. |
 | `{"instanceEnded":{"session":"<session>","reason":"<reason>"}}` | server → page | The instance's helper stopped; its extension's slots fail with the reason. |
 
+The page answers a file read (above, "Files") with `{"fileRead":"<answer>"}`, the answer's JSON text, instead of the `sparfile` event: a read's answer can be large, so it isn't counted or kept with the page's other messages, and one sent while the page is disconnected is dropped.
+When a window's page returns, the session asks again for every read still unanswered, with the same id; reads change nothing, and an answer that comes twice is ignored.
+The server limits the bytes of these answers (`docs/server.md`, "Limits").
+
 A desktop app showing a server's app talks to the session through its pages (`docs/server.md`, "Desktop apps on a server"), with text messages counted as the others are:
 
 | Message | Direction | Meaning |
@@ -390,5 +396,5 @@ Swift doesn't send patches until it has the `hello` message.
 **v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`; then plugin elements as custom elements, calls to their own methods, the `pluginLoadFailed` error, and `hello`'s `plugins` as the loadable namespaces; then extension instance sessions: `hello`'s `instance` and `element`, the `input` and `end` messages, and `emitEvent`; then `value` for any custom event whose `detail` is a string; then `hello`'s `platform`, which decides what a shortcut's `.command` means; then motion: the `animate` and `leave` ops, the `left` message, and `data-spar-transition`; then menus, which the renderer opens and moves through itself from their ARIA structure.
 v2 stays open through phase 2, collecting that phase's additions, and is frozen when phase 2 ends.
 
-**v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`).
+**v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`), and the file calls on an app's root.
 It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.

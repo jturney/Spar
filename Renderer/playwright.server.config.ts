@@ -23,7 +23,13 @@ process.env["SPAR_EXAMPLE_SERVERS"] = JSON.stringify({
 
 export default defineConfig({
   testDir: "browser",
-  testMatch: ["workspace.spec.ts", "server.spec.ts", "server-extensions.spec.ts", "server-desktop.spec.ts"],
+  testMatch: [
+    "workspace.spec.ts",
+    "server.spec.ts",
+    "server-extensions.spec.ts",
+    "server-desktop.spec.ts",
+    "server-files.spec.ts",
+  ],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
   // The same baselines as the Wasm builds': the server must draw the same pages.

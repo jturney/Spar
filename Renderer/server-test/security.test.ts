@@ -369,6 +369,11 @@ describe("what a misbehaving page gets", () => {
       JSON.stringify({ t: "sizes", sizes: [{ h: 999_999, w: -1, height: "tall" }] }),
       JSON.stringify({ t: "hello", protocol: [99, 99], plugins: [], platform: "other" }),
       JSON.stringify({ t: "nonsense", payload: "x".repeat(10_000) }),
+      // Answers to reads the session never asked for, and ones that aren't answers.
+      JSON.stringify({ fileRead: JSON.stringify({ id: 5, bytes: "YQ==" }) }),
+      JSON.stringify({ fileRead: "not json" }),
+      JSON.stringify({ fileRead: 5 }),
+      JSON.stringify({ fileRead: "{}", extra: true }),
     ]) {
       ada.send(message);
     }
@@ -399,6 +404,18 @@ describe("the limits on sessions", () => {
     const ada = await signIn(port, "ada");
     for (let index = 0; index < 40; index += 1) {
       ada.click("Count");
+    }
+    assert.equal(await ada.refusal(), "This page sent too much at once, so its session ended.");
+  });
+
+  test("a page that sends far more file bytes than its session asked for loses its session", async () => {
+    // A second's worth is a kilobyte: twice that and the largest message is all a page may send
+    // at once.
+    const { port } = await startServer(["--file-rate", "1000", "--message-size", "100000"]);
+    const ada = await signIn(port, "ada");
+    const answer = JSON.stringify({ fileRead: JSON.stringify({ id: 1, bytes: "A".repeat(90_000) }) });
+    for (let index = 0; index < 3; index += 1) {
+      ada.send(answer);
     }
     assert.equal(await ada.refusal(), "This page sent too much at once, so its session ended.");
   });

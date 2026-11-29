@@ -33,7 +33,8 @@
         private static var windows: SessionWindows?
 
         static func run<Application: App>(
-            _ app: Application.Type, session: String, extensions configured: ServerExtensions?
+            _ app: Application.Type, session: String, extensions configured: ServerExtensions?,
+            limits: SparServer.Limits
         ) -> Never {
             // A write to a supervisor that has gone must fail, not kill the session.
             signal(SIGPIPE, SIG_IGN)
@@ -80,9 +81,14 @@
                     send: { bytes in write(.frame(instance: window, bytes: bytes), to: records) },
                     report: report,
                     mount: { runtime in
+                        runtime.files.limits = PageFiles.Limits(
+                            openFiles: limits.openFiles, bytesPerSecond: limits.fileBytesPerSecond)
+                        runtime.files.report = { message in report(.warning, message) }
                         mount(
-                            windows.root(for: window, runtime: runtime) ?? EmptyView(), in: runtime,
-                            session: session)
+                            withPageFiles(
+                                windows.root(for: window, runtime: runtime) ?? EmptyView(),
+                                runtime.files),
+                            in: runtime, session: session)
                     })
             }
 
@@ -140,6 +146,8 @@
             switch message {
             case .renderer:
                 connection(for: window)?.receive(text)
+            case .fileRead(let answer):
+                connections[window]?.runtime?.files.receive(answer)
             case .desktop(let desktop):
                 windows?.receive(desktop, from: window)
             case .load(let id):
@@ -150,14 +158,19 @@
             }
         }
 
-        /// A notice from the supervisor: a window's page has gone for good, closed or not back in
-        /// time, so its runtime and its extension instances end.
+        /// A notice from the supervisor: a window's page has come back, so the reads whose
+        /// answers it may have lost are asked for again; or it has gone for good, closed or not
+        /// back in time, so its runtime and its extension instances end.
         private static func supervisorSays(_ text: String) {
             guard
                 let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8)))
-                    as? [String: Any],
-                let window = object["windowClosed"] as? String
+                    as? [String: Any]
             else { return }
+            if let window = object["windowReturned"] as? String {
+                connections[window]?.runtime?.files.askAgain()
+                return
+            }
+            guard let window = object["windowClosed"] as? String else { return }
             windows?.closed(window)
             connections[window] = nil
             if let number = extensionPages.removeValue(forKey: window) {
@@ -277,10 +290,12 @@
     }
 
     /// A text message from a page: one of the renderer's own, which always has `t`, or one of
-    /// the transport's, for extensions or the desktop app the page is in (`docs/protocol.md`,
-    /// "Transports").
+    /// the transport's, for extensions or the desktop app the page is in, or a read's answer
+    /// (`docs/protocol.md`, "Transports").
     enum PageMessage: Equatable {
         case renderer
+        /// A read's answer, its JSON text, which the page doesn't count among its messages.
+        case fileRead(String)
         case load(String)
         case instance(session: String, message: String)
         case desktop(DesktopMessage)
@@ -292,6 +307,10 @@
             else { return nil }
             if object["t"] is String {
                 self = .renderer
+            } else if Self.isFileRead(text), object.count == 1,
+                let answer = object["fileRead"] as? String
+            {
+                self = .fileRead(answer)
             } else if let id = object["load"] as? String, object.count == 1 {
                 self = .load(id)
             } else if let session = object["instance"] as? String,
@@ -303,6 +322,12 @@
             } else {
                 return nil
             }
+        }
+
+        /// Whether a message is a read's answer, as the page writes it, which the supervisor
+        /// doesn't count, without parsing it.
+        static func isFileRead(_ text: String) -> Bool {
+            text.hasPrefix(#"{"fileRead":"#)
         }
     }
 #endif

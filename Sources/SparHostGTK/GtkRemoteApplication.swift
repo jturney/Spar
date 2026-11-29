@@ -345,6 +345,14 @@
             spar_window_close(window)
         }
 
+        package func openPanel(types: [String], allowsMultiple: Bool) async -> [String] {
+            await GtkFileDialogs.open(over: window, types: types, allowsMultiple: allowsMultiple)
+        }
+
+        package func savePanel(name: String, types: [String]) async -> String? {
+            await GtkFileDialogs.save(over: window, name: name, types: types)
+        }
+
         /// Destroys the window at once, without its page leaving.
         fileprivate func destroy() {
             guard !isDestroyed else { return }

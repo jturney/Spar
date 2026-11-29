@@ -5,6 +5,10 @@
  *
  * Swift asks with calls on the root (`docs/protocol.md`, "Files"), and the page answers each that
  * has an id with a `sparfile` event on the root, whose detail is the answer's JSON text.
+ *
+ * A server's page may answer reads another way, apart from the messages it keeps to send again
+ * (`FileOptions.answerRead`), and a page in a desktop app hands every call to the app, whose
+ * panels choose the files (`FileOptions.host`).
  */
 
 /** A call's arguments, as the renderer resolves them. */
@@ -16,13 +20,29 @@ export const FILE_CALLS: Record<string, readonly ("int" | "string" | "bool" | "b
   readFile: ["int", "int", "int", "int"],
   releaseFile: ["int"],
   saveFile: ["int", "string", "string"],
-  writeFile: ["int", "int", "bytes"],
+  writeFile: ["int", "int", "int", "bytes"],
   finishFile: ["int", "int"],
   cancelFile: ["int"],
 };
 
 /** The most bytes one read answers with: a quarter-megabyte chunk, as base64 well under a megabyte. */
 const MAX_READ = 512 * 1024;
+
+/** Where file calls run when not on this page: the desktop app the page is in. */
+export interface FileHost {
+  /** Runs a file call, with its bytes, if it has any, as base64. */
+  call(method: string, args: (boolean | number | string)[]): void;
+  /** Where the host's answers go, set by the page. */
+  answer?: (answer: Record<string, unknown>) => void;
+}
+
+/** How a page's file calls run, when not only on this page. */
+export interface FileOptions {
+  /** Sends a read's answer, as JSON text, instead of the root's `sparfile` event. */
+  answerRead?: (answer: string) => void;
+  /** Runs the calls instead of this page. */
+  host?: FileHost;
+}
 
 /** A file the user chose to save to, written as chunks come: the File System Access API's stream. */
 interface Writable {
@@ -32,7 +52,10 @@ interface Writable {
 }
 
 /** Where a save goes: a file the user chose, written as it comes, or chunks for a download. */
-type Destination = { kind: "stream"; writable: Writable } | { kind: "download"; name: string; chunks: Uint8Array[] };
+type Destination = ({ kind: "stream"; writable: Writable } | { kind: "download"; name: string; chunks: Uint8Array[] }) & {
+  /** How many bytes it has been given. */
+  written: number;
+};
 
 /** What the page's window may offer for saving straight to a file: Chromium's save picker. */
 interface SavePicker {
@@ -48,13 +71,32 @@ export class PageFiles {
   private readonly opened = new Map<number, File>();
   private nextFile = 1;
   private readonly saves = new Map<number, Destination>();
+  private readonly options: FileOptions;
+  /** How many answers each read still has coming: a read Swift asked for again has two. */
+  private readonly reads = new Map<number, number>();
 
-  constructor(root: Element) {
+  constructor(root: Element, options: FileOptions = {}) {
     this.root = root;
+    this.options = options;
+    if (options.host !== undefined) {
+      options.host.answer = (answer) => this.answer(answer);
+    }
   }
 
   /** Runs a file call whose arguments the renderer has checked. */
   call(method: string, args: Argument[]): void {
+    if (method === "readFile") {
+      const id = args[0] as number;
+      this.reads.set(id, (this.reads.get(id) ?? 0) + 1);
+    }
+    const host = this.options.host;
+    if (host !== undefined) {
+      host.call(
+        method,
+        args.map((arg) => (arg instanceof Uint8Array ? base64(arg) : (arg as boolean | number | string))),
+      );
+      return;
+    }
     switch (method) {
       case "chooseFiles":
         this.choose(args[0] as number, args[1] as string, args[2] as boolean);
@@ -69,7 +111,7 @@ export class PageFiles {
         void this.save(args[0] as number, args[1] as string, args[2] as string);
         return;
       case "writeFile":
-        void this.write(args[0] as number, args[1] as number, args[2] as Uint8Array);
+        void this.write(args[0] as number, args[1] as number, args[2] as number, args[3] as Uint8Array);
         return;
       case "finishFile":
         void this.finish(args[0] as number, args[1] as number);
@@ -80,8 +122,21 @@ export class PageFiles {
     }
   }
 
-  /** Answers a call, as a `sparfile` event on the root. */
+  /** Answers a call: a read the way the options say, and the rest as a `sparfile` event on the root. */
   private answer(answer: Record<string, unknown>): void {
+    const id = answer["id"];
+    const reads = typeof id === "number" ? this.reads.get(id) : undefined;
+    if (typeof id === "number" && reads !== undefined) {
+      if (reads > 1) {
+        this.reads.set(id, reads - 1);
+      } else {
+        this.reads.delete(id);
+      }
+      if (this.options.answerRead !== undefined) {
+        this.options.answerRead(JSON.stringify(answer));
+        return;
+      }
+    }
     const event = new (this.root.ownerDocument.defaultView?.CustomEvent ?? CustomEvent)("sparfile", {
       detail: JSON.stringify(answer),
     });
@@ -145,7 +200,7 @@ export class PageFiles {
   private async save(id: number, suggestedName: string, types: string): Promise<void> {
     const picker = (this.root.ownerDocument.defaultView as (Window & SavePicker) | null)?.showSaveFilePicker;
     if (picker === undefined) {
-      this.saves.set(id, { kind: "download", name: suggestedName || "download", chunks: [] });
+      this.saves.set(id, { kind: "download", name: suggestedName || "download", chunks: [], written: 0 });
       this.answer({ id, name: suggestedName || "download" });
       return;
     }
@@ -157,7 +212,7 @@ export class PageFiles {
           ? {}
           : { types: [{ accept: { "application/octet-stream": extensions.map((type) => `.${type}`) } }] }),
       });
-      this.saves.set(id, { kind: "stream", writable: await handle.createWritable() });
+      this.saves.set(id, { kind: "stream", writable: await handle.createWritable(), written: 0 });
       this.answer({ id, name: handle.name });
     } catch {
       // The user cancelled, or the browser refused.
@@ -165,12 +220,23 @@ export class PageFiles {
     }
   }
 
-  private async write(id: number, save: number, bytes: Uint8Array): Promise<void> {
+  /** Writes a chunk at `offset`: one that came before is taken once, and one out of order fails. */
+  private async write(id: number, save: number, offset: number, bytes: Uint8Array): Promise<void> {
     const destination = this.saves.get(save);
     if (destination === undefined) {
       this.answer({ id, error: "the file isn't being saved" });
       return;
     }
+    if (offset + bytes.length <= destination.written) {
+      this.answer({ id });
+      return;
+    }
+    if (offset !== destination.written) {
+      this.answer({ id, error: `the file can't be written: a chunk at ${offset} came, at ${destination.written} was next` });
+      return;
+    }
+    // Counted before the write, so the next chunk finds its place while this one is written.
+    destination.written += bytes.length;
     try {
       if (destination.kind === "stream") {
         await destination.writable.write(bytes);

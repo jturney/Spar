@@ -103,6 +103,14 @@
             /// How much memory a session may have resident, in bytes, its extension helpers
             /// included, before it ends.
             public var memoryPerSession: Int
+            /// How many bytes a second a session reads from the files its user opens, on
+            /// average; its reads wait once it's past the rate, and a page sending far more than
+            /// it was asked for ends its session.
+            public var fileBytesPerSecond: Int
+            /// How many files a session may have open at once: those its user chose that the app
+            /// still holds, and saves under way. The app opens or saves no more until it lets
+            /// one go.
+            public var openFiles: Int
 
             /// Creates limits.
             public init(
@@ -112,7 +120,9 @@
                 sessionsPerUser: Int = 10,
                 sessions: Int = 500,
                 idleTime: Duration = .seconds(30 * 60),
-                memoryPerSession: Int = 1 << 30
+                memoryPerSession: Int = 1 << 30,
+                fileBytesPerSecond: Int = 8 << 20,
+                openFiles: Int = 32
             ) {
                 self.messageSize = messageSize
                 self.messagesPerSecond = messagesPerSecond
@@ -121,6 +131,8 @@
                 self.sessions = sessions
                 self.idleTime = idleTime
                 self.memoryPerSession = memoryPerSession
+                self.fileBytesPerSecond = fileBytesPerSecond
+                self.openFiles = openFiles
             }
         }
 
@@ -134,7 +146,9 @@
             _ app: Application.Type, configuration: Configuration = Configuration()
         ) -> Never {
             if let session = ProcessInfo.processInfo.environment[sessionVariable] {
-                SessionProcess.run(app, session: session, extensions: configuration.extensions)
+                SessionProcess.run(
+                    app, session: session, extensions: configuration.extensions,
+                    limits: configuration.limits)
             }
             Supervisor.run(configuration)
         }
