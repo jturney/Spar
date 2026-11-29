@@ -129,8 +129,7 @@
                             String(cString: to).withCString(encodedAs: UTF16.self) { to in
                                 MoveFileExW(
                                     from, to,
-                                    DWORD(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
-                                ).boolValue
+                                    DWORD(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
                             }
                         }
                     }
