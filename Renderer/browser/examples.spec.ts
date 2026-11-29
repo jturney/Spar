@@ -662,6 +662,25 @@ test("Ledger: text too long for its column ends in an ellipsis, and hovering sho
   expect(problems).toEqual([]);
 });
 
+test("Ledger: in a grid narrower than its columns, the header's shading and the rows' dividers span every column", async ({
+  page,
+}) => {
+  // Narrower than the columns' smallest widths, so the grid scrolls sideways.
+  await page.setViewportSize({ width: 300, height: 700 });
+  const problems = await open(page, "Ledger", "10,000 transactions");
+  const spans = await page.getByRole("grid").evaluate((element) => {
+    element.scrollLeft = element.scrollWidth;
+    const rows = [...element.querySelectorAll("spar-datagrid-row")] as HTMLElement[];
+    const end = (row: HTMLElement) => (row.lastElementChild as HTMLElement).getBoundingClientRect().right;
+    return {
+      scrolls: element.scrollWidth > element.clientWidth,
+      short: rows.filter((row) => row.getBoundingClientRect().right < end(row) - 0.5).length,
+    };
+  });
+  expect(spans).toEqual({ scrolls: true, short: 0 });
+  expect(problems).toEqual([]);
+});
+
 test("Ledger: sorting is stable, and the selection stays with its row through a sort", async ({ page }) => {
   const problems = await open(page, "Ledger", "10,000 transactions");
   const rows = page.locator("spar-datagrid-body > spar-datagrid-row");

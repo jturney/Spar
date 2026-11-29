@@ -583,6 +583,7 @@ spar-datagrid-row {
   display: grid;
   grid-template-columns: var(--datagrid-columns);
   box-sizing: border-box;
+  min-width: min-content;
   height: var(--datagrid-row-height);
   border-bottom: var(--spar-border-width) solid var(--spar-color-divider);
 }

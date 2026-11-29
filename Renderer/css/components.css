@@ -358,6 +358,9 @@ spar-datagrid-row {
   display: grid;
   grid-template-columns: var(--datagrid-columns);
   box-sizing: border-box;
+  /* At least as wide as its columns' smallest widths, so a grid that scrolls sideways has its
+     header's shading and its dividers under every column. */
+  min-width: min-content;
   height: var(--datagrid-row-height);
   border-bottom: var(--spar-border-width) solid var(--spar-color-divider);
 }
