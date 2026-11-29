@@ -10,7 +10,7 @@ Zero, unitless numbers and percentages are allowed.
 
 | Group | Tokens |
 | --- | --- |
-| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`, and `text-destructive` for error messages), accent and destructive and their states, `selection` for selected rows, `chart-1` to `chart-6` for charts' series, `border-field`, `focus-ring`, the switch, `shadow`, `backdrop`, and the layout overlay's `overlay-outline`, `overlay-highlight`, `overlay-label` and `overlay-label-text` |
+| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`, `text-destructive` for error messages, and `text-positive` and `text-negative` for signed changes), accent and destructive and their states, `selection` for selected rows, `chart-1` to `chart-6` for charts' series, `border-field`, `focus-ring`, the switch, `shadow`, `backdrop`, and the layout overlay's `overlay-outline`, `overlay-highlight`, `overlay-label` and `overlay-label-text` |
 | Type | `--spar-font-family` (Inter), weights, and a size, line height and letter spacing for each style |
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
@@ -44,6 +44,19 @@ Inter is the decided face, as the Handoff's visual defaults record.
 | `caption` | 12 / 16 | regular, secondary color |
 
 `.monospacedDigit()` turns on tabular figures, so digits line up in columns and numbers don't shift as they change.
+
+`.foregroundStyle(_:)` colors text from the tokens:
+
+| Style | Token | For |
+| --- | --- | --- |
+| `.primary` | `text` | Running text; it undoes a style from further out |
+| `.secondary` | `text-secondary` | Subtitles, captions and other secondary information |
+| `.positive` | `text-positive` | A change for the better, such as "↑ $504 since last month" |
+| `.negative` | `text-negative` | A change for the worse |
+
+Each meets 4.5:1 on the background, the surface and elevated surfaces, in both schemes.
+Pair a positive or negative color with an arrow or a sign, so the color never carries the meaning alone.
+A style reaches captions inside it too, which are otherwise secondary.
 
 ## Controls
 

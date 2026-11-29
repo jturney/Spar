@@ -82,6 +82,60 @@ extension View {
     public func font(_ font: Font) -> ModifiedContent<Self, FontModifier> {
         modifier(FontModifier(font: font))
     }
+
+    /// Sets the color of text in this view from the design system: secondary for subtitles and
+    /// captions, or positive and negative for signed changes.
+    ///
+    /// ```swift
+    /// Text("↑ $504 since last month")
+    ///     .foregroundStyle(.positive)
+    /// ```
+    ///
+    /// Every style meets WCAG AA contrast on the theme's backgrounds in light and dark mode. Pair
+    /// a positive or negative color with a sign or an arrow, so the color never carries the
+    /// meaning alone.
+    public func foregroundStyle(_ style: ForegroundStyle) -> ModifiedContent<
+        Self, ForegroundStyleModifier
+    > {
+        modifier(ForegroundStyleModifier(style: style))
+    }
+}
+
+/// A text color from the design system, for ``View/foregroundStyle(_:)``.
+///
+/// Styles name design tokens rather than colors, so they follow the theme and its color scheme.
+public struct ForegroundStyle: Hashable, Sendable {
+    package enum Name: String, Sendable {
+        case primary, secondary, positive, negative
+    }
+
+    package let name: Name
+
+    package init(_ name: Name) {
+        self.name = name
+    }
+
+    /// The text color, as running text has; it undoes a style from further out.
+    public static let primary = ForegroundStyle(.primary)
+    /// The color for subtitles, captions and other secondary information.
+    public static let secondary = ForegroundStyle(.secondary)
+    /// The color for a change for the better, such as a rise in savings.
+    public static let positive = ForegroundStyle(.positive)
+    /// The color for a change for the worse, such as a fall in savings.
+    public static let negative = ForegroundStyle(.negative)
+}
+
+/// Sets the color of text in the modified view. Apply it with ``View/foregroundStyle(_:)``.
+public struct ForegroundStyleModifier: ViewModifier, Equatable {
+    /// The style to apply.
+    package let style: ForegroundStyle
+
+    package init(style: ForegroundStyle) {
+        self.style = style
+    }
+
+    /// Built-in modifiers have no body.
+    public func body(content: Content) -> Never { primitiveBody(of: Self.self) }
 }
 
 /// Sets the font of text in the modified view. Apply it with ``View/font(_:)``.

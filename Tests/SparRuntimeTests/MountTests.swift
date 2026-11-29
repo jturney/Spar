@@ -133,4 +133,22 @@ import Testing
         #expect(host.findAll { $0.classes.contains("spar-tabular-nums") }.count == 2)
         #expect(host.find(kind: "div")?.classes.contains("spar-font-caption") == false)
     }
+
+    @Test func foregroundStylesNameTheirTokensClass() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Text("Since last month").foregroundStyle(.secondary)
+                Text("↑ $504").foregroundStyle(.positive)
+                Text("↓ $12").foregroundStyle(.negative)
+                Text("Total").foregroundStyle(.primary)
+            })
+        for (text, style) in [
+            ("Since last month", "secondary"), ("↑ $504", "positive"), ("↓ $12", "negative"),
+            ("Total", "primary"),
+        ] {
+            let element = try #require(host.find(text: text))
+            #expect(element.classes.contains("spar-foreground-\(style)"), "\(text)")
+        }
+    }
 }

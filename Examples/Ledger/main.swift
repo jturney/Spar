@@ -100,13 +100,26 @@ let monthlyBalance: [MonthTotal] = {
     }
 }()
 
+/// How much the balance changed in the year's last month, in cents.
+let lastMonthChange: Int = transactions.filter { $0.date.hasPrefix("2026-12") }.reduce(0) {
+    $0 + $1.cents
+}
+
 struct Ledger: View {
     @State private var selected = Set<Int>()
     @State private var sortOrder: [KeyPathComparator<Transaction>] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Ledger").font(.title)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Ledger").font(.title)
+                Text("Every transaction in 2026").foregroundStyle(.secondary)
+                // The arrow and sign say which way it went; the color only repeats it.
+                Text(
+                    "\(lastMonthChange < 0 ? "↓" : "↑") \(dollars(abs(lastMonthChange))) in December"
+                )
+                .foregroundStyle(lastMonthChange < 0 ? .negative : .positive)
+            }
             HStack(spacing: 24) {
                 Chart(monthlyFlows) { flow in
                     BarMark(x: .value("Month", flow.month), y: .value("Amount", flow.dollars))

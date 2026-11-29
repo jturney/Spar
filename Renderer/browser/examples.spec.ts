@@ -731,6 +731,29 @@ test("Ledger: text too long for its column ends in an ellipsis, and hovering sho
   expect(problems).toEqual([]);
 });
 
+test("Ledger: a subtitle is secondary, and the month's change is colored by its sign as well as its arrow", async ({
+  page,
+}) => {
+  // The tokens' colors in each scheme.
+  const colors = {
+    light: { secondary: "rgb(75, 85, 99)", positive: "rgb(4, 120, 87)", negative: "rgb(185, 28, 28)" },
+    dark: { secondary: "rgb(167, 173, 185)", positive: "rgb(52, 211, 153)", negative: "rgb(248, 113, 113)" },
+  };
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const problems = await open(page, "Ledger", "10,000 transactions");
+    const color = (text: string | RegExp) =>
+      page.getByText(text, { exact: true }).evaluate((element) => getComputedStyle(element).color);
+    expect(await color("Every transaction in 2026")).toBe(colors[scheme].secondary);
+    const change = page.getByText(/ in December$/);
+    const text = (await change.textContent()) ?? "";
+    expect(text).toMatch(/^[↑↓] \$[\d,]+\.\d\d in December$/);
+    const expected = text.startsWith("↑") ? colors[scheme].positive : colors[scheme].negative;
+    expect(await change.evaluate((element) => getComputedStyle(element).color)).toBe(expected);
+    expect(problems).toEqual([]);
+  }
+});
+
 test("Ledger: in a grid narrower than its columns, the header's shading and the rows' dividers span every column", async ({
   page,
 }) => {

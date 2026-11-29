@@ -46,7 +46,29 @@
   font-size: var(--spar-font-size-caption);
   line-height: var(--spar-line-height-caption);
   font-weight: var(--spar-font-weight-regular);
-  color: var(--spar-color-text-secondary);
+  /* Secondary, unless a foreground style further out says otherwise. */
+  color: var(--spar-foreground, var(--spar-color-text-secondary));
+}
+
+/* Foreground styles: the custom property reaches captions inside, which have a color of their own. */
+.spar-foreground-primary {
+  --spar-foreground: var(--spar-color-text);
+  color: var(--spar-foreground);
+}
+
+.spar-foreground-secondary {
+  --spar-foreground: var(--spar-color-text-secondary);
+  color: var(--spar-foreground);
+}
+
+.spar-foreground-positive {
+  --spar-foreground: var(--spar-color-text-positive);
+  color: var(--spar-foreground);
+}
+
+.spar-foreground-negative {
+  --spar-foreground: var(--spar-color-text-negative);
+  color: var(--spar-foreground);
 }
 
 .spar-tabular-nums {

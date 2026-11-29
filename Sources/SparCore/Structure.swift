@@ -103,6 +103,7 @@ extension ViewModifierContent: ViewModifierContentProtocol {}
 package protocol BuiltinModifier {}
 
 extension FontModifier: BuiltinModifier {}
+extension ForegroundStyleModifier: BuiltinModifier {}
 extension ButtonStyleModifier: BuiltinModifier {}
 extension DisabledModifier: BuiltinModifier {}
 extension KeyboardShortcutModifier: BuiltinModifier {}

@@ -141,6 +141,12 @@ const textPairs: [string, string][] = [
   ["text-destructive", "bg"],
   ["text-destructive", "surface"],
   ["text-destructive", "elevated"],
+  ["text-positive", "bg"],
+  ["text-positive", "surface"],
+  ["text-positive", "elevated"],
+  ["text-negative", "bg"],
+  ["text-negative", "surface"],
+  ["text-negative", "elevated"],
   ["text", "selection"],
   ["overlay-label-text", "overlay-label"],
 ];

@@ -22,6 +22,8 @@
   --spar-color-accent-pressed: #1e40af;
   --spar-color-text-on-accent: #ffffff;
   --spar-color-text-destructive: #b91c1c;
+  --spar-color-text-positive: #047857;
+  --spar-color-text-negative: #b91c1c;
   --spar-color-destructive: #dc2626;
   --spar-color-destructive-hover: #b91c1c;
   --spar-color-destructive-pressed: #991b1b;
@@ -120,6 +122,8 @@
     --spar-color-accent-pressed: #1e40af;
     --spar-color-text-on-accent: #ffffff;
     --spar-color-text-destructive: #f87171;
+    --spar-color-text-positive: #34d399;
+    --spar-color-text-negative: #f87171;
     --spar-color-destructive: #dc2626;
     --spar-color-destructive-hover: #b91c1c;
     --spar-color-destructive-pressed: #991b1b;
@@ -336,7 +340,23 @@
   font-size: var(--spar-font-size-caption);
   line-height: var(--spar-line-height-caption);
   font-weight: var(--spar-font-weight-regular);
-  color: var(--spar-color-text-secondary);
+  color: var(--spar-foreground, var(--spar-color-text-secondary));
+}
+.spar-foreground-primary {
+  --spar-foreground: var(--spar-color-text);
+  color: var(--spar-foreground);
+}
+.spar-foreground-secondary {
+  --spar-foreground: var(--spar-color-text-secondary);
+  color: var(--spar-foreground);
+}
+.spar-foreground-positive {
+  --spar-foreground: var(--spar-color-text-positive);
+  color: var(--spar-foreground);
+}
+.spar-foreground-negative {
+  --spar-foreground: var(--spar-color-text-negative);
+  color: var(--spar-foreground);
 }
 .spar-tabular-nums {
   font-variant-numeric: tabular-nums;
