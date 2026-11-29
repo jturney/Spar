@@ -197,7 +197,8 @@
             let window = GtkAppWindow(
                 application: gtkApplication, title: group.groupTitle, plugins: application.plugins,
                 extensions: application.extensions,
-                size: autosaves ? application.placements[groupID] : nil,
+                size: (autosaves ? application.placements[groupID] : nil)
+                    ?? SavedWindowPlacement(application.scenes.defaultSize(for: groupID)),
                 root: withWindowEnvironment(content, actions.values))
             self.window = window
             actions.bind(to: self, application: application)
@@ -265,7 +266,7 @@
         /// Each open window, by its `GtkWindow`, for the signals.
         private static var windows: [UnsafeMutableRawPointer: GtkAppWindow] = [:]
 
-        package static let defaultSize = SavedWindowPlacement(width: 1000, height: 720)
+        package static let defaultSize = SavedWindowPlacement(SceneContents.standardWindowSize)
 
         /// Opens a window showing `root`.
         ///

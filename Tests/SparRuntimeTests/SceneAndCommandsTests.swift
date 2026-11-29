@@ -145,6 +145,25 @@ private struct Gallery: Scene {
     }
 }
 
+/// Two groups, one with a size of its own.
+private struct MainAndPhotos: Scene {
+    var body: some Scene {
+        WindowGroup("Main") { Text("main") }
+            .defaultSize(width: 1280, height: 800)
+        WindowGroup("Photo", for: Int.self) { id in Text("photo \(id)") }
+    }
+}
+
+private struct SizedScenes: Scene {
+    var body: some Scene {
+        MainAndPhotos()
+            .defaultSize(Size(width: 640, height: 480))
+        WindowGroup("Note", id: "notes", for: String.self) { text in Text(text) }
+        WindowGroup("Broken", id: "broken") { Text("broken") }
+            .defaultSize(width: 0, height: 300)
+    }
+}
+
 @MainActor
 @Suite struct SceneReaderTests {
     @Test func scenesFlattenIntoGroupsAndCommandSources() {
@@ -158,5 +177,15 @@ private struct Gallery: Scene {
         #expect(scenes.group(id: nil, value: 2.5) == nil, "no group shows Doubles")
         #expect(scenes.group(id: "Int", value: nil)?.makeView(for: 3) != nil)
         #expect(scenes.group(id: "Int", value: nil)?.makeView(for: "3") == nil, "wrong value type")
+    }
+
+    @Test func aGroupOpensAtTheDefaultSizeNearestItOrTheStandardOne() {
+        let scenes = SceneContents(SizedScenes())
+        #expect(scenes.defaultSize(for: "Main") == Size(width: 1280, height: 800))
+        #expect(scenes.defaultSize(for: "Int") == Size(width: 640, height: 480))
+        #expect(scenes.defaultSize(for: "notes") == SceneContents.standardWindowSize)
+        // A size that isn't one leaves the standard size.
+        #expect(scenes.defaultSize(for: "broken") == SceneContents.standardWindowSize)
+        #expect(SceneContents.standardWindowSize == Size(width: 1000, height: 720))
     }
 }

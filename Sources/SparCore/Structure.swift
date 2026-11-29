@@ -309,6 +309,18 @@ extension BrowserMenuBarScene: BrowserMenuBarSceneProtocol {
     package var menuBarVisibility: Visibility { visibility }
 }
 
+/// A scene whose windows open at a size of the app's choosing.
+@MainActor
+package protocol DefaultSizeSceneProtocol {
+    var baseScene: any Scene { get }
+    var defaultWindowSize: Size { get }
+}
+
+extension DefaultSizeScene: DefaultSizeSceneProtocol {
+    package var baseScene: any Scene { base }
+    package var defaultWindowSize: Size { size }
+}
+
 extension CommandsScene: CommandsSceneProtocol {
     package var baseScene: any Scene { base }
     package func makeCommands() -> any Commands { content() }

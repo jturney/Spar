@@ -3,6 +3,7 @@
 
 #if !os(WASI)
     import Foundation
+    import SparCore
 
     /// Where a window was: its size, its position where the platform lets an app place windows
     /// (Windows, not GTK 4), and whether it was maximized. The size and position are the
@@ -13,6 +14,11 @@
         package var width: Int
         package var height: Int
         package var isMaximized: Bool
+
+        /// A size to open at, in whole points, wherever the system places the window.
+        package init(_ size: Size) {
+            self.init(width: Int(size.width.rounded()), height: Int(size.height.rounded()))
+        }
 
         package init(
             x: Int? = nil, y: Int? = nil, width: Int, height: Int, isMaximized: Bool = false

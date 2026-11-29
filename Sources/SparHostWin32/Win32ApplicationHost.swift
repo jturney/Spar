@@ -190,6 +190,7 @@
                 title: group.groupTitle, plugins: application.plugins,
                 extensions: application.extensions, userData: application.userData,
                 placement: autosaves ? application.placements[groupID] : nil,
+                size: application.scenes.defaultSize(for: groupID),
                 root: withMenuBar(menuBar, withWindowEnvironment(content, actions.values)))
             self.window = window
             actions.bind(to: self, application: application)
@@ -245,7 +246,10 @@
         private static var windows: [Int: Win32AppWindow] = [:]
         private static var nextNumber = 1
 
-        package static let defaultSize = (width: 1000, height: 720)
+        package static let defaultSize = (
+            width: Int(SceneContents.standardWindowSize.width),
+            height: Int(SceneContents.standardWindowSize.height)
+        )
 
         /// Where WebView2 keeps an app's profile: `%LOCALAPPDATA%\<app>\WebView2`.
         package static func userDataFolder(appName: String) -> URL {
@@ -261,16 +265,20 @@
         ///
         /// - Parameters:
         ///   - placement: Where to open, and whether maximized; by default, where Windows
-        ///     places a new window, at ``defaultSize``.
+        ///     places a new window, at `size`.
+        ///   - size: The size to open at without a placement; by default ``defaultSize``.
         package init(
             title: String, plugins: [any FrameworkPlugin.Type],
             extensions: DesktopExtensions? = nil, userData: URL,
-            placement: SavedWindowPlacement? = nil, root: any View
+            placement: SavedWindowPlacement? = nil, size: Size? = nil, root: any View
         ) {
             number = Self.nextNumber
             Self.nextNumber += 1
-            let width = placement?.width ?? Self.defaultSize.width
-            let height = placement?.height ?? Self.defaultSize.height
+            let width =
+                placement?.width ?? size.map { Int($0.width.rounded()) } ?? Self.defaultSize.width
+            let height =
+                placement?.height ?? size.map { Int($0.height.rounded()) }
+                ?? Self.defaultSize.height
             guard
                 let handle = spar_win_new(
                     title, Int32(placement?.x ?? Int(Int32.min)),

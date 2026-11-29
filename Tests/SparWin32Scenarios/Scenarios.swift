@@ -425,10 +425,24 @@
 
         static func reopensWhereItWas(_ check: Check) async {
             defer { try? FileManager.default.removeItem(at: placementsFile) }
+            // A group's first window opens at its default size, before anything is saved.
+            let sizedApp = makeApp(SizedScene())
+            guard let sized = sizedApp.openInitialWindow() else {
+                return check.expect(false, "no sized window")
+            }
+            check.expect(
+                (sized.window.placement.width, sized.window.placement.height) == (800, 600),
+                "the sized window opened at \(sized.window.placement)")
+            await closeAll(sizedApp, check)
+            try? FileManager.default.removeItem(at: placementsFile)
+
             let first = makeApp(Records())
             guard let window = first.openInitialWindow() else {
                 return check.expect(false, "no window")
             }
+            check.expect(
+                (window.window.placement.width, window.window.placement.height) == (1000, 720),
+                "the window opened at \(window.window.placement), not the standard size")
             let placed = SavedWindowPlacement(x: 120, y: 140, width: 700, height: 500)
             window.window.placement = placed
             check.expect(window.window.placement == placed, "placed at \(window.window.placement)")
@@ -786,6 +800,14 @@
     private struct PassportScene: Scene {
         var body: some Scene {
             WindowGroup("Passport", id: "spar-test-passport") { Passport() }
+        }
+    }
+
+    private struct SizedScene: Scene {
+        var body: some Scene {
+            // Small enough for a CI machine's screen, which Windows shrinks a larger window to.
+            WindowGroup("Sized", id: "spar-test-sized") { Text("sized") }
+                .defaultSize(width: 800, height: 600)
         }
     }
 

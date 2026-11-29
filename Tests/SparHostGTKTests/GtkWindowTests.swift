@@ -115,6 +115,13 @@
         }
     }
 
+    private struct SizedScene: Scene {
+        var body: some Scene {
+            WindowGroup("Sized", id: "spar-test-sized") { Text("sized") }
+                .defaultSize(width: 1280, height: 800)
+        }
+    }
+
     /// An app's windows on GTK: groups, values, the window environment, titles, and sizes.
     @MainActor
     @Suite(.serialized, .timeLimit(.minutes(2)))
@@ -233,6 +240,22 @@
             await pump("the record's window to close") { app.windows.count == 1 }
             #expect(app.windows.map(\.groupID) == ["spar-test-main"])
             await closeAll(app)
+        }
+
+        @Test func aWindowOpensAtItsGroupsDefaultSizeUntilOneIsSaved() async throws {
+            defer { try? FileManager.default.removeItem(at: placementsFile) }
+            let first = app(SizedScene())
+            let window = try #require(first.openInitialWindow())
+            #expect(window.window.savedPlacement == SavedWindowPlacement(width: 1280, height: 800))
+            window.window.resize(width: 900, height: 600)
+            window.close()
+            await pump("the window to close") { first.windows.isEmpty }
+
+            // The size the user left it at wins over the default.
+            let second = app(SizedScene())
+            let reopened = try #require(second.openInitialWindow())
+            #expect(reopened.window.savedPlacement == SavedWindowPlacement(width: 900, height: 600))
+            await closeAll(second)
         }
 
         @Test func aGroupsFirstWindowReopensAtItsSize() async throws {

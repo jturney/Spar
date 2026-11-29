@@ -154,3 +154,36 @@ extension Scene {
         BrowserMenuBarScene(base: self, visibility: visibility)
     }
 }
+
+/// A scene whose windows open at a size of the app's choosing. Apply it with
+/// ``Scene/defaultSize(width:height:)``.
+public struct DefaultSizeScene<Base: Scene>: Scene {
+    package let base: Base
+    package let size: Size
+
+    /// Primitive scenes have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+extension Scene {
+    /// The size, in points, that this scene's windows open at, the first time.
+    ///
+    /// ```swift
+    /// WindowGroup("Households") { HouseholdsView() }
+    ///     .defaultSize(width: 1280, height: 800)
+    /// ```
+    ///
+    /// It's the whole window's size, title bar included, and applies to every window group in
+    /// this scene; a `defaultSize` nearer a group wins. A group's first window, once it has been
+    /// open, reopens where the user left it instead. Without one, windows open at 1000 by 720
+    /// points. The browser has one window, the page, and ignores it.
+    public func defaultSize(width: Double, height: Double) -> DefaultSizeScene<Self> {
+        DefaultSizeScene(base: self, size: Size(width: width, height: height))
+    }
+
+    /// The size, in points, that this scene's windows open at, the first time. See
+    /// ``Scene/defaultSize(width:height:)``.
+    public func defaultSize(_ size: Size) -> DefaultSizeScene<Self> {
+        DefaultSizeScene(base: self, size: size)
+    }
+}

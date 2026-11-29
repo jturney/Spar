@@ -183,6 +183,14 @@
         }
     }
 
+    private struct SizedScene: Scene {
+        var body: some Scene {
+            WindowGroup("Sized", id: "spar-test-sized") { Text("sized") }
+                .defaultSize(width: 1280, height: 800)
+            WindowGroup("Plain", id: "spar-test-plain") { Text("plain") }
+        }
+    }
+
     @MainActor
     @Suite(.serialized, .timeLimit(.minutes(1)))
     struct DesktopWindowTests {
@@ -278,6 +286,18 @@
             #expect(inset == "\(Int(titleBar))px")
         }
 
+        @Test func aWindowOpensAtItsGroupsDefaultSizeOrTheStandardOne() throws {
+            // Nothing saved from an earlier run, so each opens at its default size.
+            for id in ["spar-test-sized", "spar-test-plain"] {
+                NSWindow.removeFrame(usingName: DesktopWindow.autosaveName(for: id))
+            }
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: SizedScene())
+            let sized = try #require(app.open(id: "spar-test-sized", value: nil))
+            #expect(sized.window.contentView?.frame.size == NSSize(width: 1280, height: 800))
+            let plain = try #require(app.open(id: "spar-test-plain", value: nil))
+            #expect(plain.window.contentView?.frame.size == NSSize(width: 1000, height: 720))
+        }
+
         @Test func theTitleBarMovesTheWindowAndThePageBelowItTakesClicks() async throws {
             let app = DesktopApplication(name: "Test", showsWindows: false, scene: Records())
             let main = try #require(app.openInitialWindow())
@@ -329,7 +349,7 @@
             #expect(vibrancy.blendingMode == .behindWindow)
             #expect(main.host.webView.superview === vibrancy)
             #expect(
-                main.window.frame.size.width == 900, "installing the views kept the window's size")
+                main.window.frame.size.width == 1000, "installing the views kept the window's size")
             #expect(main.host.webView.frame.size == vibrancy.bounds.size)
             #expect(main.host.webView.value(forKey: "drawsBackground") as? Bool == false)
             #expect(!main.host.reports.contains { $0.level == .warning })

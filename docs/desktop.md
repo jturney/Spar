@@ -19,7 +19,9 @@ var body: some Scene {
 - Each window is a `DesktopHost` with its own runtime; windows share state through the app's models.
 - `@Environment(\.openWindow)` opens a group's window by id, or the window for a value; a value whose window is already open brings that window to the front.
   `@Environment(\.dismissWindow)` closes the window a view is in.
-- The first window of each group saves its frame and reopens where it was, by the name `Spar <group id>`.
+- A window opens at 1000 by 720 points, or at the size `.defaultSize(width:height:)` gives its group, the first time; a `.defaultSize` nearer a group wins over one around several.
+  It's the whole window's size, title bar included.
+- The first window of each group saves its frame and reopens where it was, by the name `Spar <group id>`, rather than at its default size.
 - In the browser, the page shows the first group without a value type, and opening a window reports a warning.
 - A desktop app showing a server's app opens windows, and draws its menus, as these hosts do (`docs/server.md`, "Menus and windows").
 
@@ -229,7 +231,7 @@ Removing the renderer's `seq` rule fails the typing test every time, so this is 
 - a page renders and answers clicks, navigates nowhere else, and takes typing, toggles, lists, sheets and a plugin's fields;
 - the Counter app, started as its own process, becomes ready on GTK's main loop and quits on SIGTERM;
 - the menus follow Linux's conventions, enabled states and checkmarks follow the model, actions run the commands, and shortcuts become accelerators;
-- groups open windows, a value finds its window, views open and close windows through their environment, a group's first window reopens at its size, and the title and the Go menu follow the stack;
+- groups open windows, a value finds its window, views open and close windows through their environment, a window opens at its group's default size, a group's first window reopens at its size, and the title and the Go menu follow the stack;
 - the open and save dialogs answer the view that asked, driven through GTK's chooser: choosing a file, cancelling, and saving under a new name;
 - the Edit menu's Select All, Cut, Paste, Undo and Redo act on a text field, with the binding following.
 

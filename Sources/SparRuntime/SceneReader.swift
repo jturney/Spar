@@ -8,6 +8,12 @@ package struct SceneContents {
     package var commandSources: [@MainActor () -> any Commands] = []
     /// Whether the browser shows the app's menu bar, from `.browserMenuBar(_:)`.
     package var browserMenuBar: Visibility = .automatic
+    /// The size each group's windows open at the first time, by group id, from
+    /// `.defaultSize(width:height:)`.
+    package var defaultSizes: [String: Size] = [:]
+
+    /// The size windows open at the first time when their group asks for none.
+    package static let standardWindowSize = Size(width: 1000, height: 720)
 
     /// Reads a scene and everything inside it.
     package init(_ scene: any Scene) {
@@ -21,6 +27,17 @@ package struct SceneContents {
             }
         } else if let group = scene as? any WindowGroupProtocol {
             windowGroups.append(group)
+        } else if let sized = scene as? any DefaultSizeSceneProtocol {
+            let before = windowGroups.count
+            read(sized.baseScene)
+            let size = sized.defaultWindowSize
+            // A size that isn't one, such as zero, leaves the standard size.
+            guard size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite
+            else { return }
+            // A size nearer a group, read first, wins.
+            for group in windowGroups[before...] where defaultSizes[group.groupID] == nil {
+                defaultSizes[group.groupID] = size
+            }
         } else if let menuBar = scene as? any BrowserMenuBarSceneProtocol {
             browserMenuBar = menuBar.menuBarVisibility
             read(menuBar.baseScene)
@@ -30,6 +47,11 @@ package struct SceneContents {
         } else if !scene.isPrimitiveScene {
             read(scene.erasedSceneBody)
         }
+    }
+
+    /// The size a group's windows open at the first time.
+    package func defaultSize(for groupID: String) -> Size {
+        defaultSizes[groupID] ?? Self.standardWindowSize
     }
 
     /// The group a window opens in: by id, or by the type of the value it shows.

@@ -166,8 +166,10 @@
             groupID = group.groupID
             groupTitle = group.groupTitle
             self.value = value
+            // The group's default size, the first time; a saved frame, restored below, wins.
+            let size = application.scenes.defaultSize(for: group.groupID)
             window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+                contentRect: NSRect(x: 0, y: 0, width: size.width, height: size.height),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered, defer: false)
             let actions = WindowEnvironment()
