@@ -186,6 +186,8 @@ class Chart extends SparElement {
     );
     this.buildLegend(spec);
     this.buildTable(spec);
+    // A sparkline has no room for the button; its table is still there for assistive technology.
+    this.toggle.hidden = isSparkline(spec);
     this.scheduleDraw();
   }
 
@@ -193,8 +195,8 @@ class Chart extends SparElement {
     const document = this.ownerDocument;
     this.legend.replaceChildren();
     const named = spec.series.length > 1 || (spec.series[0] ?? "") !== "";
-    this.legend.hidden = !named;
-    if (!named) {
+    this.legend.hidden = !named || spec.legend === false;
+    if (this.legend.hidden) {
       return;
     }
     spec.series.forEach((name, series) => {
@@ -269,11 +271,13 @@ class Chart extends SparElement {
     }
     const ticks = yTicks(spec);
     const tickText = tickFormatter(spec, this.locale, ticks);
+    const showsX = spec.x.hidden !== true;
+    const showsY = spec.y.hidden !== true;
     // The y labels' width sets the left margin, so long amounts are never cut off.
     const labels = svg(document, "g", { class: "spar-chart-ticks" });
     this.svgElement.append(labels);
     let labelWidth = 0;
-    const yLabels = ticks.map((tick) => {
+    const yLabels = (showsY ? ticks : []).map((tick) => {
       const text = svg(document, "text", { class: "spar-chart-tick", "text-anchor": "end", "dominant-baseline": "middle" });
       text.textContent = tickText(tick);
       labels.append(text);
@@ -281,25 +285,29 @@ class Chart extends SparElement {
       return text;
     });
     const [gap, margin, line] = ["--spar-space-2", "--spar-space-3", "--spar-line-height-caption"].map((name) => this.token(name)) as [number, number, number];
-    const plot: Plot = { left: Math.ceil(labelWidth) + margin, top: gap, width: 0, height: 0 };
-    plot.width = Math.max(1, width - plot.left - margin);
-    plot.height = Math.max(1, height - plot.top - line - margin);
-    const low = ticks[0] ?? 0;
-    const high = ticks[ticks.length - 1] ?? 1;
+    // Without an axis, the plot keeps only enough room that a line at its edge isn't cut off.
+    const edge = Math.ceil(this.token("--spar-chart-line-width") / 2 + this.token("--spar-chart-point-radius"));
+    const plot: Plot = { left: showsY ? Math.ceil(labelWidth) + margin : edge, top: showsY ? gap : edge, width: 0, height: 0 };
+    plot.width = Math.max(1, width - plot.left - (showsX ? margin : edge));
+    plot.height = Math.max(1, height - plot.top - (showsX ? line + margin : edge));
+    // Without labels to round to, the y axis spans the data itself, so a sparkline uses its height.
+    const [low, high] = showsY ? [ticks[0] ?? 0, ticks[ticks.length - 1] ?? 1] : dataRange(spec);
     const y = linear([low, high], [plot.top + plot.height, plot.top]);
     const baseline = y(Math.min(Math.max(0, low), high));
     const x = xScale(spec, plot);
     this.drawn = { plot, x, y };
 
     const grid = svg(document, "g", { class: "spar-chart-grid" });
-    ticks.forEach((tick, index) => {
+    (showsY ? ticks : []).forEach((tick, index) => {
       const at = Math.round(y(tick)) + 0.5;
       grid.append(svg(document, "line", { x1: plot.left, x2: plot.left + plot.width, y1: at, y2: at }));
       yLabels[index]?.setAttribute("x", String(plot.left - gap));
       yLabels[index]?.setAttribute("y", String(at));
     });
     this.svgElement.insertBefore(grid, labels);
-    this.drawXAxis(spec, plot, x, line, gap);
+    if (showsX) {
+      this.drawXAxis(spec, plot, x, line, gap);
+    }
 
     const marks = svg(document, "g", { class: "spar-chart-marks" });
     spec.series.forEach((_, series) => {
@@ -316,14 +324,17 @@ class Chart extends SparElement {
       const lines = seriesPoints(spec, series, "line", x, y);
       if (lines.length > 0) {
         group.append(svg(document, "path", { class: "spar-chart-line", d: linePath(lines), "stroke-dasharray": dash(series) }));
-        for (const point of lines) {
+        // A sparkline's points would crowd its line.
+        for (const point of isSparkline(spec) ? [] : lines) {
           group.append(svg(document, "circle", { class: "spar-chart-point", cx: point.x, cy: point.y }));
         }
       }
       marks.append(group);
     });
     this.svgElement.append(marks);
-    this.svgElement.append(svg(document, "line", { class: "spar-chart-axis", x1: plot.left, x2: plot.left + plot.width, y1: Math.round(baseline) + 0.5, y2: Math.round(baseline) + 0.5 }));
+    if (showsX) {
+      this.svgElement.append(svg(document, "line", { class: "spar-chart-axis", x1: plot.left, x2: plot.left + plot.width, y1: Math.round(baseline) + 0.5, y2: Math.round(baseline) + 0.5 }));
+    }
     if (this.reading >= 0) {
       this.showIndex(this.reading);
     }
@@ -461,3 +472,20 @@ class Chart extends SparElement {
 }
 
 customElements.define("spar-charts-chart", Chart);
+
+/** Whether a chart is a sparkline: both its axes hidden, so it draws only its marks. */
+function isSparkline(spec: ChartSpec): boolean {
+  return spec.x.hidden === true && spec.y.hidden === true;
+}
+
+/** The lowest and highest values, and zero for bars and areas, whose size means what it shows. */
+function dataRange(spec: ChartSpec): [number, number] {
+  const values = spec.marks.map((mark) => Number(mark.y)).filter((value) => Number.isFinite(value));
+  if (spec.marks.some((mark) => mark.type !== "line")) {
+    values.push(0);
+  }
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  // A flat line sits in the middle.
+  return low === high ? [low - 1, high + 1] : [low, high];
+}

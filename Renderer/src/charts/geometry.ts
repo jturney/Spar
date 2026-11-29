@@ -8,8 +8,11 @@ export interface ChartSpec {
   title?: string;
   /** How values are formatted: `number`, `percent` (of a fraction), or `currency` with a code. */
   format?: { style: "number" | "percent" | "currency"; currency?: string };
-  x: { label: string; kind: "category" | "number" | "date" };
-  y: { label: string };
+  /** `hidden` drops an axis's labels, and the x axis's baseline or the y axis's gridlines. */
+  x: { label: string; kind: "category" | "number" | "date"; hidden?: boolean };
+  y: { label: string; hidden?: boolean };
+  /** `false` hides the legend of the series. */
+  legend?: boolean;
   /** The series' names, in order; one unnamed series when the marks aren't split. */
   series: string[];
   marks: ChartMark[];

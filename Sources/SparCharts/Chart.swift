@@ -29,6 +29,9 @@ public struct Chart: View {
     private let marks: [ChartMark]
     private var title: String?
     private var format: ChartValueFormat = .number
+    private var xAxis = Visibility.automatic
+    private var yAxis = Visibility.automatic
+    private var legend = Visibility.automatic
 
     /// Creates a chart from marks.
     public init(@ChartContentBuilder content: () -> [ChartMark]) {
@@ -56,9 +59,48 @@ public struct Chart: View {
         return copy
     }
 
+    /// Shows or hides the x axis: its labels and the baseline.
+    ///
+    /// A chart with both axes hidden is a sparkline: it draws only its marks, with no points on
+    /// its lines and no "Show data" button, small enough for a row. It still shows its values as
+    /// the pointer or the arrow keys move over it, and assistive technology still reads its table.
+    ///
+    /// ```swift
+    /// Chart(days) { day in
+    ///     LineMark(x: .value("Day", day.date), y: .value("Visits", day.visits))
+    /// }
+    /// .chartXAxis(.hidden)
+    /// .chartYAxis(.hidden)
+    /// .chartTitle("Visits this month")
+    /// .frame(width: 90, height: 24)
+    /// ```
+    public func chartXAxis(_ visibility: Visibility) -> Self {
+        var copy = self
+        copy.xAxis = visibility
+        return copy
+    }
+
+    /// Shows or hides the y axis: its labels and the gridlines.
+    public func chartYAxis(_ visibility: Visibility) -> Self {
+        var copy = self
+        copy.yAxis = visibility
+        return copy
+    }
+
+    /// Shows or hides the legend of a chart's series.
+    public func chartLegend(_ visibility: Visibility) -> Self {
+        var copy = self
+        copy.legend = visibility
+        return copy
+    }
+
     /// The chart's element.
     public var body: some View {
-        ChartElement(spec: ChartSpec(marks: marks, title: title, format: format).json)
+        ChartElement(
+            spec: ChartSpec(
+                marks: marks, title: title, format: format, hidesXAxis: xAxis == .hidden,
+                hidesYAxis: yAxis == .hidden, hidesLegend: legend == .hidden
+            ).json)
     }
 }
 
@@ -89,6 +131,9 @@ struct ChartSpec {
     let marks: [ChartMark]
     let title: String?
     let format: ChartValueFormat
+    var hidesXAxis = false
+    var hidesYAxis = false
+    var hidesLegend = false
 
     var json: String {
         var series: [String] = []
@@ -105,9 +150,19 @@ struct ChartSpec {
                 case .date: "date"
                 }
             } ?? "category"
+        var x: [String: JSONValue] = [
+            "label": .string(marks.first?.x.label ?? ""), "kind": .string(kind),
+        ]
+        var y: [String: JSONValue] = ["label": .string(marks.first?.y.label ?? "")]
+        if hidesXAxis {
+            x["hidden"] = .bool(true)
+        }
+        if hidesYAxis {
+            y["hidden"] = .bool(true)
+        }
         var fields: [String: JSONValue] = [
-            "x": .object(["label": .string(marks.first?.x.label ?? ""), "kind": .string(kind)]),
-            "y": .object(["label": .string(marks.first?.y.label ?? "")]),
+            "x": .object(x),
+            "y": .object(y),
             "series": .array(series.map { .string($0) }),
             "marks": .array(
                 marks.map { mark in
@@ -121,6 +176,9 @@ struct ChartSpec {
         ]
         if let title {
             fields["title"] = .string(title)
+        }
+        if hidesLegend {
+            fields["legend"] = .bool(false)
         }
         switch format {
         case .number: fields["format"] = .object(["style": .string("number")])

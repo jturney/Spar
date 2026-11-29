@@ -676,6 +676,11 @@ spar-charts-chart {
   align-self: flex-start;
 }
 
+/* Their own display would otherwise keep them, and the chart's gap with them. */
+:is(.spar-chart-legend, .spar-chart-toggle)[hidden] {
+  display: none;
+}
+
 .spar-chart-table {
   border-collapse: collapse;
   font-size: var(--spar-font-size-caption);

@@ -27,6 +27,26 @@ The API is a subset of Swift Charts'.
 - `.chartTitle(_:)` labels the chart for assistive technology and captions its table.
 - `.chartValueFormat(_:)` writes values as `.number`, `.percent` (of a fraction) or `.currency(code)`, in the user's locale, as the Forms fields do.
 - A chart fills the space it's offered, so size it with a frame.
+- `.chartXAxis(.hidden)` drops the x axis's labels and baseline, `.chartYAxis(.hidden)` the y axis's labels and gridlines, and `.chartLegend(.hidden)` the legend; `.visible` and `.automatic` show them.
+
+## Sparklines
+
+A chart with both axes hidden is a sparkline, small enough for a row:
+
+```swift
+Chart(days) { day in
+    LineMark(x: .value("Day", day.date), y: .value("Balance", day.balance))
+}
+.chartXAxis(.hidden)
+.chartYAxis(.hidden)
+.chartTitle("Balance this quarter")
+.frame(width: 90, height: 24)
+```
+
+- It draws only its marks, with no points on its lines, and keeps only enough margin that a line at its edge isn't cut off.
+- Its y axis spans its data, and zero for bars and areas, rather than rounding out to labels it doesn't show, so its marks use its height.
+- It has no "Show data" button, which wouldn't fit, but assistive technology reads its table as any chart's, and its values show under the pointer and with the arrow keys.
+- Give it a title: it's the chart's accessible name, and its table's caption.
 
 ## Drawing
 
@@ -44,6 +64,7 @@ Swift sends the chart as one value, a JSON `spec` property on a `charts/chart` e
 ```
 
 `x` is a category's name, a number, or a date in milliseconds since 1970; `series` is an index into `series`, whose one name is empty when the marks aren't split.
+`"hidden": true` in `x` or `y` hides that axis, and `"legend": false` the legend.
 
 The page draws it as SVG, and redraws it whenever its size changes or a font finishes loading, so resizing never waits on Swift:
 

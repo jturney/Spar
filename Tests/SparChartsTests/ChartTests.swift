@@ -100,6 +100,27 @@ private let months = [
                 ]))
     }
 
+    @Test func hiddenAxesAndLegendGoInTheSpecAndShownOnesAddNothing() throws {
+        let line = Chart(months) { month in
+            LineMark(x: .value("Month", month.name), y: .value("Spent", month.spent))
+        }
+        let hidden = try spec(
+            of: line.chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden))
+        #expect(
+            hidden["x"]
+                == .object([
+                    "label": .string("Month"), "kind": .string("category"), "hidden": .bool(true),
+                ]))
+        #expect(hidden["y"] == .object(["label": .string("Spent"), "hidden": .bool(true)]))
+        #expect(hidden["legend"] == .bool(false))
+
+        let shown = try spec(
+            of: line.chartXAxis(.visible).chartYAxis(.automatic).chartLegend(.visible))
+        #expect(shown["x"] == .object(["label": .string("Month"), "kind": .string("category")]))
+        #expect(shown["y"] == .object(["label": .string("Spent")]))
+        #expect(shown["legend"] == nil)
+    }
+
     @Test func aChartFillsItsSpace() throws {
         let host = HeadlessHost(plugins: [ChartsPlugin.self])
         try host.mount(Chart { BarMark(x: .value("A", "a"), y: .value("B", 1)) })

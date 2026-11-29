@@ -816,6 +816,38 @@ test("Ledger: a card's spending opens with a click or the keyboard to show where
   expect(problems).toEqual([]);
 });
 
+test("Ledger: each card's balance is a sparkline: only its line, which still shows values and has its table", async ({
+  page,
+}) => {
+  const problems = await open(page, "Ledger", "10,000 transactions");
+  const spark = page.getByRole("figure", { name: "Q1 balance" });
+  const drawn = await spark.evaluate((chart) => {
+    const box = chart.getBoundingClientRect();
+    const line = chart.querySelector(".spar-chart-line")?.getBoundingClientRect();
+    const shown = (selector: string) =>
+      [...chart.querySelectorAll(selector)].filter((element) => (element as HTMLElement).offsetParent !== null || element instanceof SVGElement).length;
+    return {
+      size: [Math.round(box.width), Math.round(box.height)],
+      ticks: shown(".spar-chart-tick"),
+      gridlines: shown(".spar-chart-grid line"),
+      axis: shown(".spar-chart-axis"),
+      points: shown(".spar-chart-point"),
+      toggle: (chart.querySelector(".spar-chart-toggle") as HTMLElement).offsetParent !== null,
+      // The line spans the height, less room for its stroke at the edges.
+      lineHeight: Math.round((line?.height ?? 0) / box.height * 10) / 10,
+      rows: chart.querySelectorAll(".spar-chart-table tbody tr").length,
+    };
+  });
+  expect(drawn).toMatchObject({ size: [90, 24], ticks: 0, gridlines: 0, axis: 0, points: 0, toggle: false });
+  expect(drawn.lineHeight).toBeGreaterThanOrEqual(0.6);
+  expect(drawn.rows).toBeGreaterThan(30);
+  // Its values still show under the pointer.
+  await spark.locator(".spar-chart-plot").hover({ position: { x: 45, y: 12 } });
+  await expect(spark.locator(".spar-chart-tooltip")).toBeVisible();
+  await expect(spark.locator(".spar-chart-tooltip")).toContainText("Balance: $");
+  expect(problems).toEqual([]);
+});
+
 test("Ledger: in a grid narrower than its columns, the header's shading and the rows' dividers span every column", async ({
   page,
 }) => {

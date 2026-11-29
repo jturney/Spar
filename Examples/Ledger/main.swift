@@ -107,6 +107,8 @@ struct Quarter: Identifiable {
     let spent: Int
     /// What went to each payee, the most first.
     let spentByPayee: [(payee: String, cents: Int)]
+    /// The quarter's running balance at the end of each day it had transactions, from zero.
+    let balance: [MonthTotal]
 }
 
 let quarters: [Quarter] = (0..<4).map { quarter in
@@ -114,8 +116,10 @@ let quarters: [Quarter] = (0..<4).map { quarter in
     var earned = 0
     var spent = 0
     var byPayee: [String: Int] = [:]
+    var byDay: [String: Int] = [:]
     for transaction in transactions
     where months.contains(Int(transaction.date.dropFirst(5).prefix(2)) ?? 0) {
+        byDay[transaction.date, default: 0] += transaction.cents
         if transaction.cents > 0 {
             earned += transaction.cents
         } else {
@@ -123,9 +127,15 @@ let quarters: [Quarter] = (0..<4).map { quarter in
             byPayee[transaction.payee, default: 0] -= transaction.cents
         }
     }
+    var running = 0
+    let balance = byDay.keys.sorted().map { day in
+        running += byDay[day] ?? 0
+        return MonthTotal(month: day, kind: "Balance", dollars: Decimal(running) / 100)
+    }
     return Quarter(
         id: "Q\(quarter + 1)", earned: earned, spent: spent,
-        spentByPayee: byPayee.sorted { $0.value > $1.value }.map { ($0.key, $0.value) })
+        spentByPayee: byPayee.sorted { $0.value > $1.value }.map { ($0.key, $0.value) },
+        balance: balance)
 }
 
 /// How much the balance changed in the year's last month, in cents.
@@ -156,6 +166,21 @@ struct Ledger: View {
                             Text("Earned").foregroundStyle(.secondary)
                             Spacer()
                             Text(dollars(quarter.earned))
+                        }
+                        Divider()
+                        // The balance through the quarter, as a sparkline.
+                        HStack {
+                            Text("Balance").foregroundStyle(.secondary)
+                            Spacer()
+                            Chart(quarter.balance) { day in
+                                LineMark(
+                                    x: .value("Day", day.month), y: .value("Balance", day.dollars))
+                            }
+                            .chartXAxis(.hidden)
+                            .chartYAxis(.hidden)
+                            .chartTitle("\(quarter.id) balance")
+                            .chartValueFormat(.currency("USD"))
+                            .frame(width: 90, height: 24)
                         }
                         Divider()
                         // The spending, which opens to show where it went.
