@@ -121,6 +121,48 @@ private let months = [
         #expect(shown["legend"] == nil)
     }
 
+    @Test func splitBarsStackUnlessPositionedAndHorizontalBarsKeepTheirCategoryAsX() throws {
+        let stacked = try spec(
+            of: Chart(months) { month in
+                BarMark(x: .value("Month", month.name), y: .value("Spent", month.spent))
+                    .foregroundStyle(by: .value("Kind", month.kind))
+            })
+        #expect(stacked["bars"] == nil)
+        #expect(stacked["orientation"] == nil)
+
+        let grouped = try spec(
+            of: Chart(months) { month in
+                BarMark(x: .value("Month", month.name), y: .value("Spent", month.spent))
+                    .foregroundStyle(by: .value("Kind", month.kind))
+                    .position(by: .value("Kind", month.kind))
+            })
+        #expect(grouped["bars"] == .string("grouped"))
+
+        let sideways = try spec(
+            of: Chart(months) { month in
+                BarMark(x: .value("Spent", month.spent), y: .value("Kind", month.kind))
+            })
+        #expect(sideways["orientation"] == .string("horizontal"))
+        // The category is the chart's x, as for upright bars, and the value its y.
+        #expect(sideways["x"] == .object(["label": .string("Kind"), "kind": .string("category")]))
+        #expect(sideways["y"] == .object(["label": .string("Spent")]))
+        guard case .array(let marks)? = sideways["marks"], case .object(let first)? = marks.first
+        else {
+            Issue.record("no marks")
+            return
+        }
+        #expect(first["x"] == .string("Food"))
+        #expect(first["y"] == .string("120.1"))
+
+        // A chart of both kinds stands upright.
+        let mixed = try spec(
+            of: Chart {
+                BarMark(x: .value("Spent", 1), y: .value("Kind", "Food"))
+                BarMark(x: .value("Kind", "Rent"), y: .value("Spent", 2))
+            })
+        #expect(mixed["orientation"] == nil)
+    }
+
     @Test func aChartFillsItsSpace() throws {
         let host = HeadlessHost(plugins: [ChartsPlugin.self])
         try host.mount(Chart { BarMark(x: .value("A", "a"), y: .value("B", 1)) })

@@ -5,6 +5,7 @@ import { dateTicks, tickFormatter, valueFormatter, xFormatter } from "../src/cha
 import {
   areaPath,
   barRect,
+  barSpans,
   type ChartSpec,
   dash,
   linePath,
@@ -73,6 +74,24 @@ describe("chart geometry", () => {
     assert.deepEqual(rent, { x: 102, y: 20, width: 36, height: 190 });
     // A negative value hangs below the baseline.
     assert.deepEqual(barRect(100, 100, 0, 1, 250, 210), { x: 64, y: 210, width: 72, height: 40 });
+  });
+
+  test("bars stack in series order, positives up from zero and negatives down, unless grouped", () => {
+    const marks: ChartSpec["marks"] = [
+      { type: "bar", series: 1, x: "Jan", y: "30" },
+      { type: "bar", series: 0, x: "Jan", y: "10" },
+      { type: "bar", series: 2, x: "Jan", y: "-5" },
+      { type: "bar", series: 0, x: "Feb", y: "7" },
+    ];
+    const stacked: ChartSpec = { ...spending, series: ["A", "B", "C"], marks };
+    const spans = barSpans(stacked);
+    assert.deepEqual(marks.map((mark) => spans.get(mark)), [[10, 40], [0, 10], [0, -5], [0, 7]]);
+    // The axis covers the stacks' totals.
+    assert.deepEqual(yTicks(stacked), [-10, 0, 10, 20, 30, 40]);
+
+    const grouped = barSpans({ ...stacked, bars: "grouped" });
+    assert.deepEqual(marks.map((mark) => grouped.get(mark)), [[0, 30], [0, 10], [0, -5], [0, 7]]);
+    assert.deepEqual(yTicks({ ...stacked, bars: "grouped" }), [-10, 0, 10, 20, 30]);
   });
 
   test("lines and areas pass through their points in order", () => {

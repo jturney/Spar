@@ -22,7 +22,10 @@ The API is a subset of Swift Charts'.
 - `x` is a `String` (categories, in the order they first appear), a number, or a `Date` (time).
   `y` is an `Int`, a `Double` or a `Decimal`, sent to the page as exact decimal text, so an amount is never rounded through a binary float on its way to a label.
 - `.foregroundStyle(by:)` splits the marks into series: each has a color, a dash for its line, and an entry in the legend.
-  Several series' bars stand side by side; stacked bars aren't built yet.
+  Several series' bars in a category stack, as in Swift Charts: in the series' order, the positive ones up from zero and the negative ones down, and the y axis covers the stacks.
+  `.position(by:)` stands them side by side instead.
+- `BarMark(x: .value("Spent", amount), y: .value("Kind", kind))`, with the value as `x` and a category as `y`, draws the bars sideways, with the categories down the left in the order they first appear; a chart of these alone is drawn that way, and a chart that mixes them with other marks stands upright.
+  The pointer and the arrow keys read it by row.
 - `Chart { ... }` takes marks directly, with `for` loops and `if`s; `Chart(data) { element in ... }` makes marks for each element.
 - `.chartTitle(_:)` labels the chart for assistive technology and captions its table.
 - `.chartValueFormat(_:)` writes values as `.number`, `.percent` (of a fraction) or `.currency(code)`, in the user's locale, as the Forms fields do.
@@ -48,6 +51,19 @@ Chart(days) { day in
 - It has no "Show data" button, which wouldn't fit, but assistive technology reads its table as any chart's, and its values show under the pointer and with the arrow keys.
 - Give it a title: it's the chart's accessible name, and its table's caption.
 
+A proportion bar is one horizontal bar split into series, with its axes hidden and its legend shown:
+
+```swift
+Chart(budget) { part in
+    BarMark(x: .value("Amount", part.amount), y: .value("Budget", "This month"))
+        .foregroundStyle(by: .value("Part", part.name))
+}
+.chartXAxis(.hidden)
+.chartYAxis(.hidden)
+.chartTitle("This month's budget")
+.frame(height: 56)
+```
+
 ## Drawing
 
 Swift sends the chart as one value, a JSON `spec` property on a `charts/chart` element:
@@ -65,6 +81,7 @@ Swift sends the chart as one value, a JSON `spec` property on a `charts/chart` e
 
 `x` is a category's name, a number, or a date in milliseconds since 1970; `series` is an index into `series`, whose one name is empty when the marks aren't split.
 `"hidden": true` in `x` or `y` hides that axis, and `"legend": false` the legend.
+`"bars": "grouped"` stands a category's bars side by side rather than stacking them, and `"orientation": "horizontal"` draws the bars sideways, with `x` still the categories and `y` the values.
 
 The page draws it as SVG, and redraws it whenever its size changes or a font finishes loading, so resizing never waits on Swift:
 
@@ -87,4 +104,4 @@ The geometry and formatting are in `Renderer/src/charts/`, tested on their own i
 
 ## Screenshots
 
-`Renderer/browser/charts.spec.ts` draws a gallery of a grouped bar, a line and an area chart in Chromium and WebKit, light and dark, with baselines in `browser/__screenshots__/<platform>/`, as `docs/theme.md` describes.
+`Renderer/browser/charts.spec.ts` draws a gallery of a grouped bar, a line and an area chart, then stacked bars, horizontal bars and a proportion bar, in Chromium and WebKit, light and dark, with baselines in `browser/__screenshots__/<platform>/`, as `docs/theme.md` describes.

@@ -213,6 +213,8 @@ struct Ledger: View {
                 Chart(monthlyFlows) { flow in
                     BarMark(x: .value("Month", flow.month), y: .value("Amount", flow.dollars))
                         .foregroundStyle(by: .value("Kind", flow.kind))
+                        // Side by side, to compare what came in with what went out.
+                        .position(by: .value("Kind", flow.kind))
                 }
                 .chartTitle("Money in and out")
                 .chartValueFormat(.currency("USD"))

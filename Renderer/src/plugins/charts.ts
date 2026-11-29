@@ -12,8 +12,10 @@ import { dateTicks, tickFormatter, valueFormatter, xFormatter } from "../charts/
 import {
   areaPath,
   barRect,
+  barSpans,
   type ChartSpec,
   dash,
+  extentValues,
   linear,
   linePath,
   nearestX,
@@ -48,8 +50,11 @@ function svg<K extends keyof SVGElementTagNameMap>(
 /** What the plot shows, kept from the last drawing for the pointer and the keyboard. */
 interface Drawn {
   plot: Plot;
+  /** The categories' or x values' positions: across the plot, or down it for horizontal bars. */
   x: XScale;
+  /** The values' positions: up the plot, or across it for horizontal bars. */
   y: (value: number) => number;
+  horizontal: boolean;
 }
 
 class Chart extends SparElement {
@@ -110,7 +115,8 @@ class Chart extends SparElement {
     });
     this.plotElement.addEventListener("pointermove", (event) => {
       const bounds = this.plotElement.getBoundingClientRect();
-      this.showAt(event.clientX - bounds.left);
+      // Horizontal bars' categories run down the plot.
+      this.showAt(this.drawn?.horizontal === true ? event.clientY - bounds.top : event.clientX - bounds.left);
     });
     this.plotElement.addEventListener("pointerleave", () => this.hideTooltip());
     this.plotElement.addEventListener("keydown", (event) => this.onKey(event));
@@ -269,6 +275,10 @@ class Chart extends SparElement {
       this.drawn = undefined;
       return;
     }
+    if (spec.orientation === "horizontal") {
+      this.drawHorizontal(width, height);
+      return;
+    }
     const ticks = yTicks(spec);
     const tickText = tickFormatter(spec, this.locale, ticks);
     const showsX = spec.x.hidden !== true;
@@ -295,7 +305,7 @@ class Chart extends SparElement {
     const y = linear([low, high], [plot.top + plot.height, plot.top]);
     const baseline = y(Math.min(Math.max(0, low), high));
     const x = xScale(spec, plot);
-    this.drawn = { plot, x, y };
+    this.drawn = { plot, x, y, horizontal: false };
 
     const grid = svg(document, "g", { class: "spar-chart-grid" });
     (showsY ? ticks : []).forEach((tick, index) => {
@@ -310,11 +320,14 @@ class Chart extends SparElement {
     }
 
     const marks = svg(document, "g", { class: "spar-chart-marks" });
+    const spans = barSpans(spec);
+    // Grouped bars each have a slot of the band; stacked ones share it.
+    const slot = (series: number): [number, number] => (spec.bars === "grouped" ? [series, spec.series.length] : [0, 1]);
     spec.series.forEach((_, series) => {
       const group = svg(document, "g", { class: `spar-chart-series-${(series % 6) + 1}` });
-      const bars = seriesPoints(spec, series, "bar", x, y);
-      for (const bar of bars) {
-        group.append(svg(document, "rect", { class: "spar-chart-bar", ...barRect(bar.x, x.band, series, spec.series.length, bar.y, baseline) }));
+      for (const bar of seriesPoints(spec, series, "bar", x, y)) {
+        const [start, end] = spans.get(bar.mark) ?? [0, 0];
+        group.append(svg(document, "rect", { class: "spar-chart-bar", ...barRect(bar.x, x.band, ...slot(series), y(end), y(start)) }));
       }
       const areas = seriesPoints(spec, series, "area", x, y);
       if (areas.length > 0) {
@@ -334,6 +347,96 @@ class Chart extends SparElement {
     this.svgElement.append(marks);
     if (showsX) {
       this.svgElement.append(svg(document, "line", { class: "spar-chart-axis", x1: plot.left, x2: plot.left + plot.width, y1: Math.round(baseline) + 0.5, y2: Math.round(baseline) + 0.5 }));
+    }
+    if (this.reading >= 0) {
+      this.showIndex(this.reading);
+    }
+  }
+
+  /**
+   * Draws horizontal bars: the categories down the left, each a band of the plot's height, and
+   * the values along the bottom, with gridlines up from their ticks.
+   */
+  private drawHorizontal(width: number, height: number): void {
+    const spec = this.parsed;
+    const document = this.ownerDocument;
+    // Here the "x" axis is the categories' and the "y" axis the values', as in the spec.
+    const showsCategories = spec.x.hidden !== true;
+    const showsValues = spec.y.hidden !== true;
+    const [gap, margin, line] = ["--spar-space-2", "--spar-space-3", "--spar-line-height-caption"].map((name) => this.token(name)) as [number, number, number];
+    const edge = Math.ceil(this.token("--spar-chart-line-width") / 2 + this.token("--spar-chart-point-radius"));
+    const ticks = showsValues ? yTicks(spec) : [];
+    const [low, high] = showsValues ? [ticks[0] ?? 0, ticks[ticks.length - 1] ?? 1] : dataRange(spec);
+    const categories = xValues(spec);
+
+    const labels = svg(document, "g", { class: "spar-chart-ticks" });
+    this.svgElement.append(labels);
+    let labelWidth = 0;
+    const label = xFormatter(spec, this.locale, "day");
+    const categoryLabels = (showsCategories ? categories : []).map((category) => {
+      const text = svg(document, "text", { class: "spar-chart-tick", "text-anchor": "end", "dominant-baseline": "middle" });
+      text.textContent = label(category);
+      labels.append(text);
+      labelWidth = Math.max(labelWidth, text.getComputedTextLength?.() ?? 0);
+      return text;
+    });
+    const tickText = tickFormatter(spec, this.locale, ticks);
+    const valueLabels = ticks.map((tick) => {
+      const text = svg(document, "text", { class: "spar-chart-tick", "text-anchor": "middle", "dominant-baseline": "hanging" });
+      text.textContent = tickText(tick);
+      labels.append(text);
+      return text;
+    });
+    // The last value's label is centered on the plot's end, so half of it needs room past it.
+    const lastHalf = Math.ceil((valueLabels[valueLabels.length - 1]?.getComputedTextLength?.() ?? 0) / 2);
+    const plot: Plot = { left: showsCategories ? Math.ceil(labelWidth) + margin : edge, top: showsValues ? gap : edge, width: 0, height: 0 };
+    plot.width = Math.max(1, width - plot.left - (showsValues ? Math.max(margin, lastHalf) : edge));
+    plot.height = Math.max(1, height - plot.top - (showsValues ? line + margin : edge));
+    const value = linear([low, high], [plot.left, plot.left + plot.width]);
+    const band = plot.height / Math.max(1, categories.length);
+    const order = new Map(categories.map((category, index) => [String(category), index]));
+    const across: XScale = { band, center: (category) => plot.top + band * ((order.get(String(category)) ?? 0) + 0.5) };
+    this.drawn = { plot, x: across, y: value, horizontal: true };
+
+    const grid = svg(document, "g", { class: "spar-chart-grid" });
+    ticks.forEach((tick, index) => {
+      const at = Math.round(value(tick)) + 0.5;
+      grid.append(svg(document, "line", { x1: at, x2: at, y1: plot.top, y2: plot.top + plot.height }));
+      valueLabels[index]?.setAttribute("x", String(at));
+      valueLabels[index]?.setAttribute("y", String(plot.top + plot.height + gap));
+    });
+    this.svgElement.insertBefore(grid, labels);
+    // Category labels that would overlap are thinned out, keeping every k-th.
+    const every = Math.max(1, Math.ceil(line / Math.max(1, band)));
+    categoryLabels.forEach((text, index) => {
+      if (index % every !== 0) {
+        text.remove();
+        return;
+      }
+      text.setAttribute("x", String(plot.left - gap));
+      text.setAttribute("y", String(across.center(categories[index] ?? "")));
+    });
+
+    const marks = svg(document, "g", { class: "spar-chart-marks" });
+    const spans = barSpans(spec);
+    spec.series.forEach((_, series) => {
+      const group = svg(document, "g", { class: `spar-chart-series-${(series % 6) + 1}` });
+      for (const mark of spec.marks) {
+        if (mark.series !== series || mark.type !== "bar") {
+          continue;
+        }
+        const [start, end] = spans.get(mark) ?? [0, 0];
+        const [index, count] = spec.bars === "grouped" ? [series, spec.series.length] : [0, 1];
+        // The vertical bar's rectangle, turned on its side.
+        const upright = barRect(across.center(mark.x), band, index, count, value(end), value(start));
+        group.append(svg(document, "rect", { class: "spar-chart-bar", x: upright.y, y: upright.x, width: upright.height, height: upright.width }));
+      }
+      marks.append(group);
+    });
+    this.svgElement.append(marks);
+    if (showsCategories) {
+      const zero = Math.round(value(Math.min(Math.max(0, low), high))) + 0.5;
+      this.svgElement.append(svg(document, "line", { class: "spar-chart-axis", x1: zero, x2: zero, y1: plot.top, y2: plot.top + plot.height }));
     }
     if (this.reading >= 0) {
       this.showIndex(this.reading);
@@ -419,15 +522,25 @@ class Chart extends SparElement {
     });
     this.tooltip.replaceChildren(title, ...items);
     this.tooltip.hidden = false;
-    const { plot, x } = this.drawn;
+    const { plot, x, horizontal } = this.drawn;
     const center = x.center(position);
+    const offset = this.token("--spar-space-3");
+    this.svgElement.querySelector(".spar-chart-guide")?.remove();
+    if (horizontal) {
+      // Below the category's band, or above it where there's no room below.
+      const tooltipHeight = this.tooltip.offsetHeight;
+      const below = center + x.band / 2;
+      const top = below + tooltipHeight > plot.top + plot.height + offset ? center - x.band / 2 - tooltipHeight : below;
+      this.tooltip.style.left = `${plot.left}px`;
+      this.tooltip.style.top = `${Math.max(0, top)}px`;
+      this.svgElement.append(svg(document, "line", { class: "spar-chart-guide", x1: plot.left, x2: plot.left + plot.width, y1: center, y2: center }));
+      return `${heading}: ${lines.join(", ")}`;
+    }
     // The tooltip sits beside the x position, on whichever side has room.
     const tooltipWidth = this.tooltip.offsetWidth;
-    const offset = this.token("--spar-space-3");
     const left = center + offset + tooltipWidth > plot.left + plot.width ? center - offset - tooltipWidth : center + offset;
     this.tooltip.style.left = `${Math.max(0, left)}px`;
     this.tooltip.style.top = `${plot.top}px`;
-    this.svgElement.querySelector(".spar-chart-guide")?.remove();
     this.svgElement.append(svg(document, "line", { class: "spar-chart-guide", x1: center, x2: center, y1: plot.top, y2: plot.top + plot.height }));
     return `${heading}: ${lines.join(", ")}`;
   }
@@ -478,9 +591,9 @@ function isSparkline(spec: ChartSpec): boolean {
   return spec.x.hidden === true && spec.y.hidden === true;
 }
 
-/** The lowest and highest values, and zero for bars and areas, whose size means what it shows. */
+/** The lowest and highest values, stacked bars' ends, and zero for bars and areas, whose size means what it shows. */
 function dataRange(spec: ChartSpec): [number, number] {
-  const values = spec.marks.map((mark) => Number(mark.y)).filter((value) => Number.isFinite(value));
+  const values = extentValues(spec);
   if (spec.marks.some((mark) => mark.type !== "line")) {
     values.push(0);
   }

@@ -4,8 +4,8 @@ import { expect, type Page, test } from "@playwright/test";
 import { build } from "esbuild";
 
 /**
- * The Charts plugin's renderer in real browsers: a gallery of a line, an area and a grouped bar
- * chart, drawn from specs as Swift sends them, with no Swift at all, so anything they do, such
+ * The Charts plugin's renderer in real browsers: a gallery of a grouped bar, a line and an area
+ * chart, then stacked bars, horizontal bars and a proportion bar, drawn from specs as Swift sends them, with no Swift at all, so anything they do, such
  * as redrawing on resize, happens in the page.
  */
 
@@ -18,11 +18,51 @@ const specs = {
     x: { label: "Month", kind: "category" },
     y: { label: "Spent" },
     series: ["Food", "Rent", "Travel"],
+    bars: "grouped",
     marks: ["Jan", "Feb", "Mar", "Apr"].flatMap((month, index) => [
       { type: "bar", series: 0, x: month, y: String(400 + index * 35.5) },
       { type: "bar", series: 1, x: month, y: "1200" },
       { type: "bar", series: 2, x: month, y: String(150 * (index + 1)) },
     ]),
+  },
+  stacked: {
+    title: "Spending, stacked",
+    format: { style: "currency", currency: "USD" },
+    x: { label: "Month", kind: "category" },
+    y: { label: "Spent" },
+    series: ["Food", "Rent", "Travel"],
+    marks: ["Jan", "Feb", "Mar", "Apr"].flatMap((month, index) => [
+      { type: "bar", series: 0, x: month, y: String(400 + index * 35.5) },
+      { type: "bar", series: 1, x: month, y: "1200" },
+      { type: "bar", series: 2, x: month, y: String(150 * (index + 1)) },
+    ]),
+  },
+  horizontal: {
+    title: "Spending by kind",
+    format: { style: "currency", currency: "USD" },
+    x: { label: "Kind", kind: "category" },
+    y: { label: "Spent" },
+    series: [""],
+    orientation: "horizontal",
+    marks: [
+      { type: "bar", series: 0, x: "Rent", y: "1200" },
+      { type: "bar", series: 0, x: "Food", y: "435.5" },
+      { type: "bar", series: 0, x: "Travel", y: "300" },
+      { type: "bar", series: 0, x: "Books", y: "-80" },
+    ],
+  },
+  proportion: {
+    title: "This month's budget",
+    format: { style: "currency", currency: "USD" },
+    x: { label: "Budget", kind: "category", hidden: true },
+    y: { label: "Amount", hidden: true },
+    series: ["Spent", "Saved", "Left"],
+    orientation: "horizontal",
+    marks: [
+      { type: "bar", series: 0, x: "Budget", y: "1800" },
+      { type: "bar", series: 1, x: "Budget", y: "700" },
+      { type: "bar", series: 2, x: "Budget", y: "500" },
+    ],
   },
   lines: {
     title: "Balance",
@@ -53,12 +93,16 @@ const page = `<!doctype html>
   body { margin: 0; background: var(--spar-color-bg); color: var(--spar-color-text); font-family: var(--spar-font-family); }
   #gallery { display: grid; grid-template-columns: repeat(3, 320px); gap: 24px; padding: 16px; }
   spar-charts-chart { height: 240px; }
+  #proportion { height: 56px; align-self: start; }
 </style></head>
 <body>
   <div id="gallery">
     <spar-charts-chart id="bars"></spar-charts-chart>
     <spar-charts-chart id="lines"></spar-charts-chart>
     <spar-charts-chart id="area"></spar-charts-chart>
+    <spar-charts-chart id="stacked"></spar-charts-chart>
+    <spar-charts-chart id="horizontal"></spar-charts-chart>
+    <spar-charts-chart id="proportion"></spar-charts-chart>
   </div>
   <script type="module">
     import "/charts.js";
@@ -106,13 +150,14 @@ async function open(browserPage: Page): Promise<string[]> {
   await browserPage.waitForFunction(() => "ready" in window);
   await browserPage.evaluate(() => document.fonts.ready);
   await expect(browserPage.locator("#bars .spar-chart-marks rect")).toHaveCount(12);
+  await expect(browserPage.locator("#proportion .spar-chart-marks rect")).toHaveCount(3);
   return problems;
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  test(`the gallery's line, area and bar charts, ${scheme}`, async ({ page: browserPage }) => {
+  test(`the gallery's bar, line, area, stacked, horizontal and proportion charts, ${scheme}`, async ({ page: browserPage }) => {
     await browserPage.emulateMedia({ colorScheme: scheme });
-    await browserPage.setViewportSize({ width: 1060, height: 300 });
+    await browserPage.setViewportSize({ width: 1060, height: 560 });
     const problems = await open(browserPage);
     await expect(browserPage.locator("#gallery")).toHaveScreenshot(`charts-${scheme}.png`);
     expect(problems).toEqual([]);
@@ -145,10 +190,37 @@ test("the pointer and the keyboard read every series' value at an x position", a
   expect(problems).toEqual([]);
 });
 
+test("horizontal bars read by row: the pointer and the keyboard read each category, from the top", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const plot = browserPage.locator("#horizontal .spar-chart-plot");
+  const tooltip = browserPage.locator("#horizontal .spar-chart-tooltip");
+  // The third category's bar, Travel.
+  const bar = (await browserPage.locator("#horizontal .spar-chart-marks .spar-chart-bar").nth(2).boundingBox())!;
+  await browserPage.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
+  await expect(tooltip).toHaveText("TravelSpent: $300.00");
+  // The guide runs across the plot, through the bar.
+  const guide = (await browserPage.locator("#horizontal .spar-chart-guide").boundingBox())!;
+  expect(guide.width).toBeGreaterThan(guide.height);
+  expect(Math.abs(guide.y - (bar.y + bar.height / 2))).toBeLessThan(2);
+
+  await plot.focus();
+  await browserPage.keyboard.press("Home");
+  await expect(tooltip).toHaveText("RentSpent: $1,200.00");
+  await browserPage.keyboard.press("ArrowDown");
+  await expect(tooltip).toHaveText("FoodSpent: $435.50");
+  // A proportion bar's segments stack across the whole plot, in its series' order.
+  const segments = await browserPage.locator("#proportion .spar-chart-marks .spar-chart-bar").evaluateAll((rects) =>
+    rects.map((rect) => rect.getBoundingClientRect()).map((box) => [Math.round(box.left), Math.round(box.right)]),
+  );
+  expect(segments[0]![1]).toBe(segments[1]![0]);
+  expect(segments[1]![1]).toBe(segments[2]![0]);
+  expect(problems).toEqual([]);
+});
+
 test("each chart's data is a table, which Show data shows", async ({ page: browserPage }) => {
   const problems = await open(browserPage);
-  await expect(browserPage.getByRole("figure", { name: "Spending" })).toBeVisible();
-  const table = browserPage.getByRole("table", { name: "Spending" });
+  await expect(browserPage.getByRole("figure", { name: "Spending", exact: true })).toBeVisible();
+  const table = browserPage.getByRole("table", { name: "Spending", exact: true });
   await expect(table).toHaveCount(1);
   expect(await table.locator("tr").evaluateAll((rows) => rows.map((row) => row.textContent))).toEqual([
     "MonthFoodRentTravel",

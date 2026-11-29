@@ -180,6 +180,13 @@ struct ChartSpec {
         if hidesLegend {
             fields["legend"] = .bool(false)
         }
+        if marks.contains(where: \.isGrouped) {
+            fields["bars"] = .string("grouped")
+        }
+        // Drawn sideways only when every mark is a horizontal bar: a chart can't be both ways.
+        if !marks.isEmpty, marks.allSatisfy(\.isHorizontal) {
+            fields["orientation"] = .string("horizontal")
+        }
         switch format {
         case .number: fields["format"] = .object(["style": .string("number")])
         case .percent: fields["format"] = .object(["style": .string("percent")])

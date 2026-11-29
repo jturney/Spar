@@ -13,6 +13,10 @@ export interface ChartSpec {
   y: { label: string; hidden?: boolean };
   /** `false` hides the legend of the series. */
   legend?: boolean;
+  /** Several series' bars in a category stack, unless they're `grouped` side by side. */
+  bars?: "stacked" | "grouped";
+  /** `horizontal` bars run along the x axis, with the categories down the y axis. */
+  orientation?: "vertical" | "horizontal";
   /** The series' names, in order; one unnamed series when the marks aren't split. */
   series: string[];
   marks: ChartMark[];
@@ -77,9 +81,15 @@ export function niceStep(rough: number): number {
   return nice * power;
 }
 
+/** The values a chart's value axis must reach: each mark's, and each bar's end as it's stacked. */
+export function extentValues(spec: ChartSpec): number[] {
+  const spans = barSpans(spec);
+  return spec.marks.flatMap((mark) => spans.get(mark) ?? [Number(mark.y)]).filter(Number.isFinite);
+}
+
 /** The y axis's ticks: bars and areas always include zero, so their size means what it shows. */
 export function yTicks(spec: ChartSpec): number[] {
-  const values = spec.marks.map((mark) => Number(mark.y)).filter(Number.isFinite);
+  const values = extentValues(spec);
   if (values.length === 0) {
     return [0, 1];
   }
@@ -160,7 +170,35 @@ export function areaPath(points: readonly { x: number; y: number }[], baseline: 
   return `${linePath(points)}L${round(last.x)},${round(baseline)}L${round(first.x)},${round(baseline)}Z`;
 }
 
-/** A bar's rectangle: series side by side within the category's band, from the baseline. */
+/**
+ * Each bar's start and end along the value axis. Within a category, bars stack in series order,
+ * the positive ones up from zero and the negative ones down, unless the chart's bars are grouped,
+ * when each runs from zero.
+ */
+export function barSpans(spec: ChartSpec): Map<ChartMark, [number, number]> {
+  const spans = new Map<ChartMark, [number, number]>();
+  const grouped = spec.bars === "grouped";
+  const above = new Map<string, number>();
+  const below = new Map<string, number>();
+  const bars = spec.marks.filter((mark) => mark.type === "bar").sort((a, b) => a.series - b.series);
+  for (const bar of bars) {
+    const value = Number(bar.y);
+    if (!Number.isFinite(value)) {
+      continue;
+    }
+    if (grouped) {
+      spans.set(bar, [0, value]);
+      continue;
+    }
+    const totals = value < 0 ? below : above;
+    const start = totals.get(String(bar.x)) ?? 0;
+    totals.set(String(bar.x), start + value);
+    spans.set(bar, [start, start + value]);
+  }
+  return spans;
+}
+
+/** A bar's rectangle: in its slot of the category's band, from the baseline. */
 export function barRect(
   center: number,
   band: number,

@@ -14,9 +14,16 @@ public struct ChartMark {
     }
 
     let type: Kind
+    /// Where the mark is: its category, number or date. A horizontal bar's category is here too,
+    /// though it's drawn down the y axis.
     let x: (label: String, value: XValue)
+    /// What the mark measures, as exact decimal text.
     let y: (label: String, value: String)
     var series = ""
+    /// A bar that runs along the x axis, with its category on the y axis.
+    var isHorizontal = false
+    /// A bar that stands beside its series' others rather than stacking on them.
+    var isGrouped = false
 
     init<X: ChartXValue, Y: ChartYValue>(
         _ type: Kind, x: PlottableValue<X>, y: PlottableValue<Y>
@@ -63,13 +70,31 @@ public struct AreaMark {
     }
 }
 
-/// A bar from zero to a value; several series' bars stand side by side.
+/// A bar from zero to a value. Several series' bars in a category stack, as in Swift Charts,
+/// unless `position(by:)` stands them side by side.
 public struct BarMark {
     var mark: ChartMark
 
-    /// Creates a bar.
+    /// Creates a bar that stands up from the x axis.
     public init<X: ChartXValue, Y: ChartYValue>(x: PlottableValue<X>, y: PlottableValue<Y>) {
         mark = ChartMark(.bar, x: x, y: y)
+    }
+
+    /// Creates a bar that runs along the x axis, by a value, from a category on the y axis.
+    ///
+    /// A chart of these alone is drawn sideways. One category, split into series and with its
+    /// axes hidden, is a proportion bar: one bar divided by value, with its legend.
+    public init<Value: ChartYValue>(x: PlottableValue<Value>, y: PlottableValue<String>) {
+        mark = ChartMark(.bar, x: .value(y.label, y.value), y: .value(x.label, x.value))
+        mark.isHorizontal = true
+    }
+
+    /// Stands the bar beside its series' others in its category, rather than stacking it on
+    /// them. The bars stand in their series' order; the value names what tells them apart.
+    public func position(by value: PlottableValue<String>) -> Self {
+        var copy = self
+        copy.mark.isGrouped = true
+        return copy
     }
 
     /// Puts the bar in a series by a value: each series has its own color and entry in the
