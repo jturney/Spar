@@ -90,7 +90,7 @@
                 let item = NSMenuItem(
                     title: title, action: Self.selector(command), keyEquivalent: "")
                 if let shortcut {
-                    apply(shortcut, to: item)
+                    Self.apply(shortcut, to: item)
                 }
                 return item
             }
@@ -98,7 +98,7 @@
 
         /// The action a standard command sends along the responder chain, to whatever
         /// handles it.
-        private static func selector(_ command: StandardCommand) -> Selector {
+        package static func selector(_ command: StandardCommand) -> Selector {
             switch command {
             case .about: #selector(NSApplication.orderFrontStandardAboutPanel(_:))
             case .hide: #selector(NSApplication.hide(_:))
@@ -150,12 +150,13 @@
             item.isEnabled = description.isEnabled
             item.state = description.isOn ? .on : .off
             if let shortcut = description.shortcut {
-                apply(shortcut, to: item)
+                Self.apply(shortcut, to: item)
             }
             return item
         }
 
-        private func apply(_ shortcut: KeyboardShortcut, to item: NSMenuItem) {
+        /// Gives a menu item a shortcut's key equivalent.
+        package static func apply(_ shortcut: KeyboardShortcut, to item: NSMenuItem) {
             item.keyEquivalent = String(shortcut.key.character).lowercased()
             var mask: NSEvent.ModifierFlags = []
             if shortcut.modifiers.contains(.command) { mask.insert(.command) }

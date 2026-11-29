@@ -59,7 +59,11 @@
         }
 
         private func text(of remote: RemoteApplication) async -> String {
-            (try? await remote.webView.callAsyncJavaScript(
+            await text(of: remote.webView)
+        }
+
+        private func text(of webView: WKWebView) async -> String {
+            (try? await webView.callAsyncJavaScript(
                 "return document.body ? document.body.innerText : '';", arguments: [:], in: nil,
                 contentWorld: .page)) as? String ?? ""
         }
@@ -68,13 +72,48 @@
             _ text: String, in remote: RemoteApplication,
             sourceLocation: SourceLocation = #_sourceLocation
         ) async throws {
+            try await waitForText(text, in: remote.webView, sourceLocation: sourceLocation)
+        }
+
+        private func waitForText(
+            _ text: String, in webView: WKWebView,
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) async throws {
             for _ in 0..<600 {
-                if await self.text(of: remote).contains(text) { return }
+                if await self.text(of: webView).contains(text) { return }
                 try await Task.sleep(for: .milliseconds(10))
             }
             Issue.record(
-                "timed out waiting for \"\(text)\"; the page says: \(await self.text(of: remote))",
+                "timed out waiting for \"\(text)\"; the page says: \(await self.text(of: webView))",
                 sourceLocation: sourceLocation)
+        }
+
+        /// Clicks the page's button whose text starts with `label`.
+        private func click(_ label: String, in webView: WKWebView) async throws {
+            _ = try await webView.callAsyncJavaScript(
+                """
+                [...document.querySelectorAll('button')]
+                  .find((each) => each.innerText.startsWith(label)).click();
+                """, arguments: ["label": label], in: nil, contentWorld: .page)
+        }
+
+        /// Waits until `check` holds.
+        private func wait(
+            for what: String, sourceLocation: SourceLocation = #_sourceLocation,
+            _ check: () -> Bool
+        ) async throws {
+            for _ in 0..<600 {
+                if check() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            Issue.record("timed out waiting for \(what)", sourceLocation: sourceLocation)
+        }
+
+        /// The titles of a menu bar's items, menu by menu.
+        private func titles(_ menu: NSMenu?) -> [String] {
+            (menu?.items ?? []).flatMap { holder in
+                [holder.title] + (holder.submenu?.items.map(\.title) ?? [])
+            }
         }
 
         @Test func theWindowShowsTheServersAppAsADesktopSession() async throws {
@@ -98,6 +137,59 @@
                 [...document.querySelectorAll('button')]
                   .find((each) => each.innerText.startsWith('Count')).click();
                 """, arguments: [:], in: nil, contentWorld: .page)
+            try await waitForText("Count 1", in: remote)
+        }
+
+        @Test func theSessionsMenusAreNativeAndItsWindowsJoinIt() async throws {
+            let port = freePort()
+            try await startServer(port: port)
+            let remote = remote(port: port)
+            remote.load()
+            try await waitForText("Shared 0", in: remote)
+            // The session sends its menu bar, which the app draws natively.
+            try await wait(for: "the session's menus") { titles(remote.menu).contains("Add One") }
+            let menu = try #require(remote.menu)
+            #expect(menu.items.map(\.title) == ["Fixture", "File", "Edit", "Fixture", "Window"])
+            let add = try #require(menu.items[3].submenu?.items.first)
+            #expect(add.keyEquivalent == "k")
+            #expect(add.keyEquivalentModifierMask == [.command, .shift])
+            // The page draws no menu bar of its own.
+            let bars =
+                try await remote.webView.callAsyncJavaScript(
+                    "return document.querySelectorAll('[role=menubar]').length;", arguments: [:],
+                    in: nil, contentWorld: .page) as? Int
+            #expect(bars == 0)
+
+            // Choosing a command runs it in the session.
+            #expect(remote.choose("Add One"))
+            try await waitForText("Shared 1", in: remote)
+
+            // The session opens a note in a window of its own, which joins the session.
+            try await click("Open note 1", in: remote.webView)
+            try await wait(for: "the note's window") { remote.windows.windows.count == 2 }
+            let note = remote.windows.windows[1]
+            #expect(note.identity.window == "2")
+            try await waitForText("Note 1", in: note.webView)
+            try await waitForText("Shared 1", in: note.webView)
+
+            // The menus follow the key window.
+            remote.windows.keyChanged(remote.firstWindow, isKey: true)
+            try await wait(for: "the main window's menus") {
+                titles(remote.menu).contains("Frontmost: Main")
+            }
+            remote.windows.keyChanged(remote.firstWindow, isKey: false)
+            remote.windows.keyChanged(note, isKey: true)
+            try await wait(for: "the note's menus") {
+                titles(remote.menu).contains("Frontmost: Note 1")
+            }
+            #expect(remote.choose("Add One"))
+            try await waitForText("Shared 2", in: note.webView)
+            try await waitForText("Shared 2", in: remote)
+
+            // The note closes itself; the main window carries on.
+            try await click("Close note", in: note.webView)
+            try await wait(for: "the note to close") { remote.windows.windows.count == 1 }
+            try await click("Count", in: remote.webView)
             try await waitForText("Count 1", in: remote)
         }
 

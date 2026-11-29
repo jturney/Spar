@@ -61,6 +61,7 @@ import PackageDescription
             dependencies: [
                 // SparApp, not SparUI: a server has no desktop host, and doesn't link one.
                 "SparApp", "SparNative", "SparRuntime", "SparDevTools", "SparBundleSigning",
+                "SparMenus",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
@@ -174,7 +175,7 @@ let package = Package(
         // The Linux host: GTK 4 and WebKitGTK 6.0, through the CGtk module above.
         .target(
             name: "SparHostGTK",
-            dependencies: ["SparCore", "SparRuntime", "SparNative"] + gtkModule),
+            dependencies: ["SparCore", "SparRuntime", "SparNative", "SparMenus"] + gtkModule),
         // The Windows host: Win32 windows and WebView2, through a C shim over WebView2's COM
         // API. The shim's header is plain C; only its source includes the WebView2 SDK, which
         // scripts/fetch-webview2.ps1 puts in Vendor/WebView2. WebView2Loader.dll is loaded at
@@ -196,12 +197,14 @@ let package = Package(
         .target(
             name: "SparHostWin32",
             dependencies: [
-                "SparCore", "SparRuntime", "SparNative",
+                "SparCore", "SparRuntime", "SparNative", "SparMenus",
                 .target(name: "CWebView2", condition: .when(platforms: [.windows])),
             ]),
         .target(
             name: "SparHostAppKit",
-            dependencies: ["SparCore", "SparRuntime", "SparNative", "SparWebKit", "SparDevTools"]),
+            dependencies: [
+                "SparCore", "SparRuntime", "SparNative", "SparWebKit", "SparDevTools", "SparMenus",
+            ]),
         .target(name: "SparHeadless", dependencies: ["SparRuntime", "SparProtocol"]),
         // The graph inspector, which the hosts install in debug builds only; nothing references
         // it in a release build, so it isn't linked there.

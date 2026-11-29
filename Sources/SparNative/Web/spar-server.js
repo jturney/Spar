@@ -2613,9 +2613,16 @@ var ServerConnection = class {
   isReconnecting = false;
   statusTimer;
   isClosed = false;
+  /** The desktop app the page is in, if it's in one this page understands. */
+  desktop;
+  /** The session's window this page is: the first, or one the session opened. */
+  window;
   constructor(options) {
     this.options = options;
     this.url = options.url ?? sessionURL();
+    const desktop = options.desktop ?? globalThis.sparDesktop;
+    this.desktop = desktop?.version === 1 ? desktop : void 0;
+    this.window = this.desktop?.join?.window ?? "1";
     this.extensions = new ServerExtensionSource((message) => this.send(message));
     this.renderer = new Renderer({
       root: options.root,
@@ -2625,7 +2632,25 @@ var ServerConnection = class {
     });
     this.status = options.status ?? statusElement(options.root.ownerDocument);
     this.status.hidden = true;
+    if (this.desktop !== void 0) {
+      this.desktop.receive = (message) => this.fromDesktop(message);
+      this.desktop.post(JSON.stringify({ ready: true }));
+    }
+    const join = this.desktop?.join;
+    if (join !== void 0) {
+      this.token = join.session;
+      this.start();
+    }
     this.open();
+  }
+  /** Says hello: to the session about the desktop app first, if the page is in one, then the renderer's. */
+  start() {
+    const desktop = this.desktop;
+    if (desktop !== void 0) {
+      const hello = { version: 1, platform: desktop.platform, menus: desktop.menus, windows: desktop.windows };
+      this.send(JSON.stringify({ desktop: { hello } }));
+    }
+    this.renderer.start();
   }
   /** Closes the connection for good, as a page that's going away does; the session ends. */
   close() {
@@ -2634,7 +2659,8 @@ var ServerConnection = class {
     this.socket?.close(1e3);
   }
   open() {
-    const query = this.token === void 0 ? "" : `?session=${this.token}&received=${this.received}`;
+    const window = this.window === "1" ? "" : `&window=${this.window}`;
+    const query = this.token === void 0 ? "" : `?session=${this.token}${window}&received=${this.received}`;
     const socket = (this.options.connect ?? openSocket)(this.url + query);
     this.socket = socket;
     socket.binaryType = "arraybuffer";
@@ -2642,7 +2668,7 @@ var ServerConnection = class {
       this.attempts = 0;
       if (this.token === void 0) {
         this.isLive = true;
-        this.renderer.start();
+        this.start();
       }
     };
     socket.onmessage = (event) => {
@@ -2689,6 +2715,33 @@ var ServerConnection = class {
       this.extensions.loadFailed(message.loadFailed.id, message.loadFailed.reason);
     } else if ("instanceEnded" in message) {
       this.extensions.ended(message.instanceEnded.session, message.instanceEnded.reason);
+    } else if ("desktop" in message) {
+      this.toDesktop(message.desktop);
+    }
+  }
+  /** Passes the session's message to the desktop app; a window to open gets the session to join. */
+  toDesktop(message) {
+    if (this.desktop === void 0) {
+      return;
+    }
+    if ("openWindow" in message) {
+      this.desktop.post(JSON.stringify({ openWindow: { ...message.openWindow, session: this.token } }));
+    } else {
+      this.desktop.post(JSON.stringify(message));
+    }
+  }
+  /** A message from the desktop app: its window became key or stopped being, a menu command, or it's closing the window. */
+  fromDesktop(message) {
+    if (typeof message !== "object" || message === null) {
+      return;
+    }
+    const fields = message;
+    if (typeof fields["key"] === "boolean") {
+      this.send(JSON.stringify({ desktop: { key: fields["key"] } }));
+    } else if (typeof fields["command"] === "string") {
+      this.send(JSON.stringify({ desktop: { command: fields["command"] } }));
+    } else if (fields["leaving"] === true) {
+      this.close();
     }
   }
   control(message) {
@@ -2754,6 +2807,12 @@ var ServerConnection = class {
   }
   restart() {
     this.close();
+    if (this.desktop !== void 0) {
+      this.desktop.post(JSON.stringify({ ended: true }));
+      if (this.desktop.join !== void 0) {
+        return;
+      }
+    }
     (this.options.restart ?? (() => globalThis.location.reload()))();
   }
 };

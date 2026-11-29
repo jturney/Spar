@@ -10,6 +10,10 @@
     import SparNative
     import SparRuntime
 
+    #if canImport(FoundationNetworking)
+        import FoundationNetworking
+    #endif
+
     /// What a scenario checks, and how many checks failed.
     @MainActor
     final class Check {
@@ -349,6 +353,7 @@
             "the-menu-bar-covers-nothing": menuBarCoversNothing,
             "an-extension-renders-and-tells-the-app": extensionRendersAndTellsTheApp,
             "a-remote-app-shows-the-servers-page": remoteAppShowsTheServersPage,
+            "a-remote-app-opens-the-windows-its-page-asks-for": remoteAppOpensWindows,
         ]
 
         private static let placementsFile = FileManager.default.temporaryDirectory
@@ -883,6 +888,111 @@
                 ], "opened \(opened)")
             check.expect(
                 await text().contains("Hello from the server"), "the window left the server's page")
+            remote.close()
+        }
+
+        /// A desktop app's bridge, as a server's page sees it: here a static page that Python's
+        /// `http.server` serves, which asks for a window as a session would, hears which window
+        /// is active, and asks the app to close a window, as Windows' menu bar in the page does.
+        static func remoteAppOpensWindows(_ check: Check) async {
+            guard
+                let python =
+                    (ProcessInfo.processInfo.environment.first {
+                        $0.key.caseInsensitiveCompare("PATH") == .orderedSame
+                    }?.value ?? "")
+                    .split(separator: ";").map({
+                        URL(fileURLWithPath: String($0)).appendingPathComponent("python.exe")
+                    })
+                    .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
+            else {
+                return check.expect(false, "Python isn't on PATH to serve the page")
+            }
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-remote-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            do {
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true)
+                // The page titles itself by what the bridge says, and keeps the app's last
+                // message.
+                try Data(
+                    """
+                    <!doctype html><html><head><meta charset="utf-8"><title>Loading</title></head>
+                    <body><p>Bridge test</p><script>
+                    const bridge = window.sparDesktop;
+                    document.title = !bridge ? "No bridge"
+                      : bridge.join ? "Joined " + bridge.join.window
+                      : "Bridge " + bridge.platform + (bridge.menus ? " with menus" : "");
+                    if (bridge) { bridge.receive = (message) => { window.lastMessage = JSON.stringify(message); }; }
+                    </script></body></html>
+                    """.utf8
+                ).write(to: folder.appendingPathComponent("index.html"))
+            } catch {
+                return check.expect(false, "couldn't write the page: \(error)")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let address = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let server = Process()
+            server.executableURL = python
+            server.arguments = [
+                "-m", "http.server", "\(port)", "--bind", "127.0.0.1", "--directory", folder.path,
+            ]
+            do {
+                try server.run()
+            } catch {
+                return check.expect(false, "the page's server didn't start: \(error)")
+            }
+            defer { server.terminate() }
+            let remote = Win32RemoteApplication(
+                name: "Fixture",
+                policy: RemotePolicy(server: address),
+                userData: FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "spar-remote-profile-\(UUID().uuidString)", isDirectory: true))
+            let run = { (window: Win32RemoteWindow, script: String) async -> String? in
+                await withCheckedContinuation { done in
+                    window.evaluate(script) { done.resume(returning: $0) }
+                }
+            }
+            // The page loads once its server answers.
+            await check.waitFor("the page's server") {
+                (try? await URLSession.shared.data(from: address)) != nil
+            }
+            remote.show()
+            await check.waitFor("the page with the bridge") { remote.title == "Bridge windows" }
+
+            // The page asks for a window, as the session does through it.
+            let token = "0123456789abcdef0123456789abcdef"
+            _ = await run(
+                remote.firstWindow,
+                #"window.sparDesktop.post(JSON.stringify({openWindow: {window: "2", group: "notes", title: "Note", session: "\#(token)"}})); 'ok'"#
+            )
+            await check.waitFor("the second window") { remote.windows.windows.count == 2 }
+            guard remote.windows.windows.count == 2 else { return }
+            let second = remote.windows.windows[1]
+            await check.waitFor("the second window to join") { second.title == "Joined 2" }
+            check.expect(
+                second.identity == RemoteWindowIdentity(session: token, window: "2"),
+                "the second window is \(second.identity)")
+            // Asking again brings it forward rather than opening another.
+            _ = await run(
+                remote.firstWindow,
+                #"window.sparDesktop.post(JSON.stringify({openWindow: {window: "2", group: "notes", title: "Note", session: "\#(token)"}})); 'ok'"#
+            )
+            try? await Task.sleep(for: .milliseconds(300))
+            check.expect(remote.windows.windows.count == 2, "another window opened")
+
+            // The page hears which window is active.
+            remote.windows.keyChanged(remote.firstWindow, isKey: true)
+            await check.waitFor("the first page to hear it's key") {
+                await run(remote.firstWindow, "window.lastMessage || ''") == #"{"key":true}"#
+            }
+
+            // The page's menu bar asks the app to close its window.
+            _ = await run(
+                second, #"window.sparDesktop.post(JSON.stringify({perform: "close"})); 'ok'"#)
+            await check.waitFor("the second window to close") { remote.windows.windows.count == 1 }
             remote.close()
         }
 

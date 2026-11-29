@@ -27,6 +27,21 @@ package final class KeyWindowValues {
     #endif
 
     package init() {}
+
+    /// Follows a window's runtime: its focused values, history and tools; or no window, for
+    /// `nil`.
+    package func follow(_ runtime: Runtime?) {
+        store = runtime?.focusedValues
+        history = runtime?.navigationHistory
+        layoutOverlay = runtime?.layoutOverlay
+        #if DEBUG
+            if let runtime {
+                graphInspector = { GraphInspector.of(runtime) }
+            } else {
+                graphInspector = nil
+            }
+        #endif
+    }
 }
 
 /// The desktop platform a menu bar follows the conventions of.
@@ -43,7 +58,7 @@ package enum MenuPlatform: Sendable {
 
 /// A command every app's menus have, which the host carries out itself: on macOS along the
 /// responder chain, on Linux through the application and the focused page.
-package enum StandardCommand: Hashable, Sendable {
+package enum StandardCommand: String, Hashable, Sendable {
     case about, hide, hideOthers, showAll, quit
     case close
     case undo, redo, cut, copy, paste, selectAll
@@ -63,6 +78,11 @@ package enum MenuEntry {
 package struct MenuLayoutMenu {
     package var title: String
     package var entries: [MenuEntry]
+
+    package init(title: String, entries: [MenuEntry]) {
+        self.title = title
+        self.entries = entries
+    }
 }
 
 /// The menu bar for a set of commands, the key window and a platform.

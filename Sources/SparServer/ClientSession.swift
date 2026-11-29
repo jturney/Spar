@@ -60,34 +60,45 @@
         }
     }
 
-    /// A client's session process, seen from the supervisor, and the client's WebSocket while
-    /// one is attached.
+    /// How many windows a session may have at once, so a server can't flood a desktop app with
+    /// them. The session process won't open more, and the supervisor won't expect more.
+    let windowsPerSession = 20
+
+    /// A client's session process, seen from the supervisor, and each of the client's windows:
+    /// a browser tab has one, and a desktop app may open more, whose pages join the session.
     ///
-    /// Frames from the process go to the attached WebSocket and into the replay log; while none
-    /// is attached, they go into the log only, and a client that reconnects in time gets those
-    /// it missed. Its state is behind a lock, since the process's output, the WebSockets'
-    /// event loops and the reconnect window's timer all reach it; writes to the process's input
-    /// go through a serial queue of their own, so a slow session never blocks an event loop.
+    /// Each window has its own WebSocket while one is attached, and its own replay log: frames
+    /// from the process for a window go to its WebSocket and into its log; while none is
+    /// attached, they go into the log only, and a page that reconnects in time gets those it
+    /// missed. The session ends when its last window has gone. Its state is behind a lock, since
+    /// the process's output, the WebSockets' event loops and the reconnect window's timers all
+    /// reach it; writes to the process's input go through a serial queue of their own, so a slow
+    /// session never blocks an event loop.
     final class ClientSession: Sendable {
-        /// The one window a browser tab has.
-        static let window = "1"
+        /// The window every client starts with.
+        static let firstWindow = "1"
 
         /// What the client reconnects with.
         let token: String
         /// The session's id, user and client, as the app sees them.
         let description: ServerSession
 
-        private struct State {
+        /// One window's connection and what it has sent and received.
+        private struct Link {
             var log: ReplayLog
-            /// How many messages from the page the session has been given.
+            /// How many messages from the window's page the session has been given.
             var received = 0
-            /// The client's WebSocket, while it's connected.
+            /// The window's WebSocket, while it's connected.
             var channel: (any Channel)?
-            /// Counts attachments, so a reconnect window's timer knows whether the client came
+            /// Counts attachments, so a reconnect window's timer knows whether the page came
             /// back since it was set.
             var attachments = 0
+        }
+
+        private struct State {
+            var windows: [String: Link]
             var hasEnded = false
-            /// When the page last sent a message, or connected.
+            /// When a page last sent a message, or connected.
             var lastActive = NIODeadline.now()
             /// The request the client's latest connection opened with, for reauthentication.
             var request: ServerRequest
@@ -95,6 +106,7 @@
         }
 
         private let state: NIOLockedValueBox<State>
+        private let replayLimit: Int
         private let process: Process
         private let input: FileHandle
         private let writes = DispatchQueue(label: "spar.session.input")
@@ -108,9 +120,11 @@
         ) throws {
             self.token = token
             self.description = description
+            self.replayLimit = replayLimit
             state = NIOLockedValueBox(
                 State(
-                    log: ReplayLog(byteLimit: replayLimit), request: request,
+                    windows: [Self.firstWindow: Link(log: ReplayLog(byteLimit: replayLimit))],
+                    request: request,
                     rate: MessageRate(
                         perSecond: limits.messagesPerSecond, burst: limits.messageBurst)))
             let process = Process()
@@ -136,16 +150,12 @@
                     do {
                         for record in try reader.append(data) {
                             switch record {
-                            case .frame(_, let bytes):
-                                self?.send(.binary(bytes))
-                            case .message(_, let text):
-                                self?.send(.text(text))
+                            case .frame(let window, let bytes):
+                                self?.send(.binary(bytes), to: window)
+                            case .message(let window, let text):
+                                self?.send(.text(text), to: window)
                             case .info(let text):
-                                if let request = try? JSONDecoder().decode(
-                                    EndSessions.self, from: Data(text.utf8))
-                                {
-                                    endSessions(request.endSessionsOf)
-                                }
+                                self?.sessionSays(text, endSessions: endSessions)
                             }
                         }
                     } catch {
@@ -159,22 +169,46 @@
                 if ends {
                     handle.readabilityHandler = nil
                     guard let self else { return }
-                    let channel = state.withLockedValue { state in
+                    let channels = state.withLockedValue { state in
                         state.hasEnded = true
-                        return state.channel
+                        return state.windows.values.compactMap(\.channel)
                     }
-                    channel?.close(promise: nil)
+                    for channel in channels {
+                        channel.close(promise: nil)
+                    }
                     ended(self)
                 }
             }
             try process.run()
         }
 
-        /// Sends a message from the session to the client, keeping it for a reconnect.
-        private func send(_ message: Outgoing) {
+        /// A request from the session process: to end a user's sessions, or to expect a window
+        /// it asked the desktop app to open.
+        private func sessionSays(
+            _ text: String, endSessions: @Sendable (ServerUser.ID) -> Void
+        ) {
+            let data = Data(text.utf8)
+            if let request = try? JSONDecoder().decode(EndSessions.self, from: data) {
+                endSessions(request.endSessionsOf)
+            } else if let request = try? JSONDecoder().decode(ExpectWindow.self, from: data),
+                SessionRequest.isWindow(request.openWindow)
+            {
+                state.withLockedValue { state in
+                    guard state.windows[request.openWindow] == nil,
+                        state.windows.count < windowsPerSession
+                    else { return }
+                    state.windows[request.openWindow] = Link(
+                        log: ReplayLog(byteLimit: replayLimit))
+                }
+            }
+        }
+
+        /// Sends a message from the session to a window's page, keeping it for a reconnect.
+        private func send(_ message: Outgoing, to window: String) {
             state.withLockedValue { state in
-                state.log.append(message)
-                if let channel = state.channel {
+                guard state.windows[window] != nil else { return }
+                state.windows[window]?.log.append(message)
+                if let channel = state.windows[window]?.channel {
                     Self.write(message, to: channel)
                 }
             }
@@ -186,76 +220,106 @@
         /// The request the client's latest connection opened with.
         var request: ServerRequest { state.withLockedValue { $0.request } }
 
-        /// Whether the page has sent nothing since `deadline`, and isn't connected.
+        /// Whether no page has sent anything since `deadline`.
         func isIdle(since deadline: NIODeadline) -> Bool {
             state.withLockedValue { $0.lastActive < deadline }
         }
 
-        /// Attaches a new client's WebSocket, telling the page its session's token.
+        /// Attaches a new client's WebSocket as its first window, telling the page its session's
+        /// token.
         func attachNew(_ channel: any Channel) -> Bool {
             state.withLockedValue { state in
-                guard !state.hasEnded, state.channel == nil, state.attachments == 0 else {
-                    return false
-                }
-                state.channel = channel
-                state.attachments += 1
+                guard !state.hasEnded, let link = state.windows[Self.firstWindow],
+                    link.channel == nil, link.attachments == 0
+                else { return false }
+                state.windows[Self.firstWindow]?.channel = channel
+                state.windows[Self.firstWindow]?.attachments += 1
                 Self.write(control: ["session": token], to: channel)
                 return true
             }
         }
 
-        /// Attaches a returning client's WebSocket, if the session still has every frame the
-        /// page missed: it tells the page how many of its messages arrived, so the page sends
-        /// the rest, then replays the frames after the page's `received`. A WebSocket still
-        /// attached from before is closed.
-        func reattach(_ channel: any Channel, received: Int, request: ServerRequest) -> Bool {
+        /// Attaches a window's WebSocket: a page returning to its window, or one joining a window
+        /// the session opened, which has had nothing yet. If the window still has every frame the
+        /// page missed, it tells the page how many of its messages arrived, so the page sends the
+        /// rest, then replays the frames after the page's `received`. A WebSocket still attached
+        /// to the window from before is closed.
+        func reattach(
+            _ channel: any Channel, window: String, received: Int, request: ServerRequest
+        ) -> Bool {
             let (attached, previous) = state.withLockedValue {
                 state -> (Bool, (any Channel)?) in
-                guard !state.hasEnded, let missed = state.log.messages(after: received) else {
+                guard !state.hasEnded, let link = state.windows[window],
+                    let missed = link.log.messages(after: received)
+                else {
                     return (false, nil)
                 }
-                let previous = state.channel
-                state.channel = channel
-                state.attachments += 1
+                state.windows[window]?.channel = channel
+                state.windows[window]?.attachments += 1
                 state.request = request
                 state.lastActive = .now()
-                Self.write(control: ["resume": ["received": state.received]], to: channel)
+                Self.write(control: ["resume": ["received": link.received]], to: channel)
                 for message in missed {
                     Self.write(message, to: channel)
                 }
-                return (true, previous)
+                return (true, link.channel)
             }
             previous?.close(promise: nil)
             return attached
         }
 
-        /// Detaches a WebSocket that closed, if it's still the attached one, and returns the
-        /// attachment count a reconnect window's timer compares against; `nil` if another
+        /// Detaches a window's WebSocket that closed, if it's still the one attached, and returns
+        /// the attachment count a reconnect window's timer compares against; `nil` if another
         /// WebSocket has taken its place.
-        func detach(_ channel: any Channel) -> Int? {
+        func detach(_ channel: any Channel, window: String) -> Int? {
             state.withLockedValue { state in
-                guard let current = state.channel, current === channel else { return nil }
-                state.channel = nil
-                return state.attachments
+                guard let current = state.windows[window]?.channel, current === channel else {
+                    return nil
+                }
+                state.windows[window]?.channel = nil
+                return state.windows[window]?.attachments
             }
         }
 
-        /// Whether no client has come back since the attachment count was `attachments`.
-        func isStillDetached(since attachments: Int) -> Bool {
-            state.withLockedValue { $0.channel == nil && $0.attachments == attachments }
+        /// Whether no page has come back to the window since its attachment count was
+        /// `attachments`.
+        func isStillDetached(_ window: String, since attachments: Int) -> Bool {
+            state.withLockedValue { state in
+                guard let link = state.windows[window] else { return false }
+                return link.channel == nil && link.attachments == attachments
+            }
         }
 
-        /// Sends a message from the page to the session; `false`, sending nothing, if the page
-        /// has sent more than its rate allows.
-        func receive(_ message: String) -> Bool {
+        /// A window's page has gone for good: closed, or not back within the reconnect window.
+        /// The session process is told, so the window's runtime ends. Returns whether it was the
+        /// session's last window.
+        func windowLeft(_ window: String) -> Bool {
+            let (removed, isLast) = state.withLockedValue { state in
+                let removed = state.windows.removeValue(forKey: window) != nil
+                return (removed, state.windows.isEmpty)
+            }
+            if removed {
+                let record = HelperRecord.info(#"{"windowClosed":"\#(window)"}"#).encoded
+                let input = self.input
+                writes.async {
+                    try? input.write(contentsOf: record)
+                }
+            }
+            return isLast
+        }
+
+        /// Sends a message from a window's page to the session; `false`, sending nothing, if the
+        /// client's pages have sent more than their rate allows.
+        func receive(_ message: String, from window: String) -> Bool {
             let allowed = state.withLockedValue { state in
+                guard state.windows[window] != nil else { return true }
                 guard state.rate.take(at: .now()) else { return false }
-                state.received += 1
+                state.windows[window]?.received += 1
                 state.lastActive = .now()
                 return true
             }
             guard allowed else { return false }
-            let record = HelperRecord.message(instance: Self.window, text: message).encoded
+            let record = HelperRecord.message(instance: window, text: message).encoded
             let input = self.input
             writes.async {
                 try? input.write(contentsOf: record)
@@ -263,17 +327,19 @@
             return true
         }
 
-        /// Ends the session: closing its input ends it, and it's stopped in case it doesn't. A
-        /// connected page is told why, if there's a reason, and stops; without one, as when the
-        /// session sat idle, it's told the session expired, and starts a new one.
+        /// Ends the session: closing its input ends it, and it's stopped in case it doesn't.
+        /// Connected pages are told why, if there's a reason, and stop; without one, as when the
+        /// session sat idle, they're told the session expired, and start a new one.
         func end(reason: String? = nil) {
-            let channel = state.withLockedValue { state in
+            let channels = state.withLockedValue { state in
                 state.hasEnded = true
-                let channel = state.channel
-                state.channel = nil
-                return channel
+                let channels = state.windows.values.compactMap(\.channel)
+                for window in state.windows.keys {
+                    state.windows[window]?.channel = nil
+                }
+                return channels
             }
-            if let channel {
+            for channel in channels {
                 Self.close(channel, reason: reason)
             }
             let input = self.input
@@ -328,6 +394,12 @@
                 fin: true, opcode: .text, data: channel.allocator.buffer(bytes: json))
             channel.writeAndFlush(message, promise: nil)
         }
+    }
+
+    /// What a session asks of its server when it asks a desktop app to open a window: to admit
+    /// the page that joins as it.
+    struct ExpectWindow: Codable {
+        var openWindow: String
     }
 
     /// How many messages a page may send: a bucket of `burst` that refills at `perSecond`.

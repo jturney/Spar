@@ -2,17 +2,20 @@ import { defineConfig, devices } from "@playwright/test";
 
 /**
  * Server tests: the examples' browser walks, run against Spar servers that run their Swift
- * (docs/server.md) instead of against their Wasm builds, what a dropped connection does, and an
- * extension on a server. Build the servers first, with `swift build --product WorkspaceServer`
- * and `swift build --product AtlasServer`, and Atlas's signed Stamps extension with
+ * (docs/server.md) instead of against their Wasm builds, what a dropped connection does, an
+ * extension on a server, and a desktop app's windows and menus against the fixture server. Build the servers first, with `swift build --product WorkspaceServer`
+ * and `swift build --product AtlasServer`, the fixture with `swift build --product ServerFixture`,
+ * and Atlas's signed Stamps extension with
  * `scripts/server-extensions.sh .build/server-extensions Stamps=stamps:card`.
  * `SPAR_SERVER_BIN` names the folder the servers are in, by default the debug build's, and
  * `SPAR_SERVER_EXTENSIONS` the extensions' folder.
  */
 const port = 8765;
 const atlasPort = 8768;
+const fixturePort = 8770;
 const bin = process.env["SPAR_SERVER_BIN"] ?? "../.build/debug";
 const extensions = process.env["SPAR_SERVER_EXTENSIONS"] ?? "../.build/server-extensions";
+process.env["SPAR_FIXTURE_SERVER"] = `http://127.0.0.1:${fixturePort}`;
 process.env["SPAR_EXAMPLE_SERVERS"] = JSON.stringify({
   Workspace: `http://127.0.0.1:${port}`,
   Atlas: `http://127.0.0.1:${atlasPort}`,
@@ -20,7 +23,7 @@ process.env["SPAR_EXAMPLE_SERVERS"] = JSON.stringify({
 
 export default defineConfig({
   testDir: "browser",
-  testMatch: ["workspace.spec.ts", "server.spec.ts", "server-extensions.spec.ts"],
+  testMatch: ["workspace.spec.ts", "server.spec.ts", "server-extensions.spec.ts", "server-desktop.spec.ts"],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
   // The same baselines as the Wasm builds': the server must draw the same pages.
@@ -49,6 +52,14 @@ export default defineConfig({
     {
       command: `${bin}/AtlasServer --port ${atlasPort} --extensions ${extensions}`,
       url: `http://127.0.0.1:${atlasPort}/`,
+      reuseExistingServer: !process.env["CI"],
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      // A desktop app's windows (browser/server-desktop.spec.ts), everyone anonymous.
+      command: `${bin}/ServerFixture --port ${fixturePort} --open`,
+      url: `http://127.0.0.1:${fixturePort}/`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",
       stderr: "pipe",

@@ -979,6 +979,20 @@ void spar_wv2_evaluate(void *raw, const char *script, void (*done)(void *, const
     handler_release(handler);
 }
 
+char *spar_wv2_source(void *raw) {
+    Page *page = raw;
+    if (page->closed || !page->ready || !page->view) {
+        return NULL;
+    }
+    LPWSTR source = NULL;
+    if (FAILED(page->view->lpVtbl->get_Source(page->view, &source))) {
+        return NULL;
+    }
+    char *text = narrow(source);
+    CoTaskMemFree(source);
+    return text;
+}
+
 void spar_wv2_devtools(
     void *raw, const char *method, const char *parameters, void (*done)(void *, const char *),
     void *context) {

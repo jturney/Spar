@@ -1,0 +1,269 @@
+// What a desktop app showing a server's app does alike on every platform: the bridge it gives the
+// server's page, what the page passes it, and the windows it opens and closes for the session
+// (docs/server.md, "Desktop apps on a server").
+
+#if !os(WASI)
+    import Foundation
+    import SparMenus
+
+    /// Which of a session's windows a desktop app's window is. The first window learns its
+    /// session's token when its page first asks for another window.
+    package struct RemoteWindowIdentity: Equatable, Sendable {
+        package var session: String?
+        package var window: String
+
+        package init(session: String?, window: String) {
+            self.session = session
+            self.window = window
+        }
+
+        /// The window every desktop app starts with.
+        package static let first = RemoteWindowIdentity(session: nil, window: "1")
+    }
+
+    /// What a server's page passes its desktop app (`docs/server.md`, "Desktop apps on a
+    /// server"): the session's menus and requests to open, close and carry out, or the page's own
+    /// news.
+    package enum RemoteBridgeMessage: Equatable, Sendable {
+        /// The page is listening for the desktop app's messages.
+        case ready
+        case menus(RemoteMenuBar)
+        case openWindow(RemoteWindowIdentity, group: String, title: String)
+        case closeWindow(String)
+        /// A standard command chosen in a menu bar the page draws, as on Windows.
+        case perform(StandardCommand)
+        /// The page's session has gone.
+        case ended
+
+        package init?(json: String) {
+            guard
+                let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8)))
+                    as? [String: Any], object.count == 1, let (key, value) = object.first
+            else { return nil }
+            switch key {
+            case "ready" where value as? Bool == true:
+                self = .ready
+            case "ended" where value as? Bool == true:
+                self = .ended
+            case "menus":
+                guard let data = try? JSONSerialization.data(withJSONObject: value),
+                    let bar = try? JSONDecoder().decode(RemoteMenuBar.self, from: data)
+                else { return nil }
+                self = .menus(bar)
+            case "openWindow":
+                guard let fields = value as? [String: Any],
+                    let window = fields["window"] as? String, Self.isWindow(window),
+                    let session = fields["session"] as? String, Self.isToken(session),
+                    let group = fields["group"] as? String,
+                    let title = fields["title"] as? String
+                else { return nil }
+                self = .openWindow(
+                    RemoteWindowIdentity(session: session, window: window), group: group,
+                    title: title)
+            case "closeWindow":
+                guard let window = value as? String, Self.isWindow(window) else { return nil }
+                self = .closeWindow(window)
+            case "perform":
+                guard let name = value as? String, let command = StandardCommand(rawValue: name)
+                else { return nil }
+                self = .perform(command)
+            default:
+                return nil
+            }
+        }
+
+        private static func isWindow(_ id: String) -> Bool {
+            !id.isEmpty && id.utf8.count <= 6 && id.utf8.allSatisfy { (0x30...0x39).contains($0) }
+        }
+
+        private static func isToken(_ token: String) -> Bool {
+            token.utf8.count == 32
+                && token.utf8.allSatisfy {
+                    (0x30...0x39).contains($0) || (0x61...0x66).contains($0)
+                }
+        }
+    }
+
+    extension RemotePolicy {
+        /// The server's origin, as `http://host[:port]`, which only the bridge's pages have.
+        package var serverOrigin: String? { Self.origin(of: server) }
+
+        /// Whether a page at `url` is the server's own, and so gets the bridge.
+        package func isServerPage(_ url: URL?) -> Bool {
+            guard let url, let origin = Self.origin(of: url) else { return false }
+            return origin == serverOrigin
+        }
+
+        /// The script a desktop app runs before each page's own, in the top frame only, that
+        /// gives the server's pages `window.sparDesktop`; any other page, such as a sign-in
+        /// provider's, gets nothing. `post` is the expression that sends a string to the desktop
+        /// app, such as `window.webkit.messageHandlers.sparDesktop.postMessage`.
+        package func bridgeScript(
+            platform: String, nativeMenus: Bool, join: RemoteWindowIdentity?, post: String
+        ) -> String {
+            let joining =
+                join.flatMap { join in
+                    join.session.map { #"{"session":"\#($0)","window":"\#(join.window)"}"# }
+                } ?? "undefined"
+            let origin = serverOrigin ?? ""
+            return """
+                (() => {
+                  if (window.top !== window || location.origin !== \(Self.jsonString(origin))) return;
+                  const post = \(post);
+                  const bridge = {
+                    version: 1, platform: \(Self.jsonString(platform)), menus: \(nativeMenus),
+                    windows: true, join: \(joining),
+                    post: (message) => post(String(message)),
+                    receive: undefined,
+                  };
+                  Object.defineProperty(window, "sparDesktop", { value: bridge, enumerable: false });
+                })();
+                """
+        }
+
+        /// The script that hands the page a message from its desktop app, if it's listening.
+        package static func deliverScript(_ message: [String: Any]) -> String? {
+            guard let data = try? JSONSerialization.data(withJSONObject: message) else {
+                return nil
+            }
+            let json = String(decoding: data, as: UTF8.self)
+            return
+                "window.sparDesktop && window.sparDesktop.receive && window.sparDesktop.receive(\(json));"
+        }
+
+        private static func jsonString(_ text: String) -> String {
+            let data =
+                (try? JSONSerialization.data(
+                    withJSONObject: [text], options: .withoutEscapingSlashes))
+                ?? Data("[\"\"]".utf8)
+            return String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
+        }
+    }
+
+    /// A window of a desktop app showing a server's app, as ``RemoteWindows`` sees it.
+    @MainActor
+    package protocol RemoteShellWindow: AnyObject {
+        /// Which of the session's windows it is.
+        var identity: RemoteWindowIdentity { get set }
+        /// Hands its page a message from the desktop app.
+        func deliver(_ message: [String: Any])
+        func bringToFront()
+        /// Closes it: its page is told it's leaving, so its session lets it go at once.
+        func close()
+    }
+
+    /// The windows of a desktop app showing a server's app, and what their pages pass it: the
+    /// menus the session sends, the windows it opens and closes, and where the desktop app's
+    /// own news goes, such as a menu command or which window is key. Each platform's shell
+    /// makes and shows the windows, and draws the menus.
+    @MainActor
+    package final class RemoteWindows<Window: RemoteShellWindow> {
+        package private(set) var windows: [Window] = []
+        /// The menu bar last sent, which every window of the session shares.
+        package private(set) var menus: RemoteMenuBar?
+        /// The window that's key, if one of the app's is.
+        package private(set) var key: Window?
+
+        /// Makes and shows a window that joins the session as `identity`.
+        private let makeWindow:
+            @MainActor (RemoteWindowIdentity, _ group: String, _ title: String)
+                -> Window?
+        /// Draws a menu bar.
+        private let showMenus: @MainActor (RemoteMenuBar) -> Void
+        /// Carries out a standard command a window's page asks for.
+        private let perform: @MainActor (StandardCommand, Window) -> Void
+
+        package init(
+            makeWindow: @escaping @MainActor (RemoteWindowIdentity, String, String) -> Window?,
+            showMenus: @escaping @MainActor (RemoteMenuBar) -> Void,
+            perform: @escaping @MainActor (StandardCommand, Window) -> Void
+        ) {
+            self.makeWindow = makeWindow
+            self.showMenus = showMenus
+            self.perform = perform
+        }
+
+        /// A window the shell made; the first is the one it starts with.
+        package func add(_ window: Window) {
+            windows.append(window)
+        }
+
+        /// A window closed.
+        package func remove(_ window: Window) {
+            windows.removeAll { $0 === window }
+            if key === window {
+                key = nil
+            }
+        }
+
+        /// A window became key, or stopped being; its page tells the session.
+        package func keyChanged(_ window: Window, isKey: Bool) {
+            if isKey {
+                if let previous = key, previous !== window {
+                    previous.deliver(["key": false])
+                }
+                key = window
+            } else if key === window {
+                key = nil
+            }
+            window.deliver(["key": isKey])
+        }
+
+        /// The user chose a command in the menu bar: the key window's page tells the session, or,
+        /// with none key, any of the session's.
+        package func choose(_ command: String) {
+            (key ?? windows.first)?.deliver(["command": command])
+        }
+
+        /// A message a window's page passed.
+        package func received(_ message: RemoteBridgeMessage, from window: Window) {
+            switch message {
+            case .ready:
+                // The page listens now: it learns whether it's key, which it may have become
+                // before it was.
+                if key === window {
+                    window.deliver(["key": true])
+                }
+            case .menus(let bar):
+                // Every window's page passes the same menus; only a newer bar is drawn.
+                guard bar.version > (menus?.version ?? 0) else { return }
+                menus = bar
+                showMenus(bar)
+            case .openWindow(let identity, let group, let title):
+                if window.identity.window == RemoteWindowIdentity.first.window,
+                    window.identity.session == nil
+                {
+                    window.identity.session = identity.session
+                }
+                if let open = windows.first(where: { $0.identity == identity }) {
+                    open.bringToFront()
+                } else if let made = makeWindow(identity, group, title) {
+                    windows.append(made)
+                }
+            case .closeWindow(let id):
+                let session = window.identity.session
+                for open in windows
+                where open.identity.window == id
+                    && (open === window || (session != nil && open.identity.session == session))
+                {
+                    open.close()
+                }
+            case .perform(let command):
+                perform(command, window)
+            case .ended:
+                // The session has gone: the windows it opened close, and the first starts
+                // afresh, as its page reloads.
+                let session = window.identity.session
+                for open in windows where open !== windows.first {
+                    if open === window || (session != nil && open.identity.session == session) {
+                        open.close()
+                    }
+                }
+                if window === windows.first {
+                    window.identity = .first
+                    menus = nil
+                }
+            }
+        }
+    }
+#endif

@@ -155,7 +155,7 @@
         }
 
         /// Detaches a host's page, ending its instances.
-        func detach(_ number: Int) {
+        package func detach(_ number: Int) {
             for (instance, id) in sessions where instance.hasPrefix("\(number)-") {
                 sessions[instance] = nil
                 if case .running(let helper) = states[id] {

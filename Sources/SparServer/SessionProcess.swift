@@ -29,6 +29,8 @@
         private static var extensions: DesktopExtensions?
         private static var extensionPages: [String: Int] = [:]
         private static var records: FileHandle?
+        /// The session's windows, and what a desktop app showing them needs.
+        private static var windows: SessionWindows?
 
         static func run<Application: App>(
             _ app: Application.Type, session: String, extensions configured: ServerExtensions?
@@ -56,7 +58,16 @@
             ServerSession.endSessionsOf = { user in
                 write(.info(EndSessions(endSessionsOf: user).json), to: records)
             }
-            guard let makeRoot = Application.browserRoot() else { exit(1) }
+            guard
+                let windows = SessionWindows(
+                    app: Application.appScenes(),
+                    send: { message, window in send(message, to: window) },
+                    expect: { window in
+                        write(.info(#"{"openWindow":"\#(window)"}"#), to: records)
+                    },
+                    report: { message in report(.warning, message) })
+            else { exit(1) }
+            self.windows = windows
             if let configured {
                 extensions = DesktopExtensions(
                     directories: [configured.folder], trust: trust(configured), layout: .flat,
@@ -68,7 +79,11 @@
                     plugins: Application.plugins,
                     send: { bytes in write(.frame(instance: window, bytes: bytes), to: records) },
                     report: report,
-                    mount: { runtime in mount(makeRoot(runtime), in: runtime, session: session) })
+                    mount: { runtime in
+                        mount(
+                            windows.root(for: window, runtime: runtime) ?? EmptyView(), in: runtime,
+                            session: session)
+                    })
             }
 
             // Records are read off the main thread and handled on it, in order, as an
@@ -91,8 +106,15 @@
                 }
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        for case .message(let window, let text) in received {
-                            route(text, from: window)
+                        for record in received {
+                            switch record {
+                            case .message(let window, let text):
+                                route(text, from: window)
+                            case .info(let text):
+                                supervisorSays(text)
+                            case .frame:
+                                break
+                            }
                         }
                     }
                 }
@@ -110,14 +132,36 @@
                 report(.warning, "ignoring a message from the page that isn't valid")
                 return
             }
+            guard windows?.has(window) == true else {
+                report(
+                    .warning, "ignoring a message for window \(window), which the session hasn't")
+                return
+            }
             switch message {
             case .renderer:
                 connection(for: window)?.receive(text)
+            case .desktop(let desktop):
+                windows?.receive(desktop, from: window)
             case .load(let id):
                 load(id, for: window)
             case .instance(let session, let text):
                 guard PageServer.isSessionID(session), let extensions else { return }
                 extensions.receive(text, session: session, page: page(for: window, in: extensions))
+            }
+        }
+
+        /// A notice from the supervisor: a window's page has gone for good, closed or not back in
+        /// time, so its runtime and its extension instances end.
+        private static func supervisorSays(_ text: String) {
+            guard
+                let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8)))
+                    as? [String: Any],
+                let window = object["windowClosed"] as? String
+            else { return }
+            windows?.closed(window)
+            connections[window] = nil
+            if let number = extensionPages.removeValue(forKey: window) {
+                extensions?.detach(number)
             }
         }
 
@@ -233,11 +277,13 @@
     }
 
     /// A text message from a page: one of the renderer's own, which always has `t`, or one of
-    /// the transport's for extensions (`docs/protocol.md`, "Transports").
+    /// the transport's, for extensions or the desktop app the page is in (`docs/protocol.md`,
+    /// "Transports").
     enum PageMessage: Equatable {
         case renderer
         case load(String)
         case instance(session: String, message: String)
+        case desktop(DesktopMessage)
 
         init?(_ text: String) {
             guard
@@ -252,6 +298,8 @@
                 let message = object["message"] as? String, object.count == 2
             {
                 self = .instance(session: session, message: message)
+            } else if object.count == 1, let desktop = DesktopMessage(object["desktop"]) {
+                self = .desktop(desktop)
             } else {
                 return nil
             }

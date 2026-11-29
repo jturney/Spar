@@ -150,6 +150,12 @@ class Client {
     throw new Error(`nothing clickable says ${label}; the page has ${this.text}`);
   }
 
+  /** Says the page is in a desktop app that draws its own menus and opens windows. */
+  async desktopHello(): Promise<void> {
+    await this.opened;
+    this.send({ desktop: { hello: { version: 1, platform: "macOS", menus: true, windows: true } } });
+  }
+
   async hello(): Promise<void> {
     await this.opened;
     this.send({ t: "hello", protocol: [2, 2], plugins: [], platform: "other", location: "" });
@@ -289,6 +295,40 @@ describe("who a Spar server admits", () => {
     const back = new Client(port, { user: "ada", query: `?session=${ada.token}&received=${ada.frames}` });
     await back.until(() => back.controls.some((control) => "resume" in control), "the resume");
     await back.close();
+  });
+
+  test("a page can join only a window its session opened, and only as the session's user", async () => {
+    // A desktop app's first window says what it can do, then opens a note.
+    const ada = new Client(port, { user: "ada" });
+    await ada.desktopHello();
+    await ada.hello();
+    await ada.shows("Signed in as Ada");
+    ada.click("Open note 1");
+    await ada.until(
+      () => ada.controls.some((control) => "openWindow" in ((control["desktop"] as object | undefined) ?? {})),
+      "the window to open",
+    );
+
+    // A window it never opened, or that no session could have, isn't there to join.
+    for (const window of ["7", "1234567", "x"]) {
+      const stray = new Client(port, { user: "ada", query: `?session=${ada.token}&window=${window}&received=0` });
+      await stray.until(() => stray.controls.length > 0, "an answer");
+      assert.deepEqual(stray.controls, [{ expired: true }], window);
+      assert.equal(stray.frames, 0);
+    }
+    // Someone else can't join the one it opened.
+    const grace = new Client(port, { user: "grace", query: `?session=${ada.token}&window=2&received=0` });
+    assert.equal(await grace.refusal(), "You've been signed out.");
+    assert.equal(grace.frames, 0);
+
+    // Ada's desktop app can, and the window shows the note.
+    const note = new Client(port, { user: "ada", query: `?session=${ada.token}&window=2&received=0` });
+    await note.until(() => note.controls.some((control) => "resume" in control), "the join");
+    await note.desktopHello();
+    await note.hello();
+    await note.shows("Note 1");
+    await note.close();
+    await ada.close();
   });
 
   test("a page that closes normally ends its session at once; a drop leaves it waiting", async () => {

@@ -8,13 +8,68 @@
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
+//
+// For a desktop app showing it (Renderer/browser/server-desktop.spec.ts), it has a Fixture menu
+// whose commands change a model every window shares and follow the frontmost window, and a group
+// of note windows that the main window opens by number and each note closes itself.
 
 import Foundation
 import SparApp
 import SparServer
 
+/// What every window of a session shares: one per session, since each is a process.
+@MainActor
+@Observable
+final class FixtureModel {
+    var shared = 0
+}
+
+extension FixtureModel {
+    static let current = FixtureModel()
+}
+
+/// Which window is frontmost, as its views publish it for the menu bar.
+struct FixtureWindowKey: FocusedValueKey {
+    typealias Value = String
+}
+
+extension FocusedValues {
+    var fixtureWindow: String? {
+        get { self[FixtureWindowKey.self] }
+        set { self[FixtureWindowKey.self] = newValue }
+    }
+}
+
+struct FixtureCommands: Commands {
+    @FocusedValue(\.fixtureWindow) private var window
+
+    var body: some Commands {
+        CommandMenu("Fixture") {
+            Button("Add One") { FixtureModel.current.shared += 1 }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+            Button("Frontmost: \(window ?? "none")") {}
+                .disabled(window == nil)
+        }
+    }
+}
+
+struct NoteView: View {
+    let number: Int
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text("Note \(number)")
+            Text("Shared \(FixtureModel.current.shared)")
+            Button("Close note") { dismissWindow() }
+        }
+        .focusedSceneValue(\.fixtureWindow, "Note \(number)")
+    }
+}
+
 struct FixtureView: View {
     @Environment(\.serverSession) private var session
+    @Environment(\.openWindow) private var openWindow
     @State private var count = 0
 
     var body: some View {
@@ -26,13 +81,19 @@ struct FixtureView: View {
             Button("Sign out") {
                 if let session { session.endSessions(of: session.user.id) }
             }
+            Text("Shared \(FixtureModel.current.shared)")
+            Button("Open note 1") { openWindow(value: 1) }
+            Button("Open note 2") { openWindow(value: 2) }
         }
+        .focusedSceneValue(\.fixtureWindow, "Main")
     }
 }
 
 struct FixtureApp: App {
     var body: some Scene {
         WindowGroup("Fixture") { FixtureView() }
+            .commands { FixtureCommands() }
+        WindowGroup("Note", for: Int.self) { number in NoteView(number: number) }
     }
 }
 

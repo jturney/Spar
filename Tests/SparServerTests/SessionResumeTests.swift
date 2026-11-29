@@ -44,9 +44,18 @@
             #expect(SessionRequest(uri: "/session") == .new)
             #expect(
                 SessionRequest(uri: "/session?session=\(token)&received=12")
-                    == .resume(token: token, received: 12))
+                    == .resume(token: token, window: "1", received: 12))
+            // A desktop app's other windows join and return by their ids.
+            #expect(
+                SessionRequest(uri: "/session?session=\(token)&window=7&received=0")
+                    == .resume(token: token, window: "7", received: 0))
             for uri in [
                 "/session?session=\(token)",
+                "/session?window=2",
+                "/session?session=\(token)&window=&received=0",
+                "/session?session=\(token)&window=two&received=0",
+                "/session?session=\(token)&window=1234567&received=0",
+                "/session?session=\(token)&window=-1&received=0",
                 "/session?received=3",
                 "/session?session=\(token)&received=-1",
                 "/session?session=\(token)&received=many",

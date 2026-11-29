@@ -98,30 +98,40 @@
             return .success(session)
         }
 
-        /// The session a returning client names, reattached to its new WebSocket, if it's the
-        /// same user's and can still replay what the page missed; `nil` if it has ended.
+        /// The session a page names, with its window reattached to the page's new WebSocket:
+        /// a page returning to its window, or joining one the session opened. It must be the same
+        /// user's, and the window must still be able to replay what the page missed; `nil` if the
+        /// session or the window has ended.
         func resume(
-            _ token: String, received: Int, user: ServerUser, request: ServerRequest,
-            on channel: any Channel
+            _ token: String, window: String, received: Int, user: ServerUser,
+            request: ServerRequest, on channel: any Channel
         ) -> Result<ClientSession, Refusal>? {
             guard let session = sessions.withLockedValue({ $0[token] }) else { return nil }
             guard session.description.user.id == user.id else {
                 return .failure(Refusal(Self.signedOut))
             }
-            return session.reattach(channel, received: received, request: request)
+            return session.reattach(
+                channel, window: window, received: received, request: request)
                 ? .success(session) : nil
         }
 
         // MARK: Ending sessions
 
-        /// A client's WebSocket closed: its session waits for the client to come back, and ends
-        /// if it hasn't within the reconnect window.
-        func disconnected(_ session: ClientSession, from channel: any Channel) {
-            guard let attachments = session.detach(channel) else { return }
+        /// A window's WebSocket dropped: the window waits for its page to come back, and goes if
+        /// it hasn't within the reconnect window.
+        func disconnected(_ session: ClientSession, window: String, from channel: any Channel) {
+            guard let attachments = session.detach(channel, window: window) else { return }
             channel.eventLoop.scheduleTask(in: TimeAmount(configuration.reconnectWindow)) {
                 [weak self] in
-                guard session.isStillDetached(since: attachments) else { return }
-                self?.end(session)
+                guard session.isStillDetached(window, since: attachments) else { return }
+                self?.windowLeft(session, window: window)
+            }
+        }
+
+        /// A window's page has gone for good; the session ends with its last window.
+        func windowLeft(_ session: ClientSession, window: String) {
+            if session.windowLeft(window) {
+                end(session)
             }
         }
 
@@ -229,10 +239,12 @@
         }
     }
 
-    /// What a client asks for when it opens `/session`: a new session, or to return to one.
+    /// What a client asks for when it opens `/session`: a new session, or to return to one of
+    /// its windows, or join one the session opened, as `?session=<token>&window=<id>&received=<n>`.
+    /// Without `window`, it's the first window.
     enum SessionRequest: Equatable {
         case new
-        case resume(token: String, received: Int)
+        case resume(token: String, window: String, received: Int)
         /// Parameters that aren't a new session or a valid return.
         case invalid
 
@@ -240,18 +252,27 @@
             let items = URLComponents(string: uri)?.queryItems ?? []
             let token = items.first { $0.name == "session" }?.value
             let received = items.first { $0.name == "received" }?.value
+            let window = items.first { $0.name == "window" }?.value
             switch (token, received) {
-            case (nil, nil):
+            case (nil, nil) where window == nil:
                 self = .new
             case (let token?, let received?):
-                guard SessionRegistry.isToken(token), let count = Int(received), count >= 0 else {
+                let window = window ?? ClientSession.firstWindow
+                guard SessionRegistry.isToken(token), Self.isWindow(window),
+                    let count = Int(received), count >= 0
+                else {
                     self = .invalid
                     return
                 }
-                self = .resume(token: token, received: count)
+                self = .resume(token: token, window: window, received: count)
             default:
                 self = .invalid
             }
+        }
+
+        /// Whether an id is one a session could give a window: a number, of up to six digits.
+        static func isWindow(_ id: String) -> Bool {
+            !id.isEmpty && id.utf8.count <= 6 && id.utf8.allSatisfy { (0x30...0x39).contains($0) }
         }
     }
 
@@ -267,6 +288,8 @@
         private let registry: SessionRegistry
         private let head: HTTPRequestHead
         private var session: ClientSession?
+        /// The session's window this connection is: the first, unless it names another.
+        private var window = ClientSession.firstWindow
         /// Messages that arrived before the session was attached; `nil` once there's no
         /// session to wait for.
         private var waiting: [String]? = []
@@ -316,9 +339,11 @@
             switch kind {
             case .new:
                 result = registry.start(for: user, request: request, on: channel)
-            case .resume(let token, let received):
+            case .resume(let token, let window, let received):
+                self.window = window
                 result = registry.resume(
-                    token, received: received, user: user, request: request, on: channel)
+                    token, window: window, received: received, user: user, request: request,
+                    on: channel)
             case .invalid:
                 result = nil
             }
@@ -379,7 +404,7 @@
                 waiting?.append(message)
                 return
             }
-            if !session.receive(message) {
+            if !session.receive(message, from: window) {
                 // A page sending that fast isn't a person using it.
                 FileHandle.standardError.write(
                     Data(
@@ -431,9 +456,13 @@
             waiting = nil
             if let session {
                 if isLeaving {
-                    registry.end(session)
+                    // A desktop app's window closing leaves the session to its others; a
+                    // connection another has already replaced leaves nothing.
+                    if session.detach(context.channel, window: window) != nil {
+                        registry.windowLeft(session, window: window)
+                    }
                 } else {
-                    registry.disconnected(session, from: context.channel)
+                    registry.disconnected(session, window: window, from: context.channel)
                 }
             }
             session = nil

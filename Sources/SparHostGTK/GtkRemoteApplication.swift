@@ -1,30 +1,35 @@
-// A desktop app on Linux whose page, and the app behind it, come from a Spar server: a GTK window
-// with a WebKitGTK web view on the server's page, and nothing of the app's own code.
+// A desktop app on Linux whose pages, and the app behind them, come from a Spar server: GTK
+// windows with WebKitGTK web views on the server's page, a native menu bar the server's session
+// sends, and nothing of the app's own code.
 
 #if os(Linux)
     import CGtk
     import Foundation
+    import SparMenus
     import SparNative
 
-    /// A Linux app that shows a Spar server's app in a window of its own.
+    /// A Linux app that shows a Spar server's app in windows of its own.
     ///
-    /// The window loads the server's page, signs in on the server's own pages as a browser does,
+    /// Each window loads the server's page, signs in on the server's own pages as a browser does,
     /// and goes nowhere else: other links open in the user's browser. When the server can't be
-    /// reached, it says so, with a button that tries again. The app's commands are in the
-    /// page's menu bar.
+    /// reached, it says so, with a button that tries again. The server's pages get a bridge to the
+    /// app, `window.sparDesktop`, through which the session sends the menu bar, which the app
+    /// draws as the application's GMenu, and asks for more windows, each of which joins the
+    /// session; the app tells the session which window is active and which command the user
+    /// chose.
     @MainActor
     package final class GtkRemoteApplication {
         /// The running app, made when GTK first activates it.
         private static var running: GtkRemoteApplication?
         private static var launch: (name: String, policy: RemotePolicy)?
-        /// Each live app, by its web view, for the signals.
-        private static var apps: [UnsafeMutableRawPointer: GtkRemoteApplication] = [:]
 
         package let name: String
         package let policy: RemotePolicy
-        package let window: UnsafeMutableRawPointer
-        /// The `WebKitWebView`.
-        package let webView: UnsafeMutableRawPointer
+        /// The `GtkApplication`, if the app has one; a scenario's windows may have none.
+        package let application: UnsafeMutableRawPointer?
+        package let windows: RemoteWindows<GtkRemoteWindow>
+        /// The application's menu bar: the standard menus, then the session's.
+        package let menuBar: GtkMenuBar?
         /// Opens a page outside the app; tests watch it instead.
         package var openOutside: @MainActor (URL) -> Void = { url in
             spar_open_uri(url.absoluteString)
@@ -33,38 +38,32 @@
         package init(name: String, policy: RemotePolicy, application: UnsafeMutableRawPointer?) {
             self.name = name
             self.policy = policy
-            #if DEBUG
-                let inspectable: gboolean = 1
-            #else
-                let inspectable: gboolean = 0
-            #endif
-            guard let view = spar_web_view_new(inspectable),
-                let window = spar_window_new(application)
-            else {
-                fatalError("GTK couldn't make a window with a web view")
+            self.application = application
+            menuBar = application.map {
+                GtkMenuBar(application: $0, appName: name, commandSources: [])
             }
-            webView = view
-            self.window = window
-            // The server describes the session as a desktop app's by it.
-            let token = RemotePolicy.userAgentToken.split(separator: "/")
-            spar_web_view_add_user_agent(view, String(token[0]), String(token[1]))
-            // A window the page asks for is decided as a link is: it loads here if it may, and
-            // otherwise opens outside.
-            spar_web_view_allow_scripted_windows(view)
-            Self.apps[view] = self
-            spar_signal_connect(
-                view, "decide-policy",
-                unsafeBitCast(GtkRemoteApplication.decidePolicy, to: GCallback.self), view)
-            // A window the page's script asks for comes here, not to "decide-policy".
-            spar_signal_connect(
-                view, "create", unsafeBitCast(GtkRemoteApplication.create, to: GCallback.self),
-                view)
-            spar_signal_connect(
-                view, "load-failed",
-                unsafeBitCast(GtkRemoteApplication.loadFailed, to: GCallback.self), view)
-            spar_signal_connect(
-                view, "notify::title",
-                unsafeBitCast(GtkRemoteApplication.titleChanged, to: GCallback.self), view)
+            // The windows' callbacks reach the app through a box, set once the app exists.
+            let owner = GtkRemoteOwner()
+            windows = RemoteWindows(
+                makeWindow: { identity, group, title in
+                    guard let app = owner.application else { return nil }
+                    let window = GtkRemoteWindow(
+                        app: app, join: identity, group: group, title: title)
+                    window.show()
+                    return window
+                },
+                showMenus: { bar in
+                    owner.application?.menuBar?.show(bar) { id in
+                        owner.application?.windows.choose(id)
+                    }
+                },
+                // Linux draws the menu bar itself, so the page never asks.
+                perform: { _, _ in })
+            owner.application = self
+            windows.add(GtkRemoteWindow(app: self, join: nil, group: nil, title: name))
+            menuBar?.performStandard = { [weak self] command in
+                self?.perform(command) ?? false
+            }
         }
 
         /// Runs the app until the user quits. Doesn't return.
@@ -83,7 +82,7 @@
                 let address = application.map { UInt(bitPattern: $0) }
                 MainActor.assumeIsolated {
                     if let running {
-                        spar_window_present(running.window)
+                        spar_window_present(running.firstWindow.window)
                         return
                     }
                     guard let launch,
@@ -102,15 +101,193 @@
                 }
             }
 
+        /// The window the app starts with.
+        package var firstWindow: GtkRemoteWindow { windows.windows[0] }
+
+        /// Shows the first window, and loads the server's page in it.
+        package func show() {
+            firstWindow.show()
+        }
+
+        /// Loads the server's page in the first window.
+        package func load() {
+            firstWindow.load()
+        }
+
+        /// Runs a script in the first window's page, and hands its result to `done` as text.
+        package func evaluate(_ script: String, done: @escaping @MainActor (String?) -> Void) {
+            firstWindow.evaluate(script, done: done)
+        }
+
+        /// The first window's web view's user agent.
+        package var userAgent: String { firstWindow.userAgent }
+
+        /// The address the first window's web view shows.
+        package var address: URL? { firstWindow.address }
+
+        /// The first window's title.
+        package var title: String { firstWindow.title }
+
+        /// Closes every window at once, as the app quits.
+        package func close() {
+            for window in windows.windows {
+                window.destroy()
+            }
+        }
+
+        fileprivate func didClose(_ window: GtkRemoteWindow) {
+            windows.remove(window)
+        }
+
+        /// Carries out a standard command chosen in the menu bar: Quit and Close let the pages
+        /// leave first, and the editing commands act in the active window's web view.
+        private func perform(_ command: StandardCommand) -> Bool {
+            let active = application.flatMap { spar_application_active_window($0) }
+            let window = windows.windows.first { $0.window == active }
+            switch command {
+            case .quit:
+                leaveAll { [weak self] in
+                    if let application = self?.application {
+                        spar_application_quit(application)
+                    }
+                }
+                return true
+            case .close:
+                window?.close()
+                return true
+            case .undo: window?.edit("Undo")
+            case .redo: window?.edit("Redo")
+            case .cut: window?.edit("Cut")
+            case .copy: window?.edit("Copy")
+            case .paste: window?.edit("Paste")
+            case .selectAll: window?.edit("SelectAll")
+            default: return false
+            }
+            return true
+        }
+
+        /// Tells every window's page it's leaving, so the session ends at once rather than
+        /// waiting for pages that might come back, then runs `done`.
+        private func leaveAll(then done: @escaping @MainActor () -> Void) {
+            let open = windows.windows
+            var remaining = open.count
+            var isDone = false
+            let finish = {
+                guard !isDone else { return }
+                isDone = true
+                done()
+            }
+            guard remaining > 0 else { return finish() }
+            for window in open {
+                window.leave {
+                    remaining -= 1
+                    if remaining == 0 { finish() }
+                }
+            }
+            // A page that doesn't answer doesn't hold the app open.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                finish()
+            }
+        }
+    }
+
+    /// The app, for callbacks made before it exists.
+    @MainActor
+    private final class GtkRemoteOwner {
+        weak var application: GtkRemoteApplication?
+    }
+
+    /// One window of a ``GtkRemoteApplication``: a GTK window with a web view on the server's
+    /// page.
+    @MainActor
+    package final class GtkRemoteWindow: RemoteShellWindow {
+        /// Each live window, by its web view and by its GTK window, for the signals.
+        private static var byView: [UnsafeMutableRawPointer: GtkRemoteWindow] = [:]
+        private static var byWindow: [UnsafeMutableRawPointer: GtkRemoteWindow] = [:]
+
+        package let window: UnsafeMutableRawPointer
+        /// The `WebKitWebView`.
+        package let webView: UnsafeMutableRawPointer
+        package var identity: RemoteWindowIdentity
+        /// The window group it shows; `nil` for the first window.
+        package let group: String?
+        private let defaultTitle: String
+        private unowned let app: GtkRemoteApplication
+        /// Whether the page has been told it's leaving, so the window may close.
+        private var hasLeft = false
+        private var isDestroyed = false
+
+        fileprivate init(
+            app: GtkRemoteApplication, join: RemoteWindowIdentity?, group: String?, title: String
+        ) {
+            self.app = app
+            identity = join ?? .first
+            self.group = group
+            defaultTitle = title
+            #if DEBUG
+                let inspectable: gboolean = 1
+            #else
+                let inspectable: gboolean = 0
+            #endif
+            guard let view = spar_web_view_new(inspectable),
+                let window = spar_window_new(app.application)
+            else {
+                fatalError("GTK couldn't make a window with a web view")
+            }
+            webView = view
+            self.window = window
+            // The server describes the session as a desktop app's by it.
+            let token = RemotePolicy.userAgentToken.split(separator: "/")
+            spar_web_view_add_user_agent(view, String(token[0]), String(token[1]))
+            // A window the page asks for is decided as a link is: it loads here if it may, and
+            // otherwise opens outside.
+            spar_web_view_allow_scripted_windows(view)
+            // The server's pages get the bridge, which posts through the web view's "spar"
+            // message handler.
+            let bridge = app.policy.bridgeScript(
+                platform: "linux", nativeMenus: app.menuBar != nil, join: join,
+                post: "(message) => window.webkit.messageHandlers.spar.postMessage(message)")
+            withCStrings([bridge]) { pointers in
+                spar_web_view_set_scripts(view, pointers, 1)
+            }
+            Self.byView[view] = self
+            Self.byWindow[window] = self
+            spar_signal_connect(
+                spar_web_view_content_manager(view), "script-message-received::spar",
+                unsafeBitCast(Self.messageReceived, to: GCallback.self), view)
+            spar_signal_connect(
+                view, "decide-policy", unsafeBitCast(Self.decidePolicy, to: GCallback.self), view)
+            // A window the page's script asks for comes here, not to "decide-policy".
+            spar_signal_connect(
+                view, "create", unsafeBitCast(Self.create, to: GCallback.self), view)
+            spar_signal_connect(
+                view, "load-failed", unsafeBitCast(Self.loadFailed, to: GCallback.self), view)
+            spar_signal_connect(
+                view, "notify::title", unsafeBitCast(Self.titleChanged, to: GCallback.self), view)
+            spar_signal_connect(
+                window, "notify::is-active", unsafeBitCast(Self.activeChanged, to: GCallback.self),
+                window)
+            spar_signal_connect(
+                window, "close-request", unsafeBitCast(Self.closeRequested, to: GCallback.self),
+                window)
+            spar_signal_connect(
+                window, "destroy", unsafeBitCast(Self.destroyed, to: GCallback.self), window)
+        }
+
         /// Shows the window, and loads the server's page in it.
         package func show() {
-            spar_window_show(window, webView, name, 1100, 760)
+            if app.menuBar != nil {
+                spar_window_show_menubar(window)
+            }
+            spar_window_show(
+                window, webView, defaultTitle, group == nil ? 1100 : 800, group == nil ? 760 : 640)
             load()
         }
 
         /// Loads the server's page.
         package func load() {
-            spar_web_view_load(webView, policy.server.absoluteString)
+            spar_web_view_load(webView, app.policy.server.absoluteString)
         }
 
         /// Runs a script in the page, and hands its result to `done` as text.
@@ -146,29 +323,46 @@
             spar_window_title(window).map { String(cString: $0) } ?? ""
         }
 
-        /// Closes the window, as the app quits.
+        fileprivate func edit(_ command: String) {
+            spar_web_view_edit(webView, command)
+        }
+
+        // MARK: RemoteShellWindow
+
+        package func deliver(_ message: [String: Any]) {
+            guard app.policy.isServerPage(address), let script = RemotePolicy.deliverScript(message)
+            else { return }
+            evaluate(script) { _ in }
+        }
+
+        package func bringToFront() {
+            spar_window_present(window)
+        }
+
+        /// Asks the window to close, as its close button does: its page leaves first.
         package func close() {
-            Self.apps[webView] = nil
+            guard !isDestroyed else { return }
+            spar_window_close(window)
+        }
+
+        /// Destroys the window at once, without its page leaving.
+        fileprivate func destroy() {
+            guard !isDestroyed else { return }
             spar_window_destroy(window)
         }
 
-        /// Whether the web view may load `url`; a page it may not opens outside, if it's one.
-        private func decide(_ url: URL?) -> Bool {
-            switch policy.decide(url) {
-            case .allow:
-                return true
-            case .openOutside:
-                if let url { openOutside(url) }
-                return false
-            case .refuse:
-                return false
+        /// Tells the page it's leaving, then runs `done`.
+        fileprivate func leave(then done: @escaping @MainActor () -> Void) {
+            guard !hasLeft, app.policy.isServerPage(address),
+                let script = RemotePolicy.deliverScript(["leaving": true])
+            else {
+                hasLeft = true
+                return done()
             }
-        }
-
-        private func showUnreachable(_ problem: String) {
-            spar_web_view_load_html(
-                webView,
-                RemotePolicy.unreachablePage(app: name, server: policy.server, problem: problem))
+            evaluate(script) { [weak self] _ in
+                self?.hasLeft = true
+                done()
+            }
         }
 
         // MARK: Signals
@@ -176,9 +370,33 @@
         // GTK calls these on the main thread. Their pointers cross into the main actor as
         // addresses, which are Sendable, and C strings become Swift strings before the hop.
 
-        private static func app(at address: UInt) -> GtkRemoteApplication? {
-            UnsafeMutableRawPointer(bitPattern: address).flatMap { apps[$0] }
+        private static func window(viewAt address: UInt) -> GtkRemoteWindow? {
+            UnsafeMutableRawPointer(bitPattern: address).flatMap { byView[$0] }
         }
+
+        private static func window(windowAt address: UInt) -> GtkRemoteWindow? {
+            UnsafeMutableRawPointer(bitPattern: address).flatMap { byWindow[$0] }
+        }
+
+        private static let messageReceived:
+            @convention(c) (
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?
+            ) -> Void = { _, value, view in
+                guard let value, let view, let raw = spar_js_string(value) else { return }
+                let text = String(cString: raw)
+                g_free(raw)
+                let address = UInt(bitPattern: view)
+                MainActor.assumeIsolated {
+                    // WebKitGTK doesn't say which frame posted, so only a web view showing the
+                    // server's own page is heard; the server's page has no frames, and the
+                    // bridge is only ever in the top frame.
+                    guard let window = window(viewAt: address),
+                        window.app.policy.isServerPage(window.address),
+                        let message = RemoteBridgeMessage(json: text)
+                    else { return }
+                    window.app.windows.received(message, from: window)
+                }
+            }
 
         private static let decidePolicy:
             @convention(c) (
@@ -192,11 +410,11 @@
                 let inWindow = spar_decision_is_navigation(type) != 0
                 let address = UInt(bitPattern: view)
                 let allowed = MainActor.assumeIsolated { () -> Bool in
-                    guard let app = app(at: address) else { return false }
-                    let allowed = app.decide(url)
+                    guard let window = window(viewAt: address) else { return false }
+                    let allowed = window.decide(url)
                     // A link that would open a new window loads in this one if it may.
                     if allowed, !inWindow, let url {
-                        spar_web_view_load(app.webView, url.absoluteString)
+                        spar_web_view_load(window.webView, url.absoluteString)
                     }
                     return allowed && inWindow
                 }
@@ -216,8 +434,9 @@
                 let url = URL(string: String(cString: raw))
                 let address = UInt(bitPattern: view)
                 MainActor.assumeIsolated {
-                    guard let app = app(at: address), app.decide(url), let url else { return }
-                    spar_web_view_load(app.webView, url.absoluteString)
+                    guard let window = window(viewAt: address), window.decide(url), let url
+                    else { return }
+                    spar_web_view_load(window.webView, url.absoluteString)
                 }
                 return nil
             }
@@ -230,7 +449,7 @@
                 guard let error, let view, spar_error_is_cancellation(error) == 0 else { return 0 }
                 let problem = String(cString: spar_error_message(error))
                 let address = UInt(bitPattern: view)
-                MainActor.assumeIsolated { app(at: address)?.showUnreachable(problem) }
+                MainActor.assumeIsolated { window(viewAt: address)?.showUnreachable(problem) }
                 return 1
             }
 
@@ -242,10 +461,75 @@
                 let title = spar_web_view_title(view).map { String(cString: $0) } ?? ""
                 let address = UInt(bitPattern: view)
                 MainActor.assumeIsolated {
-                    guard let app = app(at: address) else { return }
-                    spar_window_set_title(app.window, title.isEmpty ? app.name : title)
+                    guard let window = window(viewAt: address) else { return }
+                    spar_window_set_title(
+                        window.window, title.isEmpty ? window.defaultTitle : title)
                 }
             }
+
+        private static let activeChanged:
+            @convention(c) (
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?
+            ) -> Void = { _, _, data in
+                let address = data.map { UInt(bitPattern: $0) }
+                MainActor.assumeIsolated {
+                    guard let address, let window = window(windowAt: address) else { return }
+                    window.app.windows.keyChanged(
+                        window, isKey: spar_window_is_active(window.window) != 0)
+                }
+            }
+
+        /// The window's close button, or a request to close it: the page leaves first, then the
+        /// window closes.
+        private static let closeRequested:
+            @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> gboolean = {
+                _, data in
+                let address = data.map { UInt(bitPattern: $0) }
+                return MainActor.assumeIsolated { () -> gboolean in
+                    guard let address, let window = window(windowAt: address), !window.hasLeft
+                    else { return 0 }
+                    window.leave { [weak window] in
+                        guard let window else { return }
+                        spar_window_close(window.window)
+                    }
+                    return 1  // Not yet.
+                }
+            }
+
+        private static let destroyed:
+            @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void = {
+                _, data in
+                let address = data.map { UInt(bitPattern: $0) }
+                MainActor.assumeIsolated {
+                    guard let address, let window = window(windowAt: address) else { return }
+                    window.isDestroyed = true
+                    byWindow[window.window] = nil
+                    byView[window.webView] = nil
+                    window.app.didClose(window)
+                }
+            }
+
+        // MARK: Navigation
+
+        /// Whether the web view may load `url`; a page it may not opens outside, if it's one.
+        private func decide(_ url: URL?) -> Bool {
+            switch app.policy.decide(url) {
+            case .allow:
+                return true
+            case .openOutside:
+                if let url { app.openOutside(url) }
+                return false
+            case .refuse:
+                return false
+            }
+        }
+
+        private func showUnreachable(_ problem: String) {
+            spar_web_view_load_html(
+                webView,
+                RemotePolicy.unreachablePage(
+                    app: app.name, server: app.policy.server, problem: problem))
+        }
     }
 
     /// A script's completion, kept until WebKit calls back.

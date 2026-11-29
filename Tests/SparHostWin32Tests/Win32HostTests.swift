@@ -102,6 +102,10 @@
             try await run("a-remote-app-shows-the-servers-page")
         }
 
+        @Test func aRemoteAppOpensTheWindowsItsPageAsksFor() async throws {
+            try await run("a-remote-app-opens-the-windows-its-page-asks-for")
+        }
+
         @Test func openAndSaveDialogsAnswerTheViewThatAsked() async throws {
             try await run("dialogs-answer-the-view-that-asked")
         }

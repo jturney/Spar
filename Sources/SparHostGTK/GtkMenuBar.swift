@@ -6,6 +6,7 @@
     import Foundation
     import Observation
     import SparCore
+    import SparMenus
     import SparNative
     import SparProtocol
     import SparRuntime
@@ -25,6 +26,11 @@
         package let keyWindow: KeyWindowValues
         /// The page of the window that's active, for the Edit menu's commands.
         package var activePage: @MainActor () -> GtkPage? = { nil }
+        /// Carries out a standard command before the menu bar does, returning whether it did, as
+        /// a remote app does with Quit, Close and editing in its own web views.
+        package var performStandard: (@MainActor (StandardCommand) -> Bool)?
+        /// Whether it shows a server session's menu bar, which replaces its own.
+        private var showsRemote = false
         /// How many times the menu bar has been built.
         package private(set) var builds = 0
         /// The actions the last build added, removed by the next.
@@ -51,6 +57,7 @@
         }
 
         private func rebuild() {
+            guard !showsRemote else { return }
             // Everything the menus show is read under tracking, the GMenu included: a toggle's
             // checkmark reads its binding only when its action is made.
             withObservationTracking {
@@ -65,6 +72,35 @@
             } onChange: { [weak self] in
                 Task { @MainActor in self?.rebuild() }
             }
+        }
+
+        /// Shows a server session's menu bar in place of its own: its commands are sent back to
+        /// the session by id with `choose`, and a command with a checkmark shows it.
+        package func show(_ remote: RemoteMenuBar, choose: @escaping @MainActor (String) -> Void) {
+            showsRemote = true
+            show(
+                remote.menus.map { menu in
+                    MenuLayoutMenu(
+                        title: menu.title,
+                        entries: menu.items.map { item in
+                            switch item {
+                            case .separator:
+                                return .separator
+                            case .standard(let command, let title, let shortcut):
+                                return .standard(
+                                    command, title: title, shortcut: shortcut?.keyboardShortcut)
+                            case .command(let id, let title, let shortcut, let isEnabled, let isOn):
+                                return .command(
+                                    MenuItemDescription(
+                                        kind: isOn
+                                            ? .toggle(
+                                                Binding(get: { true }, set: { _ in choose(id) }))
+                                            : .action { choose(id) },
+                                        title: title, shortcut: shortcut?.keyboardShortcut,
+                                        isEnabled: isEnabled))
+                            }
+                        })
+                })
         }
 
         /// Makes the menus' model and actions for a layout, in place of the last build's.
@@ -204,6 +240,7 @@
         /// Carries out a standard command: the application's own, or an editing command in the
         /// active window's page, since GTK's accelerators take those keys before the page does.
         private func perform(_ command: StandardCommand) {
+            if performStandard?(command) == true { return }
             switch command {
             case .quit:
                 spar_application_quit(application)

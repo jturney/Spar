@@ -110,7 +110,127 @@
         static let all: [String: @MainActor (Check, UnsafeMutableRawPointer) async -> Void] = [
             "an-extension-renders-and-tells-the-app": extensionRendersAndTellsTheApp,
             "a-remote-app-shows-the-servers-app": remoteAppShowsTheServersApp,
+            "a-remote-app-draws-the-sessions-menus-and-windows": remoteAppDrawsMenusAndWindows,
         ]
+
+        /// Takes a string GLib allocated.
+        private static func take(_ raw: UnsafeMutablePointer<CChar>?) -> String? {
+            guard let raw else { return nil }
+            defer { g_free(raw) }
+            return String(cString: raw)
+        }
+
+        /// The application's menu bar: each item's label and action, menu by menu.
+        private static func menuItems(_ application: UnsafeMutableRawPointer) -> [(
+            label: String, action: String
+        )] {
+            guard let model = spar_application_menubar(application) else { return [] }
+            var items: [(String, String)] = []
+            for menu in 0..<spar_menu_model_count(model) {
+                items.append((take(spar_menu_model_string(model, menu, "label")) ?? "", ""))
+                guard let submenu = spar_menu_model_link(model, menu, "submenu") else { continue }
+                for section in 0..<spar_menu_model_count(submenu) {
+                    guard let entries = spar_menu_model_link(submenu, section, "section") else {
+                        continue
+                    }
+                    for item in 0..<spar_menu_model_count(entries) {
+                        items.append(
+                            (
+                                take(spar_menu_model_string(entries, item, "label")) ?? "",
+                                take(spar_menu_model_string(entries, item, "action")) ?? ""
+                            ))
+                    }
+                    spar_object_unref(entries)
+                }
+                spar_object_unref(submenu)
+            }
+            return items
+        }
+
+        /// A desktop app whose session sends its menu bar, which GTK shows as the application's
+        /// menus, and opens a note in a window of its own, which joins the session.
+        static func remoteAppDrawsMenusAndWindows(
+            _ check: Check, _ application: UnsafeMutableRawPointer
+        ) async {
+            guard let products = Bundle.main.executableURL?.deletingLastPathComponent() else {
+                return check.expect(false, "no executable folder")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let server = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let fixture = Process()
+            fixture.executableURL = products.appendingPathComponent("ServerFixture")
+            fixture.arguments = ["--port", "\(port)", "--open"]
+            do {
+                try fixture.run()
+            } catch {
+                return check.expect(false, "the fixture server didn't start: \(error)")
+            }
+            defer { fixture.terminate() }
+            let remote = GtkRemoteApplication(
+                name: "Fixture", policy: RemotePolicy(server: server), application: application)
+            let text = { (window: GtkRemoteWindow) async -> String in
+                await withCheckedContinuation { done in
+                    window.evaluate("document.body ? document.body.innerText : ''") {
+                        done.resume(returning: $0 ?? "")
+                    }
+                }
+            }
+            let click = { (label: String, window: GtkRemoteWindow) async in
+                _ = await withCheckedContinuation { done in
+                    window.evaluate(
+                        "[...document.querySelectorAll('button')].find((b) => b.innerText.startsWith('\(label)')).click(); 'ok'"
+                    ) { done.resume(returning: $0) }
+                }
+            }
+            let labels = { menuItems(application).map(\.label) }
+            remote.show()
+            // The fixture's server may still be starting: Try Again until it answers.
+            await check.waitFor("the server's app") {
+                let shown = await text(remote.firstWindow)
+                if shown.contains("Can't reach") {
+                    remote.load()
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                return shown.contains("Shared 0")
+            }
+            await check.waitFor("the session's menus") { labels().contains("Add One") }
+            check.expect(
+                Array(labels().prefix(1)) == ["File"],
+                "the menus start with \(labels().prefix(3))")
+            guard let add = menuItems(application).first(where: { $0.label == "Add One" })?.action
+            else { return check.expect(false, "no Add One") }
+            // The menu names the action `app.<name>`; the application knows it as `<name>`.
+            spar_application_activate_action(
+                application, add.replacingOccurrences(of: "app.", with: ""))
+            await check.waitFor("the command to run") {
+                await text(remote.firstWindow).contains("Shared 1")
+            }
+
+            await click("Open note 1", remote.firstWindow)
+            await check.waitFor("the note's window") { remote.windows.windows.count == 2 }
+            guard remote.windows.windows.count == 2 else { return }
+            let note = remote.windows.windows[1]
+            check.expect(note.identity.window == "2", "the note is window \(note.identity.window)")
+            await check.waitFor("the note") { await text(note).contains("Note 1") }
+
+            remote.windows.keyChanged(remote.firstWindow, isKey: true)
+            await check.waitFor("the main window's menus") {
+                labels().contains("Frontmost: Main")
+            }
+            remote.windows.keyChanged(remote.firstWindow, isKey: false)
+            remote.windows.keyChanged(note, isKey: true)
+            await check.waitFor("the note's menus") { labels().contains("Frontmost: Note 1") }
+
+            await click("Close note", note)
+            await check.waitFor("the note to close") { remote.windows.windows.count == 1 }
+            await click("Count", remote.firstWindow)
+            await check.waitFor("the main window to carry on") {
+                await text(remote.firstWindow).contains("Count 1")
+            }
+            remote.close()
+        }
 
         /// A desktop app whose page comes from the fixture server, built beside the scenarios:
         /// it shows the server's app as a desktop session, opens other links outside, and says

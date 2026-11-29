@@ -71,6 +71,10 @@ void spar_wv2_devtools(
     void *page, const char *method, const char *parameters,
     void (*done)(void *context, const char *json), void *context);
 
+/// The address of the page's current document, which the caller frees with `spar_free`, or
+/// NULL before the web view is ready.
+char *spar_wv2_source(void *page);
+
 /// Fits the web view to its window's client area.
 void spar_wv2_fit(void *page);
 

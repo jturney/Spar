@@ -18,6 +18,28 @@ export interface ServerSocket {
   close(code?: number): void;
 }
 
+/**
+ * What a desktop app showing a server's app gives its page, as `window.sparDesktop`, before the
+ * page's scripts run, and only on the server's own pages (`docs/server.md`, "Desktop apps on a
+ * server"). The page tells the session about the desktop app, and passes messages between them.
+ */
+export interface DesktopBridge {
+  /** The bridge's version; this page knows version 1. */
+  readonly version: number;
+  /** The desktop app's platform, whose menu conventions the session follows. */
+  readonly platform: "macOS" | "linux" | "windows";
+  /** Whether the desktop app draws a native menu bar from the session's menus. */
+  readonly menus: boolean;
+  /** Whether it opens more windows when the session asks. */
+  readonly windows: boolean;
+  /** For a window the session opened, the session and window the page joins. */
+  readonly join?: { readonly session: string; readonly window: string };
+  /** Sends the desktop app a message, as JSON text. */
+  post(message: string): void;
+  /** The page's handler for the desktop app's messages, which it sets. */
+  receive?: (message: unknown) => void;
+}
+
 /** What `startServer` needs from the page. */
 export interface ServerOptions {
   /** The container element the app renders into. */
@@ -36,6 +58,8 @@ export interface ServerOptions {
   statusDelay?: number;
   /** The element that says the page is reconnecting. Defaults to one added to the page's body. */
   status?: HTMLElement;
+  /** The desktop app the page is in, if it's in one. Defaults to `window.sparDesktop`. */
+  desktop?: DesktopBridge;
 }
 
 /** How many sent messages the page keeps for the server to ask for again after a reconnect. */
@@ -52,7 +76,15 @@ type Control =
 type SessionText =
   | { loaded: { id: string; info: string } }
   | { loadFailed: { id: string; reason: string } }
-  | { instanceEnded: { session: string; reason: string } };
+  | { instanceEnded: { session: string; reason: string } }
+  | { desktop: DesktopText };
+
+/** What the session asks of the desktop app the page is in. */
+type DesktopText =
+  | { menus: unknown }
+  | { openWindow: { window: string; group: string; title: string } }
+  | { closeWindow: string }
+  | { perform: string };
 
 const controlKeys = new Set(["session", "resume", "expired", "refused"]);
 
@@ -165,10 +197,17 @@ export class ServerConnection {
   private isReconnecting = false;
   private statusTimer: ReturnType<typeof setTimeout> | undefined;
   private isClosed = false;
+  /** The desktop app the page is in, if it's in one this page understands. */
+  private readonly desktop: DesktopBridge | undefined;
+  /** The session's window this page is: the first, or one the session opened. */
+  private readonly window: string;
 
   constructor(options: ServerOptions & { plugins: Record<string, string> }) {
     this.options = options;
     this.url = options.url ?? sessionURL();
+    const desktop = options.desktop ?? (globalThis as { sparDesktop?: DesktopBridge }).sparDesktop;
+    this.desktop = desktop?.version === 1 ? desktop : undefined;
+    this.window = this.desktop?.join?.window ?? "1";
     this.extensions = new ServerExtensionSource((message) => this.send(message));
     this.renderer = new Renderer({
       root: options.root,
@@ -178,7 +217,29 @@ export class ServerConnection {
     });
     this.status = options.status ?? statusElement(options.root.ownerDocument);
     this.status.hidden = true;
+    if (this.desktop !== undefined) {
+      this.desktop.receive = (message) => this.fromDesktop(message);
+      // The desktop app may have news from before the page listened, such as its window being key.
+      this.desktop.post(JSON.stringify({ ready: true }));
+    }
+    const join = this.desktop?.join;
+    if (join !== undefined) {
+      // A window the session opened: the page joins it as a return with nothing received yet,
+      // and its hellos wait for the server's answer.
+      this.token = join.session;
+      this.start();
+    }
     this.open();
+  }
+
+  /** Says hello: to the session about the desktop app first, if the page is in one, then the renderer's. */
+  private start(): void {
+    const desktop = this.desktop;
+    if (desktop !== undefined) {
+      const hello = { version: 1, platform: desktop.platform, menus: desktop.menus, windows: desktop.windows };
+      this.send(JSON.stringify({ desktop: { hello } }));
+    }
+    this.renderer.start();
   }
 
   /** Closes the connection for good, as a page that's going away does; the session ends. */
@@ -189,16 +250,17 @@ export class ServerConnection {
   }
 
   private open(): void {
-    const query = this.token === undefined ? "" : `?session=${this.token}&received=${this.received}`;
+    const window = this.window === "1" ? "" : `&window=${this.window}`;
+    const query = this.token === undefined ? "" : `?session=${this.token}${window}&received=${this.received}`;
     const socket = (this.options.connect ?? openSocket)(this.url + query);
     this.socket = socket;
     socket.binaryType = "arraybuffer";
     socket.onopen = () => {
       this.attempts = 0;
       if (this.token === undefined) {
-        // A new session: the renderer says hello, and its messages go straight out.
+        // A new session: the page says hello, and its messages go straight out.
         this.isLive = true;
-        this.renderer.start();
+        this.start();
       }
     };
     socket.onmessage = (event) => {
@@ -247,6 +309,37 @@ export class ServerConnection {
       this.extensions.loadFailed(message.loadFailed.id, message.loadFailed.reason);
     } else if ("instanceEnded" in message) {
       this.extensions.ended(message.instanceEnded.session, message.instanceEnded.reason);
+    } else if ("desktop" in message) {
+      this.toDesktop(message.desktop);
+    }
+  }
+
+  /** Passes the session's message to the desktop app; a window to open gets the session to join. */
+  private toDesktop(message: DesktopText): void {
+    if (this.desktop === undefined) {
+      return;
+    }
+    if ("openWindow" in message) {
+      this.desktop.post(JSON.stringify({ openWindow: { ...message.openWindow, session: this.token } }));
+    } else {
+      this.desktop.post(JSON.stringify(message));
+    }
+  }
+
+  /** A message from the desktop app: its window became key or stopped being, a menu command, or it's closing the window. */
+  private fromDesktop(message: unknown): void {
+    if (typeof message !== "object" || message === null) {
+      return;
+    }
+    const fields = message as Record<string, unknown>;
+    if (typeof fields["key"] === "boolean") {
+      this.send(JSON.stringify({ desktop: { key: fields["key"] } }));
+    } else if (typeof fields["command"] === "string") {
+      this.send(JSON.stringify({ desktop: { command: fields["command"] } }));
+    } else if (fields["leaving"] === true) {
+      // The desktop app is closing the window: the page leaves on purpose, so the session lets
+      // the window go at once.
+      this.close();
     }
   }
 
@@ -319,6 +412,14 @@ export class ServerConnection {
 
   private restart(): void {
     this.close();
+    if (this.desktop !== undefined) {
+      // The session has gone: the desktop app closes the windows it opened for it, this one too
+      // if it's one of them.
+      this.desktop.post(JSON.stringify({ ended: true }));
+      if (this.desktop.join !== undefined) {
+        return;
+      }
+    }
     (this.options.restart ?? (() => globalThis.location.reload()))();
   }
 }

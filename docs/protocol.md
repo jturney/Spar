@@ -326,8 +326,32 @@ Extensions run on the server, beside the page's session (`docs/server.md`, "Exte
 | `{"instance":"<session>","message":"<message>"}` | page → server | A message from an instance's renderer, as the desktop page posts it with its session. |
 | `{"instanceEnded":{"session":"<session>","reason":"<reason>"}}` | server → page | The instance's helper stopped; its extension's slots fail with the reason. |
 
+A desktop app showing a server's app talks to the session through its pages (`docs/server.md`, "Desktop apps on a server"), with text messages counted as the others are:
+
+| Message | Direction | Meaning |
+| --- | --- | --- |
+| `{"desktop":{"hello":{"version":1,"platform":"macOS","menus":true,"windows":true}}}` | page → server | The page is in a desktop app, on `macOS`, `linux` or `windows`, which draws the menu bar from the session's menus if `menus`, and opens windows if `windows`. Sent before the renderer's `hello`. Windows' pages draw the menu bar whatever they say. |
+| `{"desktop":{"key":<bool>}}` | page → server | The page's window became the desktop's frontmost window, or stopped being; the menus follow the frontmost window's focused values. |
+| `{"desktop":{"command":"<id>"}}` | page → server | The user chose a command in the desktop app's menu bar. An id from a menu bar the session has since replaced does nothing. |
+| `{"desktop":{"menus":<menu bar>}}` | server → page | The whole menu bar, sent again whenever what it shows changes. |
+| `{"desktop":{"openWindow":{"window":"<id>","group":"<group>","title":"<title>"}}}` | server → page | Open a window, whose page joins the session as that window; a window that's open is brought to the front. |
+| `{"desktop":{"closeWindow":"<id>"}}` | server → page | Close that window. |
+| `{"desktop":{"perform":"<command>"}}` | server → page | Carry out a standard command chosen in a menu bar the page draws, as on Windows: `undo`, `redo`, `cut`, `copy`, `paste`, `selectAll`, `close`, `quit` or `about`. |
+
+A menu bar is `{"version":<n>,"menus":[{"title":"<title>","items":[<item>,…]},…]}`, and each item is one of:
+
+- `{"command":"<n>.<index>","title":"<title>","shortcut":<shortcut>,"enabled":<bool>,"checked":<bool>}`, one of the app's commands, sent back by its id when chosen; `shortcut` is optional;
+- `{"standard":"<command>","title":"<title>","shortcut":<shortcut>}`, a command the desktop app carries out itself, named as in `perform`, or `about`, `hide`, `hideOthers`, `showAll`, `minimize`, `zoom` or `bringAllToFront`;
+- `{"separator":true}`.
+
+A shortcut is `{"key":"<one character>","modifiers":["command","shift","option","control"]}`, with any of the modifiers.
+
+A session has window `1` to start with, and at most 20 windows at once.
+A window the session opens is joined, and returned to after a drop, as `/session?session=<token>&window=<id>&received=<n>`; a page joining a window for the first time sends `received=0`, and the server answers `resume` as for a return.
+Each window has its own connection, counts and replay log, and the session ends when its last window has gone.
+
 Each side counts what it has received: the page, its session's binary and text messages, but not the server's control messages; the server, the page's messages.
-When the connection drops, the page opens `/session?session=<token>&received=<frames>`.
+When the connection drops, the page opens `/session?session=<token>&received=<frames>`, with `&window=<id>` for a window other than the first.
 The server answers `resume` with its count, then sends again the frames after the page's count, then carries on.
 The page sends again its messages after the server's count, then the ones it queued while disconnected, then carries on.
 A page that gets `expired`, or whose own queue no longer reaches back to the server's count, starts a new session.
@@ -336,7 +360,7 @@ Neither side acknowledges as it goes, so each keeps only what's recent: the serv
 A reconnect that needs more than they kept starts a new session.
 
 A session waits for its page to reconnect for the server's reconnect window (60 seconds by default).
-A page that closes its socket with code 1000 or 1001, as a browser does when the tab closes or navigates, has left on purpose, and its session ends at once; any other close, or none, waits.
+A page that closes its socket with code 1000 or 1001, as a browser does when the tab closes or navigates, has left on purpose, and its window goes at once, ending the session if it was the last; any other close, or none, waits.
 A page that reloads starts a new session.
 When the server closes a connection, it sends the control message and a close frame, and reads on until the page answers with its own close frame, or for two seconds, before closing the socket.
 

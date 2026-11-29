@@ -74,17 +74,27 @@ extension App {
             let content = group.makeView(for: nil) ?? EmptyView()
             guard !scenes.commandSources.isEmpty else { return content }
             let page = KeyWindowValues()
-            page.store = runtime.focusedValues
-            page.history = runtime.navigationHistory
-            page.layoutOverlay = runtime.layoutOverlay
-            #if DEBUG
-                page.graphInspector = { GraphInspector.of(runtime) }
-            #endif
+            page.follow(runtime)
             let bar = CommandsMenuBar(
                 appName: name, commandSources: scenes.commandSources, platform: .web,
                 keyWindow: page, isShown: scenes.browserMenuBar == .visible)
             return withMenuBar(bar, content)
         }
+    }
+}
+
+/// An app's name and scenes, for a server's session, which shows them in a browser tab or in a
+/// desktop app's windows.
+@MainActor
+package struct AppScenes {
+    package let name: String
+    package let scenes: SceneContents
+}
+
+extension App {
+    /// The app's name and scenes, read once.
+    @MainActor package static func appScenes() -> AppScenes {
+        AppScenes(name: appName, scenes: SceneContents(Self().body))
     }
 }
 

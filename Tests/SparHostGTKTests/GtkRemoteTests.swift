@@ -8,6 +8,14 @@
     @Suite(.serialized, .timeLimit(.minutes(3)))
     struct GtkRemoteTests {
         @Test func aRemoteAppShowsTheServersApp() async throws {
+            try await run("a-remote-app-shows-the-servers-app")
+        }
+
+        @Test func aRemoteAppDrawsTheSessionsMenusAndOpensItsWindows() async throws {
+            try await run("a-remote-app-draws-the-sessions-menus-and-windows")
+        }
+
+        private func run(_ scenario: String) async throws {
             let folder = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
             for product in ["SparGtkScenarios", "ServerFixture"] {
                 try #require(
@@ -17,7 +25,7 @@
             }
             let process = Process()
             process.executableURL = folder.appendingPathComponent("SparGtkScenarios")
-            process.arguments = ["a-remote-app-shows-the-servers-app"]
+            process.arguments = [scenario]
             let log = FileManager.default.temporaryDirectory
                 .appendingPathComponent("spar-gtk-remote-\(UUID().uuidString).log")
             _ = FileManager.default.createFile(atPath: log.path, contents: nil)

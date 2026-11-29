@@ -576,15 +576,39 @@ async function ledger(page: Page) {
   return { grid, rendered, inView };
 }
 
-/** Every row in view is rendered, and no more than a screen of margin on each side. */
+/**
+ * Every row in view is rendered, and no more than the grid allows around it: a margin of a
+ * screen of rows, at least 10, on each side, and up to one margin more before it asks for a
+ * range again, so it doesn't ask on every step of a scroll (Renderer/src/plugins/datagrid.ts).
+ * When it isn't, the failure says what was rendered, what was in view, and the range the grid's
+ * body holds.
+ */
 async function expectOnlyViewRendered(page: Page): Promise<void> {
-  const { rendered, inView } = await ledger(page);
-  await expect.poll(async () => {
-    const rows = await rendered();
-    const view = await inView();
-    const covers = rows.includes(view.first) && rows.includes(Math.min(view.last, 10_001));
-    return covers && rows.length <= view.count * 3 + 2;
-  }).toBe(true);
+  const { grid, rendered, inView } = await ledger(page);
+  await expect
+    .poll(async () => {
+      const rows = await rendered();
+      const view = await inView();
+      const covers = rows.includes(view.first) && rows.includes(Math.min(view.last, 10_001));
+      // Two more for the row the grid and this test may count differently at each edge.
+      const margin = Math.max(10, view.count);
+      if (covers && rows.length <= view.count + 3 * margin + 2) {
+        return "only the view and its margin";
+      }
+      const body = await grid.evaluate((element) => {
+        const body = element.querySelector("spar-datagrid-body");
+        return {
+          first: body?.getAttribute("first"),
+          end: body?.getAttribute("end"),
+          count: body?.getAttribute("count"),
+          scrollTop: element.scrollTop,
+          clientHeight: element.clientHeight,
+        };
+      });
+      const shown = rows.length === 0 ? "none" : `${Math.min(...rows)}-${Math.max(...rows)} (${rows.length})`;
+      return `rendered ${shown}; in view ${JSON.stringify(view)}; body ${JSON.stringify(body)}`;
+    })
+    .toBe("only the view and its margin");
 }
 
 test("Ledger: with 10,000 rows, only the rows in view and a margin are in the page, wherever it scrolls", async ({

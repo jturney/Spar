@@ -21,6 +21,7 @@ var body: some Scene {
   `@Environment(\.dismissWindow)` closes the window a view is in.
 - The first window of each group saves its frame and reopens where it was, by the name `Spar <group id>`.
 - In the browser, the page shows the first group without a value type, and opening a window reports a warning.
+- A desktop app showing a server's app opens windows, and draws its menus, as these hosts do (`docs/server.md`, "Menus and windows").
 
 ## Menus
 

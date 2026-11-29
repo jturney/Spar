@@ -150,7 +150,7 @@ Without `extensions`, a slot fails and says the server runs no extensions.
 
 ## Desktop apps on a server
 
-A desktop app can show a server's app too, with none of the app's own code: `RemoteApp`, in SparUI, opens a window whose web view loads the server's page, on macOS, Linux and Windows.
+A desktop app can show a server's app too, with none of the app's own code: `RemoteApp`, in SparUI, opens windows whose web views load the server's page, on macOS, Linux and Windows.
 
 ```swift
 // Examples/WorkspaceRemote/main.swift
@@ -167,8 +167,27 @@ It's a desktop app like any other, packaged the same way (`docs/packaging.md`), 
 - **Its web view says it's a desktop app**, with `SparDesktop/1` in its user agent, and the server's session reports `.desktop` as its client.
   It only describes the session: anyone can send that user agent, and authentication never relies on it.
 - **When the server can't be reached**, the window says so, in Spar's styles, with the server's name and a Try Again button.
-- The window takes the page's title.
-  The app's commands are in the page's menu bar, as in a browser; native menus, and more than one window, would need them carried over the wire.
+- Each window takes its page's title.
+
+### Menus and windows
+
+The server's pages, and no others, get a bridge to the desktop app, `window.sparDesktop`, through which the page tells its session it's in a desktop app (`docs/protocol.md`, "Transports").
+The session then behaves as the desktop hosts do:
+
+- **The menu bar is the desktop app's own.** On macOS and Linux, the session builds the menu bar from the app's commands with the platform's conventions, under the same Observation tracking as a native host, and sends it whenever what it shows changes; the desktop app draws it natively and sends back the command the user chooses.
+  The page draws no menu bar, so the menu's key equivalents reach the commands.
+  On Windows, each window's page draws the bar with Windows' conventions, as the Windows host does, and asks the desktop app to carry out its standard commands, such as Cut or Exit.
+- **Menus follow the frontmost window.** The desktop app tells the session which window is key, and the commands' `@FocusedValue`s read that window's values.
+- **`openWindow` opens a window**, of the group the id or value names, whose page joins the session; a value whose window is open brings that window to the front.
+  The windows share the session's models, as a desktop app's windows do, and `dismissWindow` closes the window it's called in.
+  A session opens at most 20 windows.
+- **Closing a window** tells its page it's leaving first, so the session lets the window go at once; quitting the app does the same for every window, and the session ends with its last window.
+  When the session has gone, the windows it opened close, and the first starts a new session.
+
+WebKitGTK and WebView2 don't say which frame posted to the bridge, so the Linux and Windows apps hear it only while the web view shows the server's page; the server's page has no frames, and the bridge is given only to the top frame.
+macOS checks the frame and its origin as well.
+
+The menus and windows are tested against the fixture server by `Renderer/browser/server-desktop.spec.ts`, which stands in for the bridge, and on each platform: offscreen on macOS, in a GTK scenario, and on Windows against a static page, since SparServer doesn't run there.
 
 ## Deploying
 
@@ -228,15 +247,17 @@ Restarting a server ends its sessions; their pages start new ones when it's back
 
 - **Security review:** don't put real client data behind a server until it has been through one, and an external penetration test.
 - **TLS:** the server speaks plain HTTP; put it behind a reverse proxy that terminates TLS.
-- **Native menus and windows in desktop apps on a server:** a desktop app shows the server's app in one window with the page's menu bar; native menus, and opening more windows, need them carried over the wire, which is a protocol addition.
+- **File panels in desktop apps on a server:** `openPanel` and `savePanel` report a warning and return nothing, as in a browser.
 
 ## Tests
 
 `npm run test:server` in `Renderer/` runs the Workspace browser walk (`browser/workspace.spec.ts`) against `WorkspaceServer`, in Chromium and WebKit, with the same screenshots as the Wasm build.
 It also cuts the connection mid-session (`browser/server.spec.ts`): the user's click while it's down happens when it's back, frames the page missed are replayed once, and a page that's gone longer than the reconnect window (6 seconds in the tests) starts over.
 The desktop hosts test a remote app against the fixture server: `RemoteApplicationTests` on macOS, `GtkRemoteTests` on Linux and `aRemoteAppShowsTheServersPage` on Windows, which serves a static page with Python's `http.server`, since SparServer doesn't run on Windows.
+Each also checks the session's menus and windows: the macOS and Linux tests against the fixture server's Fixture menu and note windows, and `aRemoteAppOpensTheWindowsItsPageAsksFor` on Windows through the bridge of a static page.
+`browser/server-desktop.spec.ts` stands in for a desktop app's bridge in Chromium and WebKit.
 `browser/server-extensions.spec.ts` opens Atlas on `AtlasServer`, whose Stamps card comes from a helper on the server, and stamps it, before and after a dropped connection.
-`server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, messages that aren't the renderer's, binary and oversized messages, floods, too many sessions, idle and oversized sessions, signing out, and reauthentication; and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
+`server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, joining a window the session never opened or another user's, messages that aren't the renderer's, binary and oversized messages, floods, too many sessions, idle and oversized sessions, signing out, and reauthentication; and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
 Build the servers first, with `swift build --product <Server>` for `WorkspaceServer`, `AtlasServer` and `ServerFixture`, and the signed Stamps bundle with `scripts/server-extensions.sh .build/server-extensions Stamps=stamps:card`; `SPAR_SERVER_EXTENSIONS` names another folder of them.
 `SPAR_SERVER_BIN` names the folder the servers are in, by default the debug build's.
 CI's Server job runs it against a debug build from the Linux job, with Swift's runtime linked in, on a machine with no GTK or WebKitGTK.
