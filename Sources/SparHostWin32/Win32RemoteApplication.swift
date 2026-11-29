@@ -4,6 +4,7 @@
 #if os(Windows)
     import CWebView2
     import Foundation
+    import SparCore
     import SparMenus
     import SparNative
     import WinSDK
@@ -171,11 +172,14 @@
             defaultTitle = title
             number = Self.nextNumber
             Self.nextNumber += 1
+            // The size in points, as pixels at the display's scale.
+            let size = SavedWindowPlacement(
+                Size(width: group == nil ? 1100 : 800, height: group == nil ? 760 : 640),
+                scale: spar_win_scale())
             guard
                 let handle = spar_win_new(
-                    title, Int32.min, Int32.min, group == nil ? 1100 : 800,
-                    group == nil ? 760 : 640, Self.procedure,
-                    UnsafeMutableRawPointer(bitPattern: number))
+                    title, Int32.min, Int32.min, Int32(size.width), Int32(size.height),
+                    Self.procedure, UnsafeMutableRawPointer(bitPattern: number))
             else {
                 fatalError("Windows couldn't make a window: \(String(cString: spar_wv2_error()))")
             }

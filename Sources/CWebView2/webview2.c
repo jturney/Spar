@@ -391,6 +391,17 @@ typedef HRESULT(STDAPICALLTYPE *CreateEnvironment)(
 
 static CreateEnvironment create_environment;
 
+/// Makes the process aware of each monitor's DPI, once, before its first window: a window made
+/// before then is scaled up by Windows as a bitmap, blurred, and the process sees sizes in
+/// pixels only afterwards.
+static void become_dpi_aware(void) {
+    static int done = 0;
+    if (!done) {
+        done = 1;
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
 int spar_wv2_load(const char *const *paths, int count) {
     if (create_environment) {
         return 1;
@@ -407,7 +418,7 @@ int spar_wv2_load(const char *const *paths, int count) {
         set_error("COM couldn't start: 0x%08lx", (long)result);
         return 0;
     }
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    become_dpi_aware();
     for (int i = 0; i < count; i++) {
         WCHAR *path = wide(paths[i]);
         HMODULE module = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
@@ -1158,9 +1169,20 @@ static const WCHAR *window_class(void) {
     return L"SparWindow";
 }
 
+double spar_win_scale(void) {
+    become_dpi_aware();
+    return GetDpiForSystem() / 96.0;
+}
+
+int spar_win_is_dpi_aware(void) {
+    return AreDpiAwarenessContextsEqual(
+        GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+}
+
 void *spar_win_new(
     const char *title, int x, int y, int width, int height, spar_win_procedure procedure,
     void *context) {
+    become_dpi_aware();
     WindowContext *window_context = calloc(1, sizeof(WindowContext));
     window_context->procedure = procedure;
     window_context->context = context;

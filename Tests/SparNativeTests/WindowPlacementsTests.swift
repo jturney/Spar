@@ -1,4 +1,5 @@
 import Foundation
+import SparCore
 import Testing
 
 @testable import SparNative
@@ -9,6 +10,18 @@ struct WindowPlacementsTests {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("spar-sizes-\(UUID().uuidString)", isDirectory: true)
             .appendingPathComponent("windows.json")
+    }
+
+    @Test func aSizeInPointsBecomesWholeUnitsAtTheHostsScale() {
+        let size = Size(width: 1000, height: 720)
+        #expect(SavedWindowPlacement(size) == SavedWindowPlacement(width: 1000, height: 720))
+        // Windows' pixels on a display scaled to 150% and 125%.
+        #expect(
+            SavedWindowPlacement(size, scale: 1.5)
+                == SavedWindowPlacement(width: 1500, height: 1080))
+        #expect(
+            SavedWindowPlacement(Size(width: 801, height: 601), scale: 1.25)
+                == SavedWindowPlacement(width: 1001, height: 751))
     }
 
     @Test func sizesOutliveTheStoreThatSavedThem() throws {

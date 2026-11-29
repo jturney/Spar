@@ -430,9 +430,15 @@
             guard let sized = sizedApp.openInitialWindow() else {
                 return check.expect(false, "no sized window")
             }
+            // The process was aware of each monitor's DPI before its first window, so sizes are
+            // pixels, and a size in points opens at the display's scale.
+            check.expect(spar_win_is_dpi_aware() != 0, "the process isn't DPI-aware")
+            let scale = spar_win_scale()
+            let expected = SavedWindowPlacement(Size(width: 800, height: 600), scale: scale)
             check.expect(
-                (sized.window.placement.width, sized.window.placement.height) == (800, 600),
-                "the sized window opened at \(sized.window.placement)")
+                (sized.window.placement.width, sized.window.placement.height)
+                    == (expected.width, expected.height),
+                "the sized window opened at \(sized.window.placement), at scale \(scale)")
             await closeAll(sizedApp, check)
             try? FileManager.default.removeItem(at: placementsFile)
 
@@ -440,8 +446,10 @@
             guard let window = first.openInitialWindow() else {
                 return check.expect(false, "no window")
             }
+            let standard = SavedWindowPlacement(SceneContents.standardWindowSize, scale: scale)
             check.expect(
-                (window.window.placement.width, window.window.placement.height) == (1000, 720),
+                (window.window.placement.width, window.window.placement.height)
+                    == (standard.width, standard.height),
                 "the window opened at \(window.window.placement), not the standard size")
             let placed = SavedWindowPlacement(x: 120, y: 140, width: 700, height: 500)
             window.window.placement = placed

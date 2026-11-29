@@ -15,9 +15,13 @@
         package var height: Int
         package var isMaximized: Bool
 
-        /// A size to open at, in whole points, wherever the system places the window.
-        package init(_ size: Size) {
-            self.init(width: Int(size.width.rounded()), height: Int(size.height.rounded()))
+        /// A size to open at, wherever the system places the window: `size` in points, as whole
+        /// units of a host that counts in `scale` units a point, such as Windows' pixels on a
+        /// display scaled to 150%.
+        package init(_ size: Size, scale: Double = 1) {
+            self.init(
+                width: Int((size.width * scale).rounded()),
+                height: Int((size.height * scale).rounded()))
         }
 
         package init(

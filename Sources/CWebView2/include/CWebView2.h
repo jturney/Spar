@@ -102,8 +102,14 @@ typedef intptr_t (*spar_win_procedure)(
     void *context, void *window, uint32_t message, uintptr_t wparam, intptr_t lparam,
     int *handled);
 
-/// A top-level window, not yet shown, of the given outer size; `x` and `y` of INT32_MIN let
-/// Windows place it.
+/// How many pixels a point is on the primary display: 1 at 100% scaling, 1.5 at 150%.
+double spar_win_scale(void);
+
+/// Whether the process is aware of each monitor's DPI, as every window it makes is.
+int spar_win_is_dpi_aware(void);
+
+/// A top-level window, not yet shown, of the given outer size in pixels; `x` and `y` of
+/// INT32_MIN let Windows place it. The process is made DPI-aware first, if it isn't yet.
 void *spar_win_new(
     const char *title, int x, int y, int width, int height, spar_win_procedure procedure,
     void *context);

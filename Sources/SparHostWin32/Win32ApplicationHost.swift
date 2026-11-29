@@ -246,11 +246,6 @@
         private static var windows: [Int: Win32AppWindow] = [:]
         private static var nextNumber = 1
 
-        package static let defaultSize = (
-            width: Int(SceneContents.standardWindowSize.width),
-            height: Int(SceneContents.standardWindowSize.height)
-        )
-
         /// Where WebView2 keeps an app's profile: `%LOCALAPPDATA%\<app>\WebView2`.
         package static func userDataFolder(appName: String) -> URL {
             let local =
@@ -264,9 +259,10 @@
         /// Opens a window showing `root`.
         ///
         /// - Parameters:
-        ///   - placement: Where to open, and whether maximized; by default, where Windows
-        ///     places a new window, at `size`.
-        ///   - size: The size to open at without a placement; by default ``defaultSize``.
+        ///   - placement: Where to open, in pixels, and whether maximized; by default, where
+        ///     Windows places a new window, at `size`.
+        ///   - size: The size to open at without a placement, in points; by default the standard
+        ///     size.
         package init(
             title: String, plugins: [any FrameworkPlugin.Type],
             extensions: DesktopExtensions? = nil, userData: URL,
@@ -274,11 +270,12 @@
         ) {
             number = Self.nextNumber
             Self.nextNumber += 1
-            let width =
-                placement?.width ?? size.map { Int($0.width.rounded()) } ?? Self.defaultSize.width
-            let height =
-                placement?.height ?? size.map { Int($0.height.rounded()) }
-                ?? Self.defaultSize.height
+            // A saved placement is in pixels already; a size in points becomes pixels at the
+            // display's scale.
+            let opening = SavedWindowPlacement(
+                size ?? SceneContents.standardWindowSize, scale: spar_win_scale())
+            let width = placement?.width ?? opening.width
+            let height = placement?.height ?? opening.height
             guard
                 let handle = spar_win_new(
                     title, Int32(placement?.x ?? Int(Int32.min)),
