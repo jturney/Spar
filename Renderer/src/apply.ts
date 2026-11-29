@@ -8,6 +8,7 @@
 import { eventMessage, type InputState } from "./events.ts";
 import { type Op, ProtocolError, type Value } from "./protocol.ts";
 import { Menus } from "./menus.ts";
+import { FILE_CALLS, PageFiles } from "./files.ts";
 import { Motion } from "./motion.ts";
 import { LayoutOverlay } from "./overlay.ts";
 import { type PluginRegistry, pluginTag } from "./registry.ts";
@@ -33,6 +34,8 @@ const FOCUSABLE = "button, input, textarea, select, a[href], [tabindex]";
 const DIALOG_METHODS = new Set(["showModal", "close"]);
 /** Methods only an app's root takes: they act on the page's history, not on an element. */
 const ROOT_METHODS = new Set(["pushHistory", "replaceHistory"]);
+/** The file calls, which only an app's root takes too (`files.ts`). */
+const FILE_METHODS = new Set(Object.keys(FILE_CALLS));
 /** The method only an extension instance's root takes: it sends an event to the app. */
 const EMIT_METHOD = "emitEvent";
 const TEXT_INPUT_KINDS = new Set(["input", "textarea"]);
@@ -178,6 +181,8 @@ export class Session {
   private readonly motion: Motion;
   /** The menus in this session's root, which the renderer opens and moves through itself. */
   private readonly menus: Menus;
+  /** The files the app opens and saves through the page, made when it first asks. */
+  private files: PageFiles | undefined;
 
   constructor(
     root: Element,
@@ -570,6 +575,11 @@ export class Session {
           this.callPluginElement(element, this.string(op.method), args);
           return;
         }
+        if (FILE_METHODS.has(this.string(op.method))) {
+          this.files ??= new PageFiles(element);
+          this.files.call(this.string(op.method), args);
+          return;
+        }
         switch (this.string(op.method)) {
           case "focus":
             element.focus();
@@ -874,6 +884,20 @@ class Stage {
           if (op.args.length !== 1 || event?.type !== "string" || !isJSON(this.string(event.sid, offset))) {
             throw new ProtocolError("invalidValue", offset, `${method} takes the event's JSON text`);
           }
+          return;
+        }
+        if (FILE_METHODS.has(method)) {
+          if (op.node !== ROOT_NODE) {
+            throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+          }
+          if (this.session.isEmbedded) {
+            throw new ProtocolError("unknownMethod", offset, `${method} isn't available to an extension instance`);
+          }
+          const types = FILE_CALLS[method] ?? [];
+          if (op.args.length !== types.length || op.args.some((arg, index) => arg.type !== types[index])) {
+            throw new ProtocolError("invalidValue", offset, `${method} takes ${types.join(", ")}`);
+          }
+          op.args.forEach((arg) => this.value(arg, offset));
           return;
         }
         if (!METHODS.has(method)) {

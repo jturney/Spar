@@ -225,6 +225,21 @@ A `popstate` listener on the root is attached to the window, and forwards the st
 
 **The title.** Setting `data-spar-title` on the root also sets `document.title` to its value.
 
+**Files.** Swift opens and saves the user's files through the page with calls on an app's root (`docs/files.md`); on any other node they're `wrongNodeType`, an extension instance's root `unknownMethod`, and other arguments `invalidValue`.
+The page answers each call that has a request id with a `sparfile` event on the root, which Swift listens for: a custom event whose detail is the answer's JSON text, with the id.
+
+| Call | Arguments | Answer |
+| --- | --- | --- |
+| `chooseFiles` | id, extensions (string, comma-separated; empty for any), multiple (bool) | `{"id","files":[{"file","name","size"}]}`, none if the user cancelled; `file` names the file in later calls |
+| `readFile` | id, file, offset, length (ints) | `{"id","bytes"}`: up to `length` bytes from `offset`, at most 512 KiB, as base64; none at the end of the file; or `{"id","error"}` |
+| `releaseFile` | file | none: the page lets the file go |
+| `saveFile` | id, suggested name, extensions (strings) | `{"id","name"}`, the name the user chose, or `{"id"}` if they cancelled; the id names the save in later calls |
+| `writeFile` | id, save (ints), bytes | `{"id"}` once the chunk is written, or `{"id","error"}` |
+| `finishFile` | id, save | `{"id"}` once the file is complete, or `{"id","error"}` |
+| `cancelFile` | save | none: what was written is discarded |
+
+A save goes to the file the user picks with the browser's save picker where there is one, written as chunks come; otherwise the page keeps the chunks and downloads them as the suggested name when the save finishes.
+
 **Extension instance sessions.** An instance's session owns only its root, not the page:
 
 - `pushHistory` and `replaceHistory` are `unknownMethod`, and a `popstate` listener on its root never fires.

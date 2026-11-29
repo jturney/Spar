@@ -53,13 +53,27 @@ A save is written to a hidden file beside the destination, which takes the desti
 
 `openPanel` and `savePanel` stay for desktop apps that want paths, to open with other APIs; they work only where the app runs on the user's own machine.
 
-## In the browser and on a server
+## In the browser
 
-Not done yet: in the browser, and in a server's session, `openFiles` and `saveFile` report a warning and return nothing.
-They come next, through the browser's file chooser and downloads, and through a desktop app's panels for a server's app (`docs/server.md`), with the bytes moving a chunk at a time as the app asks for them.
+Where the app's Swift runs as Wasm in the page, the page asks the user, with calls on its root (`docs/protocol.md`, "Files"):
+
+- Opening shows the browser's file chooser, which allows the given extensions.
+  Each chunk the app asks for is read from the file then, as a slice, and nothing is read that the app doesn't ask for.
+- Saving goes to the file the user picks with the browser's save picker, where there is one (Chromium's), written as chunks come.
+  Safari and Firefox have none, so there the page keeps the chunks, in the user's memory rather than the app's, and downloads them as the suggested name when the save finishes; `name` is then the suggested name.
+- A save keeps up to four chunks on their way to the page, and `write` waits once that many are, so the page sets the pace.
+
+A browser shows a file chooser or save picker only soon after the user does something, such as a click, so call `openFiles` and `saveFile` from an action the user took.
+
+## On a server
+
+Not done yet: in a server's session, `openFiles` and `saveFile` report a warning and return nothing.
+They come next, through the browser's chooser and downloads, and through a desktop app's panels for a server's app (`docs/server.md`).
 
 ## Tests
 
+`Tests/SparRuntimeTests/PageFilesTests.swift` plays the page for a runtime: reads pulled a slice at a time, a save that keeps four chunks on their way and waits for the page, failures, and cancelling.
+`Renderer/browser/examples.spec.ts` opens a file in FormDemo through the browser's chooser, in Chromium and WebKit, and saves one through a stand-in save picker and as a download.
 `Tests/SparNativeTests/LocalFilesTests.swift` reads a file in chunks, bounds `data(upTo:)`, and checks that a save appears only once it's finished, that a cancelled or failed one leaves what was there, and that saving at once writes and finishes.
 The Linux and Windows hosts' dialog tests read a file and write one in pieces through their real dialogs.
 macOS's panels are modal and need a person, so its host isn't tested through them; it shares the code the unit tests check.

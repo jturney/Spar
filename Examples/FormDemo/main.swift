@@ -67,6 +67,7 @@ struct FormDemo: View {
                     .transition(.slide.combined(with: .opacity))
             }
             PlanForm()
+            FilesSection()
         }
         .animation(.default, value: subscribed)
         .padding()
@@ -113,6 +114,74 @@ struct PlanForm: View {
             if let saved {
                 Text(saved)
             }
+        }
+    }
+}
+
+/// Opens a text file and reads it a few bytes at a time, and saves notes in pieces: files the
+/// user chooses, through the browser's chooser and downloads, or the system's panels.
+struct FilesSection: View {
+    @Environment(\.openFiles) private var openFiles
+    @Environment(\.saveFile) private var saveFile
+    @State private var opened: String?
+    @State private var saved: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Files").font(.headline)
+            HStack {
+                Button("Open a text file…") {
+                    Task { await open() }
+                }
+                Button("Save notes…") {
+                    Task { await save() }
+                }
+            }
+            if let opened {
+                Text(opened)
+            }
+            if let saved {
+                Text(saved)
+            }
+        }
+    }
+
+    /// Reads the file 16 bytes at a time, as a large file would be read a chunk at a time.
+    private func open() async {
+        guard let file = await openFiles(types: ["txt", "csv"]).first else {
+            opened = "Nothing opened"
+            return
+        }
+        var bytes: [UInt8] = []
+        var chunks = 0
+        do {
+            for try await chunk in file.bytes(chunkSize: 16) {
+                bytes += chunk
+                chunks += 1
+            }
+            let firstLine =
+                String(decoding: bytes, as: UTF8.self).split(separator: "\n").first ?? ""
+            opened =
+                "\(file.name): \(bytes.count) bytes in \(chunks) chunks, starting \"\(firstLine)\""
+        } catch {
+            opened = "\(file.name) couldn't be read: \(error)"
+        }
+    }
+
+    /// Writes the notes in three pieces, as a large file would be written.
+    private func save() async {
+        guard let destination = await saveFile(suggestedName: "Notes.txt", types: ["txt"]) else {
+            saved = "Not saved"
+            return
+        }
+        do {
+            for line in ["Notes\n", "One\n", "Two\n"] {
+                try await destination.write(Array(line.utf8))
+            }
+            try await destination.finish()
+            saved = "Saved \(destination.name)"
+        } catch {
+            saved = "Not saved: \(error)"
         }
     }
 }

@@ -494,6 +494,75 @@ test("FormDemo: a currency field formats as you type, and the cursor stays where
   expect(problems).toEqual([]);
 });
 
+test("FormDemo: a file opens through the browser's chooser and is read a chunk at a time", async ({ page }) => {
+  const problems = await openExample(page, "FormDemo", "Files");
+  const notes = "Station log\nAlder Point, 12 degrees\nBasalt Gap, 9 degrees\n";
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Open a text file…" }).click();
+  const fileChooser = await chooser;
+  expect(fileChooser.isMultiple()).toBe(false);
+  await fileChooser.setFiles({ name: "log.txt", mimeType: "text/plain", buffer: Buffer.from(notes) });
+  // 61 bytes, 16 at a time.
+  await expect(page.getByText(`log.txt: ${notes.length} bytes in 4 chunks, starting "Station log"`)).toBeVisible();
+
+  // Cancelling the chooser opens nothing.
+  const again = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Open a text file…" }).click();
+  await (await again).setFiles([]);
+  await expect(page.getByText("Nothing opened")).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: a save is written a chunk at a time to the file the user picks", async ({ page }) => {
+  // The browser's save picker, which a test can't answer, stands in for by one that records
+  // each write.
+  await page.addInitScript(() => {
+    const record: { name?: string; writes: string[]; closed: boolean } = { writes: [], closed: false };
+    (globalThis as { saved?: typeof record }).saved = record;
+    (globalThis as { showSaveFilePicker?: unknown }).showSaveFilePicker = async (options: { suggestedName: string }) => {
+      record.name = options.suggestedName;
+      return {
+        name: "Field notes.txt",
+        createWritable: async () => ({
+          write: async (data: Uint8Array) => {
+            record.writes.push(new TextDecoder().decode(data));
+          },
+          close: async () => {
+            record.closed = true;
+          },
+          abort: async () => {},
+        }),
+      };
+    };
+  });
+  const problems = await openExample(page, "FormDemo", "Files");
+  await page.getByRole("button", { name: "Save notes…" }).click();
+  await expect(page.getByText("Saved Field notes.txt")).toBeVisible();
+  const saved = await page.evaluate(() => (globalThis as unknown as { saved: unknown }).saved);
+  expect(saved).toEqual({ name: "Notes.txt", writes: ["Notes\n", "One\n", "Two\n"], closed: true });
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: without a save picker, a save is a download", async ({ page }) => {
+  // As in Safari and Firefox, which have no save picker.
+  await page.addInitScript(() => {
+    delete (globalThis as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  });
+  const problems = await openExample(page, "FormDemo", "Files");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save notes…" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("Notes.txt");
+  const stream = await file.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(chunk as Buffer);
+  }
+  expect(Buffer.concat(chunks).toString()).toBe("Notes\nOne\nTwo\n");
+  await expect(page.getByText("Saved Notes.txt")).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
 test("FormDemo: a paste keeps only the amount", async ({ page }) => {
   const problems = await open(page, "FormDemo", "Hello!");
   const field = page.getByLabel("Monthly savings");

@@ -215,6 +215,22 @@ public final class Runtime {
         requestFrame()
     }
 
+    /// The files the app opens and saves through this runtime's page, in the browser and on a
+    /// server: made on first use, when the runtime starts listening for the page's answers.
+    package private(set) lazy var files: PageFiles = {
+        let files = PageFiles { [weak self] method, arguments in
+            guard let self else { return }
+            graph.builder.call(.root, method: method, args: arguments)
+            requestFrame()
+        }
+        graph.listenOnRoot("sparfile") { [weak files] event in
+            if let text = event.value {
+                files?.receive(text)
+            }
+        }
+        return files
+    }()
+
     private func callRoot(_ method: String, _ fragment: String, _ index: Int) {
         graph.builder.call(.root, method: method, args: [.string(fragment), .int(Int64(index))])
         requestFrame()

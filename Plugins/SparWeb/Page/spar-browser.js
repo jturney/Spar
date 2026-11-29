@@ -2471,6 +2471,195 @@ var Menus = class {
   }
 };
 
+// src/files.ts
+var FILE_CALLS = {
+  chooseFiles: ["int", "string", "bool"],
+  readFile: ["int", "int", "int", "int"],
+  releaseFile: ["int"],
+  saveFile: ["int", "string", "string"],
+  writeFile: ["int", "int", "bytes"],
+  finishFile: ["int", "int"],
+  cancelFile: ["int"]
+};
+var MAX_READ = 512 * 1024;
+var PageFiles = class {
+  root;
+  opened = /* @__PURE__ */ new Map();
+  nextFile = 1;
+  saves = /* @__PURE__ */ new Map();
+  constructor(root) {
+    this.root = root;
+  }
+  /** Runs a file call whose arguments the renderer has checked. */
+  call(method, args) {
+    switch (method) {
+      case "chooseFiles":
+        this.choose(args[0], args[1], args[2]);
+        return;
+      case "readFile":
+        void this.read(args[0], args[1], args[2], args[3]);
+        return;
+      case "releaseFile":
+        this.opened.delete(args[0]);
+        return;
+      case "saveFile":
+        void this.save(args[0], args[1], args[2]);
+        return;
+      case "writeFile":
+        void this.write(args[0], args[1], args[2]);
+        return;
+      case "finishFile":
+        void this.finish(args[0], args[1]);
+        return;
+      case "cancelFile":
+        void this.cancel(args[0]);
+        return;
+    }
+  }
+  /** Answers a call, as a `sparfile` event on the root. */
+  answer(answer) {
+    const event = new (this.root.ownerDocument.defaultView?.CustomEvent ?? CustomEvent)("sparfile", {
+      detail: JSON.stringify(answer)
+    });
+    this.root.dispatchEvent(event);
+  }
+  /** Asks the user for files with a file input, which answers with what they chose, or none. */
+  choose(id, types, multiple) {
+    const document2 = this.root.ownerDocument;
+    const input = document2.createElement("input");
+    input.type = "file";
+    input.multiple = multiple;
+    const extensions = types.split(",").filter((type) => type !== "");
+    if (extensions.length > 0) {
+      input.accept = extensions.map((type) => `.${type}`).join(",");
+    }
+    let answered = false;
+    const answer = (files) => {
+      if (answered) {
+        return;
+      }
+      answered = true;
+      input.remove();
+      this.answer({
+        id,
+        files: files.map((file) => {
+          const handle = this.nextFile++;
+          this.opened.set(handle, file);
+          return { file: handle, name: file.name, size: file.size };
+        })
+      });
+    };
+    input.addEventListener("change", () => answer([...input.files ?? []]));
+    input.addEventListener("cancel", () => answer([]));
+    input.hidden = true;
+    document2.body.append(input);
+    input.click();
+  }
+  /** Reads a slice of an opened file, and answers with its bytes as base64. */
+  async read(id, handle, offset, length) {
+    const file = this.opened.get(handle);
+    if (file === void 0) {
+      this.answer({ id, error: "the file isn't open" });
+      return;
+    }
+    try {
+      const end = Math.min(file.size, offset + Math.min(length, MAX_READ));
+      const bytes = new Uint8Array(await file.slice(offset, Math.max(offset, end)).arrayBuffer());
+      this.answer({ id, bytes: base64(bytes) });
+    } catch (error) {
+      this.answer({ id, error: `${file.name} can't be read: ${String(error)}` });
+    }
+  }
+  /**
+   * Asks where to save: the browser's save picker, written as chunks come, where there is one; a
+   * download at the end otherwise, which needs no answer from the user now.
+   */
+  async save(id, suggestedName, types) {
+    const picker = this.root.ownerDocument.defaultView?.showSaveFilePicker;
+    if (picker === void 0) {
+      this.saves.set(id, { kind: "download", name: suggestedName || "download", chunks: [] });
+      this.answer({ id, name: suggestedName || "download" });
+      return;
+    }
+    const extensions = types.split(",").filter((type) => type !== "");
+    try {
+      const handle = await picker({
+        suggestedName,
+        ...extensions.length === 0 ? {} : { types: [{ accept: { "application/octet-stream": extensions.map((type) => `.${type}`) } }] }
+      });
+      this.saves.set(id, { kind: "stream", writable: await handle.createWritable() });
+      this.answer({ id, name: handle.name });
+    } catch {
+      this.answer({ id });
+    }
+  }
+  async write(id, save, bytes) {
+    const destination = this.saves.get(save);
+    if (destination === void 0) {
+      this.answer({ id, error: "the file isn't being saved" });
+      return;
+    }
+    try {
+      if (destination.kind === "stream") {
+        await destination.writable.write(bytes);
+      } else {
+        destination.chunks.push(bytes);
+      }
+      this.answer({ id });
+    } catch (error) {
+      this.answer({ id, error: `the file can't be written: ${String(error)}` });
+    }
+  }
+  async finish(id, save) {
+    const destination = this.saves.get(save);
+    this.saves.delete(save);
+    if (destination === void 0) {
+      this.answer({ id, error: "the file isn't being saved" });
+      return;
+    }
+    try {
+      if (destination.kind === "stream") {
+        await destination.writable.close();
+      } else {
+        download(this.root.ownerDocument, destination.name, destination.chunks);
+      }
+      this.answer({ id });
+    } catch (error) {
+      this.answer({ id, error: `the file can't be saved: ${String(error)}` });
+    }
+  }
+  async cancel(save) {
+    const destination = this.saves.get(save);
+    this.saves.delete(save);
+    if (destination?.kind === "stream") {
+      await destination.writable.abort().catch(() => {
+      });
+    }
+  }
+};
+function download(document2, name, chunks) {
+  const window = document2.defaultView;
+  if (window === null) {
+    return;
+  }
+  const url = window.URL.createObjectURL(new window.Blob(chunks));
+  const link = document2.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.hidden = true;
+  document2.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 6e4);
+}
+function base64(bytes) {
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 32768) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 32768));
+  }
+  return btoa(binary);
+}
+
 // src/motion.ts
 function springTiming(duration, bounce) {
   if (!(duration > 0)) {
@@ -3133,6 +3322,7 @@ var METHODS = /* @__PURE__ */ new Set([
 var FOCUSABLE = "button, input, textarea, select, a[href], [tabindex]";
 var DIALOG_METHODS = /* @__PURE__ */ new Set(["showModal", "close"]);
 var ROOT_METHODS = /* @__PURE__ */ new Set(["pushHistory", "replaceHistory"]);
+var FILE_METHODS = new Set(Object.keys(FILE_CALLS));
 var EMIT_METHOD = "emitEvent";
 var TEXT_INPUT_KINDS = /* @__PURE__ */ new Set(["input", "textarea"]);
 var TEXT_KIND = "#text";
@@ -3203,6 +3393,8 @@ var Session = class {
   motion;
   /** The menus in this session's root, which the renderer opens and moves through itself. */
   menus;
+  /** The files the app opens and saves through the page, made when it first asks. */
+  files;
   constructor(root, send, registry, embedding, slots) {
     this.document = root.ownerDocument;
     this.send = send;
@@ -3555,6 +3747,11 @@ var Session = class {
           this.callPluginElement(element, this.string(op.method), args);
           return;
         }
+        if (FILE_METHODS.has(this.string(op.method))) {
+          this.files ??= new PageFiles(element);
+          this.files.call(this.string(op.method), args);
+          return;
+        }
         switch (this.string(op.method)) {
           case "focus":
             element.focus();
@@ -3835,6 +4032,20 @@ var Stage = class {
           if (op.args.length !== 1 || event?.type !== "string" || !isJSON(this.string(event.sid, offset))) {
             throw new ProtocolError("invalidValue", offset, `${method} takes the event's JSON text`);
           }
+          return;
+        }
+        if (FILE_METHODS.has(method)) {
+          if (op.node !== ROOT_NODE) {
+            throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+          }
+          if (this.session.isEmbedded) {
+            throw new ProtocolError("unknownMethod", offset, `${method} isn't available to an extension instance`);
+          }
+          const types = FILE_CALLS[method] ?? [];
+          if (op.args.length !== types.length || op.args.some((arg, index) => arg.type !== types[index])) {
+            throw new ProtocolError("invalidValue", offset, `${method} takes ${types.join(", ")}`);
+          }
+          op.args.forEach((arg) => this.value(arg, offset));
           return;
         }
         if (!METHODS.has(method)) {
