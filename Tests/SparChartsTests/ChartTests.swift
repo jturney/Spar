@@ -169,4 +169,29 @@ private let months = [
         let element = try #require(host.find(kind: "charts/chart"))
         #expect(element.classes.contains("spar-fill-h") && element.classes.contains("spar-fill-v"))
     }
+
+    @Test func aProportionBarIsAsTallAsItsLegendAndItsBarWhateverItsOffered() throws {
+        func classes(_ chart: some View) throws -> [String] {
+            let host = HeadlessHost(plugins: [ChartsPlugin.self])
+            try host.mount(chart)
+            return try #require(host.find(kind: "charts/chart")).classes
+        }
+        let parts = [("Spent", 3), ("Saved", 1), ("Left", 2)]
+        let proportion = Chart(parts) { part in
+            BarMark(x: .value("Amount", part.1), y: .value("Budget", "May"))
+                .foregroundStyle(by: .value("Part", part.0))
+        }
+        let bar = try classes(proportion.chartXAxis(.hidden).chartYAxis(.hidden))
+        #expect(bar.contains("spar-fill-h"))
+        #expect(!bar.contains("spar-fill-v"))
+        // With an axis, or more than one category, it's a chart like any other.
+        #expect(try classes(proportion.chartXAxis(.hidden)).contains("spar-fill-v"))
+        let twoCategories = Chart {
+            BarMark(x: .value("Amount", 1), y: .value("Budget", "May"))
+            BarMark(x: .value("Amount", 2), y: .value("Budget", "June"))
+        }
+        #expect(
+            try classes(twoCategories.chartXAxis(.hidden).chartYAxis(.hidden)).contains(
+                "spar-fill-v"))
+    }
 }

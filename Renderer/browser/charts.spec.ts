@@ -93,7 +93,8 @@ const page = `<!doctype html>
   body { margin: 0; background: var(--spar-color-bg); color: var(--spar-color-text); font-family: var(--spar-font-family); }
   #gallery { display: grid; grid-template-columns: repeat(3, 320px); gap: 24px; padding: 16px; }
   spar-charts-chart { height: 240px; }
-  #proportion { height: 56px; align-self: start; }
+  /* A proportion bar takes the height of its legend and its bar. */
+  #proportion { height: auto; align-self: start; }
 </style></head>
 <body>
   <div id="gallery">
@@ -214,6 +215,57 @@ test("horizontal bars read by row: the pointer and the keyboard read each catego
   );
   expect(segments[0]![1]).toBe(segments[1]![0]);
   expect(segments[1]![1]).toBe(segments[2]![0]);
+  expect(problems).toEqual([]);
+});
+
+test("a proportion bar is as thick as its token, whatever its legend wraps to, and grows to fit it", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const sizes = await browserPage.evaluate(() => {
+    const proportion = (names: string[]) => ({
+      title: "Budget",
+      x: { label: "Budget", kind: "category", hidden: true },
+      y: { label: "Amount", hidden: true },
+      series: names,
+      orientation: "horizontal",
+      marks: names.map((_, series) => ({ type: "bar", series, x: "Budget", y: String(100 * (series + 1)) })),
+    });
+    // A narrow card's width, where four series' legend wraps and two's doesn't; no height given.
+    const card = document.createElement("div");
+    card.style.cssText = "width: 288px; display: flex; flex-direction: column; gap: 16px";
+    document.body.append(card);
+    const charts = [["Groceries and household", "Rent and utilities", "Travel abroad", "Savings"], ["Spent", "Left"]].map((names) => {
+      const chart = document.createElement("spar-charts-chart");
+      // As the runtime leaves a proportion bar: no height of its own.
+      chart.style.height = "auto";
+      card.append(chart);
+      (chart as unknown as { spec: string }).spec = JSON.stringify(proportion(names));
+      return chart;
+    });
+    return new Promise<{ legend: number; bar: number; chart: number }[]>((resolve) =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() =>
+          resolve(
+            charts.map((chart) => ({
+              legend: Math.round(chart.querySelector(".spar-chart-legend")!.getBoundingClientRect().height),
+              bar: Math.round(chart.querySelector(".spar-chart-marks .spar-chart-bar")!.getBoundingClientRect().height),
+              chart: Math.round(chart.getBoundingClientRect().height),
+            })),
+          ),
+        ),
+      ),
+    );
+  });
+  const thickness = await browserPage.evaluate(() =>
+    parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--spar-chart-proportion-thickness")),
+  );
+  const [wrapped, single] = sizes;
+  // The four series' legend wraps, the two's doesn't...
+  expect(wrapped!.legend).toBeGreaterThan(single!.legend);
+  // ...and both bars are the token's thickness, each chart as tall as its legend and its bar.
+  expect(thickness).toBeGreaterThan(0);
+  expect(wrapped!.bar).toBe(thickness);
+  expect(single!.bar).toBe(thickness);
+  expect(wrapped!.chart).toBeGreaterThan(single!.chart);
   expect(problems).toEqual([]);
 });
 

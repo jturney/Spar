@@ -86,6 +86,7 @@
   --spar-table-row-height: 32px;
   --spar-chart-line-width: 2px;
   --spar-chart-point-radius: 3px;
+  --spar-chart-proportion-thickness: 16px;
   --spar-chart-area-opacity: 0.2;
   --spar-control-padding: var(--spar-space-3);
   --spar-field-min-width: 200px;
@@ -838,6 +839,13 @@ spar-charts-chart {
 }
 .spar-chart-toggle {
   align-self: flex-start;
+}
+spar-charts-chart.spar-chart-proportion {
+  contain: inline-size layout;
+}
+.spar-chart-proportion .spar-chart-plot {
+  flex: none;
+  height: var(--spar-chart-proportion-thickness);
 }
 :is(.spar-chart-legend, .spar-chart-toggle)[hidden] {
   display: none;

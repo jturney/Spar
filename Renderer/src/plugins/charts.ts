@@ -194,6 +194,7 @@ class Chart extends SparElement {
     this.buildTable(spec);
     // A sparkline has no room for the button; its table is still there for assistive technology.
     this.toggle.hidden = isSparkline(spec);
+    this.classList.toggle("spar-chart-proportion", isProportion(spec));
     this.scheduleDraw();
   }
 
@@ -392,6 +393,11 @@ class Chart extends SparElement {
     const plot: Plot = { left: showsCategories ? Math.ceil(labelWidth) + margin : edge, top: showsValues ? gap : edge, width: 0, height: 0 };
     plot.width = Math.max(1, width - plot.left - (showsValues ? Math.max(margin, lastHalf) : edge));
     plot.height = Math.max(1, height - plot.top - (showsValues ? line + margin : edge));
+    // A proportion bar is its whole plot, edge to edge.
+    const proportion = isProportion(spec);
+    if (proportion) {
+      Object.assign(plot, { left: 0, top: 0, width, height });
+    }
     const value = linear([low, high], [plot.left, plot.left + plot.width]);
     const band = plot.height / Math.max(1, categories.length);
     const order = new Map(categories.map((category, index) => [String(category), index]));
@@ -428,7 +434,9 @@ class Chart extends SparElement {
         const [start, end] = spans.get(mark) ?? [0, 0];
         const [index, count] = spec.bars === "grouped" ? [series, spec.series.length] : [0, 1];
         // The vertical bar's rectangle, turned on its side.
-        const upright = barRect(across.center(mark.x), band, index, count, value(end), value(start));
+        const upright = proportion
+          ? { x: plot.top, y: Math.min(value(start), value(end)), width: plot.height, height: Math.abs(value(end) - value(start)) }
+          : barRect(across.center(mark.x), band, index, count, value(end), value(start));
         group.append(svg(document, "rect", { class: "spar-chart-bar", x: upright.y, y: upright.x, width: upright.height, height: upright.width }));
       }
       marks.append(group);
@@ -601,4 +609,9 @@ function dataRange(spec: ChartSpec): [number, number] {
   const high = Math.max(...values);
   // A flat line sits in the middle.
   return low === high ? [low - 1, high + 1] : [low, high];
+}
+
+/** Whether a chart is a proportion bar: one category's bar on its side, split into series, with no axes. */
+function isProportion(spec: ChartSpec): boolean {
+  return spec.orientation === "horizontal" && isSparkline(spec) && xValues(spec).length === 1;
 }

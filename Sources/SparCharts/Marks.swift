@@ -107,7 +107,7 @@ public struct BarMark {
 }
 
 /// Where a mark is along the x axis.
-enum XValue {
+enum XValue: Equatable {
     case category(String)
     case number(String)
     /// Milliseconds since 1970.

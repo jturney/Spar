@@ -676,6 +676,17 @@ spar-charts-chart {
   align-self: flex-start;
 }
 
+/* A proportion bar is as tall as its legend and its bar: its plot is the bar's thickness, and its
+   height is its own rather than what it's offered. */
+spar-charts-chart.spar-chart-proportion {
+  contain: inline-size layout;
+}
+
+.spar-chart-proportion .spar-chart-plot {
+  flex: none;
+  height: var(--spar-chart-proportion-thickness);
+}
+
 /* Their own display would otherwise keep them, and the chart's gap with them. */
 :is(.spar-chart-legend, .spar-chart-toggle)[hidden] {
   display: none;

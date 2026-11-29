@@ -96,11 +96,10 @@ public struct Chart: View {
 
     /// The chart's element.
     public var body: some View {
-        ChartElement(
-            spec: ChartSpec(
-                marks: marks, title: title, format: format, hidesXAxis: xAxis == .hidden,
-                hidesYAxis: yAxis == .hidden, hidesLegend: legend == .hidden
-            ).json)
+        let spec = ChartSpec(
+            marks: marks, title: title, format: format, hidesXAxis: xAxis == .hidden,
+            hidesYAxis: yAxis == .hidden, hidesLegend: legend == .hidden)
+        return ChartElement(spec: spec.json, fillsHeight: !spec.isProportionBar)
     }
 }
 
@@ -118,11 +117,13 @@ public enum ChartValueFormat: Hashable, Sendable {
 struct ChartElement: PluginElement {
     static var kind: String { "charts/chart" }
     let spec: String
+    /// Whether it takes the height it's offered; a proportion bar takes its own.
+    var fillsHeight = true
 
     func describe(into element: inout PluginElementDescription) {
         element.properties["spec"] = .string(spec)
         element.fillsWidth = true
-        element.fillsHeight = true
+        element.fillsHeight = fillsHeight
     }
 }
 
@@ -134,6 +135,15 @@ struct ChartSpec {
     var hidesXAxis = false
     var hidesYAxis = false
     var hidesLegend = false
+
+    /// Whether it's a proportion bar: one category's bar on its side, split into series, with
+    /// no axes. It's as tall as its legend and its bar, rather than the height it's offered.
+    var isProportionBar: Bool {
+        guard hidesXAxis, hidesYAxis, !marks.isEmpty, marks.allSatisfy(\.isHorizontal),
+            let first = marks.first
+        else { return false }
+        return marks.allSatisfy { $0.x.value == first.x.value }
+    }
 
     var json: String {
         var series: [String] = []

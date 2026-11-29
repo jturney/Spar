@@ -105,6 +105,8 @@
   --spar-table-row-height: 32px;
   --spar-chart-line-width: 2px;
   --spar-chart-point-radius: 3px;
+  /* A proportion bar's thickness, whatever its legend takes. */
+  --spar-chart-proportion-thickness: 16px;
   /* How strongly an area chart fills under its line. */
   --spar-chart-area-opacity: 0.2;
   --spar-control-padding: var(--spar-space-3);

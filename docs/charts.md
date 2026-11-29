@@ -61,8 +61,9 @@ Chart(budget) { part in
 .chartXAxis(.hidden)
 .chartYAxis(.hidden)
 .chartTitle("This month's budget")
-.frame(height: 56)
 ```
+
+It's as tall as its legend and its bar, whatever height it's offered: the bar is `--spar-chart-proportion-thickness` thick, and a legend that wraps makes the chart taller, so proportion bars side by side or stacked match.
 
 ## Drawing
 
