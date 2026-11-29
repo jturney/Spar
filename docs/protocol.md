@@ -332,7 +332,7 @@ A desktop app showing a server's app talks to the session through its pages (`do
 | --- | --- | --- |
 | `{"desktop":{"hello":{"version":1,"platform":"macOS","menus":true,"windows":true}}}` | page → server | The page is in a desktop app, on `macOS`, `linux` or `windows`, which draws the menu bar from the session's menus if `menus`, and opens windows if `windows`. Sent before the renderer's `hello`. Windows' pages draw the menu bar whatever they say. |
 | `{"desktop":{"key":<bool>}}` | page → server | The page's window became the desktop's frontmost window, or stopped being; the menus follow the frontmost window's focused values. |
-| `{"desktop":{"command":"<id>"}}` | page → server | The user chose a command in the desktop app's menu bar. An id from a menu bar the session has since replaced does nothing. |
+| `{"desktop":{"command":"<id>"}}` | page → server | The user chose a command in the desktop app's menu bar. A command from the bar before the latest still runs, since the desktop app may still have shown it; an id from an older bar does nothing. |
 | `{"desktop":{"menus":<menu bar>}}` | server → page | The whole menu bar, sent again whenever what it shows changes. |
 | `{"desktop":{"openWindow":{"window":"<id>","group":"<group>","title":"<title>"}}}` | server → page | Open a window, whose page joins the session as that window; a window that's open is brought to the front. |
 | `{"desktop":{"closeWindow":"<id>"}}` | server → page | Close that window. |

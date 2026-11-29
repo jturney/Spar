@@ -97,7 +97,8 @@ private func settle() async {
         #expect(!remote.perform("not an id"))
     }
 
-    @Test func aChangeTheMenusShowIsSentAsANewVersionAndOldIdsStopWorking() async throws {
+    @Test func aChangeTheMenusShowIsSentAsANewVersionAndOnlyTheLastTwoVersionsIdsWork() async throws
+    {
         var bars: [RemoteMenuBar] = []
         let counter = Counter()
         let remote = menus(counter) { bars.append($0) }
@@ -108,12 +109,20 @@ private func settle() async {
         let bar = try latest(bars)
         #expect(bar.version == 2)
         #expect(command("Fancy", in: bar) != nil)
-        #expect(!remote.perform(oldAdd))
-        #expect(remote.perform(try id("Add", in: bar)))
+        // A command chosen from the bar before, as the new one was on its way, still runs.
+        #expect(remote.perform(oldAdd))
         #expect(counter.count == 1)
+        #expect(remote.perform(try id("Add", in: bar)))
+        #expect(counter.count == 2)
+        // One from two bars back doesn't.
+        counter.label = "Plainer"
+        await settle()
+        #expect(bars.count == 3)
+        #expect(!remote.perform(oldAdd))
+        #expect(counter.count == 2)
 
         // A toggle's checkmark follows its value.
-        #expect(remote.perform(try id("On", in: bar)))
+        #expect(remote.perform(try id("On", in: try latest(bars))))
         await settle()
         let toggled = try #require(bars.last?.menus.first { $0.title == "Count" })
         #expect(

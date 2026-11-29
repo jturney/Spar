@@ -145,6 +145,9 @@ package final class RemoteMenus {
     private let send: @MainActor (RemoteMenuBar) -> Void
     /// The latest bar's commands, in the order their ids number them.
     private var actions: [@MainActor () -> Void] = []
+    /// The bar before the latest one, by version, and its commands: a command chosen from it as
+    /// the latest was on its way still runs, as the user chose it.
+    private var previous: (version: Int, actions: [@MainActor () -> Void])?
     /// The latest bar with its commands numbered but not versioned, to tell whether a rebuild
     /// changed anything the desktop app shows.
     private var shown: [RemoteMenuBar.Menu]?
@@ -165,15 +168,20 @@ package final class RemoteMenus {
         rebuild()
     }
 
-    /// Runs the command with this id, if it's in the menu bar last sent; an id from a bar the
-    /// session has since replaced, or one it never sent, does nothing.
+    /// Runs the command with this id, if it's in the menu bar last sent, or the one before it,
+    /// which the desktop app may still have shown when the user chose; an id from an older bar,
+    /// or one the session never sent, does nothing.
     @discardableResult
     package func perform(_ id: String) -> Bool {
         let parts = id.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 2, Int(parts[0]) == bar.version, let index = Int(parts[1]),
-            actions.indices.contains(index)
-        else { return false }
-        actions[index]()
+        guard parts.count == 2, let version = Int(parts[0]), let index = Int(parts[1]) else {
+            return false
+        }
+        let commands =
+            version == bar.version
+            ? actions : version == previous?.version ? previous?.actions ?? [] : []
+        guard commands.indices.contains(index) else { return false }
+        commands[index]()
         return true
     }
 
@@ -197,8 +205,14 @@ package final class RemoteMenus {
         }
         // The commands' closures are new each time, but while the bar shows the same, the ids
         // the desktop app has still name the same commands.
+        guard menus != shown else {
+            self.actions = actions
+            return
+        }
+        if bar.version > 0 {
+            previous = (bar.version, self.actions)
+        }
         self.actions = actions
-        guard menus != shown else { return }
         shown = menus
         let version = bar.version + 1
         bar = RemoteMenuBar(
