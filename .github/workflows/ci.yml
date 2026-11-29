@@ -23,14 +23,21 @@ jobs:
 
       - name: Install Swift with swiftly
         run: |
-          curl -fsSLO https://download.swift.org/swiftly/darwin/swiftly.pkg
+          curl -fsSLO --retry 3 --retry-all-errors https://download.swift.org/swiftly/darwin/swiftly.pkg
           # `installer -target CurrentUserHomeFolder` can't find the home volume on the hosted
           # runner, so unpack the package and take swiftly from it.
           pkgutil --expand-full swiftly.pkg "$RUNNER_TEMP/swiftly"
           mkdir -p ~/.swiftly/bin
           cp "$RUNNER_TEMP"/swiftly/swiftly-*.pkg/Payload/bin/swiftly ~/.swiftly/bin/
           ~/.swiftly/bin/swiftly init --assume-yes --quiet-shell-followup --skip-install
-          ~/.swiftly/bin/swiftly install --assume-yes --use "$(cat .swift-version)"
+          # The toolchain is a 1.5 GB download, which a dropped connection can cut short; try
+          # again rather than fail the job.
+          for attempt in 1 2 3; do
+            ~/.swiftly/bin/swiftly install --assume-yes --use "$(cat .swift-version)" && break
+            [ "$attempt" = 3 ] && exit 1
+            echo "::warning::the Swift download failed (attempt $attempt); trying again"
+            sleep 15
+          done
           echo "$HOME/.swiftly/bin" >> "$GITHUB_PATH"
 
       - name: Check toolchain matches .swift-version
@@ -422,11 +429,17 @@ jobs:
         run: swift --version 2>&1 | tee /dev/stderr | grep -qF "version $(cat .swift-version) ("
 
       # The checksum is of the bundle whose swift.org signature was verified when it was pinned.
+      # Tried again if a dropped connection cuts the download short.
       - name: Install the Swift SDK for WebAssembly
-        run: >-
-          swift sdk install
-          https://download.swift.org/swift-6.4.2-release/wasm-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_wasm.artifactbundle.tar.gz
-          --checksum 83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5
+        run: |
+          for attempt in 1 2 3; do
+            swift sdk install \
+              https://download.swift.org/swift-6.4.2-release/wasm-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_wasm.artifactbundle.tar.gz \
+              --checksum 83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5 && break
+            [ "$attempt" = 3 ] && exit 1
+            echo "::warning::the SDK download failed (attempt $attempt); trying again"
+            sleep 15
+          done
 
       - uses: actions/setup-node@v7
         with:
