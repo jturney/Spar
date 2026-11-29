@@ -476,12 +476,16 @@
         _ content: any View,
         _ actions: (OpenWindowAction, DismissWindowAction, OpenPanelAction, SavePanelAction)
     ) -> any View {
+        // The panels choose files, which are read and written on this machine.
+        let files = LocalFiles.actions(openPanel: actions.2, savePanel: actions.3)
         func wrap<Content: View>(_ content: Content) -> any View {
             content
                 .environment(\.openWindow, actions.0)
                 .environment(\.dismissWindow, actions.1)
                 .environment(\.openPanel, actions.2)
                 .environment(\.savePanel, actions.3)
+                .environment(\.openFiles, files.0)
+                .environment(\.saveFile, files.1)
         }
         return wrap(content)
     }

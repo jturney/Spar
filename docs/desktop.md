@@ -82,7 +82,8 @@ Release builds don't have the menu.
 let paths = await openPanel(types: ["json"], allowsMultiple: false)
 ```
 
-The browser doesn't support them yet: they report a warning and return nothing.
+They return paths, for apps that run on the user's own machine; `openFiles` and `saveFile` open and save the files themselves, a chunk at a time, and are meant to work wherever the app runs (`docs/files.md`).
+The browser doesn't support the panels: they report a warning and return nothing.
 
 ## Development variables
 

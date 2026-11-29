@@ -698,6 +698,8 @@
     private struct Files: View {
         @Environment(\.openPanel) private var openPanel
         @Environment(\.savePanel) private var savePanel
+        @Environment(\.openFiles) private var openFiles
+        @Environment(\.saveFile) private var saveFile
         @State private var chosen = "nothing"
 
         var body: some View {
@@ -714,6 +716,36 @@
                         chosen =
                             await savePanel(suggestedName: "Budget.json", types: ["json"])
                             ?? "cancelled"
+                    }
+                }
+                // The files themselves, read and written a chunk at a time.
+                Button("Read") {
+                    Task {
+                        guard let file = await openFiles(types: ["json"]).first else {
+                            chosen = "none"
+                            return
+                        }
+                        let data = (try? await file.data(upTo: 1 << 20)) ?? []
+                        chosen = "read \(file.name): \(String(decoding: data, as: UTF8.self))"
+                    }
+                }
+                Button("Write") {
+                    Task {
+                        guard
+                            let destination = await saveFile(
+                                suggestedName: "Budget.json", types: ["json"])
+                        else {
+                            chosen = "cancelled"
+                            return
+                        }
+                        do {
+                            try await destination.write(Array(#"{"a":"#.utf8))
+                            try await destination.write(Array("1}".utf8))
+                            try await destination.finish()
+                            chosen = "wrote \(destination.name)"
+                        } catch {
+                            chosen = "failed"
+                        }
                     }
                 }
             }
@@ -764,6 +796,18 @@
             spar_test_answer_file_dialog(typed(march))
             await click(window.window.page, "Save")
             await waitToShow(window, names("March.json"), check)
+
+            // The files themselves: the chosen file's contents, and a file written in pieces.
+            spar_test_answer_file_dialog(typed(budget))
+            await click(window.window.page, "Read")
+            await waitToShow(window, "chosen: read budget.json: {}", check)
+            let april = folder.appendingPathComponent("April.json")
+            spar_test_answer_file_dialog(typed(april))
+            await click(window.window.page, "Write")
+            await waitToShow(window, "chosen: wrote April.json", check)
+            check.expect(
+                (try? Data(contentsOf: april)) == Data(#"{"a":1}"#.utf8),
+                "April.json holds \(String(describing: try? Data(contentsOf: april)))")
             await closeAll(app, check)
         }
     }

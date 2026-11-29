@@ -64,6 +64,8 @@
     private struct Files: View {
         @Environment(\.openPanel) private var openPanel
         @Environment(\.savePanel) private var savePanel
+        @Environment(\.openFiles) private var openFiles
+        @Environment(\.saveFile) private var saveFile
         @State private var chosen = "nothing"
 
         var body: some View {
@@ -80,6 +82,36 @@
                         chosen =
                             await savePanel(suggestedName: "Budget.json", types: ["json"])
                             ?? "cancelled"
+                    }
+                }
+                // The files themselves, read and written a chunk at a time.
+                Button("Read") {
+                    Task {
+                        guard let file = await openFiles(types: ["json"]).first else {
+                            chosen = "none"
+                            return
+                        }
+                        let data = (try? await file.data(upTo: 1 << 20)) ?? []
+                        chosen = "read \(file.name): \(String(decoding: data, as: UTF8.self))"
+                    }
+                }
+                Button("Write") {
+                    Task {
+                        guard
+                            let destination = await saveFile(
+                                suggestedName: "Budget.json", types: ["json"])
+                        else {
+                            chosen = "cancelled"
+                            return
+                        }
+                        do {
+                            try await destination.write(Array(#"{"a":"#.utf8))
+                            try await destination.write(Array("1}".utf8))
+                            try await destination.finish()
+                            chosen = "wrote \(destination.name)"
+                        } catch {
+                            chosen = "failed"
+                        }
                     }
                 }
             }
@@ -339,6 +371,24 @@
             spar_test_chooser_respond(save, 1)
             await waitFor(
                 window, toShow: "chosen: \(folder.appendingPathComponent("March.json").path)")
+
+            // The files themselves: the chosen file's contents, and a file written in pieces.
+            await click(window, "Read")
+            let read = try await chooser()
+            spar_test_chooser_select(read, budget.path)
+            await pump("the chooser to select the file") {
+                take(spar_test_chooser_path(read)) == budget.path
+            }
+            spar_test_chooser_respond(read, 1)
+            await waitFor(window, toShow: "chosen: read budget.json: {}")
+            await click(window, "Write")
+            let write = try await chooser()
+            spar_test_chooser_save_as(write, folder.path, "April.json")
+            spar_test_chooser_respond(write, 1)
+            await waitFor(window, toShow: "chosen: wrote April.json")
+            #expect(
+                try Data(contentsOf: folder.appendingPathComponent("April.json"))
+                    == Data(#"{"a":1}"#.utf8))
             await closeAll(app)
         }
 
