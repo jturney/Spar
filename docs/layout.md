@@ -43,6 +43,12 @@ When a change makes an element gain or lose flexibility, the runtime updates tha
 - A `Divider` is a line `--spar-border-width` thick that spans the stack it's in: horizontal in a `VStack`, vertical in an `HStack`.
 - It makes its stack flexible across its axis, the way a `Spacer` makes it flexible along it, so the line can reach the edges.
 
+## GroupBox
+
+- A `GroupBox` is a leading `VStack` of its label and then its content, so it lays out as that stack does, with the padding and border of its card around it.
+- Its children are 12 px apart (`--spar-space-3`) rather than a stack's 8, and its padding is 16 px (`--spar-space-4`).
+- It's as wide as its content; give cards side by side `.frame(maxWidth: .infinity)` to share a row.
+
 ## Spacer
 
 - In a stack, a `Spacer` is at least its minimum length along the stack's line: `minLength`, or 8 px (`--spar-space-2`) when it's `nil`.

@@ -350,6 +350,9 @@ func classes(for modifier: any ViewModifier) -> [String]? {
         let style = kebabCase(font.font.style.rawValue)
         return ["spar-font-\(style)"] + (font.font.monospacedDigits ? ["spar-tabular-nums"] : [])
     }
+    if modifier is GroupBoxSurfaceModifier {
+        return ["spar-groupbox"]
+    }
     if let foreground = modifier as? ForegroundStyleModifier {
         return ["spar-foreground-\(foreground.style.name.rawValue)"]
     }

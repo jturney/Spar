@@ -15,6 +15,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `Button` | `button`, holding its label | `spar-button` | `type="button"` | `click` runs the action |
 | `Toggle` | `button` with one text node | `spar-toggle` | `type="button"`, `role="switch"`, `aria-checked` | `click` flips the binding |
 | `Divider` | `div` | `spar-divider` | `role="separator"`; it spans the stack it's in | none |
+| `GroupBox` | the `div` of a leading `VStack` holding the label, in the headline font, then the content | `spar-vstack spar-align-leading spar-groupbox` | none | none |
 | `Menu` | `div`, `display: contents`, holding its button and then its menu | `spar-menu-anchor` | none | none |
 | a `Menu`'s button | `button`, holding the label | `spar-button spar-menu-button` | `type="button"`, `aria-haspopup="menu"`, `aria-expanded`, which the renderer keeps | none; the renderer opens the menu |
 | a `Menu`'s menu | `div`, right after the button | `spar-menu` | `role="menu"`, `popover="auto"` | none |
@@ -22,6 +23,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | a `Menu`'s `Divider` | `div` | `spar-menu-separator` | `role="separator"` | none |
 | `TextField` | `input` | `spar-textfield` | `type="text"`, and the prompt as both `placeholder` and `aria-label`, so the field keeps its accessible name once text is typed; the value is sent with `setInputValue` | `input` writes the binding |
 | `.padding` | `div`, holding the content | `spar-padding` | `padding-block-start`, `padding-inline-end`, `padding-block-end`, `padding-inline-start` for the chosen edges, as a length or `var(--spar-space-4)` | none |
+| `.foregroundStyle` | none: a class on the content's elements | `spar-foreground-<primary, secondary, positive or negative>` | none | none |
 | `.frame` | `div`, holding the content | `spar-frame spar-frame-<alignment>`, plus `spar-capped-h` or `spar-capped-v` for a finite maximum | `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height` as given; an infinite maximum sends none | none |
 
 The frame alignment classes are `top-leading`, `top`, `top-trailing`, `leading`, `center`, `trailing`, `bottom-leading`, `bottom` and `bottom-trailing`.

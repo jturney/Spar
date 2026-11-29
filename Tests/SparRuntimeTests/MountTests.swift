@@ -134,6 +134,30 @@ import Testing
         #expect(host.find(kind: "div")?.classes.contains("spar-font-caption") == false)
     }
 
+    @Test func aGroupBoxIsOneSurfaceWithItsLabelFirstInTheHeadlineFont() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                GroupBox("Accounts") {
+                    Text("Checking")
+                    Divider()
+                    Text("Savings")
+                }
+                GroupBox { Text("Unlabelled") }
+            })
+        let boxes = host.findAll { $0.classes.contains("spar-groupbox") }
+        #expect(boxes.count == 2)
+        let box = try #require(boxes.first)
+        #expect(box.classes.contains("spar-vstack"))
+        #expect(box.classes.contains("spar-align-leading"))
+        let children = box.children.compactMap { host.tree.nodes[$0] }
+        #expect(children.map { host.text(of: $0) } == ["Accounts", "Checking", "", "Savings"])
+        #expect(children.first?.classes.contains("spar-font-headline") == true)
+        #expect(children[2].classes.contains("spar-divider"))
+        // Without a label, the content is all there is.
+        #expect(boxes.last.map { host.text(of: $0) } == "Unlabelled")
+    }
+
     @Test func foregroundStylesNameTheirTokensClass() throws {
         let host = HeadlessHost()
         try host.mount(

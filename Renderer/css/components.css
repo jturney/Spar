@@ -71,6 +71,16 @@
   color: var(--spar-foreground);
 }
 
+/* A group box: its label and content on a surface of their own. */
+.spar-groupbox {
+  box-sizing: border-box;
+  padding: var(--spar-space-4);
+  gap: var(--spar-space-3);
+  border: var(--spar-border-width) solid var(--spar-color-divider);
+  border-radius: var(--spar-radius-lg);
+  background-color: var(--spar-color-surface);
+}
+
 .spar-tabular-nums {
   font-variant-numeric: tabular-nums;
 }

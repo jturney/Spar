@@ -100,6 +100,28 @@ let monthlyBalance: [MonthTotal] = {
     }
 }()
 
+/// A quarter's money in and out, in cents.
+struct Quarter: Identifiable {
+    let id: String
+    let earned: Int
+    let spent: Int
+}
+
+let quarters: [Quarter] = (0..<4).map { quarter in
+    let months = (quarter * 3 + 1)...(quarter * 3 + 3)
+    var earned = 0
+    var spent = 0
+    for transaction in transactions
+    where months.contains(Int(transaction.date.dropFirst(5).prefix(2)) ?? 0) {
+        if transaction.cents > 0 {
+            earned += transaction.cents
+        } else {
+            spent -= transaction.cents
+        }
+    }
+    return Quarter(id: "Q\(quarter + 1)", earned: earned, spent: spent)
+}
+
 /// How much the balance changed in the year's last month, in cents.
 let lastMonthChange: Int = transactions.filter { $0.date.hasPrefix("2026-12") }.reduce(0) {
     $0 + $1.cents
@@ -119,6 +141,31 @@ struct Ledger: View {
                     "\(lastMonthChange < 0 ? "↓" : "↑") \(dollars(abs(lastMonthChange))) in December"
                 )
                 .foregroundStyle(lastMonthChange < 0 ? .negative : .positive)
+            }
+            // A card for each quarter: its net total, then what came in and went out.
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(quarters) { quarter in
+                    GroupBox {
+                        HStack {
+                            Text("Earned").foregroundStyle(.secondary)
+                            Spacer()
+                            Text(dollars(quarter.earned))
+                        }
+                        Divider()
+                        HStack {
+                            Text("Spent").foregroundStyle(.secondary)
+                            Spacer()
+                            Text(dollars(-quarter.spent))
+                        }
+                    } label: {
+                        HStack {
+                            Text(quarter.id)
+                            Spacer()
+                            Text(dollars(quarter.earned - quarter.spent))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
             }
             HStack(spacing: 24) {
                 Chart(monthlyFlows) { flow in

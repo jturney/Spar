@@ -754,6 +754,42 @@ test("Ledger: a subtitle is secondary, and the month's change is colored by its 
   }
 });
 
+test("Ledger: each quarter's card is drawn on the surface from the tokens, with its label in the headline weight", async ({
+  page,
+}) => {
+  const surfaces = { light: "rgb(246, 247, 249)", dark: "rgb(22, 26, 33)" };
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const problems = await open(page, "Ledger", "10,000 transactions");
+    const cards = page.locator(".spar-groupbox");
+    await expect(cards).toHaveCount(4);
+    const looks = await cards.evaluateAll((all) =>
+      all.map((card) => {
+        const style = getComputedStyle(card);
+        const box = card.getBoundingClientRect();
+        const label = card.firstElementChild?.querySelector(".spar-text") as HTMLElement;
+        return {
+          background: style.backgroundColor,
+          radius: style.borderRadius,
+          padding: style.padding,
+          border: style.borderTopWidth,
+          top: Math.round(box.top),
+          height: Math.round(box.height),
+          label: [label.textContent, getComputedStyle(label).fontWeight],
+        };
+      }),
+    );
+    for (const [index, look] of looks.entries()) {
+      expect(look).toMatchObject({ background: surfaces[scheme], radius: "10px", padding: "16px", border: "1px" });
+      expect(look.label).toEqual([`Q${index + 1}`, "600"]);
+    }
+    // Side by side, alike.
+    expect(new Set(looks.map((look) => look.top)).size).toBe(1);
+    expect(new Set(looks.map((look) => look.height)).size).toBe(1);
+    expect(problems).toEqual([]);
+  }
+});
+
 test("Ledger: in a grid narrower than its columns, the header's shading and the rows' dividers span every column", async ({
   page,
 }) => {
