@@ -132,6 +132,19 @@ private func baseRendering(
             content: dialog.dialogContent,
             layout: .fixed([]))
     }
+    if let disclosure = view as? any DisclosureButtonProtocol {
+        let action = disclosure.buttonAction
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "button", classes: ["spar-disclosure-button"] + extraClasses,
+                attributes: [
+                    "type": .string("button"),
+                    "aria-expanded": .string(disclosure.isExpanded.wrappedValue ? "true" : "false"),
+                ].merging(disabledAttribute) { $1 }),
+            actions: ["click": { _ in action() }],
+            content: disclosure.labelView,
+            layout: .wrapper(forces: [], blocks: []))
+    }
     if let button = view as? any ButtonProtocol {
         let action = button.buttonAction
         var attributes: [String: PatchBatchBuilder.Value] = ["type": .string("button")]

@@ -66,6 +66,7 @@ A style reaches captions inside it too, which are otherwise secondary.
 - **Text field:** a bordered field, 32 px tall and at least 200 px wide, with a placeholder color that meets AA.
 - **Disabled controls:** secondary text on the control color; a disabled switch's track takes the control color too.
 - **Divider:** `--spar-color-divider`, a decorative color with no contrast pair.
+- **DisclosureGroup:** a quiet label row the width of what's beside it, with a chevron drawn in the text color that points along the line while collapsed and turns down while expanded, over `--spar-duration-fast`, so at once with reduced motion; the hover color behind it, and the focus ring.
 - **GroupBox:** the surface color, a divider-colored border, the large radius, and 16 px of padding; no shadow, since a card is part of the page rather than above it. Text on it is checked against the surface.
 - **Layout overlay:** pink outlines and highlight, decorative, and a label whose text and background are a contrast pair; pink so it can't be mistaken for the app's own colors.
 - **Sheets and alerts:** the elevated color, the large radius and the third shadow, over the page dimmed by `--spar-color-backdrop`, which is decorative like the divider.

@@ -790,6 +790,32 @@ test("Ledger: each quarter's card is drawn on the surface from the tokens, with 
   }
 });
 
+test("Ledger: a card's spending opens with a click or the keyboard to show where it went", async ({ page }) => {
+  const problems = await open(page, "Ledger", "10,000 transactions");
+  const card = page.locator(".spar-groupbox").first();
+  const spent = card.getByRole("button", { name: /^Spent/ });
+  await expect(spent).toHaveAttribute("aria-expanded", "false");
+  await expect(card.getByText("Grocer", { exact: true })).toHaveCount(0);
+
+  await spent.click();
+  await expect(spent).toHaveAttribute("aria-expanded", "true");
+  await expect(card.getByText("Grocer", { exact: true })).toHaveCount(1);
+  // Its total lines up with the card's other amounts.
+  const ends = await card.evaluate((card) =>
+      [...card.querySelectorAll(".spar-hstack")].map((row) => Math.round((row.lastElementChild as HTMLElement).getBoundingClientRect().right)),
+    );
+  expect(new Set(ends).size).toBe(1);
+
+  // Space and Return close and open it again, from the keyboard.
+  await spent.focus();
+  await page.keyboard.press("Space");
+  await expect(spent).toHaveAttribute("aria-expanded", "false");
+  await expect(card.getByText("Grocer", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(spent).toHaveAttribute("aria-expanded", "true");
+  expect(problems).toEqual([]);
+});
+
 test("Ledger: in a grid narrower than its columns, the header's shading and the rows' dividers span every column", async ({
   page,
 }) => {

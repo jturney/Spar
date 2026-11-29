@@ -105,21 +105,27 @@ struct Quarter: Identifiable {
     let id: String
     let earned: Int
     let spent: Int
+    /// What went to each payee, the most first.
+    let spentByPayee: [(payee: String, cents: Int)]
 }
 
 let quarters: [Quarter] = (0..<4).map { quarter in
     let months = (quarter * 3 + 1)...(quarter * 3 + 3)
     var earned = 0
     var spent = 0
+    var byPayee: [String: Int] = [:]
     for transaction in transactions
     where months.contains(Int(transaction.date.dropFirst(5).prefix(2)) ?? 0) {
         if transaction.cents > 0 {
             earned += transaction.cents
         } else {
             spent -= transaction.cents
+            byPayee[transaction.payee, default: 0] -= transaction.cents
         }
     }
-    return Quarter(id: "Q\(quarter + 1)", earned: earned, spent: spent)
+    return Quarter(
+        id: "Q\(quarter + 1)", earned: earned, spent: spent,
+        spentByPayee: byPayee.sorted { $0.value > $1.value }.map { ($0.key, $0.value) })
 }
 
 /// How much the balance changed in the year's last month, in cents.
@@ -152,10 +158,21 @@ struct Ledger: View {
                             Text(dollars(quarter.earned))
                         }
                         Divider()
-                        HStack {
-                            Text("Spent").foregroundStyle(.secondary)
-                            Spacer()
-                            Text(dollars(-quarter.spent))
+                        // The spending, which opens to show where it went.
+                        DisclosureGroup {
+                            ForEach(quarter.spentByPayee, id: \.payee) { item in
+                                HStack {
+                                    Text(item.payee).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(dollars(-item.cents))
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                Text("Spent").foregroundStyle(.secondary)
+                                Spacer()
+                                Text(dollars(-quarter.spent))
+                            }
                         }
                     } label: {
                         HStack {

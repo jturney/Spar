@@ -15,6 +15,8 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `Button` | `button`, holding its label | `spar-button` | `type="button"` | `click` runs the action |
 | `Toggle` | `button` with one text node | `spar-toggle` | `type="button"`, `role="switch"`, `aria-checked` | `click` flips the binding |
 | `Divider` | `div` | `spar-divider` | `role="separator"`; it spans the stack it's in | none |
+| `DisclosureGroup` | the `div` of a leading `VStack` holding its label row, then its content while expanded | `spar-vstack spar-align-leading` | none | none |
+| a `DisclosureGroup`'s label row | `button`, holding the label | `spar-disclosure-button` | `type="button"`, `aria-expanded` | `click` expands or collapses it |
 | `GroupBox` | the `div` of a leading `VStack` holding the label, in the headline font, then the content | `spar-vstack spar-align-leading spar-groupbox` | none | none |
 | `Menu` | `div`, `display: contents`, holding its button and then its menu | `spar-menu-anchor` | none | none |
 | a `Menu`'s button | `button`, holding the label | `spar-button spar-menu-button` | `type="button"`, `aria-haspopup="menu"`, `aria-expanded`, which the renderer keeps | none; the renderer opens the menu |

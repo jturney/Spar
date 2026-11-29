@@ -366,10 +366,55 @@
   border-radius: var(--spar-radius-lg);
   background-color: var(--spar-color-surface);
 }
+.spar-disclosure-button {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: var(--spar-space-2);
+  box-sizing: border-box;
+  min-height: var(--spar-control-height);
+  margin: 0 calc(var(--spar-space-1) * -1);
+  padding: 0 var(--spar-space-1);
+  border: 0;
+  border-radius: var(--spar-radius-md);
+  background-color: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  user-select: none;
+}
+.spar-disclosure-button:hover {
+  background-color: var(--spar-color-control-hover);
+}
+.spar-disclosure-button > * {
+  flex: 1 1 auto;
+}
+.spar-disclosure-button::before {
+  content: "";
+  flex: none;
+  box-sizing: border-box;
+  width: var(--spar-space-2);
+  height: var(--spar-space-2);
+  margin-inline: 0 var(--spar-space-1);
+  border-inline-end: calc(var(--spar-border-width) * 1.5) solid currentColor;
+  border-block-end: calc(var(--spar-border-width) * 1.5) solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--spar-duration-fast) var(--spar-easing-standard);
+}
+.spar-disclosure-button:dir(rtl)::before {
+  transform: rotate(45deg);
+}
+.spar-disclosure-button[aria-expanded=true]::before {
+  transform: rotate(45deg);
+}
+.spar-disclosure-button:dir(rtl)[aria-expanded=true]::before {
+  transform: rotate(-45deg);
+}
 .spar-tabular-nums {
   font-variant-numeric: tabular-nums;
 }
-:is(.spar-button, .spar-textfield):focus-visible,
+:is(.spar-button, .spar-textfield, .spar-disclosure-button):focus-visible,
 .spar-toggle:focus-visible::after {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
   outline-offset: var(--spar-focus-ring-offset);
