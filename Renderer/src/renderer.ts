@@ -62,10 +62,9 @@ export class Renderer {
 
   /** Sends the `hello` message Swift waits for before sending patches. */
   start(): void {
-    const version = FrameHeader.protocolVersion;
     const hello: Record<string, unknown> = {
       t: "hello",
-      protocol: [version, version],
+      protocol: [FrameHeader.oldestVersion, FrameHeader.protocolVersion],
       plugins: this.registry.namespaces,
       platform: platformOf(this.root.ownerDocument.defaultView),
     };

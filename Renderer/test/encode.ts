@@ -51,6 +51,11 @@ export function encodeFrame(ops: readonly Op[]): Uint8Array {
         payload.push(5);
         varint(value.sid);
         return;
+      case "bytes":
+        payload.push(6);
+        varint(value.bytes.length);
+        payload.push(...value.bytes);
+        return;
     }
   };
   for (const op of ops) {

@@ -1,4 +1,4 @@
-# Patch protocol v2
+# Patch protocol v3
 
 This is the source of truth for the wire format between the Spar runtime and a renderer.
 Any new op or field means a protocol version bump and Jet's approval.
@@ -11,7 +11,7 @@ The same format is used in Wasm (shared memory), on desktop (IPC) and from a ser
 
 ```text
 bytes 0-1   magic 0x55 0x49 ("UI")
-byte  2     protocol version = 2
+byte  2     protocol version = 3 (a renderer also reads 2; see "Versioning")
 byte  3     frame kind: 0x01 patch batch
 bytes 4-7   payload length, u32 little-endian
 payload     sequence of ops, applied in order
@@ -30,7 +30,8 @@ payload     sequence of ops, applied in order
 - Strings are sent once with `defineString` and then referenced by string id (sid) for the rest of the session.
   Sids start at 1 and are assigned in order; 0 is reserved.
   A `defineString` whose sid is not the next one in order, including a redefinition, is an error.
-- A **value** is a tag byte then data: `0` null (removes), `1` false, `2` true, `3` integer (zigzag varint), `4` float64 little-endian, `5` string (sid).
+- A **value** is a tag byte then data: `0` null (removes), `1` false, `2` true, `3` integer (zigzag varint), `4` float64 little-endian, `5` string (sid), `6` bytes (a length varint, then that many bytes, carried in place rather than in the string table).
+  Only calls take bytes; a `setProp` or `setStyle` value that is bytes is `invalidValue`.
   Floats are carried bit-exact, including NaN payloads and the sign of zero.
 - String bytes must be valid UTF-8.
 - The renderer applies a whole frame synchronously before the browser paints, including patches to plugin elements whose renderer is still loading; see "Plugin elements".
@@ -58,8 +59,8 @@ payload     sequence of ops, applied in order
 ## Messages (renderer → Swift), UTF-8 JSON
 
 ```text
-{"t":"hello","protocol":[2,2],"plugins":["charts"],"platform":"apple","location":"#/[...]"}   sent once at start
-{"t":"hello","protocol":[2,2],"plugins":[],"instance":"x1","element":"reports/summary"}
+{"t":"hello","protocol":[2,3],"plugins":["charts"],"platform":"apple","location":"#/[...]"}   sent once at start
+{"t":"hello","protocol":[2,3],"plugins":[],"instance":"x1","element":"reports/summary"}
 {"t":"input","value":"{\"year\":2026}"}
 {"t":"end"}
 {"t":"event","h":42,"kind":"click"}
@@ -163,12 +164,13 @@ The kinds `script`, `iframe`, `object`, `embed`, `base`, `link`, `meta` and `sty
 **`setProp`.** A key is an attribute name unless it starts with `.`, in which case the rest is a DOM property name (`.checked`, `.indeterminate`).
 For an attribute: `true` sets it to the empty string, `false` and `null` remove it, numbers and strings set it as text.
 For a property: the value is assigned as is, with strings resolved and `null` as JS `null`.
+A bytes value is `invalidValue`, as a property or an attribute.
 Attribute names match `[A-Za-z_:][-A-Za-z0-9_:.]*` and property names `[A-Za-z_$][A-Za-z0-9_$]*`.
 Forbidden, in any letter case: names starting with `on`, `innerHTML`, `outerHTML` and `srcdoc`.
 Also forbidden: a string value starting with `javascript:` for `href`, `xlink:href`, `src`, `action` or `formaction`, checked after removing ASCII whitespace and control characters, as browsers do.
 
 **`setStyle`.** The key is a CSS property name, custom properties included.
-Strings and numbers are set as text, `null` removes, and a bool is `invalidValue`.
+Strings and numbers are set as text, `null` removes, and a bool or bytes is `invalidValue`.
 
 **`setClass`** sets the `class` attribute.
 
@@ -284,7 +286,7 @@ It assigns the value only when it differs from the current one, so the cursor do
 | `forbiddenKind` | A forbidden kind, or one that matches no kind pattern |
 | `forbiddenProp` | A forbidden attribute or property, or a script URL |
 | `unknownMethod` | A `call` method the node doesn't take |
-| `invalidValue` | A malformed key or event name, a bool style, or a property assignment that threw |
+| `invalidValue` | A malformed key or event name, a bool or bytes style, a bytes property, or a property assignment that threw |
 | `unknownPlugin` | A plugin kind whose namespace has no renderer |
 | `pluginLoadFailed` | Sent on its own, with offset 0, when a plugin's renderer module fails to load |
 
@@ -372,3 +374,6 @@ Swift doesn't send patches until it has the `hello` message.
 
 **v2** adds `pushHistory` and `replaceHistory`, the `popstate` event's `value`, the root's `data-spar-title`, and `location` in `hello`; then `showModal` and `close` on dialogs, and the handling of a dialog's `cancel` listener; then `resize` listeners, the `sizes` message, and the root's `data-spar-overlay`; then plugin elements as custom elements, calls to their own methods, the `pluginLoadFailed` error, and `hello`'s `plugins` as the loadable namespaces; then extension instance sessions: `hello`'s `instance` and `element`, the `input` and `end` messages, and `emitEvent`; then `value` for any custom event whose `detail` is a string; then `hello`'s `platform`, which decides what a shortcut's `.command` means; then motion: the `animate` and `leave` ops, the `left` message, and `data-spar-transition`; then menus, which the renderer opens and moves through itself from their ARIA structure.
 v2 stays open through phase 2, collecting that phase's additions, and is frozen when phase 2 ends.
+
+**v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`).
+It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.

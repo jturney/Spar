@@ -16,7 +16,7 @@ public enum FormsPlugin: FrameworkPlugin {
     /// The plugin's namespace.
     public static let id = "forms"
     /// The protocol versions its renderer speaks.
-    public static let protocolVersions = 2...2
+    public static let protocolVersions = 2...3
 
     /// Adds the field elements.
     public static func register(in registry: inout PluginRegistry) {

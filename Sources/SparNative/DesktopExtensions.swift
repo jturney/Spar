@@ -236,13 +236,16 @@
             case .success(let read): manifest = read
             case .failure(let failure): return .failure(failure)
             }
-            let version = Int(FrameHeader.protocolVersion)
-            guard manifest.protocolVersions.contains(version) else {
+            // A version in common: v3 only adds to v2, so an extension built for v2 still runs.
+            let supported =
+                Int(FrameHeader.supportedVersions.lowerBound)...Int(
+                    FrameHeader.supportedVersions.upperBound)
+            guard manifest.protocolVersions.overlaps(supported) else {
                 return .failure(
                     .refused(
                         "\(name) speaks protocol \(manifest.protocolVersions.lowerBound)..."
-                            + "\(manifest.protocolVersions.upperBound), but this app speaks \(version)"
-                    ))
+                            + "\(manifest.protocolVersions.upperBound), but this app speaks "
+                            + "\(supported.lowerBound)...\(supported.upperBound)"))
             }
             let executable = layout.helper(named: manifest.executable, in: folder)
             let helper: Helper

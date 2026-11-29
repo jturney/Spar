@@ -60,11 +60,12 @@ struct RandomOps {
     }
 
     mutating func value() -> PatchValue {
-        switch Int.random(in: 0..<5, using: &rng) {
+        switch Int.random(in: 0..<6, using: &rng) {
         case 0: .null
         case 1: .bool(Bool.random(using: &rng))
         case 2: .int(integer())
         case 3: .float(float())
+        case 4: .bytes((0..<Int.random(in: 0..<300, using: &rng)).map { _ in UInt8.random(in: 0...255, using: &rng) })
         default: .string(StringID(unsigned()))
         }
     }

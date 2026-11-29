@@ -14,6 +14,10 @@ public enum PatchValue: Hashable, Sendable {
     case float(Double)
     /// A string from the session string table. Tag `5`.
     case string(StringID)
+    /// Raw bytes, carried in place rather than in the string table, which keeps every string for
+    /// the session. Only calls take them, such as a file's next chunk. Tag `6`, a length varint
+    /// then the bytes. Protocol v3.
+    case bytes([UInt8])
 
     /// Compares two values, treating floats as equal only when their bit patterns are equal.
     public static func == (lhs: PatchValue, rhs: PatchValue) -> Bool {
@@ -23,6 +27,7 @@ public enum PatchValue: Hashable, Sendable {
         case (.int(let a), .int(let b)): a == b
         case (.float(let a), .float(let b)): a.bitPattern == b.bitPattern
         case (.string(let a), .string(let b)): a == b
+        case (.bytes(let a), .bytes(let b)): a == b
         default: false
         }
     }
@@ -42,6 +47,9 @@ public enum PatchValue: Hashable, Sendable {
             hasher.combine(value.bitPattern)
         case .string(let value):
             hasher.combine(5)
+            hasher.combine(value)
+        case .bytes(let value):
+            hasher.combine(6)
             hasher.combine(value)
         }
     }

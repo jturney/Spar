@@ -16,6 +16,8 @@ public struct PatchBatchBuilder: Sendable {
         case float(Double)
         /// A string.
         case string(String)
+        /// Raw bytes, for a call.
+        case bytes([UInt8])
     }
 
     /// Every string sent this session.
@@ -153,6 +155,7 @@ public struct PatchBatchBuilder: Sendable {
         case .int(let integer): .int(integer)
         case .float(let float): .float(float)
         case .string(let string): .string(intern(string))
+        case .bytes(let bytes): .bytes(bytes)
         }
     }
 }

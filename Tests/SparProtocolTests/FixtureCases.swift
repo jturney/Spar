@@ -177,6 +177,18 @@ extension FixtureCase {
                 "op-leave", "leave starts an element leaving; remove frees it later.",
                 [.leave(n(2)), .remove(n(2))]),
             .valid(
+                "value-bytes",
+                "A call's bytes values, carried in place: none, every byte that needs care, and one more.",
+                [
+                    .defineString(s(1), "writeFile"),
+                    .call(
+                        n(1), method: s(1),
+                        args: [
+                            .int(3), .bytes([]), .bytes([0x00, 0x55, 0x49, 0x7F, 0x80, 0xFF]),
+                            .bytes(Array(repeating: 0xA5, count: 200)),
+                        ]),
+                ]),
+            .valid(
                 "values", "Every value tag, with integer and float edge cases.",
                 [
                     .defineString(s(1), "data-x"), .defineString(s(2), "text"),
@@ -248,8 +260,11 @@ extension FixtureCase {
             "error-unknown-op", "Op code 0x1F after a valid remove.",
             frame([0x09, 0x02, 0x1F]), .unknownOp, at: 10),
         .invalid(
-            "error-unknown-value-tag", "A setProp value with tag 6.",
-            frame([0x05, 0x02, 0x01, 0x06]), .unknownValueTag, at: 11),
+            "error-unknown-value-tag", "A setProp value with tag 7.",
+            frame([0x05, 0x02, 0x01, 0x07]), .unknownValueTag, at: 11),
+        .invalid(
+            "error-truncated-bytes", "A call's bytes value declares four bytes; two follow.",
+            frame([0x0C, 0x01, 0x01, 0x01, 0x06, 0x04, 0xAB, 0xCD]), .truncated, at: 16),
         .invalid(
             "error-truncated-op", "A create op missing its kind.",
             frame([0x02, 0x02]), .truncated, at: 10),

@@ -83,6 +83,12 @@ extension FixtureJSON {
             self = .object([("type", .string("float")), ("bits", .string(bits))])
         case .string(let id):
             self = .object([("type", .string("string")), ("sid", .id(id.rawValue))])
+        case .bytes(let bytes):
+            let hex = bytes.map { byte in
+                let digits = String(byte, radix: 16)
+                return digits.count == 1 ? "0" + digits : digits
+            }.joined()
+            self = .object([("type", .string("bytes")), ("hex", .string(hex))])
         }
     }
 

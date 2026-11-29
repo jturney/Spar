@@ -242,10 +242,14 @@ export function checkInfo(id: string, info: ExtensionInfo, what: "module" | "hel
   if (info.id !== id) {
     throw new ExtensionError(`extension ${name}'s ${what} is extension ${JSON.stringify(info.id)}`);
   }
+  // The extension and this app need a version in common: v3 only adds to v2, so an extension
+  // built for v2 runs in a v3 app.
   const [low, high] = info.protocol;
-  const version = FrameHeader.protocolVersion;
-  if (version < low || version > high) {
-    throw new ExtensionError(`extension ${name} speaks protocol ${low}...${high}, but this app speaks ${version}`);
+  const [oldest, newest] = [FrameHeader.oldestVersion, FrameHeader.protocolVersion];
+  if (high < oldest || low > newest) {
+    throw new ExtensionError(
+      `extension ${name} speaks protocol ${low}...${high}, but this app speaks ${oldest}...${newest}`,
+    );
   }
 }
 

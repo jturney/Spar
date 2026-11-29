@@ -60,7 +60,7 @@ for spec in "${extensions[@]}"; do
     rm -rf "$bundle"
     mkdir -p "$bundle"
     cp "$bin/$helper" "$bundle/$helper"
-    printf '{"id":"%s","protocol":[2,2],"elements":["%s"],"executable":"%s"}' \
+    printf '{"id":"%s","protocol":[3,3],"elements":["%s"],"executable":"%s"}' \
         "$id" "${elements//,/\",\"}" "$helper" >"$bundle/manifest.json"
     "$bin/spar-sign" sign "$bundle" "$keys/ed25519-private.key" || fail "spar-sign couldn't sign $bundle"
     "$bin/spar-sign" verify "$bundle" "$public_key" >/dev/null || fail "$bundle doesn't verify"

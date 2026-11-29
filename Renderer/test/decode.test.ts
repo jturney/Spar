@@ -6,13 +6,22 @@ import { ProtocolError } from "../src/protocol.ts";
 import { encodeFrame } from "./encode.ts";
 import { fixtures } from "./fixtures.ts";
 
-/** Drops the number a float value carries next to its bits, after checking the two agree. */
+/**
+ * Drops the number a float value carries next to its bits, after checking the two agree, and
+ * writes a bytes value's bytes as hex, as the fixtures do.
+ */
 function withoutFloatNumbers(value: unknown): unknown {
+  if (value instanceof Uint8Array) {
+    return value;
+  }
   if (Array.isArray(value)) {
     return value.map(withoutFloatNumbers);
   }
   if (value && typeof value === "object") {
     const object = value as Record<string, unknown>;
+    if (object.type === "bytes" && object.bytes instanceof Uint8Array) {
+      return { type: "bytes", hex: [...object.bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("") };
+    }
     if (object.type === "float") {
       const view = new DataView(new ArrayBuffer(8));
       view.setBigUint64(0, BigInt("0x" + String(object.bits)));

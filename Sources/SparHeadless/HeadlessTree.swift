@@ -42,6 +42,8 @@ public enum PatchValueText: Hashable, Sendable, CustomStringConvertible {
     case float(Double)
     /// A string.
     case string(String)
+    /// Raw bytes, which only calls take.
+    case bytes([UInt8])
 
     /// The value as the DOM would show it.
     public var description: String {
@@ -50,6 +52,7 @@ public enum PatchValueText: Hashable, Sendable, CustomStringConvertible {
         case .int(let value): "\(value)"
         case .float(let value): "\(value)"
         case .string(let value): value
+        case .bytes(let value): "<\(value.count) bytes>"
         }
     }
 }
@@ -384,6 +387,7 @@ public struct HeadlessTree: Sendable {
         case .int(let integer): .int(integer)
         case .float(let float): .float(float)
         case .string(let id): .string(try string(id, index))
+        case .bytes(let bytes): .bytes(bytes)
         }
     }
 
@@ -460,6 +464,7 @@ public struct HeadlessTree: Sendable {
             case .int(let integer): "\(integer)"
             case .float(let float): "\(float)"
             case .string(let id): text(id)
+            case .bytes(let bytes): "<\(bytes.count) bytes>"
             }
         }
         return frame.ops.compactMap { op in

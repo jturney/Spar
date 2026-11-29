@@ -34,7 +34,7 @@ describe("extension instance sessions", () => {
     document.defaultView.location.hash = "#/[1]";
     instance.start();
     assert.deepEqual(messages, [
-      { t: "hello", protocol: [2, 2], plugins: [], platform: "apple", instance: "x1", element: "reports/summary" },
+      { t: "hello", protocol: [2, 3], plugins: [], platform: "apple", instance: "x1", element: "reports/summary" },
     ]);
   });
 

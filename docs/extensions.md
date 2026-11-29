@@ -85,11 +85,11 @@ When a slot for an extension first appears, the page:
 1. fetches the index, once, and refuses an extension it doesn't list, or a module on another origin;
 2. fetches the module and refuses it unless its SHA-256 matches the index's;
 3. compiles it and instantiates it with the page's own loader, so the only code fetched for an extension is its hashed Wasm;
-4. checks what the module says it is, when it starts: an extension (not an app), with the id the index gave, speaking the page's protocol version.
+4. checks what the module says it is, when it starts: an extension (not an app), with the id the index gave, speaking a protocol version the page speaks.
 
 Each extension loads once for all its slots.
 Modules start one at a time, since each finds its host object at `globalThis.__sparHost` while it starts.
-A failure at any step fails every slot of that extension, with the reason in its status, for example `extension "stamps" speaks protocol 1...1, but this app speaks 2`.
+A failure at any step fails every slot of that extension, with the reason in its status, for example `extension "stamps" speaks protocol 1...1, but this app speaks 2...3`.
 
 Then the page opens a session for each slot, as "Extension instance sessions" in `docs/protocol.md` describes, rendering into a `div.spar-extension-root` it adds inside the slot.
 The app's own runtime never sees the instance's frames.
@@ -105,7 +105,7 @@ stamps.sparextension/
   Contents/
     Info.plist                 CFBundleExecutable names the helper; package type BNDL
     MacOS/Stamps               the helper
-    Resources/manifest.json    { "id": "stamps", "protocol": [2, 2], "elements": ["card"], "executable": "Stamps" }
+    Resources/manifest.json    { "id": "stamps", "protocol": [3, 3], "elements": ["card"], "executable": "Stamps" }
 ```
 
 It's a bundle so that its signature seals the manifest along with the helper's code, and so that macOS's strict signature check and notarization accept an app that ships it in `Contents/PlugIns/`; a plain folder there fails both.
@@ -115,7 +115,7 @@ The host looks for it in the app's `Contents/PlugIns/`, for extensions shipped w
 When the page first asks for an extension, at `app://spar/extensions/<id>.json`, the host:
 
 1. checks the bundle's code signature, which covers the helper and every file beside it, against a requirement: by default, signed by the app's own team (`anchor apple generic and certificate leaf[subject.OU] = "<team>"`), so an app that isn't signed by a team runs no extensions; nothing in the bundle is read before this check passes;
-2. checks the manifest's protocol range against its own;
+2. checks the manifest's protocol range shares a version with its own (2 to 3: an extension built for v2 still runs);
 3. launches the helper, which says what it is, and checks that against the manifest;
 4. answers with what the helper said, or with status 403 or 404 and the reason.
 
@@ -142,7 +142,7 @@ No OS signature covers a folder there, so an extension bundle carries a Spar bun
 
 ```text
 stamps.sparextension/
-  manifest.json      { "id": "stamps", "protocol": [2, 2], "elements": ["card"], "executable": "Stamps.exe" }
+  manifest.json      { "id": "stamps", "protocol": [3, 3], "elements": ["card"], "executable": "Stamps.exe" }
   Stamps.exe         the helper (Stamps on Linux)
   signature.json     every other file's SHA-256, and the publisher's Ed25519 signature over that list
 ```

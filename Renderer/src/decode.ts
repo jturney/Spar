@@ -24,7 +24,8 @@ export function decodeFrame(bytes: Uint8Array): DecodedFrame {
   if (view.getUint8(0) !== FrameHeader.magic[0] || view.getUint8(1) !== FrameHeader.magic[1]) {
     throw new ProtocolError("badMagic", 0);
   }
-  if (view.getUint8(2) !== FrameHeader.protocolVersion) {
+  const version = view.getUint8(2);
+  if (version < FrameHeader.oldestVersion || version > FrameHeader.protocolVersion) {
     throw new ProtocolError("unsupportedVersion", 2, `unsupported version ${view.getUint8(2)}`);
   }
   if (view.getUint8(3) !== FrameHeader.patchBatchKind) {
@@ -124,6 +125,15 @@ class Reader {
         return this.float64();
       case 5:
         return { type: "string", sid: this.varint() };
+      case 6: {
+        const length = this.varint();
+        if (length > this.end - this.offset) {
+          throw new ProtocolError("truncated", this.end);
+        }
+        const bytes = this.bytes.slice(this.offset, this.offset + length);
+        this.offset += length;
+        return { type: "bytes", bytes };
+      }
       default:
         throw new ProtocolError("unknownValueTag", start, `unknown value tag ${tag}`);
     }

@@ -1,0 +1,7 @@
+{
+  "description": "A call's bytes value declares four bytes; two follow.",
+  "error": {
+    "code": "truncated",
+    "offset": 16
+  }
+}

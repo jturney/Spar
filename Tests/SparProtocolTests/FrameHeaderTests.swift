@@ -4,7 +4,8 @@ import Testing
 @Suite struct FrameHeaderTests {
     @Test func headerConstantsMatchTheSpec() {
         #expect(FrameHeader.magic == [0x55, 0x49])
-        #expect(FrameHeader.protocolVersion == 2)
+        #expect(FrameHeader.protocolVersion == 3)
+        #expect(FrameHeader.supportedVersions == 2...3)
         #expect(FrameHeader.byteCount == 8)
     }
 }

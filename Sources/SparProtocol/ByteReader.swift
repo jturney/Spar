@@ -65,6 +65,16 @@ struct ByteReader<Bytes: RandomAccessCollection> where Bytes.Element == UInt8, B
     }
 
     /// Reads a byte length and that many bytes of UTF-8.
+    /// A length varint, then that many bytes.
+    mutating func rawBytes() throws(ProtocolError) -> [UInt8] {
+        let length = try varint()
+        guard length <= UInt64(remaining) else { throw ProtocolError(.truncated, at: end) }
+        let start = bytes.startIndex + offset
+        let value = Array(bytes[start..<(start + Int(length))])
+        offset += Int(length)
+        return value
+    }
+
     mutating func string() throws(ProtocolError) -> String {
         let length = try varint()
         guard length <= UInt64(remaining) else { throw ProtocolError(.truncated, at: end) }

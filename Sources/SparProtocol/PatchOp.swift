@@ -72,4 +72,5 @@ enum ValueTag: UInt8 {
     case int = 3
     case float = 4
     case string = 5
+    case bytes = 6
 }

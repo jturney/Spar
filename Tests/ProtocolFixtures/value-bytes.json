@@ -1,0 +1,7 @@
+{
+  "description": "A call's bytes values, carried in place: none, every byte that needs care, and one more.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "writeFile" },
+    { "op": "call", "node": 1, "method": 1, "args": [{ "type": "int", "value": 3 }, { "type": "bytes", "hex": "" }, { "type": "bytes", "hex": "0055497f80ff" }, { "type": "bytes", "hex": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5" }] }
+  ]
+}

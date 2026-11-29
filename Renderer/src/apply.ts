@@ -723,6 +723,8 @@ export class Session {
         return value.value;
       case "string":
         return this.string(value.sid);
+      case "bytes":
+        return value.bytes;
     }
   }
 
@@ -759,7 +761,7 @@ export class Session {
   }
 }
 
-type JSValue = null | boolean | number | string;
+type JSValue = null | boolean | number | string | Uint8Array;
 
 function record(dom: Element | Text, kind: string): NodeRecord {
   return { dom, kind, parent: 0, children: new Set(), listeners: new Map(), reportedSeq: 0 };
@@ -809,13 +811,16 @@ class Stage {
         return;
       case "setProp":
         this.element(op.node, offset);
+        if (op.value.type === "bytes") {
+          throw new ProtocolError("invalidValue", offset, "a property value cannot be bytes");
+        }
         this.checkProp(this.string(op.key, offset), this.value(op.value, offset), offset);
         return;
       case "setStyle": {
         this.element(op.node, offset);
         this.string(op.key, offset);
-        if (op.value.type === "bool") {
-          throw new ProtocolError("invalidValue", offset, "a style value cannot be a bool");
+        if (op.value.type === "bool" || op.value.type === "bytes") {
+          throw new ProtocolError("invalidValue", offset, `a style value cannot be a ${op.value.type}`);
         }
         this.value(op.value, offset);
         return;
@@ -945,6 +950,8 @@ class Stage {
         return value.value;
       case "string":
         return this.string(value.sid, offset);
+      case "bytes":
+        return value.bytes;
     }
   }
 

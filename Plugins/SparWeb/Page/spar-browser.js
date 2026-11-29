@@ -1998,7 +1998,9 @@ var FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
   magic: [85, 73],
   /** The patch protocol version this renderer speaks. */
-  protocolVersion: 2,
+  protocolVersion: 3,
+  /** The oldest version it reads: v3 only adds to v2, so a v2 build's frames read the same. */
+  oldestVersion: 2,
   /** The frame kind of a patch batch, the only kind in version 1. */
   patchBatchKind: 1,
   /** The size of the frame header in bytes. */
@@ -3695,6 +3697,8 @@ var Session = class {
         return value.value;
       case "string":
         return this.string(value.sid);
+      case "bytes":
+        return value.bytes;
     }
   }
   forget(id) {
@@ -3770,13 +3774,16 @@ var Stage = class {
         return;
       case "setProp":
         this.element(op.node, offset);
+        if (op.value.type === "bytes") {
+          throw new ProtocolError("invalidValue", offset, "a property value cannot be bytes");
+        }
         this.checkProp(this.string(op.key, offset), this.value(op.value, offset), offset);
         return;
       case "setStyle": {
         this.element(op.node, offset);
         this.string(op.key, offset);
-        if (op.value.type === "bool") {
-          throw new ProtocolError("invalidValue", offset, "a style value cannot be a bool");
+        if (op.value.type === "bool" || op.value.type === "bytes") {
+          throw new ProtocolError("invalidValue", offset, `a style value cannot be a ${op.value.type}`);
         }
         this.value(op.value, offset);
         return;
@@ -3898,6 +3905,8 @@ var Stage = class {
         return value.value;
       case "string":
         return this.string(value.sid, offset);
+      case "bytes":
+        return value.bytes;
     }
   }
   parentOf(id) {
@@ -3999,7 +4008,8 @@ function decodeFrame(bytes) {
   if (view.getUint8(0) !== FrameHeader.magic[0] || view.getUint8(1) !== FrameHeader.magic[1]) {
     throw new ProtocolError("badMagic", 0);
   }
-  if (view.getUint8(2) !== FrameHeader.protocolVersion) {
+  const version = view.getUint8(2);
+  if (version < FrameHeader.oldestVersion || version > FrameHeader.protocolVersion) {
     throw new ProtocolError("unsupportedVersion", 2, `unsupported version ${view.getUint8(2)}`);
   }
   if (view.getUint8(3) !== FrameHeader.patchBatchKind) {
@@ -4094,6 +4104,15 @@ var Reader = class {
         return this.float64();
       case 5:
         return { type: "string", sid: this.varint() };
+      case 6: {
+        const length = this.varint();
+        if (length > this.end - this.offset) {
+          throw new ProtocolError("truncated", this.end);
+        }
+        const bytes = this.bytes.slice(this.offset, this.offset + length);
+        this.offset += length;
+        return { type: "bytes", bytes };
+      }
       default:
         throw new ProtocolError("unknownValueTag", start2, `unknown value tag ${tag}`);
     }
@@ -4225,10 +4244,9 @@ var Renderer = class {
   }
   /** Sends the `hello` message Swift waits for before sending patches. */
   start() {
-    const version = FrameHeader.protocolVersion;
     const hello = {
       t: "hello",
-      protocol: [version, version],
+      protocol: [FrameHeader.oldestVersion, FrameHeader.protocolVersion],
       plugins: this.registry.namespaces,
       platform: platformOf(this.root.ownerDocument.defaultView)
     };
@@ -4481,9 +4499,11 @@ function checkInfo(id, info, what) {
     throw new ExtensionError(`extension ${name}'s ${what} is extension ${JSON.stringify(info.id)}`);
   }
   const [low, high] = info.protocol;
-  const version = FrameHeader.protocolVersion;
-  if (version < low || version > high) {
-    throw new ExtensionError(`extension ${name} speaks protocol ${low}...${high}, but this app speaks ${version}`);
+  const [oldest, newest] = [FrameHeader.oldestVersion, FrameHeader.protocolVersion];
+  if (high < oldest || low > newest) {
+    throw new ExtensionError(
+      `extension ${name} speaks protocol ${low}...${high}, but this app speaks ${oldest}...${newest}`
+    );
   }
 }
 function parseInfo(text) {

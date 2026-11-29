@@ -51,7 +51,7 @@ public struct PatchFrame: Hashable, Sendable {
         }
         guard try header.byte() == FrameHeader.magic[0], try header.byte() == FrameHeader.magic[1]
         else { throw ProtocolError(.badMagic, at: 0) }
-        guard try header.byte() == FrameHeader.protocolVersion else {
+        guard FrameHeader.supportedVersions.contains(try header.byte()) else {
             throw ProtocolError(.unsupportedVersion, at: 2)
         }
         guard try header.byte() == FrameHeader.patchBatchKind else {
@@ -83,6 +83,7 @@ extension PatchOp {
             case .null, .bool, .float: true
             case .int(let value): WireLimits.integerRange.contains(value)
             case .string(let id): fits(id.rawValue)
+            case .bytes(let bytes): fits(UInt64(bytes.count))
             }
         }
         switch self {
@@ -200,6 +201,12 @@ extension ByteWriter {
         case .string(let id):
             byte(ValueTag.string.rawValue)
             varint(id.rawValue)
+        case .bytes(let bytes):
+            byte(ValueTag.bytes.rawValue)
+            varint(UInt64(bytes.count))
+            for value in bytes {
+                byte(value)
+            }
         }
     }
 }
@@ -270,6 +277,7 @@ extension ByteReader {
         case .int: return .int(try signedVarint())
         case .float: return .float(try float64())
         case .string: return .string(StringID(try varint()))
+        case .bytes: return .bytes(try rawBytes())
         }
     }
 }

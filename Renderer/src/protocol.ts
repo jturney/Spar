@@ -2,7 +2,8 @@
  * Types and constants of the patch protocol. `docs/protocol.md` is the source of truth.
  *
  * Decoded ops have exactly the shape of the shared fixtures' JSON in `Tests/ProtocolFixtures/`,
- * except that a float value also carries its `value` as a number next to its exact `bits`.
+ * except that a float value also carries its `value` as a number next to its exact `bits`, and a
+ * bytes value carries its bytes as a `Uint8Array` where the fixtures write them as `hex`.
  */
 
 /** Fixed values in the header that opens every patch frame. */
@@ -10,7 +11,9 @@ export const FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
   magic: [0x55, 0x49] as const,
   /** The patch protocol version this renderer speaks. */
-  protocolVersion: 2,
+  protocolVersion: 3,
+  /** The oldest version it reads: v3 only adds to v2, so a v2 build's frames read the same. */
+  oldestVersion: 2,
   /** The frame kind of a patch batch, the only kind in version 1. */
   patchBatchKind: 0x01,
   /** The size of the frame header in bytes. */
@@ -46,7 +49,9 @@ export type Value =
   | { type: "int"; value: number }
   /** `bits` is the IEEE 754 bit pattern as 16 lowercase hex digits. */
   | { type: "float"; value: number; bits: string }
-  | { type: "string"; sid: number };
+  | { type: "string"; sid: number }
+  /** Raw bytes, which only calls take; v3. */
+  | { type: "bytes"; bytes: Uint8Array };
 
 /** One decoded op. Ids and sids are plain numbers. */
 export type Op =
