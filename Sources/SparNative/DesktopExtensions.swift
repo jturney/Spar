@@ -238,7 +238,8 @@
             }
             // A version in common: v3 only adds to v2, so an extension built for v2 still runs.
             let supported =
-                Int(FrameHeader.supportedVersions.lowerBound)...Int(
+                Int(
+                    FrameHeader.supportedVersions.lowerBound)...Int(
                     FrameHeader.supportedVersions.upperBound)
             guard manifest.protocolVersions.overlaps(supported) else {
                 return .failure(

@@ -5,6 +5,10 @@
     import Foundation
     import SparCore
 
+    #if os(Windows)
+        import WinSDK
+    #endif
+
     /// Opening and saving files on the machine the app runs on, through its panels.
     package enum LocalFiles {
         /// The file actions a window's views see: the host's panels choose, and the files are
@@ -104,17 +108,45 @@
                 try handle.synchronize()
                 try handle.close()
                 self.handle = nil
-                if FileManager.default.fileExists(atPath: destination.path) {
-                    _ = try FileManager.default.replaceItemAt(destination, withItemAt: partial)
-                } else {
-                    try FileManager.default.moveItem(at: partial, to: destination)
-                }
+                try Self.replace(destination, with: partial)
                 isDone = true
             } catch {
                 await cancel()
                 throw FileError.unavailable(
                     "\(destination.lastPathComponent) can't be saved: \(error)")
             }
+        }
+
+        /// Puts the finished file in the destination's place, replacing what was there, in one step.
+        private static func replace(_ destination: URL, with finished: URL) throws {
+            #if os(Windows)
+                // Foundation's `replaceItemAt` isn't implemented on Windows; `MoveFileExW`
+                // replaces in one step on the same volume, where the hidden file is.
+                let moved = finished.withUnsafeFileSystemRepresentation { from in
+                    destination.withUnsafeFileSystemRepresentation { to in
+                        guard let from, let to else { return false }
+                        return String(cString: from).withCString(encodedAs: UTF16.self) { from in
+                            String(cString: to).withCString(encodedAs: UTF16.self) { to in
+                                MoveFileExW(
+                                    from, to,
+                                    DWORD(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+                                ).boolValue
+                            }
+                        }
+                    }
+                }
+                guard moved else {
+                    throw CocoaError(
+                        .fileWriteUnknown,
+                        userInfo: [NSLocalizedDescriptionKey: "error \(GetLastError())"])
+                }
+            #else
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    _ = try FileManager.default.replaceItemAt(destination, withItemAt: finished)
+                } else {
+                    try FileManager.default.moveItem(at: finished, to: destination)
+                }
+            #endif
         }
 
         package func cancel() async {

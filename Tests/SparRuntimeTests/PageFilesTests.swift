@@ -166,7 +166,8 @@ import Testing
         await #expect(throws: FileError.self) { try await destination.write([1]) }
     }
 
-    @Test func readsStillUnansweredAreAskedForAgainAndAnAnswerThatComesTwiceIsIgnored() async throws {
+    @Test func readsStillUnansweredAreAskedForAgainAndAnAnswerThatComesTwiceIsIgnored() async throws
+    {
         let page = Page()
         let (openFiles, _) = page.files.actions
         let opening = Task { await openFiles(types: [], allowsMultiple: false) }
