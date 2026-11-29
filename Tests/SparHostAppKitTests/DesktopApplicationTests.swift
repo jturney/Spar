@@ -278,6 +278,24 @@
             #expect(inset == "\(Int(titleBar))px")
         }
 
+        @Test func theTitleBarMovesTheWindowAndThePageBelowItTakesClicks() async throws {
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: Records())
+            let main = try #require(app.openInitialWindow())
+            try await waitFor(main.host, shows("main"))
+            let content = try #require(main.window.contentView)
+            let titleBar = main.window.frame.height - main.window.contentLayoutRect.height
+            // The page runs under the title bar; a press in the bar's strip must reach a view
+            // that lets AppKit move the window, as a title bar does, not the web view.
+            let inBar = NSPoint(x: content.bounds.midX, y: content.bounds.maxY - titleBar / 2)
+            let barView = try #require(content.hitTest(inBar))
+            #expect(barView.mouseDownCanMoveWindow, "\(type(of: barView)) takes the title bar")
+            #expect(!(barView is WKWebView))
+            // Below the bar, the page takes the press.
+            let inPage = NSPoint(x: content.bounds.midX, y: content.bounds.maxY - titleBar - 20)
+            let pageView = try #require(content.hitTest(inPage))
+            #expect(pageView === main.host.webView || pageView.isDescendant(of: main.host.webView))
+        }
+
         @Test func aSheetIsAModalDialogThatEscapeCloses() async throws {
             let app = DesktopApplication(name: "Test", showsWindows: false, scene: SheetScene())
             let main = try #require(app.openInitialWindow())

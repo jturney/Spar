@@ -149,6 +149,8 @@
         package let groupID: String
         package let value: AnyHashable?
         private let groupTitle: String
+        /// The title bar's strip, above the web view, which moves the window.
+        private let titleBar = TitleBarStrip()
         /// What this window's views publish with `.focusedSceneValue`.
         package let focusedValues = FocusedValueStore()
         private weak var application: DesktopApplication?
@@ -193,6 +195,8 @@
             host.webView.frame = vibrancy.bounds
             host.webView.autoresizingMask = [.width, .height]
             vibrancy.addSubview(host.webView)
+            titleBar.autoresizingMask = [.width, .minYMargin]
+            vibrancy.addSubview(titleBar)
             window.contentView = vibrancy
             host.clearBackground()
             window.delegate = self
@@ -206,7 +210,7 @@
         }
 
         fileprivate func show(onScreen: Bool) {
-            host.setSafeAreaTop(window.frame.height - window.contentLayoutRect.height)
+            fitTitleBar()
             host.load()
             if onScreen {
                 window.makeKeyAndOrderFront(nil)
@@ -215,6 +219,14 @@
 
         package func close() {
             window.close()
+        }
+
+        /// Tells the page how tall the title bar is, and fits the strip that moves the window to
+        /// it.
+        private func fitTitleBar() {
+            let height = window.frame.height - window.contentLayoutRect.height
+            host.setSafeAreaTop(height)
+            titleBar.fit(height: height)
         }
 
         package func windowWillClose(_ notification: Notification) {
@@ -258,7 +270,7 @@
         }
 
         package func windowDidResize(_ notification: Notification) {
-            host.setSafeAreaTop(window.frame.height - window.contentLayoutRect.height)
+            fitTitleBar()
         }
 
         fileprivate func openPanel(types: [String], allowsMultiple: Bool) async -> [String] {
