@@ -123,7 +123,7 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
   The text is checked against the elevated color like a sheet's.
 - **Toolbar:** a row of at least `--spar-toolbar-height`, with `--spar-space-3` of padding along its sides, `--spar-space-2` between items, the background color and a `--spar-border-width` divider line below it.
   It is `position: sticky` at the top of its column and above the content (`z-index: 1`); a menu from it is in the top layer, above that.
-  In a sidebar column it takes the surface color, and on the desktop page it is clear, so the window's vibrancy shows.
+  In a sidebar column it takes the surface color, on the desktop page too, where the column itself is clear: content scrolls under a sticky bar and never shows through it.
   Its buttons are borderless, and an icon-only one is a `Label` with `.iconOnly`.
 - **Layout overlay:** pink outlines and highlight, decorative, and a label whose text and background are a contrast pair; pink so it can't be mistaken for the app's own colors.
 - **Sheets and alerts:** the elevated color, the large radius and the third shadow, over the page dimmed by `--spar-color-backdrop`, which is decorative like the divider.

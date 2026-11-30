@@ -76,6 +76,35 @@ test.describe("sticky in a padded column", () => {
     });
   }
 
+  test("a sticky bar over the sidebar is opaque and nothing shows through it", async ({ page }) => {
+    await open(page, "toolbar-split", { width: 720, height: 360 }, { desktop: true });
+    const scroller = page.locator(".spar-split-sidebar");
+    await scroller.evaluate((element) => {
+      element.scrollTop = 300;
+    });
+    await frames(page);
+    const colors = await page.evaluate(() => {
+      const bar = document.querySelector(".spar-split-sidebar .spar-toolbar") as HTMLElement;
+      const probe = document.createElement("div");
+      probe.style.backgroundColor = "var(--spar-color-surface)";
+      document.body.append(probe);
+      const surface = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return { bar: getComputedStyle(bar).backgroundColor, surface };
+    });
+    // The desktop sidebar is clear, so the bar takes the surface color, fully opaque.
+    expect(colors.bar).toBe(colors.surface);
+    expect(colors.bar).toMatch(/^rgb\(/);
+    // With the browser's styling the column has that same color, so the bar matches it.
+    await open(page, "toolbar-split", { width: 720, height: 360 });
+    const match = await page.evaluate(() => {
+      const column = document.querySelector(".spar-split-sidebar") as HTMLElement;
+      const bar = column.querySelector(".spar-toolbar") as HTMLElement;
+      return [getComputedStyle(bar).backgroundColor, getComputedStyle(column).backgroundColor];
+    });
+    expect(match[0]).toBe(match[1]);
+  });
+
   test("the bar is at the top of the column when the page has no safe area", async ({ page }) => {
     await open(page, "toolbar-split", { width: 720, height: 360 });
     const scroller = page.locator(".spar-split-detail");
@@ -110,6 +139,15 @@ for (const scheme of ["light", "dark"] as const) {
       });
       await frames(page);
       await expect(page.locator("#root")).toHaveScreenshot(`toolbar-scrolled-${scheme}.png`);
+    });
+
+    test("the sidebar scrolled under its bar, with the desktop page's styling", async ({ page }) => {
+      await open(page, "toolbar-split", { width: 720, height: 360 }, { desktop: true });
+      await page.locator(".spar-split-sidebar").evaluate((element) => {
+        element.scrollTop = 300;
+      });
+      await frames(page);
+      await expect(page.locator("#root")).toHaveScreenshot(`toolbar-sidebar-desktop-${scheme}.png`);
     });
 
     test("keyboard focus on a toolbar button", async ({ page }) => {

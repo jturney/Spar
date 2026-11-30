@@ -26,9 +26,14 @@ html:has(.spar-split) body,
   padding-top: 0;
 }
 
-.spar-split > .spar-split-sidebar,
-.spar-split > .spar-split-sidebar .spar-toolbar {
+.spar-split > .spar-split-sidebar {
   background-color: transparent;
+}
+
+/* A toolbar in the clear sidebar keeps the surface color: content scrolls under the bar, and
+   must never show through its title and buttons. */
+.spar-split > .spar-split-sidebar .spar-toolbar {
+  background-color: var(--spar-color-surface);
 }
 
 .spar-split > .spar-split-sidebar,
