@@ -18,18 +18,30 @@ var NumberFormat = class {
     this.style = style;
     const locale = Intl.NumberFormat.supportedLocalesOf([style.locale]).length > 0 ? style.locale : "en-US";
     const base = { numberingSystem: "latn" };
-    const full = style.style === "currency" ? new Intl.NumberFormat(locale, { ...base, style: "currency", currency: style.currency ?? "USD" }) : new Intl.NumberFormat(locale, { ...base, style: "percent" });
+    const full = style.style === "currency" ? new Intl.NumberFormat(locale, { ...base, style: "currency", currency: style.currency ?? "USD" }) : new Intl.NumberFormat(locale, { ...base, style: style.style });
     this.decimal = full.formatToParts(1.5).find((part) => part.type === "decimal")?.value ?? ".";
-    this.maxFraction = style.style === "currency" ? full.resolvedOptions().maximumFractionDigits ?? 2 : style.percentDecimals ?? 2;
-    this.minFraction = style.style === "currency" ? this.maxFraction : 0;
-    this.grouping = new Intl.NumberFormat(locale, { ...base, maximumFractionDigits: 0 });
+    if (style.style === "currency") {
+      this.maxFraction = full.resolvedOptions().maximumFractionDigits ?? 2;
+      this.minFraction = this.maxFraction;
+    } else if (style.style === "decimal") {
+      this.maxFraction = Math.max(0, style.decimals ?? 0);
+      this.minFraction = Math.min(Math.max(0, style.minDecimals ?? 0), this.maxFraction);
+    } else {
+      this.maxFraction = style.percentDecimals ?? 2;
+      this.minFraction = 0;
+    }
+    this.grouping = new Intl.NumberFormat(locale, {
+      ...base,
+      maximumFractionDigits: 0,
+      useGrouping: style.style === "decimal" ? style.grouping !== false : true
+    });
     this.template = style.style === "currency" ? new Intl.NumberFormat(locale, {
       ...base,
       style: "currency",
       currency: style.currency ?? "USD",
       minimumFractionDigits: 0,
       maximumFractionDigits: 0
-    }) : new Intl.NumberFormat(locale, { ...base, style: "percent", maximumFractionDigits: 0 });
+    }) : new Intl.NumberFormat(locale, { ...base, style: style.style, maximumFractionDigits: 0 });
   }
   /** Whether a character in the formatted text is one the user typed: a digit, decimal or minus. */
   isSignificant(character) {
@@ -62,7 +74,7 @@ var NumberFormat = class {
       return typed.negative ? this.minusSign() : "";
     }
     const grouped = this.grouping.formatToParts(BigInt(typed.integer === "" ? "0" : typed.integer)).filter((part) => part.type === "integer" || part.type === "group").map((part) => part.value).join("");
-    const unit = this.style.style === "currency" ? 1 : 0.01;
+    const unit = this.style.style === "percent" ? 0.01 : 1;
     let text = "";
     for (const part of this.template.formatToParts(typed.negative ? -unit : unit)) {
       if (part.type === "integer") {
@@ -101,17 +113,14 @@ var NumberFormat = class {
   }
   /**
    * A value as it shows once the user is done with the field: a currency with all its minor
-   * units, a percent without trailing zeros.
+   * units, a decimal with at least its minimum digits, a percent without trailing zeros.
    */
   finish(typed) {
     if (typed.integer === "" && typed.fraction === null) {
       return EMPTY;
     }
     const integer = typed.integer === "" ? "0" : typed.integer;
-    if (this.minFraction > 0) {
-      return { ...typed, integer, fraction: (typed.fraction ?? "").padEnd(this.minFraction, "0") };
-    }
-    const fraction = (typed.fraction ?? "").replace(/0+$/, "");
+    const fraction = (typed.fraction ?? "").replace(/0+$/, "").padEnd(this.minFraction, "0");
     return { ...typed, integer, fraction: fraction === "" ? null : fraction };
   }
   /**
@@ -162,6 +171,22 @@ function shiftDecimal(value, places) {
   const whole = digits.slice(0, point).replace(/^0+(?=\d)/, "") || "0";
   const rest = digits.slice(point).replace(/0+$/, "");
   return rest === "" ? whole : `${whole}.${rest}`;
+}
+function addDecimals(left, right) {
+  const [leftInteger = "0", leftFraction = ""] = left.replace("-", "").split(".");
+  const [rightInteger = "0", rightFraction = ""] = right.replace("-", "").split(".");
+  const places = Math.max(leftFraction.length, rightFraction.length);
+  const scaled = (negative2, integer2, fraction2) => {
+    const magnitude = BigInt((integer2 || "0") + fraction2.padEnd(places, "0"));
+    return negative2 ? -magnitude : magnitude;
+  };
+  const sum = scaled(left.startsWith("-"), leftInteger, leftFraction) + scaled(right.startsWith("-"), rightInteger, rightFraction);
+  const negative = sum < 0n;
+  const digits = (negative ? -sum : sum).toString().padStart(places + 1, "0");
+  const integer = digits.slice(0, digits.length - places);
+  const fraction = digits.slice(digits.length - places).replace(/0+$/, "");
+  const text = fraction === "" ? integer : `${integer}.${fraction}`;
+  return negative ? `-${text}` : text;
 }
 
 // src/locale.ts
@@ -233,7 +258,10 @@ var NumberField = class extends Field {
     "currency",
     "locale",
     "decimals",
-    "negative"
+    "negative",
+    "min-decimals",
+    "grouping",
+    "step"
   ];
   format;
   typed = EMPTY;
@@ -244,6 +272,7 @@ var NumberField = class extends Field {
     this.input.inputMode = "decimal";
     this.input.autocomplete = "off";
     this.input.addEventListener("beforeinput", (event) => this.deleteAcrossFormatting(event));
+    this.input.addEventListener("keydown", (event) => this.stepWithArrows(event));
     this.input.addEventListener("input", () => this.reformat());
     this.input.addEventListener("blur", () => this.show(this.numberFormat().finish(this.typed)));
   }
@@ -258,7 +287,7 @@ var NumberField = class extends Field {
     this.show(this.format.fromCanonical(String(value ?? "")));
   }
   attributeChangedCallback(name) {
-    if (name !== "label" && name !== "message") {
+    if (name !== "label" && name !== "message" && name !== "step") {
       const value = this.format === void 0 ? this.pending ?? "" : this.value;
       this.format = void 0;
       this.pending = value;
@@ -275,14 +304,41 @@ var NumberField = class extends Field {
     }
   }
   numberFormat() {
-    this.format ??= new NumberFormat({
-      style: this.getAttribute("format") === "percent" ? "percent" : "currency",
-      currency: this.getAttribute("currency") ?? "USD",
-      locale: localeOf(this),
-      percentDecimals: Number(this.getAttribute("decimals") ?? "2"),
-      allowsNegative: this.hasAttribute("negative")
-    });
+    if (this.format === void 0) {
+      const kind = this.getAttribute("format");
+      const style = kind === "percent" || kind === "decimal" ? kind : "currency";
+      const decimals = Number(this.getAttribute("decimals") ?? (style === "decimal" ? "0" : "2"));
+      this.format = new NumberFormat({
+        style,
+        currency: this.getAttribute("currency") ?? "USD",
+        locale: localeOf(this),
+        percentDecimals: decimals,
+        decimals,
+        minDecimals: Number(this.getAttribute("min-decimals") ?? "0"),
+        grouping: this.getAttribute("grouping") !== "false",
+        allowsNegative: this.hasAttribute("negative")
+      });
+      this.input.inputMode = style === "decimal" && this.format.maxFraction === 0 ? "numeric" : "decimal";
+    }
     return this.format;
+  }
+  /** Up and Down add and subtract the field's `step`, exactly, when it has one. */
+  stepWithArrows(event) {
+    const step = this.getAttribute("step");
+    const up = event.key === "ArrowUp";
+    if (step === null || !up && event.key !== "ArrowDown" || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    event.preventDefault();
+    const format = this.numberFormat();
+    const current = format.canonical(this.typed);
+    let next = addDecimals(current === "" ? "0" : current, up ? step : "-" + step.replace(/^-/, ""));
+    if (next.startsWith("-") && !this.hasAttribute("negative")) {
+      next = "0";
+    }
+    this.show(format.fromCanonical(next));
+    this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+    this.input.dispatchEvent(new Event("input", { bubbles: true }));
   }
   show(typed) {
     this.typed = typed;

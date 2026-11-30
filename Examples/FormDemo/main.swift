@@ -89,6 +89,8 @@ struct PlanForm: View {
     @State private var monthly: Decimal?
     @State private var rate: Decimal?
     @State private var start: CalendarDate?
+    @State private var years: Int?
+    @State private var growth: Decimal?
     @State private var isValid = false
     @State private var triedToSave = false
     @State private var saved: String?
@@ -103,6 +105,10 @@ struct PlanForm: View {
                     .validate { ($0 ?? 0) > 1 ? "At most 100%" : nil }
                 DateField("Start date", value: $start)
                     .validate { $0 == nil ? "Pick a start date" : nil }
+                NumberField("Years to save", value: $years, in: 1...50).step(1)
+                    .validate { ($0 ?? 1) > 40 ? "Plans over 40 years need a review" : nil }
+                NumberField("Yearly growth factor", value: $growth, in: 0...10)
+                    .decimals(1...3).step(Decimal(string: "0.25") ?? 1)
             }
             Button("Save plan") {
                 if isValid, let start {

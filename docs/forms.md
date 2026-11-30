@@ -1,6 +1,6 @@
 # Forms
 
-`SparForms` is a plugin module (`docs/plugins.md`): currency, percent and date fields, and forms that validate them.
+`SparForms` is a plugin module (`docs/plugins.md`): currency, percent, number and date fields, and forms that validate them.
 An app imports `SparForms` and lists the plugin in `App.plugins`:
 
 ```swift
@@ -23,6 +23,7 @@ Form(isValid: $canSave, showsAllMessages: triedToSave) {
     PercentField("Savings rate", value: $rate)
         .validate { ($0 ?? 0) > 1 ? "At most 100%" : nil }
     DateField("Start date", value: $start)
+    NumberField("Years to save", value: $years, in: 1...50).step(1)
 }
 ```
 
@@ -30,6 +31,7 @@ Form(isValid: $canSave, showsAllMessages: triedToSave) {
 | --- | --- | --- |
 | `CurrencyField` | `Decimal?` | The amount in the currency's format: `$12,500.50`, `12.500,50 €`, `￥12,500` |
 | `PercentField` | `Decimal?`, the fraction: `0.0525` | The percentage: `5.25%` |
+| `NumberField` | `Int?`, `Int64?` or `Decimal?` | A plain number: `12,500.5` |
 | `DateField` | `CalendarDate?` | The browser's date picker |
 
 - Values are exact: `Decimal` is Foundation's, never `Double`, and `nil` means the field is empty.
@@ -39,6 +41,31 @@ Form(isValid: $canSave, showsAllMessages: triedToSave) {
 - Negative values are refused unless the field says `.allowsNegative()`.
 - `CalendarDate` is a day on the calendar, with no time and no time zone, so it can't move a day when read elsewhere.
   It's written `YYYY-MM-DD` in JSON and in the date input.
+
+## Number fields
+
+`NumberField(_:value:in:)` is for a number that is not money or a percentage: a count, a weight, an offset.
+Its value is `Int`, `Int64` or `Decimal`, which conform to `NumberFieldValue`; `Double` does not, so the value is always exact.
+The types conform through `NumericTextConvertible`, the protocol `Slider` and `Stepper` take their values through, so a number is read from and written to the page as plain decimal text and never passes through a `Double`.
+
+```swift
+NumberField("Quantity", value: $quantity, in: 1...99)
+NumberField("Weight", value: $weight, in: 0...500).decimals(1...3).step(0.5).grouping(false)
+```
+
+- `in:` bounds the value.
+  The field does not refuse what the user types, since `5` on the way to `50` is below a minimum of 10; when the user leaves the field, Swift brings a value outside the range to the nearest bound and sends the bound back to the page.
+  The clamp is in Swift, so it holds in headless tests, and the page's echo guard applies as for any value the app changes.
+- Negative numbers follow the range: a lower bound of zero or more leaves out the minus key, and any other range, or none, allows it.
+  There is no `allowsNegative()` here, because a second switch could contradict the range.
+- `.decimals(_:)` takes the most digits the user may type and the fewest a finished value shows, so `2...2` always shows cents and the default `0...2` shows `1.5` and `1.25`.
+  Whole-number types take no decimals and ignore it, and their input asks for the digits keypad.
+- `.grouping(_:)` turns the locale's thousands separator on, the default, or off.
+- `.step(_:)` makes the Up and Down keys add and subtract the step, exactly, in the page.
+  It draws no buttons: a `Stepper` beside the field gives those.
+- Units and compact notation are not offered; a unit is a `Text` beside the field.
+- `.validate` and the form's validity work as for the other fields.
+- A number too large for `Int` reads as empty.
 
 ## Secrets
 
@@ -88,5 +115,9 @@ A field formats and parses for the user's locale: in the browser, the page's lan
 
 ## The renderer
 
-`Renderer/src/plugins/forms.ts` defines the elements `forms/number` (currency and percent) and `forms/date`, each a label, an input and a message built inside the element.
+`Renderer/src/plugins/forms.ts` defines the elements `forms/number` (currency, percent and decimal) and `forms/date`, each a label, an input and a message built inside the element.
+A number field is the `forms/number` element with `format="decimal"`.
+Its attributes are `decimals` (the most digits), `min-decimals`, `grouping` (`"false"` to turn it off), `step` (plain decimal text; arrow keys step only when it is present) and `negative`, beside `label`, `message` and `locale`.
+It is a text input, not `type="number"`, whose parsing and display ignore the locale.
+`aria-valuemin` and `aria-valuemax` are not valid on a text box, so a range is stated to the user only through `.validate`.
 The formatting rules are in `Renderer/src/forms/number-format.ts`, tested on their own in `Renderer/test/forms.test.ts`; the FormDemo browser tests type into real fields in both engines.

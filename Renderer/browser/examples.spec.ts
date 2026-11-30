@@ -593,6 +593,8 @@ test("FormDemo: messages appear once a field is left, or all of them on Save, an
   // Pressing Save takes the focus from the date field, so its message appears as the button is
   // pressed; the message has its line already, so nothing moves and the click lands.
   const save = page.getByRole("button", { name: "Save plan" });
+  // The plan is long enough that the button starts below the fold; scroll first so the click doesn't.
+  await save.scrollIntoViewIfNeeded();
   const where = await save.boundingBox();
   await save.click();
   expect(await save.boundingBox()).toEqual(where);
@@ -608,6 +610,88 @@ test("FormDemo: messages appear once a field is left, or all of them on Save, an
   await expect(amount).not.toHaveAttribute("aria-describedby");
   await page.getByRole("button", { name: "Save plan" }).click();
   await expect(page.getByText("Plan saved, starting 2026-01-01")).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: a number field keeps the bounds for when you leave, and steps with the arrows", async ({
+  page,
+}) => {
+  const problems = await open(page, "FormDemo", "Hello!");
+  const years = page.getByLabel("Years to save");
+  await expect(years).toHaveAttribute("inputmode", "numeric");
+  await years.click();
+  await page.keyboard.type("60");
+  await expect(years).toHaveValue("60");
+  await page.keyboard.press("Tab");
+  // Swift brings 60 to the range's top once the field is left.
+  await expect(years).toHaveValue("50");
+  await expect(years).toHaveAccessibleDescription("Plans over 40 years need a review");
+
+  // Whole numbers take no decimal separator, and Up and Down step by one.
+  await years.fill("");
+  await years.click();
+  await page.keyboard.type("1.2");
+  await expect(years).toHaveValue("12");
+  await page.keyboard.press("ArrowUp");
+  await expect(years).toHaveValue("13");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(years).toHaveValue("11");
+  await expect(years).not.toHaveAttribute("aria-invalid");
+
+  // The range starts above zero, so there is no minus key.
+  await years.fill("");
+  await years.click();
+  await page.keyboard.type("-5");
+  await expect(years).toHaveValue("5");
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: a decimal number field shows its fewest digits when finished, and steps exactly", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Hello!");
+  const growth = page.getByLabel("Yearly growth factor");
+  await expect(growth).toHaveAttribute("inputmode", "decimal");
+  await growth.click();
+  await page.keyboard.type("1.2345");
+  expect(await withCaret(growth)).toBe("1.234|");
+  await page.keyboard.press("Tab");
+  await expect(growth).toHaveValue("1.234");
+
+  await growth.fill("2");
+  await page.keyboard.press("Tab");
+  await expect(growth).toHaveValue("2.0");
+
+  // The step is a quarter, added exactly.
+  await growth.click();
+  await page.keyboard.press("ArrowUp");
+  await expect(growth).toHaveValue("2.25");
+  await page.keyboard.press("ArrowUp");
+  await expect(growth).toHaveValue("2.5");
+
+  // 11 is over the range's top, so leaving brings it to 10.
+  await growth.fill("11");
+  await page.keyboard.press("Tab");
+  await expect(growth).toHaveValue("10.0");
+
+  // The range starts at zero: the minus key is left out, and a step down stops there.
+  await growth.fill("0.1");
+  await growth.click();
+  await page.keyboard.press("ArrowDown");
+  await expect(growth).toHaveValue("0.0");
+  await page.keyboard.press("ArrowDown");
+  await expect(growth).toHaveValue("0.0");
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: a number field's message sits in its line", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Hello!");
+  const years = page.getByLabel("Years to save");
+  await years.fill("45");
+  await page.keyboard.press("Tab");
+  await expect(years).toHaveAttribute("aria-invalid", "true");
+  const field = page.locator("spar-forms-number").filter({ has: years });
+  await field.scrollIntoViewIfNeeded();
+  await expect(field).toHaveScreenshot("number-field-message.png");
   expect(problems).toEqual([]);
 });
 

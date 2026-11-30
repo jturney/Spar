@@ -246,7 +246,7 @@ final class EchoGuard<Value: Equatable> {
     }
 }
 
-/// A currency or percent field's element.
+/// A currency, percent or decimal field's element.
 struct NumberInput: PluginElement {
     static let kind = "forms/number"
     let format: String
@@ -257,10 +257,19 @@ struct NumberInput: PluginElement {
     let locale: String?
     let message: String?
     let allowsNegative: Bool
+    /// A decimal field's fewest fraction digits, shown once the value is finished.
+    var minDecimals: Int?
+    /// Whether a decimal field groups thousands; `nil` for the other formats.
+    var grouping: Bool?
+    /// The canonical step of a decimal field's Up and Down keys.
+    var step: String?
     let onInput: @MainActor (String) -> Void
     let onLeave: @MainActor () -> Void
 
     func describe(into element: inout PluginElementDescription) {
+        element.attributes["min-decimals"] = minDecimals.map { .int($0) } ?? .null
+        element.attributes["grouping"] = grouping.map { .string($0 ? "true" : "false") } ?? .null
+        element.attributes["step"] = step.map { .string($0) } ?? .null
         element.attributes["format"] = .string(format)
         element.attributes["currency"] = currency.map { .string($0) } ?? .null
         element.attributes["decimals"] = decimals.map { .int($0) } ?? .null

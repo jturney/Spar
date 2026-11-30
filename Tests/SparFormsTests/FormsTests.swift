@@ -193,3 +193,158 @@ private struct OptionalField: View {
         }
     }
 }
+
+/// What a test's number fields hold, read and changed from outside them.
+@MainActor
+@Observable
+private final class Quantities {
+    var count: Int?
+    var weight: Decimal?
+    var offset: Int?
+    var isValid = false
+}
+
+private struct QuantityForm: View {
+    @Bindable var quantities: Quantities
+
+    var body: some View {
+        Form(isValid: $quantities.isValid) {
+            NumberField("Quantity", value: $quantities.count, in: 10...99)
+                .validate { $0 == nil ? "Enter a quantity" : nil }
+            NumberField("Weight", value: $quantities.weight, in: 0...500)
+                .decimals(1...3).step(Decimal(string: "0.5") ?? 1).grouping(false)
+            NumberField("Offset", value: $quantities.offset)
+        }
+    }
+}
+
+@MainActor
+@Suite struct NumberFieldTests {
+    private func mounted(_ quantities: Quantities) throws -> HeadlessHost {
+        let host = HeadlessHost(plugins: [FormsPlugin.self])
+        try host.mount(QuantityForm(quantities: quantities))
+        return host
+    }
+
+    private func fields(_ host: HeadlessHost) -> [HeadlessNode] {
+        host.findAll { $0.kind == "forms/number" }
+    }
+
+    @Test func aNumberFieldIsTheNumberElementInTheDecimalFormat() throws {
+        let host = try mounted(Quantities())
+        let fields = fields(host)
+        #expect(fields.count == 3)
+        #expect(fields[0].attributes["format"] == .string("decimal"))
+        #expect(fields[0].attributes["label"] == .string("Quantity"))
+        // Whole numbers take no decimals; a range from above zero leaves out the minus key.
+        #expect(fields[0].attributes["decimals"] == .int(0))
+        #expect(fields[0].attributes["min-decimals"] == .int(0))
+        #expect(fields[0].attributes["negative"] == .bool(false))
+        #expect(fields[0].attributes["grouping"] == .string("true"))
+        #expect(fields[0].attributes["step"] == nil)
+        #expect(fields[1].attributes["decimals"] == .int(3))
+        #expect(fields[1].attributes["min-decimals"] == .int(1))
+        #expect(fields[1].attributes["grouping"] == .string("false"))
+        #expect(fields[1].attributes["step"] == .string("0.5"))
+        #expect(fields[1].attributes["negative"] == .bool(false))
+        // No range: negatives are allowed.
+        #expect(fields[2].attributes["negative"] == .bool(true))
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func aRangeThatReachesBelowZeroAllowsNegatives() throws {
+        struct Signed: View {
+            @State var value: Decimal?
+            var body: some View { NumberField("Delta", value: $value, in: -5...5) }
+        }
+        let host = HeadlessHost(plugins: [FormsPlugin.self])
+        try host.mount(Signed())
+        let field = try #require(fields(host).first)
+        #expect(field.attributes["negative"] == .bool(true))
+    }
+
+    @Test func typedValuesAreExactAndParsedByType() throws {
+        let quantities = Quantities()
+        let host = try mounted(quantities)
+        try host.send(EventPayload(kind: "input", value: "42"), to: fields(host)[0])
+        #expect(quantities.count == 42)
+        try host.send(EventPayload(kind: "input", value: "12500.125"), to: fields(host)[1])
+        #expect(quantities.weight.map { "\($0)" } == "12500.125")
+        try host.send(EventPayload(kind: "input", value: "-7"), to: fields(host)[2])
+        #expect(quantities.offset == -7)
+        try host.send(EventPayload(kind: "input", value: ""), to: fields(host)[0])
+        #expect(quantities.count == nil)
+    }
+
+    @Test func aWholeNumberFieldRefusesText() throws {
+        let quantities = Quantities()
+        let host = try mounted(quantities)
+        try host.send(EventPayload(kind: "input", value: "4"), to: fields(host)[0])
+        try host.send(EventPayload(kind: "input", value: "4.5"), to: fields(host)[0])
+        #expect(quantities.count == nil)
+    }
+
+    @Test func theBoundsDontClampWhileTypingButOnLeaving() async throws {
+        let quantities = Quantities()
+        let host = try mounted(quantities)
+        try host.send(EventPayload(kind: "input", value: "5"), to: fields(host)[0])
+        try await host.settle()
+        #expect(quantities.count == 5, "5 is on the way to 50")
+        #expect(fields(host)[0].attributes[".value"] == .string(""), "typing is not echoed")
+        try host.send(EventPayload(kind: "focusout"), to: fields(host)[0])
+        try await host.settle()
+        #expect(quantities.count == 10)
+        #expect(fields(host)[0].attributes[".value"] == .string("10"), "the clamped value is sent")
+
+        try host.send(EventPayload(kind: "input", value: "500.25"), to: fields(host)[1])
+        try host.send(EventPayload(kind: "focusout"), to: fields(host)[1])
+        try await host.settle()
+        #expect(quantities.weight == Decimal(500))
+        #expect(fields(host)[1].attributes[".value"] == .string("500"))
+    }
+
+    @Test func aValueInsideTheRangeIsLeftAlone() async throws {
+        let quantities = Quantities()
+        let host = try mounted(quantities)
+        try host.send(EventPayload(kind: "input", value: "55"), to: fields(host)[0])
+        try host.send(EventPayload(kind: "focusout"), to: fields(host)[0])
+        try await host.settle()
+        #expect(quantities.count == 55)
+        #expect(fields(host)[0].attributes[".value"] == .string(""))
+    }
+
+    @Test func aValueTheAppSetsIsSentToThePage() async throws {
+        let quantities = Quantities()
+        let host = try mounted(quantities)
+        try host.send(EventPayload(kind: "input", value: "42"), to: fields(host)[0])
+        quantities.count = 17
+        quantities.weight = Decimal(string: "1234.5")
+        try await host.settle()
+        #expect(fields(host)[0].attributes[".value"] == .string("17"))
+        #expect(fields(host)[1].attributes[".value"] == .string("1234.5"))
+    }
+
+    @Test func theFormIsValidWhileEveryRulePasses() async throws {
+        let quantities = Quantities()
+        let host = try mounted(quantities)
+        try await host.settle()
+        #expect(quantities.isValid == false)
+        try host.send(EventPayload(kind: "input", value: "20"), to: fields(host)[0])
+        try await host.settle()
+        #expect(quantities.isValid == true)
+        try host.send(EventPayload(kind: "input", value: ""), to: fields(host)[0])
+        try await host.settle()
+        #expect(quantities.isValid == false)
+    }
+
+    @Test func aStepThatIsntPositiveIsIgnored() throws {
+        struct Stepped: View {
+            @State var value: Int?
+            var body: some View { NumberField("Count", value: $value).step(0) }
+        }
+        let host = HeadlessHost(plugins: [FormsPlugin.self])
+        try host.mount(Stepped())
+        let field = try #require(fields(host).first)
+        #expect(field.attributes["step"] == nil)
+    }
+}

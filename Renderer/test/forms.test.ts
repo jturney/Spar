@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { NumberFormat, shiftDecimal } from "../src/forms/number-format.ts";
+import { addDecimals, NumberFormat, shiftDecimal } from "../src/forms/number-format.ts";
 
 const usd = new NumberFormat({ style: "currency", currency: "USD", locale: "en-US" });
 const eur = new NumberFormat({ style: "currency", currency: "EUR", locale: "de-DE" });
@@ -96,5 +96,94 @@ describe("number fields: formatting as you type", () => {
     assert.equal(shiftDecimal("1", 2), "100");
     assert.equal(shiftDecimal("0.1", -2), "0.001");
     assert.equal(shiftDecimal("12345678901234567890.123", 2), "1234567890123456789012.3");
+  });
+});
+
+const count = new NumberFormat({ style: "decimal", locale: "en-US", decimals: 0 });
+const weight = new NumberFormat({
+  style: "decimal", locale: "en-US", decimals: 3, minDecimals: 1, allowsNegative: true,
+});
+const plain = new NumberFormat({ style: "decimal", locale: "en-US", decimals: 2, grouping: false });
+const german = new NumberFormat({ style: "decimal", locale: "de-DE", decimals: 2, minDecimals: 2 });
+const swiss = new NumberFormat({ style: "decimal", locale: "de-CH", decimals: 2 });
+const indian = new NumberFormat({ style: "decimal", locale: "en-IN", decimals: 0 });
+
+describe("number fields: the decimal style", () => {
+  test("groups its digits and has no symbol", () => {
+    assert.equal(shown(type(weight, "12500.5")), "12,500.5|");
+    assert.equal(weight.canonical(weight.parse("12,500.5")), "12500.5");
+    assert.equal(shown(type(count, "1234567")), "1,234,567|");
+  });
+
+  test("a field of whole numbers takes no decimal separator", () => {
+    assert.equal(count.maxFraction, 0);
+    assert.equal(shown(type(count, "12.5")), "125|");
+    assert.equal(count.canonical(count.parse("1,234")), "1234");
+  });
+
+  test("a field's most decimals are kept and the rest dropped", () => {
+    assert.equal(shown(type(weight, "1.23456")), "1.234|");
+  });
+
+  test("grouping can be turned off", () => {
+    assert.equal(shown(type(plain, "12500.5")), "12500.5|");
+    assert.equal(plain.canonical(plain.parse("12500.5")), "12500.5");
+  });
+
+  test("the fewest decimals show once the value is finished, and not before", () => {
+    assert.equal(weight.display(weight.parse("12")), "12");
+    assert.equal(weight.display(weight.finish(weight.parse("12"))), "12.0");
+    assert.equal(weight.display(weight.fromCanonical("7")), "7.0");
+    assert.equal(weight.display(weight.fromCanonical("7.1250")), "7.125");
+    assert.equal(weight.display(weight.fromCanonical("")), "");
+    assert.equal(german.display(german.fromCanonical("1234.5")), "1.234,50");
+    // Past the minimum, trailing zeros go.
+    assert.equal(weight.display(weight.finish(weight.parse("1.500"))), "1.5");
+  });
+
+  test("negatives follow what the field allows", () => {
+    assert.equal(shown(type(weight, "-12")), "-12|");
+    assert.equal(weight.canonical(weight.parse("-12.5")), "-12.5");
+    assert.equal(weight.display(weight.fromCanonical("-0.5")), "-0.5");
+    assert.equal(shown(type(count, "-12")), "12|");
+    assert.equal(count.display(count.fromCanonical("-12")), "12");
+  });
+
+  test("locales use their own separators", () => {
+    assert.equal(shown(type(german, "12500,5")), "12.500,5|");
+    assert.equal(german.canonical(german.parse("12.500,5")), "12500.5");
+    assert.equal(swiss.display(swiss.parse("12500.5")), swiss.display(swiss.parse(swiss.display(swiss.parse("12500.5")))));
+    assert.equal(swiss.canonical(swiss.parse(swiss.display(swiss.fromCanonical("12500.5")))), "12500.5");
+    assert.equal(indian.canonical(indian.parse("12,34,567")), "1234567");
+    assert.equal(indian.display(indian.parse("1234567")), "12,34,567");
+  });
+
+  test("the caret stays after the digit typed in the middle", () => {
+    // "12,|500" with a 9 typed at the caret.
+    assert.equal(shown(count.reformat("12,9500", 4)), "129|,500");
+  });
+
+  test("a lone decimal separator shows a zero before it", () => {
+    assert.equal(shown(type(weight, ".5")), "0.5|");
+  });
+});
+
+describe("number fields: stepping", () => {
+  test("decimals add exactly", () => {
+    assert.equal(addDecimals("0.1", "0.2"), "0.3");
+    assert.equal(addDecimals("1.1", "2.25"), "3.35");
+    assert.equal(addDecimals("12500", "0.5"), "12500.5");
+    assert.equal(addDecimals("5", "-1"), "4");
+  });
+
+  test("a sum can cross zero or end on it", () => {
+    assert.equal(addDecimals("0.5", "-1"), "-0.5");
+    assert.equal(addDecimals("-0.5", "0.5"), "0");
+    assert.equal(addDecimals("-0.25", "-0.5"), "-0.75");
+    assert.equal(addDecimals("0", "-0.5"), "-0.5");
+  });
+
+  test("a value past a number's safe range stays exact", () => {
+    assert.equal(addDecimals("12345678901234567890.123", "1"), "12345678901234567891.123");
   });
 });

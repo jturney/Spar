@@ -1,5 +1,5 @@
 /**
- * The Forms plugin's renderer: currency, percent and date fields.
+ * The Forms plugin's renderer: currency, percent, number and date fields.
  *
  * Each field is a label, an input and a message, built inside the plugin element, with the
  * message tied to the input for assistive technology. Number fields format as the user types,
@@ -7,7 +7,7 @@
  * value Swift parses, and Swift sets it only when the app changes the value. `docs/forms.md`
  * describes the fields.
  */
-import { EMPTY, NumberFormat, type Typed } from "../forms/number-format.ts";
+import { addDecimals, EMPTY, NumberFormat, type Typed } from "../forms/number-format.ts";
 import { localeOf } from "../locale.ts";
 import { SparElement } from "../plugin.ts";
 
@@ -66,13 +66,17 @@ abstract class Field extends SparElement {
 }
 
 /**
- * A currency or percent field (`forms/number`). Attributes: `label`, `message`, `format`
- * (`currency` or `percent`), `currency` (an ISO 4217 code), `locale`, `decimals` (a percent's),
- * and `negative` (whether negatives are allowed). Property: `value`.
+ * A currency, percent or number field (`forms/number`). Attributes: `label`, `message`, `format`
+ * (`currency`, `percent` or `decimal`), `currency` (an ISO 4217 code), `locale`, `decimals` (a
+ * percent's, or a decimal's most), `negative` (whether negatives are allowed), and for a
+ * decimal `min-decimals` (the fewest digits a finished value shows), `grouping` (`false` for no
+ * thousands separators) and `step` (what the Up and Down keys add, as plain decimal text).
+ * Property: `value`.
  */
 class NumberField extends Field {
   static override readonly observedAttributes = [
     ...Field.observedAttributes, "format", "currency", "locale", "decimals", "negative",
+    "min-decimals", "grouping", "step",
   ];
   private format: NumberFormat | undefined;
   private typed: Typed = EMPTY;
@@ -84,6 +88,7 @@ class NumberField extends Field {
     this.input.inputMode = "decimal";
     this.input.autocomplete = "off";
     this.input.addEventListener("beforeinput", (event) => this.deleteAcrossFormatting(event));
+    this.input.addEventListener("keydown", (event) => this.stepWithArrows(event));
     // Runs before the renderer's listener on this element hears the same event, so Swift
     // gets the value as reformatted.
     this.input.addEventListener("input", () => this.reformat());
@@ -103,7 +108,7 @@ class NumberField extends Field {
   }
 
   override attributeChangedCallback(name?: string): void {
-    if (name !== "label" && name !== "message") {
+    if (name !== "label" && name !== "message" && name !== "step") {
       // A new format: keep the value, shown the new way.
       const value = this.format === undefined ? (this.pending ?? "") : this.value;
       this.format = undefined;
@@ -123,14 +128,43 @@ class NumberField extends Field {
   }
 
   private numberFormat(): NumberFormat {
-    this.format ??= new NumberFormat({
-      style: this.getAttribute("format") === "percent" ? "percent" : "currency",
-      currency: this.getAttribute("currency") ?? "USD",
-      locale: localeOf(this),
-      percentDecimals: Number(this.getAttribute("decimals") ?? "2"),
-      allowsNegative: this.hasAttribute("negative"),
-    });
+    if (this.format === undefined) {
+      const kind = this.getAttribute("format");
+      const style = kind === "percent" || kind === "decimal" ? kind : "currency";
+      const decimals = Number(this.getAttribute("decimals") ?? (style === "decimal" ? "0" : "2"));
+      this.format = new NumberFormat({
+        style,
+        currency: this.getAttribute("currency") ?? "USD",
+        locale: localeOf(this),
+        percentDecimals: decimals,
+        decimals,
+        minDecimals: Number(this.getAttribute("min-decimals") ?? "0"),
+        grouping: this.getAttribute("grouping") !== "false",
+        allowsNegative: this.hasAttribute("negative"),
+      });
+      // Whole numbers get the digits keypad; fractions need a decimal separator.
+      this.input.inputMode = style === "decimal" && this.format.maxFraction === 0 ? "numeric" : "decimal";
+    }
     return this.format;
+  }
+
+  /** Up and Down add and subtract the field's `step`, exactly, when it has one. */
+  private stepWithArrows(event: KeyboardEvent): void {
+    const step = this.getAttribute("step");
+    const up = event.key === "ArrowUp";
+    if (step === null || (!up && event.key !== "ArrowDown") || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    event.preventDefault();
+    const format = this.numberFormat();
+    const current = format.canonical(this.typed);
+    let next = addDecimals(current === "" ? "0" : current, up ? step : "-" + step.replace(/^-/, ""));
+    if (next.startsWith("-") && !this.hasAttribute("negative")) {
+      next = "0";
+    }
+    this.show(format.fromCanonical(next));
+    this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+    this.input.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
   private show(typed: Typed): void {

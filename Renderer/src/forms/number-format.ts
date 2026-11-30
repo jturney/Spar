@@ -1,5 +1,5 @@
 /**
- * Formatting as you type for the Forms plugin's number fields: currency and percent.
+ * Formatting as you type for the Forms plugin's number fields: currency, percent and plain decimal.
  *
  * A field's text is reduced to what the user typed, a `Typed` value: a sign, integer digits, and
  * fraction digits after a decimal separator. That's shown in the locale's format, with grouping,
@@ -20,9 +20,9 @@ export interface Typed {
 
 export const EMPTY: Typed = { negative: false, integer: "", fraction: null };
 
-/** How a field formats: a currency in a currency code, or a percent. */
+/** How a field formats: a currency in a currency code, a percent, or a plain decimal number. */
 export interface NumberStyle {
-  readonly style: "currency" | "percent";
+  readonly style: "currency" | "percent" | "decimal";
   /** The ISO 4217 code, for a currency. */
   readonly currency?: string;
   /** A BCP 47 locale. */
@@ -31,6 +31,12 @@ export interface NumberStyle {
   readonly percentDecimals?: number;
   /** Whether the value may be negative. */
   readonly allowsNegative?: boolean;
+  /** For a decimal, how many fraction digits it may have at most. */
+  readonly decimals?: number;
+  /** For a decimal, how many fraction digits a finished value shows at least. */
+  readonly minDecimals?: number;
+  /** For a decimal, whether thousands are grouped; on unless `false`. */
+  readonly grouping?: boolean;
 }
 
 const MINUS_SIGNS = new Set(["-", "−"]);
@@ -57,13 +63,23 @@ export class NumberFormat {
     const base = { numberingSystem: "latn" } as const;
     const full = style.style === "currency"
       ? new Intl.NumberFormat(locale, { ...base, style: "currency", currency: style.currency ?? "USD" })
-      : new Intl.NumberFormat(locale, { ...base, style: "percent" });
+      : new Intl.NumberFormat(locale, { ...base, style: style.style });
     this.decimal = full.formatToParts(1.5).find((part) => part.type === "decimal")?.value ?? ".";
-    this.maxFraction = style.style === "currency"
-      ? full.resolvedOptions().maximumFractionDigits ?? 2
-      : style.percentDecimals ?? 2;
-    this.minFraction = style.style === "currency" ? this.maxFraction : 0;
-    this.grouping = new Intl.NumberFormat(locale, { ...base, maximumFractionDigits: 0 });
+    if (style.style === "currency") {
+      this.maxFraction = full.resolvedOptions().maximumFractionDigits ?? 2;
+      this.minFraction = this.maxFraction;
+    } else if (style.style === "decimal") {
+      this.maxFraction = Math.max(0, style.decimals ?? 0);
+      this.minFraction = Math.min(Math.max(0, style.minDecimals ?? 0), this.maxFraction);
+    } else {
+      this.maxFraction = style.percentDecimals ?? 2;
+      this.minFraction = 0;
+    }
+    this.grouping = new Intl.NumberFormat(locale, {
+      ...base,
+      maximumFractionDigits: 0,
+      useGrouping: style.style === "decimal" ? style.grouping !== false : true,
+    });
     // The shape of a formatted value, with no fraction: where the symbol, sign and digits go.
     this.template = style.style === "currency"
       ? new Intl.NumberFormat(locale, {
@@ -73,7 +89,7 @@ export class NumberFormat {
         minimumFractionDigits: 0,
         maximumFractionDigits: 0,
       })
-      : new Intl.NumberFormat(locale, { ...base, style: "percent", maximumFractionDigits: 0 });
+      : new Intl.NumberFormat(locale, { ...base, style: style.style, maximumFractionDigits: 0 });
   }
 
   /** Whether a character in the formatted text is one the user typed: a digit, decimal or minus. */
@@ -113,7 +129,7 @@ export class NumberFormat {
       .filter((part) => part.type === "integer" || part.type === "group")
       .map((part) => part.value)
       .join("");
-    const unit = this.style.style === "currency" ? 1 : 0.01;
+    const unit = this.style.style === "percent" ? 0.01 : 1;
     let text = "";
     for (const part of this.template.formatToParts(typed.negative ? -unit : unit)) {
       if (part.type === "integer") {
@@ -155,17 +171,14 @@ export class NumberFormat {
 
   /**
    * A value as it shows once the user is done with the field: a currency with all its minor
-   * units, a percent without trailing zeros.
+   * units, a decimal with at least its minimum digits, a percent without trailing zeros.
    */
   finish(typed: Typed): Typed {
     if (typed.integer === "" && typed.fraction === null) {
       return EMPTY;
     }
     const integer = typed.integer === "" ? "0" : typed.integer;
-    if (this.minFraction > 0) {
-      return { ...typed, integer, fraction: (typed.fraction ?? "").padEnd(this.minFraction, "0") };
-    }
-    const fraction = (typed.fraction ?? "").replace(/0+$/, "");
+    const fraction = (typed.fraction ?? "").replace(/0+$/, "").padEnd(this.minFraction, "0");
     return { ...typed, integer, fraction: fraction === "" ? null : fraction };
   }
 
@@ -221,4 +234,23 @@ export function shiftDecimal(value: string, places: number): string {
   const whole = digits.slice(0, point).replace(/^0+(?=\d)/, "") || "0";
   const rest = digits.slice(point).replace(/0+$/, "");
   return rest === "" ? whole : `${whole}.${rest}`;
+}
+
+/** The sum of two plain decimals, exactly: `1.1` and `2.25` make `3.35`. */
+export function addDecimals(left: string, right: string): string {
+  const [leftInteger = "0", leftFraction = ""] = left.replace("-", "").split(".");
+  const [rightInteger = "0", rightFraction = ""] = right.replace("-", "").split(".");
+  const places = Math.max(leftFraction.length, rightFraction.length);
+  const scaled = (negative: boolean, integer: string, fraction: string): bigint => {
+    const magnitude = BigInt((integer || "0") + fraction.padEnd(places, "0"));
+    return negative ? -magnitude : magnitude;
+  };
+  const sum = scaled(left.startsWith("-"), leftInteger, leftFraction) +
+    scaled(right.startsWith("-"), rightInteger, rightFraction);
+  const negative = sum < 0n;
+  const digits = (negative ? -sum : sum).toString().padStart(places + 1, "0");
+  const integer = digits.slice(0, digits.length - places);
+  const fraction = digits.slice(digits.length - places).replace(/0+$/, "");
+  const text = fraction === "" ? integer : `${integer}.${fraction}`;
+  return negative ? `-${text}` : text;
 }
