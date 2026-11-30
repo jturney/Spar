@@ -144,7 +144,8 @@
             headers.add(name: "Referrer-Policy", value: "no-referrer")
             headers.add(
                 name: "Content-Security-Policy",
-                value: PageAssets.contentSecurityPolicy(host: request.headers.first(name: "Host")))
+                value: assets.asset(at: path)?.policy
+                    ?? PageAssets.contentSecurityPolicy(host: request.headers.first(name: "Host")))
             let keepAlive = request.isKeepAlive
             if !keepAlive {
                 headers.add(name: "Connection", value: "close")
@@ -171,13 +172,20 @@
         struct Asset: Sendable {
             let type: String
             let contents: ByteBuffer
+            /// The policy to serve it with, when it isn't the page's.
+            var policy: String? = nil
         }
 
         private let assets: [String: Asset]
 
+        /// The policy the app's images are served with. They are never navigated to, but one
+        /// opened as a document, as an SVG can be, is sandboxed and allowed nothing.
+        static let imagePolicy = PageServer.assetContentSecurityPolicy
+
         /// Reads the page, the server's renderer script, the stylesheets, the font and the plugin
-        /// renderers from SparNative's `Web` folder, with a list of the plugins.
-        init() throws {
+        /// renderers from SparNative's `Web` folder, with a list of the plugins, and the app's
+        /// images from its `Assets` folder, at `/assets/<name>`.
+        init(appAssets: AppAssets? = AppAssets.discover()) throws {
             guard let folder = WebAssets.folder else {
                 throw CocoaError(.fileNoSuchFile)
             }
@@ -213,6 +221,15 @@
                 #endif
                 try add("/plugins/\(file)", plugins.appendingPathComponent(file))
                 modules[String(file.dropLast(3))] = "/plugins/\(file)"
+            }
+            // Only plain image names whose files stay inside the folder, once links are followed,
+            // are listed, so a request can't be for anything else: the table is the whole set.
+            for name in appAssets?.names ?? [] {
+                guard let type = AppAssets.mediaType(of: name),
+                    let contents = appAssets?.contents(of: name)
+                else { continue }
+                assets["/assets/\(name)"] = Asset(
+                    type: type, contents: ByteBuffer(bytes: contents), policy: Self.imagePolicy)
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

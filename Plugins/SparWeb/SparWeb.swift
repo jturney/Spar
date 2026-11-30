@@ -48,12 +48,32 @@ struct SparWeb: CommandPlugin {
 
         let page = WebPage(
             product: product, module: app, release: release, logRenders: logRenders,
-            extensions: modules)
-        try page.write(to: output.standardizedFileURL, from: spar)
+            extensions: modules,
+            assets: try assetsFolder(of: product, in: context.package))
+        try page.write(
+            to: output.standardizedFileURL, from: spar, copyAssets: AssetFolder.copy)
         let kibibytes = (app.count + 512) / 1024
         print(
             "spar-web: \(product) built in \(output.standardizedFileURL.path) (\(kibibytes) KiB of Wasm)"
         )
+    }
+
+    /// The `Assets` folder of the product's executable target, if it has one: the app's images,
+    /// which the page serves beside itself at `assets/`.
+    private func assetsFolder(of product: String, in package: Package) throws -> URL? {
+        guard let item = package.products.first(where: { $0.name == product }) else { return nil }
+        for target in item.targets {
+            if let module = target as? SourceModuleTarget {
+                let folder = module.directoryURL.appending(component: "Assets")
+                var isFolder: ObjCBool = false
+                if FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder),
+                    isFolder.boolValue
+                {
+                    return folder
+                }
+            }
+        }
+        return nil
     }
 
     /// Compiles a product to Wasm and returns its module.

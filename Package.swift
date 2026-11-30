@@ -71,12 +71,13 @@ import PackageDescription
         .testTarget(
             name: "SparServerTests",
             dependencies: [
-                "SparServer", "SparHeadless", .product(name: "NIOCore", package: "swift-nio"),
+                "SparServer", "SparHeadless", "SparNative",
+                .product(name: "NIOCore", package: "swift-nio"),
             ]),
         // A small app whose server's authentication and limits the server tests set.
         .executableTarget(
             name: "ServerFixture", dependencies: ["SparServer", "SparApp"],
-            path: "Tests/ServerFixture"),
+            path: "Tests/ServerFixture", resources: [.copy("Assets")]),
         // Atlas with its Swift on a server, and its Stamps extension's helper there too.
         .executableTarget(
             name: "AtlasServer", dependencies: ["SparServer", "AtlasCore"],
@@ -241,7 +242,10 @@ let package = Package(
             exclude: ["Page"]),
 
         // Examples.
-        .executableTarget(name: "Counter", dependencies: ["SparUI"], path: "Examples/Counter"),
+        // Its Assets folder is the app's images, which `Image("name")` draws (docs/desktop.md).
+        .executableTarget(
+            name: "Counter", dependencies: ["SparUI"], path: "Examples/Counter",
+            resources: [.copy("Assets")]),
         .executableTarget(
             name: "FormDemo", dependencies: ["SparUI", "SparForms"], path: "Examples/FormDemo"),
         // Atlas's app is a library, so the browser and desktop app and the server share it.

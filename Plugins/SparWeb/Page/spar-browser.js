@@ -7214,6 +7214,7 @@ async function startSpar(options) {
   let renderer;
   const host = {
     logRenders: options.logRenders ?? false,
+    ...options.assets === void 0 ? {} : { assets: options.assets },
     connect(onMessage) {
       deliver = onMessage;
     },
@@ -7268,8 +7269,10 @@ async function start() {
   for (const [namespace, url] of Object.entries(page.plugins ?? {})) {
     plugins[namespace] = fromPage(url);
   }
+  const assets = page.assets === void 0 ? void 0 : await (await fetch(fromPage(page.assets))).text();
   await startSpar({
     root,
+    ...assets === void 0 ? {} : { assets },
     load: () => init({ module: fetch(fromPage(page.module)) }),
     plugins,
     logRenders: page.logRenders ?? false,

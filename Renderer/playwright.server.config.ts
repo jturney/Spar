@@ -29,6 +29,7 @@ export default defineConfig({
     "server-extensions.spec.ts",
     "server-desktop.spec.ts",
     "server-files.spec.ts",
+    "server-assets.spec.ts",
   ],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",

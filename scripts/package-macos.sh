@@ -103,10 +103,17 @@ cp "$bin/$product" "$app/Contents/MacOS/$product"
 for bundle in "$bin"/*.bundle; do
     [[ -e $bundle ]] || continue
     name=$(basename "$bundle" .bundle)
-    if strings "$bin/$product" | grep -qE "(^|[^A-Za-z0-9_])$name([^A-Za-z0-9_]|$)"; then
+    # The product's own bundle holds its Assets folder, which nothing in the executable names.
+    if [[ $name == *"_$product" ]] ||
+        strings "$bin/$product" | grep -qE "(^|[^A-Za-z0-9_])$name([^A-Za-z0-9_]|$)"; then
         cp -R "$bundle" "$app/Contents/Resources/"
     fi
 done
+# An app's Assets folder is served at app://spar/assets/; say what the app carries.
+assets=$(find "$app/Contents/Resources" -type d -name Assets -path "*_$product.bundle/*" | head -n 1)
+if [[ -n $assets ]]; then
+    echo "package: assets: $(find "$assets" -type f | wc -l | tr -d ' ') file(s) from $(basename "$(dirname "$(dirname "$(dirname "$assets")")")")"
+fi
 find "$app/Contents/Resources" -path "*/Web/plugins/devtools.js" -delete
 
 # Frameworks the product links, such as Sparkle, which SwiftPM leaves next to the binary; the

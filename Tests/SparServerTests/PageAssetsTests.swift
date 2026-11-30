@@ -1,6 +1,7 @@
 #if !os(WASI) && !os(Windows)
     import Foundation
     import NIOCore
+    import SparNative
     import Testing
 
     @testable import SparServer
@@ -47,6 +48,58 @@
             for path in ["/../Package.swift", "/plugins/../server.html", "/plugins", "/Web", ""] {
                 #expect(assets.asset(at: path) == nil, "\(path)")
             }
+        }
+
+        // MARK: The app's images
+
+        /// An `Assets` folder with an image, a file that isn't one, a link out of the folder and
+        /// a secret beside it.
+        private func appAssets() throws -> (PageAssets, URL) {
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-server-assets-\(UUID().uuidString)")
+            let folder = root.appendingPathComponent("Assets")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("png bytes".utf8).write(to: folder.appendingPathComponent("logo.png"))
+            try Data("<svg/>".utf8).write(to: folder.appendingPathComponent("rule.svg"))
+            try Data("notes".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+            try Data("secret".utf8).write(to: root.appendingPathComponent("secret.png"))
+            try FileManager.default.createSymbolicLink(
+                at: folder.appendingPathComponent("escape.png"),
+                withDestinationURL: root.appendingPathComponent("secret.png"))
+            return (try PageAssets(appAssets: AppAssets(folder: folder)), root)
+        }
+
+        @Test func theAppsImagesAreServedUnderAssets() throws {
+            let (assets, root) = try appAssets()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let logo = try #require(assets.asset(at: "/assets/logo.png"))
+            #expect(logo.type == "image/png")
+            #expect(String(buffer: logo.contents) == "png bytes")
+            #expect(assets.asset(at: "/assets/rule.svg")?.type == "image/svg+xml")
+            // An image is sandboxed if opened as a document; the page's policy is unchanged.
+            #expect(logo.policy?.contains("sandbox") == true)
+            #expect(assets.asset(at: "/")?.policy == nil)
+            let policy = PageAssets.contentSecurityPolicy(host: nil)
+            #expect(policy.contains("img-src 'self' data:;"))
+            #expect(!policy.contains("http"))
+        }
+
+        @Test func nothingButTheFoldersPlainImagesCanBeAsked() throws {
+            let (assets, root) = try appAssets()
+            defer { try? FileManager.default.removeItem(at: root) }
+            for path in [
+                "/assets/escape.png", "/assets/notes.txt", "/assets/../secret.png",
+                "/assets/..%2fsecret.png", "/assets/secret.png", "/assets/", "/assets",
+                "/assets/../spar.css", "/assets/logo.png/", "/assets//logo.png", "/assets/Logo.PNG",
+            ] {
+                #expect(assets.asset(at: path) == nil, "\(path)")
+            }
+        }
+
+        @Test func aServerWithoutAnAssetsFolderServesNone() throws {
+            let none = try PageAssets(appAssets: nil)
+            #expect(none.asset(at: "/assets/logo.png") == nil)
+            #expect(none.asset(at: "/") != nil)
         }
 
         @Test func thePolicyAllowsOnlyTheServerItselfAndItsWebSocket() {

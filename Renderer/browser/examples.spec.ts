@@ -24,6 +24,31 @@ test("Counter: each click increments the count", async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+test("Counter: its images load from the assets folder beside the page, at the size in their headers", async ({ page }) => {
+  const problems = await open(page, "Counter", "Count: 0");
+  const mark = page.getByRole("img", { name: "Concentric teal rings" });
+  await expect(mark).toHaveAttribute("src", "assets/counter-mark.png");
+  // A 96 pixel picture at 2x: 48 CSS pixels, known from the header before it decodes.
+  await expect(mark).toHaveAttribute("width", "48");
+  await expect(mark).toHaveAttribute("height", "48");
+  const divider = page.locator("img[role=presentation]");
+  await expect(divider).toHaveAttribute("src", "assets/counter-divider.svg");
+  await expect(divider).toHaveAttribute("width", "120");
+  await expect(divider).toHaveAttribute("height", "8");
+  const loaded = await page.evaluate(() =>
+    Promise.all(
+      [...document.images].map(async (image) => {
+        await image.decode();
+        return [image.naturalWidth, image.naturalHeight, image.currentSrc.endsWith(image.getAttribute("src") ?? "?")];
+      }),
+    ),
+  );
+  expect(loaded).toEqual([[96, 96, true], [120, 8, true]]);
+  await page.getByRole("button", { name: "Increment" }).click();
+  await expect(page.getByText("Count: 1")).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
 test("Counter: the graph inspector opens with its shortcut and counts each view's re-renders", async ({ page }) => {
   const problems = await open(page, "Counter", "Count: 0");
   await page.keyboard.press("Control+Alt+Meta+KeyI");

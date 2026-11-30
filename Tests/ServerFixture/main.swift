@@ -126,6 +126,7 @@ struct FixtureView: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            Image("fixture-mark.png", label: "Fixture mark", scale: 2)
             Text("Signed in as \(session?.user.name ?? session?.user.id ?? "nobody")")
             Text("Session \(ServerSession.current?.id ?? "none")")
             Text("Client \(session?.client.rawValue ?? "none")")

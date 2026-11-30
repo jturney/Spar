@@ -7,18 +7,22 @@ struct WebPage {
     let release: Bool
     let logRenders: Bool
     let extensions: [(WebExtension, Data)]
+    /// The app's `Assets` folder, copied beside the page as `assets/` with its sizes, or `nil`.
+    var assets: URL? = nil
 
     /// The plugin renderers a release page leaves out: the development tools, which only debug
     /// builds install.
     static let developmentPlugins: Set<String> = ["devtools"]
 
     /// Writes the page into `directory`, replacing what an earlier build wrote there.
-    func write(to directory: URL, from spar: SparFiles) throws {
+    func write(
+        to directory: URL, from spar: SparFiles, copyAssets: (URL, URL) throws -> Void
+    ) throws {
         let files = FileManager.default
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         // Only the folders this writes are emptied, so a removed plugin or extension doesn't
         // linger; nothing else in the directory is touched.
-        for folder in ["plugins", "extensions"] {
+        for folder in ["plugins", "extensions", "assets"] {
             let url = directory.appending(component: folder)
             if files.fileExists(atPath: url.path) {
                 try files.removeItem(at: url)
@@ -71,6 +75,10 @@ struct WebPage {
         var settings: [String: Any] = [
             "module": "\(product).wasm", "plugins": plugins, "logRenders": logRenders,
         ]
+        if let assets {
+            try copyAssets(assets, directory)
+            settings["assets"] = "assets/assets.json"
+        }
         if !extensions.isEmpty {
             settings["extensions"] = "extensions.json"
         }

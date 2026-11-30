@@ -327,9 +327,13 @@ $text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::R
 $bundles = Get-ChildItem $bin -Directory | Where-Object { $_.Extension -in '.bundle', '.resources' }
 foreach ($resources in $bundles) {
     $module = $resources.BaseName
-    if ($text -match "(^|[^A-Za-z0-9_])$([regex]::Escape($module))([^A-Za-z0-9_]|$)") {
+    # The product's own bundle holds its Assets folder, which nothing in the executable names.
+    if ($module.EndsWith("_$Product") -or $text -match "(^|[^A-Za-z0-9_])$([regex]::Escape($module))([^A-Za-z0-9_]|$)") {
         Copy-Item $resources.FullName $app -Recurse
     }
+}
+foreach ($assets in Get-ChildItem $app -Directory -Filter "*_$Product.*" | ForEach-Object { Join-Path $_.FullName 'Assets' } | Where-Object { Test-Path $_ }) {
+    Write-Host "package: assets: $((Get-ChildItem $assets -File -Recurse).Count) file(s) in $assets"
 }
 # Every app has Spar's page and renderer; without them it can't start.
 if (-not (Get-ChildItem $app -Directory -Filter 'Spar_SparNative.*')) {

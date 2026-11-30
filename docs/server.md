@@ -69,6 +69,15 @@ The patch protocol is the same as in the other backends (`docs/protocol.md`).
 The page and its assets are served with a content security policy that allows scripts, styles, fonts, images and connections only from the server itself and its WebSocket, and nothing in frames.
 The desktop hosts' page and script aren't served.
 
+### Images
+
+The app's `Assets` folder (`docs/rendering.md`, "App assets"), declared as a resource of the server's executable target, is served at `/assets/<name>`.
+The supervisor reads each served image at startup into the same table as the page's files, by `/assets/<name>`, so a request is answered from that table or not at all: a path with `..`, an encoded `/` or `\`, a subfolder, a trailing slash or a name that is not in the table is 404.
+Only plain file names with an image extension whose file, with links followed, stays inside the folder go into the table.
+Each session process reads the images' sizes from the same folder, so `Image("name")` sends `width` and `height` as it does on the desktop.
+The page's content security policy is unchanged (`img-src 'self' data:`, so remote images stay blocked); an image is served with a sandboxing policy of its own.
+A server's images are fixed for the life of the process; add or change one and restart.
+
 ## Who the server admits
 
 `authenticate` in `SparServer.Configuration` decides who each client is, from the request that opens its WebSocket: its headers, cookies, path and address.
@@ -267,6 +276,8 @@ Each also checks the session's menus and windows: the macOS and Linux tests agai
 `browser/server-files.spec.ts` opens a file on the fixture server through the browser's chooser, which the session reads 4 bytes at a time, also when the connection drops under a read's answer; saves one through a stand-in save picker; and opens and saves through a stand-in desktop app's bridge.
 `Tests/SparNativeTests/RemoteWindowsTests.swift` runs a page's file calls through a desktop app's files, with stand-in panels and real files.
 `browser/server-extensions.spec.ts` opens Atlas on `AtlasServer`, whose Stamps card comes from a helper on the server, and stamps it, before and after a dropped connection.
+`browser/server-assets.spec.ts` checks, in Chromium and WebKit, that an `Image("fixture-mark.png")` loads from `/assets/` at its header's size, and (Chromium) that a remote image is blocked by the policy.
+`PageAssetsTests` covers the table, and `server-test/security.test.ts` asks the fixture server for the images and for paths that climb out of `/assets/`, with the path exactly as written.
 `server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, joining a window the session never opened or another user's, messages that aren't the renderer's, binary and oversized messages, floods, read answers nobody asked for and floods of them, too many sessions, idle and oversized sessions, signing out, and reauthentication; and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
 Build the servers first, with `swift build --product <Server>` for `WorkspaceServer`, `AtlasServer` and `ServerFixture`, and the signed Stamps bundle with `scripts/server-extensions.sh .build/server-extensions Stamps=stamps:card`; `SPAR_SERVER_EXTENSIONS` names another folder of them.
 `SPAR_SERVER_BIN` names the folder the servers are in, by default the debug build's.

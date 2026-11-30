@@ -115,9 +115,14 @@ if $stage; then
     for resources in "$bin"/*.resources "$bin"/*.bundle; do
         [[ -d $resources ]] || continue
         module=$(basename "${resources%.*}")
-        if grep -qaE "(^|[^A-Za-z0-9_])$module([^A-Za-z0-9_]|$)" "/app/bin/$product"; then
+        # The product's own bundle holds its Assets folder, which nothing in the executable names.
+        if [[ $module == *"_$product" ]] ||
+            grep -qaE "(^|[^A-Za-z0-9_])$module([^A-Za-z0-9_]|$)" "/app/bin/$product"; then
             cp -R "$resources" /app/bin/
         fi
+    done
+    for assets in /app/bin/*_"$product".*/Assets; do
+        [[ -d $assets ]] && echo "package: assets: $(find "$assets" -type f | wc -l) file(s) in $assets"
     done
     if ! compgen -G "/app/bin/Spar_SparNative.*" >/dev/null; then
         echo "package: the build folder, $bin, has no Spar_SparNative bundle; what .build has:" >&2

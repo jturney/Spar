@@ -90,6 +90,13 @@ const exampleTypes: Record<string, string> = {
   ".woff2": "font/woff2",
   ".map": "application/json",
   ".json": "application/json",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
 };
 
 /**

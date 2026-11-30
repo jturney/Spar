@@ -7,6 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { request as httpRequest } from "node:http";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -606,5 +607,64 @@ describe("extensions on a server", () => {
     ada.click("Count");
     await ada.shows("Count 1");
     await ada.close();
+  });
+});
+
+/** One GET with the path exactly as written, which `fetch` would normalize: `..` stays in it. */
+function rawGet(port: number, path: string): Promise<{ status: number; type: string; policy: string; body: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ host: "127.0.0.1", port, path, method: "GET" }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.on("end", () =>
+        resolve({
+          status: response.statusCode ?? 0,
+          type: String(response.headers["content-type"] ?? ""),
+          policy: String(response.headers["content-security-policy"] ?? ""),
+          body: Buffer.concat(chunks),
+        }),
+      );
+    });
+    request.on("error", reject);
+    request.end();
+  });
+}
+
+describe("the app's images on a server", () => {
+  let port = 0;
+  before(async () => {
+    ({ port } = await startServer(["--open"]));
+  });
+
+  test("an image in the app's Assets folder is served with its type, apart from the page's policy", async () => {
+    const image = await rawGet(port, "/assets/fixture-mark.png");
+    assert.equal(image.status, 200);
+    assert.equal(image.type, "image/png");
+    assert.deepEqual(image.body.subarray(0, 8), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    assert.match(image.policy, /sandbox/);
+    // The page's own policy keeps images to itself and data: URLs, and nothing remote.
+    const page = await rawGet(port, "/");
+    assert.match(page.policy, /img-src 'self' data:;/);
+    assert.doesNotMatch(page.policy, /https?:/);
+  });
+
+  test("nothing but the folder's images can be asked for under /assets/", async () => {
+    for (const path of [
+      "/assets/",
+      "/assets/missing.png",
+      "/assets/..%2fspar.css",
+      "/assets/%2e%2e%2fspar.css",
+      "/assets/..%5cspar.css",
+      "/assets/fixture-mark.png/",
+      "/assets//fixture-mark.png",
+      "/assets/fixture-mark.png%00.css",
+      "/assets/plugins/charts.js",
+      "/assets/Assets/fixture-mark.png",
+    ]) {
+      assert.equal((await rawGet(port, path)).status, 404, path);
+    }
+    // A path that climbs out is the page's own file or nothing, never an asset's name read as a path.
+    const climbed = await rawGet(port, "/assets/../../../../etc/passwd");
+    assert.equal(climbed.status, 404);
   });
 });

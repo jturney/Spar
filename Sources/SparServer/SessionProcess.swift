@@ -56,6 +56,9 @@
                 exit(1)
             }
             ServerSession.current = session
+            // The pictures the app names are served by the supervisor; the session reads their
+            // sizes from the same folder, so a page lays out before they load.
+            AppAssets.discover()?.installCatalog()
             ServerSession.endSessionsOf = { user in
                 write(.info(EndSessions(endSessionsOf: user).json), to: records)
             }

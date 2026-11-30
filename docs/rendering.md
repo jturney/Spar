@@ -74,14 +74,30 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `.foregroundStyle` | none: a class on the content's elements | `spar-foreground-<primary, secondary, positive, negative, accent or destructive>` | none | none |
 | `.frame` | `div`, holding the content | `spar-frame spar-frame-<alignment>`, plus `spar-capped-h` or `spar-capped-v` for a finite maximum | `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height` as given; an infinite maximum sends none | none |
 
-**Images.** `Image(data:type:label:)` and `Image(decorative:type:)` are the only initializers, so an image always has a label or is declared decorative.
-The bytes become a `data:` URL, which every target's content security policy already allows (`img-src app: data:` on the desktop hosts, `img-src 'self' data:` from the server); remote images stay blocked, and nothing about images is a protocol change.
+**Images.** `Image(data:type:label:)`, `Image(decorative:type:)`, `Image("name", label:)` and `Image(decorative: "name")` are the only initializers, so an image always has a label or is declared decorative.
+For bytes, they become a `data:` URL, which every target's content security policy already allows (`img-src app: data:` on the desktop hosts, `img-src 'self' data:` from the server); remote images stay blocked, and nothing about images is a protocol change.
 The runtime reads the pixel size from the header of a PNG, JPEG, GIF or WebP, or from an SVG's `width` and `height` or its `viewBox`, in plain Swift with no decoder, and sends it as `width` and `height` so nothing shifts while the picture decodes.
 An unreadable header sends neither, and the box is zero until the picture loads: give such an image a frame.
 An SVG is drawn through the same `img`, never inserted into the page, so browsers run none of its script and load none of what it refers to.
 The media type comes from the `ImageType` the app names, never from the bytes.
 A `data:` URL is a third larger than its bytes, stays in the session's string table, and in server mode counts against the 8 MiB replay window, so the runtime reports an image over 256 KiB (`Image.sizeWarningThreshold`) once, naming its size.
 It also reports an empty label, a scale or aspect ratio that is not a positive number, and a fixed image inside a `.frame` smaller than its picture.
+
+**App assets.** `Image("logo.png", label: "Acme logo")` and `Image(decorative: "divider.svg")` name a file in the app's `Assets` folder, and send no bytes: the `img`'s `src` is the relative path `assets/logo.png`, which each host serves from the folder (below).
+A relative path is right on every target because the page's address changes only by its fragment (`#/...`, see `docs/protocol.md`, "History"), never its path: `app://spar/index.html` on the desktop, `/` on a server, and the folder of `index.html` in the browser.
+The name is a plain file name (letters, digits, `.`, `_`, `-`, not starting with a dot, so no subfolders) with one of the extensions `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif` or `svg`; the type comes from the extension.
+A name that is not one draws nothing, with no `src`, and is reported; so is a name the app has no file for, though the page still asks for it (and the host reports the 404).
+The size comes from the file's header, as for bytes, read by the host: the native hosts and a server's session processes read it when the image first renders and remember it, and `spar-web` reads it at build time into `assets/assets.json`, which the page script hands to the app.
+An AVIF's size is read from its `ispe` box when that is in the first 64 KiB.
+An app declares the folder as a resource of its executable target:
+
+```swift
+.executableTarget(name: "MyApp", dependencies: ["SparUI"], resources: [.copy("Assets")])
+```
+
+so SwiftPM builds `<package>_MyApp.bundle/Assets` beside the executable, which every native host and the server find by the executable's name (`AppAssets.discover`), and `spar-web` finds as `Assets` in the executable target's folder.
+The same declaration works on all five targets (macOS, Windows, Linux, the server and the browser), and nothing in the app's code names a path.
+Assets are the right place for pictures over a few hundred kilobytes: they cost nothing in the session's strings or a server's replay window.
 
 The frame alignment classes are `top-leading`, `top`, `top-trailing`, `leading`, `center`, `trailing`, `bottom-leading`, `bottom` and `bottom-trailing`.
 A control inside `.disabled(true)` gets the `disabled` attribute, and Swift also ignores any event that arrives for it; disabling anywhere above a control disables it, and `.disabled(false)` below can't undo that.

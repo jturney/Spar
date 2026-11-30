@@ -163,6 +163,22 @@
             #expect(text().contains("[Spar] ready"), "the app said: \(text())")
             #expect(process.isRunning, "the app quit: \(text())")
             #expect(!text().contains("[Spar] error"), "\(text())")
+
+            // Counter's two pictures come from the Assets folder in its resource bundle beside
+            // the executable: both are asked for at the app's own path, and neither is missing.
+            let pictures = [
+                "request app://spar/assets/counter-mark.png",
+                "request app://spar/assets/counter-divider.svg",
+            ]
+            let askedBy = Date().addingTimeInterval(15)
+            while Date() < askedBy, process.isRunning, !pictures.allSatisfy({ text().contains($0) })
+            {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            for picture in pictures {
+                #expect(text().contains(picture), "the app said: \(text())")
+            }
+            #expect(!text().contains("[Spar] error"), "\(text())")
         }
     }
 #endif

@@ -217,6 +217,23 @@
             #expect(process.isRunning, "the app quit: \(output.text)")
             #expect(!output.text.contains("[Spar] error"), "\(output.text)")
 
+            // Counter's two pictures come from the Assets folder in its resource bundle beside
+            // the executable: both are asked for at the app's own path, and neither is missing.
+            let pictures = [
+                "request app://spar/assets/counter-mark.png",
+                "request app://spar/assets/counter-divider.svg",
+            ]
+            let askedBy = Date().addingTimeInterval(15)
+            while Date() < askedBy, process.isRunning,
+                !pictures.allSatisfy({ output.text.contains($0) })
+            {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            for picture in pictures {
+                #expect(output.text.contains(picture), "the app said: \(output.text)")
+            }
+            #expect(!output.text.contains("[Spar] error"), "\(output.text)")
+
             // Asked to quit, as a desktop session ending asks, it quits cleanly and promptly.
             process.terminate()
             let quitBy = Date().addingTimeInterval(3)

@@ -327,6 +327,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/package-windows.ps1 Atlas -Glyph E774 -Extension 'Stamps=stamps:card'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Counter carries an Assets folder, so this checks that packaging brings an app's images.
+          ./scripts/package-windows.ps1 Counter
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Workspace runs from its folder
         timeout-minutes: 3
@@ -335,6 +338,10 @@ jobs:
       - name: Atlas runs from its folder and runs its signed extension
         timeout-minutes: 3
         run: ./scripts/check-app.ps1 Atlas -StartLink '[{"city":{"_0":"Kyoto"}}]' -Extension stamps
+
+      - name: Counter runs from its folder with its images
+        timeout-minutes: 3
+        run: ./scripts/check-app.ps1 Counter
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -370,6 +377,8 @@ jobs:
           printf '| App | Swift | Executable | App | Bundle |\n| --- | --- | ---: | ---: | ---: |\n' >> "$GITHUB_STEP_SUMMARY"
           scripts/package-linux.sh Workspace --name 'Field Stations' --glyph weather-overcast-symbolic
           scripts/package-linux.sh Atlas --glyph mark-location-symbolic --extension 'Stamps=stamps:card'
+          # Counter carries an Assets folder, so this checks that packaging brings an app's images.
+          scripts/package-linux.sh Counter
 
       - name: Workspace runs from its Flatpak
         timeout-minutes: 3
@@ -378,6 +387,10 @@ jobs:
       - name: Atlas runs from its Flatpak and runs its signed extension
         timeout-minutes: 3
         run: xvfb-run -a dbus-run-session -- scripts/check-app.sh Atlas --start-link '[{"city":{"_0":"Kyoto"}}]' --extension stamps
+
+      - name: Counter runs from its Flatpak with its images
+        timeout-minutes: 3
+        run: xvfb-run -a dbus-run-session -- scripts/check-app.sh Counter
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

@@ -388,6 +388,56 @@
             #expect(!host.reports.contains { $0.level == .error })
         }
 
+        @Test func assetImagesAreServedFromTheAppsFolderAndNothingElse() async throws {
+            let png =
+                "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mO4Y2SEFTEMLQkAbRlQAbXtpYcAAAAASUVORK5CYII="
+            let svg =
+                #"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="10" viewBox="0 0 16 10"><rect width="16" height="10" fill="blue"/></svg>"#
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-assets-\(UUID().uuidString)")
+            let folder = root.appendingPathComponent("Assets")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try Data(base64Encoded: png)!.write(to: folder.appendingPathComponent("red.png"))
+            try Data(svg.utf8).write(to: folder.appendingPathComponent("bar.svg"))
+            // A link out of the folder, to a file that is not an image the app ships.
+            let secret = root.appendingPathComponent("secret.png")
+            try Data("not for the page".utf8).write(to: secret)
+            try FileManager.default.createSymbolicLink(
+                at: folder.appendingPathComponent("escape.png"), withDestinationURL: secret)
+
+            let host = DesktopHost(focusedValues: nil, appAssets: AppAssets(folder: folder)) {
+                VStack {
+                    Image("red.png", label: "Red square")
+                    Image(decorative: "bar.svg")
+                }
+            }
+            host.load()
+            try await waitFor(host, "document.querySelectorAll('img.spar-image').length === 2")
+            let drawn = try await run(
+                host,
+                """
+                const images = [...document.querySelectorAll('img.spar-image')];
+                await Promise.all(images.map((image) => image.decode().catch(() => null)));
+                const status = async (path) => (await fetch(path)).status;
+                return [
+                  images[0].naturalWidth, images[1].naturalWidth,
+                  images[0].getAttribute('width'), images[1].getAttribute('height'),
+                  images[0].src, images[0].getAttribute('alt'),
+                  await status('assets/escape.png'), await status('assets/..%2fsecret.png'),
+                  await status('assets/missing.png'),
+                  (await fetch('assets/red.png')).headers.get('content-type'),
+                ].join(',');
+                """)
+            #expect(
+                drawn as? String
+                    == "8,16,8,10,app://spar/assets/red.png,Red square,404,404,404,image/png")
+            // Only the requests for what the folder doesn't serve are reported.
+            let errors = host.reports.filter { $0.level == .error }.map { $0.message }
+            #expect(errors.count == 3)
+            #expect(errors.allSatisfy { $0.contains("Assets don't have") })
+        }
+
         /// Dispatches a `contextmenu` event on the first element matching `selector` and says
         /// whether the page prevented its default, which is what keeps the web view's own menu
         /// from showing.

@@ -50,6 +50,8 @@
     package final class PageServer {
         private var connection: RendererConnection?
         private let assets: URL?
+        /// The app's own images, served at `app://spar/assets/<name>`.
+        private let appAssets: AppAssets?
         /// Where plugin renderers are served from, besides the bundled `Web/plugins/`.
         private let pluginDirectory: URL?
         /// The web view showing the page, once it's attached.
@@ -103,12 +105,17 @@
             plugins: [any FrameworkPlugin.Type] = [],
             pluginDirectory: URL? = nil,
             extensions: DesktopExtensions? = nil,
+            appAssets: AppAssets? = AppAssets.discover(),
             makeRoot: @escaping @MainActor () -> any View
         ) {
             #if DEBUG
                 DevTools.enable()
             #endif
             self.pluginDirectory = pluginDirectory
+            self.appAssets = appAssets
+            // Only an app that has assets installs its sizes: a process's other servers must not
+            // replace them.
+            appAssets?.installCatalog()
             let reports = ReportBox()
             self.extensions =
                 extensions
@@ -414,6 +421,10 @@
                 return
             }
             let name = String(url.path.dropFirst())
+            if name.hasPrefix(Self.assetPrefix) {
+                answerAsset(String(name.dropFirst(Self.assetPrefix.count)), to: request)
+                return
+            }
             if name == "plugins.json" {
                 respond(request, status: 200, type: "application/json", body: pluginList())
                 return
@@ -426,6 +437,31 @@
                 return
             }
             respond(request, status: 200, type: Self.contentType(of: name), body: body)
+        }
+
+        /// The path, under `app://spar/`, the app's images are served from.
+        package nonisolated static let assetPrefix = "assets/"
+
+        /// The policy an image is served with. The page never navigates to one, but a response
+        /// that is opened as a document, as an SVG can be, is sandboxed and allowed nothing.
+        package nonisolated static let assetContentSecurityPolicy =
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
+        /// Answers a request for one of the app's images by its file name, or with status 404:
+        /// for a name that isn't a plain image file name, a file the folder doesn't have, and a
+        /// link that leads out of it.
+        private func answerAsset(_ name: String, to request: any SchemeRequest) {
+            guard let type = AppAssets.mediaType(of: name), let body = appAssets?.contents(of: name)
+            else {
+                report(
+                    .error,
+                    "the page asked for the image \(name), which the app's Assets don't have")
+                respond(request, status: 404, type: "text/plain", body: Data())
+                return
+            }
+            respond(
+                request, status: 200, type: type, body: body,
+                policy: Self.assetContentSecurityPolicy)
         }
 
         /// Answers the page's request for an extension once it's running, with what it said it
@@ -486,10 +522,7 @@
         /// Whether a name is a plain file name: letters, digits, `.`, `_` and `-`, not starting
         /// with a dot.
         package nonisolated static func isPlainName(_ name: String) -> Bool {
-            !name.isEmpty && !name.hasPrefix(".")
-                && name.unicodeScalars.allSatisfy {
-                    CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)
-                }
+            AssetName.isPlain(name)
         }
 
         /// The folders plugin renderers are served from: the bundled one, then the extra one.
@@ -518,17 +551,22 @@
             case "js": "text/javascript; charset=utf-8"
             case "css": "text/css; charset=utf-8"
             case "woff2": "font/woff2"
+            case "png", "jpg", "jpeg", "gif", "webp", "avif", "svg":
+                AppAssets.mediaType(of: name) ?? "application/octet-stream"
             default: "application/octet-stream"
             }
         }
 
-        private func respond(_ request: any SchemeRequest, status: Int, type: String, body: Data) {
+        private func respond(
+            _ request: any SchemeRequest, status: Int, type: String, body: Data,
+            policy: String = PageServer.contentSecurityPolicy
+        ) {
             request.respond(
                 status: status,
                 headers: [
                     "Content-Type": type,
                     "Cache-Control": "no-store",
-                    "Content-Security-Policy": Self.contentSecurityPolicy,
+                    "Content-Security-Policy": policy,
                 ],
                 body: body)
         }

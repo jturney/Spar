@@ -174,7 +174,7 @@ The web view loads only `app://spar/`, which the host serves itself; nothing com
 
 - `index.html` and `page.css` are written by hand.
   `spar-desktop.js`, `spar.css` and the font are written into `Sources/SparNative/Web/` by `npm run build` and committed; a renderer test fails, and CI fails, if they differ from a fresh build.
-- Only plain file names in that folder are served, so a request can't reach anything else; plugin renderers are served as `plugins/<name>.js` from its `plugins` folder, and `plugins.json` lists them (see `docs/plugins.md`).
+- Only plain file names in that folder are served, so a request can't reach anything else; the app's images are the one other folder (below); plugin renderers are served as `plugins/<name>.js` from its `plugins` folder, and `plugins.json` lists them (see `docs/plugins.md`).
 - Every response carries a Content Security Policy that allows nothing but `app:`, and the page repeats it in a meta tag: no inline scripts or styles, no `eval`, no network.
   The renderer sets styles through the CSSOM, which the policy allows.
 - The navigation delegate cancels any navigation that isn't `app://spar/`, including links that would open a new window.
@@ -184,6 +184,16 @@ The web view loads only `app://spar/`, which the host serves itself; nothing com
   Editable text keeps the native editing menu (Cut, Copy, Paste, spelling).
   On macOS and Linux `preventDefault` stops WKWebView's and WebKitGTK's menus, so the hosts change nothing.
   On Windows WebView2's `AreDefaultContextMenusEnabled` stays enabled in release builds too, so that a text field gets Edge's editing menu and nothing else does; a release window used to show no menu even in a text field.
+
+## Images from the app
+
+An app's `Assets` folder (`docs/rendering.md`, "App assets") is served at `app://spar/assets/<name>`, from the app's own resource bundle, by `PageServer` on all three native hosts.
+`AppAssets.discover` finds it: it looks in the app's resources folder and beside the executable for `<package>_<executable>.bundle` and takes its `Assets` folder.
+A request is answered only for a plain file name with an image extension (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`; `contentType(of:)` knows them), and only when the file, with symbolic links followed, is a regular file inside the folder: `..`, an encoded `/`, a subfolder, a link out of the folder and a link to a missing file are all 404, and each is reported to the host's log as an error.
+The page's policy is unchanged: `img-src app: data:` already allowed the app's own scheme, and remote images stay blocked.
+An image response carries a policy of its own, `default-src 'none'; style-src 'unsafe-inline'; sandbox`, so one opened as a document, an SVG for instance, runs nothing; as an `img` an SVG never does.
+`DesktopHost`, `PageServer` and the other hosts take an `appAssets` folder for tests; by default it is discovered.
+The Windows and Linux hosts share `PageServer`, so they serve the same path; their tests, and the packaging checks, run in CI only.
 
 ## Transport
 
@@ -227,6 +237,7 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 - a sheet opens as a modal dialog below the title bar, takes the focus, closes on Escape and gives the focus back;
 - the Edit menu's copy, cut, paste and undo in a text field, with the binding following (the test saves and restores the clipboard);
 
+- an app's `Image("name")` draws from a temporary `Assets` folder: its pictures decode at the size in their headers, a link out of the folder, a missing file and an encoded `..` are 404 and reported, and the served type is the image's;
 - an app mounts and answers clicks;
 - fast typing over real IPC, with the host delaying each answer by a few milliseconds, never loses a keystroke: the page checks before every keystroke that the field still holds everything typed, and the final value and cursor are checked too;
 - navigation and new windows outside the app are blocked;

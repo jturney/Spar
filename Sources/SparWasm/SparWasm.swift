@@ -2,6 +2,7 @@
 // TypeScript renderer through memory shared with the page.
 
 #if os(WASI)
+    import Foundation
     import JavaScriptEventLoop
     import JavaScriptKit
     import SparCore
@@ -45,6 +46,9 @@
                 report(.error, "no Spar host on the page; load the app with startSpar()")
                 return
             }
+            if let sizes = host.assets.string {
+                installAssets(sizes)
+            }
             let connection = RendererConnection(
                 logRenders: host.logRenders.boolean == true,
                 plugins: plugins,
@@ -68,6 +72,28 @@
             self.connection = connection
             self.onMessage = onMessage
             _ = host.connect.function?(this: host, onMessage)
+        }
+
+        /// Tells the runtime the sizes of the app's images, which `spar-web` read from their
+        /// headers: `{ "<name>": { "width": 96, "height": 96 } }`, with no size for a picture
+        /// whose header it could not read.
+        private static func installAssets(_ json: String) {
+            struct Size: Decodable {
+                var width: Int?
+                var height: Int?
+            }
+            guard let sizes = try? JSONDecoder().decode([String: Size].self, from: Data(json.utf8))
+            else {
+                report(.error, "the page's list of images can't be read")
+                return
+            }
+            ImageAssetCatalog.lookup = { name in
+                guard let entry = sizes[name] else { return nil }
+                guard let width = entry.width, let height = entry.height else {
+                    return ImageAssetCatalog.Info(size: nil)
+                }
+                return ImageAssetCatalog.Info(size: ImageHeaderSize(width: width, height: height))
+            }
         }
 
         /// Mounts a root of any type.

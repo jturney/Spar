@@ -2,7 +2,7 @@
 
 `Examples/` holds apps that run in the browser from Swift compiled to WebAssembly:
 
-- **Counter**: one `@State` value, a `Button` and a `Text`.
+- **Counter**: one `@State` value, a `Button` and a `Text`, with two pictures from its `Assets` folder (`Image("counter-mark.png")` and `Image(decorative: "counter-divider.svg")`), which every backend serves and which CI's packaging jobs carry.
 - **FormDemo**: a `TextField`, a `Toggle`, content shown only while the toggle is on, a `ForEach` list whose items slide in, out and to the top with springs (`docs/motion.md`), an "Edit name…" sheet that Escape can't close while its draft has unsaved changes, and a confirmation dialog before clearing the list; then a plan form with the Forms plugin's currency, percent and date fields (`docs/forms.md`), which Save checks; and a text file it opens and reads a few bytes at a time, and notes it saves in pieces (`docs/files.md`).
 - **Atlas**: a `NavigationSplitView` whose sidebar picks a city and whose detail is a `NavigationStack` with a typed path, links, titles, history and deep links; each city's screen lays out a few facts in a row or a column, by the width a `SizeReader` measures. `AtlasServer` runs it on a server, with Stamps as a helper there (`docs/server.md`).
 - **Ledger**: a subtitle in the secondary text style and the last month's change in the positive or negative one, with its arrow; a `GroupBox` for each quarter with its net total, and what came in and went out, a sparkline of its balance, and its spending as a `DisclosureGroup` that opens to show it by payee; 10,000 transactions in a `Table` from the DataGrid plugin (`docs/datagrid.md`), with sorting, multiple selection and keyboard navigation, rendering only the rows in view; above it, charts from the Charts plugin (`docs/charts.md`) of each month's money in and out, and the balance.
@@ -50,6 +50,9 @@ Its options:
   Repeat it for each.
   The page checks each module's hash before it runs it, which needs a secure context: `localhost` or HTTPS.
 - `--log-renders`: logs each view that re-renders, and why, to the browser console.
+
+If the product's executable target has an `Assets` folder (`docs/rendering.md`, "App assets"), its plain-named images are copied to `assets/`, and `assets/assets.json` records their sizes, read from their headers, which `spar-browser.js` hands to the app so `Image("name")` lays out before it loads.
+Files that are not plain-named images, and links that leave the folder, are skipped with a message.
 
 The page is `index.html`, the app's module, `spar-browser.js`, `spar.css` with its font, and the plugin renderers in `plugins/`, which the page loads each the first time one of its elements appears (`docs/plugins.md`).
 `index.html` names what the page loads in its `#spar-page` element, which `spar-browser.js` reads.

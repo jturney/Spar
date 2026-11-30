@@ -16,6 +16,11 @@ export interface StartOptions {
   logRenders?: boolean;
   /** Where the page loads extensions from. Without it, every extension slot fails. */
   extensions?: ExtensionOptions;
+  /**
+   * The JSON text of the sizes of the app's images, `{ "<name>": { "width", "height" } }`, which
+   * Swift reads to lay out `Image("name")` before it loads. Without it, there are no assets.
+   */
+  assets?: string;
 }
 
 /** The object the Swift side finds at `globalThis.__sparHost`. */
@@ -26,6 +31,8 @@ interface SparHost {
   receive(pointer: number, length: number): void;
   /** Whether Swift should log re-renders. */
   readonly logRenders: boolean;
+  /** The JSON text of the app's images' sizes, if it has any. */
+  readonly assets?: string;
 }
 
 /**
@@ -42,6 +49,7 @@ export async function startSpar(options: StartOptions): Promise<Renderer> {
   let renderer: Renderer | undefined;
   const host: SparHost = {
     logRenders: options.logRenders ?? false,
+    ...(options.assets === undefined ? {} : { assets: options.assets }),
     connect(onMessage) {
       deliver = onMessage;
     },

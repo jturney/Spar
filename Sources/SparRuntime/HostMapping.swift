@@ -969,13 +969,21 @@ private func patchValue(_ value: PluginValue) -> PatchBatchBuilder.Value {
 
 /// The picture's size in CSS pixels, from its header and `scale`, or `nil` when either is
 /// unusable.
-@MainActor private func imagePixelSize(_ image: Image) -> (width: Int, height: Int)? {
-    guard image.scale.isFinite, image.scale > 0,
-        let size = image.type.headerSize(of: image.data)
-    else { return nil }
+@MainActor private func imagePixelSize(_ image: Image, scale: Double? = nil) -> (
+    width: Int, height: Int
+)? {
+    let scale = scale ?? image.scale
+    // An asset's size is what its host read from the file's header.
+    let header =
+        if let asset = image.asset {
+            ImageAssetCatalog.lookup?(asset)?.size
+        } else {
+            image.type.headerSize(of: image.data)
+        }
+    guard scale.isFinite, scale > 0, let size = header else { return nil }
     return (
-        max(1, Int((Double(size.width) / image.scale).rounded())),
-        max(1, Int((Double(size.height) / image.scale).rounded()))
+        max(1, Int((Double(size.width) / scale).rounded())),
+        max(1, Int((Double(size.height) / scale).rounded()))
     )
 }
 
@@ -991,16 +999,31 @@ private func patchValue(_ value: PluginValue) -> PatchBatchBuilder.Value {
     ]
 }
 
-/// The `img` for an image: the bytes as a `data:` URL, the size from the header so nothing
-/// shifts while it decodes, and the accessible name or the declaration of decoration.
+/// The `img` for an image: the bytes as a `data:` URL, or an asset's relative path; the size from
+/// the header so nothing shifts while it decodes; and the accessible name or the declaration of
+/// decoration.
 @MainActor private func imageRendering(_ image: Image, extraClasses: [String]) -> ElementRendering {
     var warnings: [String] = []
     var classes = ["spar-image"]
     var attributes: [String: PatchBatchBuilder.Value] = [
-        "src": .string("data:\(image.type.mimeType);base64,\(image.data.base64EncodedString())"),
         "decoding": .string("async"),
         "draggable": .string("false"),
     ]
+    if let asset = image.asset {
+        if !AssetName.isPlain(asset) || ImageType(fileName: asset) == nil {
+            warnings.append(
+                "the Image asset name \(String(reflecting: asset)) is not a plain file name with an image extension (png, jpg, jpeg, gif, webp, avif or svg); nothing is drawn"
+            )
+        } else {
+            attributes["src"] = .string(AssetName.path(of: asset))
+            if let lookup = ImageAssetCatalog.lookup, lookup(asset) == nil {
+                warnings.append("the app's Assets folder has no \(asset)")
+            }
+        }
+    } else {
+        attributes["src"] = .string(
+            "data:\(image.type.mimeType);base64,\(image.data.base64EncodedString())")
+    }
     var styles: [String: PatchBatchBuilder.Value] = [:]
 
     if let label = image.label, !label.allSatisfy(\.isWhitespace) {
@@ -1008,7 +1031,9 @@ private func patchValue(_ value: PluginValue) -> PatchBatchBuilder.Value {
     } else {
         if image.label != nil {
             warnings.append(
-                "an Image has an empty label; use Image(decorative:type:) for an image that only decorates"
+                image.asset == nil
+                    ? "an Image has an empty label; use Image(decorative:type:) for an image that only decorates"
+                    : "an Image has an empty label; use Image(decorative:) for an image that only decorates"
             )
         }
         attributes["alt"] = .string("")
@@ -1022,12 +1047,12 @@ private func patchValue(_ value: PluginValue) -> PatchBatchBuilder.Value {
         )
     }
 
-    var sizing = image
-    if !(image.scale.isFinite && image.scale > 0) {
-        warnings.append("an Image scale of \(image.scale) is not a positive number; using 1")
-        sizing = Image(data: image.data, type: image.type, label: "", scale: 1)
+    var scale = image.scale
+    if !(scale.isFinite && scale > 0) {
+        warnings.append("an Image scale of \(scale) is not a positive number; using 1")
+        scale = 1
     }
-    if let size = imagePixelSize(sizing) {
+    if let size = imagePixelSize(image, scale: scale) {
         attributes["width"] = .string("\(size.width)")
         attributes["height"] = .string("\(size.height)")
     }

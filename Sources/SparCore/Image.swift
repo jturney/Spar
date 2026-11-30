@@ -29,14 +29,78 @@ public struct ImageType: Sendable, Hashable {
     public static let gif = ImageType("image/gif")
     /// WebP.
     public static let webp = ImageType("image/webp")
+    /// AVIF. Its size is read from the `ispe` box when it is in the first 64 KiB.
+    public static let avif = ImageType("image/avif")
     /// SVG, drawn as an image: its scripts do not run and it loads nothing.
     public static let svg = ImageType("image/svg+xml")
+
+    /// The type a file name's extension says, or `nil` for one that is not an image the page
+    /// can show: `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif` and `svg`, in any case.
+    package init?(fileName: String) {
+        guard let dot = fileName.lastIndex(of: "."), dot != fileName.startIndex else {
+            return nil
+        }
+        switch fileName[fileName.index(after: dot)...].lowercased() {
+        case "png": self = .png
+        case "jpg", "jpeg": self = .jpeg
+        case "gif": self = .gif
+        case "webp": self = .webp
+        case "avif": self = .avif
+        case "svg": self = .svg
+        default: return nil
+        }
+    }
 }
 
-/// A picture the app supplies as bytes.
+/// What the runtime knows of the app's asset files, `Image("logo.png")`'s pictures.
+///
+/// Each host installs a lookup for its app's `Assets` folder: the native hosts and the server's
+/// sessions read the files' headers, and the browser's page reads the sizes `spar-web` wrote.
+/// Without a lookup, which is how a headless test runs, an asset's size and existence are not
+/// checked.
+@MainActor
+package enum ImageAssetCatalog {
+    /// What a host knows of one asset.
+    package struct Info: Equatable, Sendable {
+        /// The picture's pixel size, or `nil` when its header cannot be read.
+        package var size: ImageHeaderSize?
+
+        package init(size: ImageHeaderSize?) {
+            self.size = size
+        }
+    }
+
+    /// Answers for an asset's file name: its information, or `nil` when the app has no such
+    /// asset.
+    package static var lookup: (@MainActor (String) -> Info?)?
+}
+
+/// The rule for an asset's name: a plain file name, so a request for an asset can never reach
+/// another file.
+package enum AssetName {
+    /// Whether a name is a plain file name: letters, digits, `.`, `_` and `-`, not starting with
+    /// a dot.
+    package static func isPlain(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".")
+            && name.unicodeScalars.allSatisfy {
+                CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)
+            }
+    }
+
+    /// The URL the page asks for an asset at, relative to the page: `assets/<name>`. The
+    /// renderer resolves it against the page's own address, so a history entry cannot change
+    /// where it points.
+    package static func path(of name: String) -> String {
+        "assets/" + (name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)
+    }
+}
+
+/// A picture the app supplies as bytes, or as a file in its `Assets` folder.
 ///
 /// ```swift
-/// Image(data: logo, type: .png, label: "Acme logo")
+/// Image("logo.png", label: "Acme logo")              // a file in the app's Assets folder
+/// Image(decorative: "divider-art.svg")
+/// Image(data: logo, type: .png, label: "Acme logo")  // bytes
 /// Image(decorative: divider, type: .svg)
 ///
 /// Image(data: photo, type: .jpeg, label: "A harbor at dusk")
@@ -52,17 +116,22 @@ public struct ImageType: Sendable, Hashable {
 /// takes the space it is offered, as a flexible view does, and ``scaledToFit()``,
 /// ``scaledToFill()`` and ``aspectRatio(_:contentMode:)`` say how the picture sits in that box.
 ///
-/// - Note: The bytes are sent as a `data:` URL, a third larger than the data, and the page keeps
+/// - Note: An asset is not sent at all: the page asks the host for `assets/<name>`, which the
+///   desktop hosts, the server and the browser page each serve from the app's `Assets` folder, so
+///   large pictures belong there (`docs/rendering.md`).
+/// - Note: Bytes are sent as a `data:` URL, a third larger than the data, and the page keeps
 ///   the string for the session. In server mode it also counts against the server's replay
 ///   window (8 MiB), so a page of large images can make a reconnecting client need a new
 ///   session. The runtime warns about an image over ``Image/sizeWarningThreshold``; keep large
 ///   pictures out of the view tree.
 /// - Note: SVG is drawn through an `img` element, never inserted into the page, so its scripts
 ///   and external references are inert, which the content security policies (`img-src` allows
-///   only the page itself and `data:`) also require.
+///   only the page itself and `data:`) also require. The same holds for an SVG asset.
 public struct Image: View, Equatable {
-    /// The picture's bytes.
+    /// The picture's bytes; empty for an asset.
     package let data: Data
+    /// The file name of an asset of the app, or `nil` for an image made from bytes.
+    package let asset: String?
     /// The format of the bytes.
     package let type: ImageType
     /// What assistive technology reads, or `nil` for a decorative image.
@@ -93,8 +162,38 @@ public struct Image: View, Equatable {
     ///   - scale: How many pixels of the picture make one CSS pixel; 2 for a `@2x` picture.
     public init(data: Data, type: ImageType, label: String, scale: Double = 1) {
         self.init(
-            data: data, type: type, label: label, scale: scale, isResizable: false,
+            data: data, asset: nil, type: type, label: label, scale: scale, isResizable: false,
             contentMode: nil, aspectRatio: nil)
+    }
+
+    /// Creates an image from a file in the app's `Assets` folder, with a description for
+    /// assistive technology.
+    ///
+    /// The name is a plain file name with an image extension (`png`, `jpg`, `jpeg`, `gif`,
+    /// `webp`, `avif` or `svg`); the folder has no subfolders. A name that is not one, or that
+    /// the app has no file for, draws nothing and is reported in development.
+    ///
+    /// - Parameters:
+    ///   - name: The file's name, such as `"logo.png"`.
+    ///   - label: What the picture shows. An empty label is a mistake: use
+    ///     ``init(decorative:scale:)`` for an image that adds nothing.
+    ///   - scale: How many pixels of the picture make one CSS pixel; 2 for a `@2x` picture.
+    public init(_ name: String, label: String, scale: Double = 1) {
+        self.init(
+            data: Data(), asset: name, type: ImageType(fileName: name) ?? .png, label: label,
+            scale: scale, isResizable: false, contentMode: nil, aspectRatio: nil)
+    }
+
+    /// Creates an image from a file in the app's `Assets` folder that only decorates, which
+    /// assistive technology skips.
+    ///
+    /// - Parameters:
+    ///   - name: The file's name, such as `"divider-art.png"`.
+    ///   - scale: How many pixels of the picture make one CSS pixel; 2 for a `@2x` picture.
+    public init(decorative name: String, scale: Double = 1) {
+        self.init(
+            data: Data(), asset: name, type: ImageType(fileName: name) ?? .png, label: nil,
+            scale: scale, isResizable: false, contentMode: nil, aspectRatio: nil)
     }
 
     /// Creates an image that only decorates, which assistive technology skips.
@@ -105,15 +204,16 @@ public struct Image: View, Equatable {
     ///   - scale: How many pixels of the picture make one CSS pixel; 2 for a `@2x` picture.
     public init(decorative data: Data, type: ImageType, scale: Double = 1) {
         self.init(
-            data: data, type: type, label: nil, scale: scale, isResizable: false,
+            data: data, asset: nil, type: type, label: nil, scale: scale, isResizable: false,
             contentMode: nil, aspectRatio: nil)
     }
 
     private init(
-        data: Data, type: ImageType, label: String?, scale: Double, isResizable: Bool,
-        contentMode: ContentMode?, aspectRatio: Double?
+        data: Data, asset: String?, type: ImageType, label: String?, scale: Double,
+        isResizable: Bool, contentMode: ContentMode?, aspectRatio: Double?
     ) {
         self.data = data
+        self.asset = asset
         self.type = type
         self.label = label
         self.scale = scale
@@ -130,7 +230,7 @@ public struct Image: View, Equatable {
     /// first, before the other image modifiers.
     public func resizable() -> Image {
         Image(
-            data: data, type: type, label: label, scale: scale, isResizable: true,
+            data: data, asset: asset, type: type, label: label, scale: scale, isResizable: true,
             contentMode: contentMode, aspectRatio: aspectRatio)
     }
 
@@ -165,8 +265,8 @@ public struct Image: View, Equatable {
     ///   - contentMode: Whether the picture fits the box or fills it.
     public func aspectRatio(_ ratio: Double? = nil, contentMode: ContentMode) -> Image {
         Image(
-            data: data, type: type, label: label, scale: scale, isResizable: isResizable,
-            contentMode: contentMode, aspectRatio: ratio)
+            data: data, asset: asset, type: type, label: label, scale: scale,
+            isResizable: isResizable, contentMode: contentMode, aspectRatio: ratio)
     }
 
     /// Primitive views have no body.
@@ -187,140 +287,12 @@ package struct ImageHeaderSize: Equatable {
 extension ImageType {
     /// The pixel size in the header of `data`, or `nil` when it cannot be read.
     ///
-    /// PNG, GIF and WebP (lossy, lossless and extended) and JPEG are read from their first
+    /// PNG, GIF, WebP (lossy, lossless and extended), AVIF and JPEG are read from their first
     /// bytes. An SVG's size is its `width` and `height` when both are plain numbers (or in
     /// `px`), else its `viewBox`.
     package func headerSize(of data: Data) -> ImageHeaderSize? {
-        let bytes = [UInt8](data.prefix(self == .svg ? 8192 : 1 << 16))
-        let size: (Int, Int)?
-        switch self {
-        case .png: size = Self.pngSize(bytes)
-        case .jpeg: size = Self.jpegSize(bytes)
-        case .gif: size = Self.gifSize(bytes)
-        case .webp: size = Self.webpSize(bytes)
-        default: size = Self.svgSize(bytes)
+        ImageHeaders.size(of: data, mimeType: mimeType).map {
+            ImageHeaderSize(width: $0.width, height: $0.height)
         }
-        guard let size, size.0 > 0, size.1 > 0 else { return nil }
-        return ImageHeaderSize(width: size.0, height: size.1)
-    }
-
-    private static func big16(_ b: [UInt8], _ at: Int) -> Int {
-        Int(b[at]) << 8 | Int(b[at + 1])
-    }
-
-    private static func big32(_ b: [UInt8], _ at: Int) -> Int {
-        Int(b[at]) << 24 | Int(b[at + 1]) << 16 | Int(b[at + 2]) << 8 | Int(b[at + 3])
-    }
-
-    private static func little16(_ b: [UInt8], _ at: Int) -> Int {
-        Int(b[at + 1]) << 8 | Int(b[at])
-    }
-
-    private static func little24(_ b: [UInt8], _ at: Int) -> Int {
-        Int(b[at + 2]) << 16 | Int(b[at + 1]) << 8 | Int(b[at])
-    }
-
-    private static func pngSize(_ b: [UInt8]) -> (Int, Int)? {
-        let signature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-        guard b.count >= 24, Array(b[0..<8]) == signature, Array(b[12..<16]) == Array("IHDR".utf8)
-        else { return nil }
-        return (big32(b, 16), big32(b, 20))
-    }
-
-    private static func gifSize(_ b: [UInt8]) -> (Int, Int)? {
-        guard b.count >= 10, Array(b[0..<4]) == Array("GIF8".utf8) else { return nil }
-        return (little16(b, 6), little16(b, 8))
-    }
-
-    private static func jpegSize(_ b: [UInt8]) -> (Int, Int)? {
-        guard b.count >= 4, b[0] == 0xFF, b[1] == 0xD8 else { return nil }
-        var at = 2
-        while at + 4 <= b.count {
-            guard b[at] == 0xFF else { return nil }
-            let marker = b[at + 1]
-            if marker == 0xFF {
-                at += 1
-                continue
-            }
-            // Markers with no length: stuffed zero, restart markers, start and end of image.
-            if marker == 0x00 || marker == 0x01 || (0xD0...0xD9).contains(marker) {
-                at += 2
-                continue
-            }
-            let length = big16(b, at + 2)
-            // The frame headers: everything from C0 to CF but the table and arithmetic markers.
-            if (0xC0...0xCF).contains(marker), ![0xC4, 0xC8, 0xCC].contains(marker) {
-                guard at + 9 <= b.count else { return nil }
-                return (big16(b, at + 7), big16(b, at + 5))
-            }
-            guard length >= 2 else { return nil }
-            at += 2 + length
-        }
-        return nil
-    }
-
-    private static func webpSize(_ b: [UInt8]) -> (Int, Int)? {
-        guard b.count >= 30, Array(b[0..<4]) == Array("RIFF".utf8),
-            Array(b[8..<12]) == Array("WEBP".utf8)
-        else { return nil }
-        switch String(decoding: b[12..<16], as: UTF8.self) {
-        case "VP8 ":
-            // The frame tag, the start code 9d 01 2a, then 14 bit sizes.
-            guard b[23] == 0x9D, b[24] == 0x01, b[25] == 0x2A else { return nil }
-            return (little16(b, 26) & 0x3FFF, little16(b, 28) & 0x3FFF)
-        case "VP8L":
-            guard b[20] == 0x2F else { return nil }
-            let bits = Int(b[21]) | Int(b[22]) << 8 | Int(b[23]) << 16 | Int(b[24]) << 24
-            return ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1)
-        case "VP8X":
-            return (little24(b, 24) + 1, little24(b, 27) + 1)
-        default:
-            return nil
-        }
-    }
-
-    private static func svgSize(_ b: [UInt8]) -> (Int, Int)? {
-        let text = String(decoding: b, as: UTF8.self)
-        guard let start = text.range(of: "<svg"),
-            let end = text[start.upperBound...].firstIndex(of: ">")
-        else { return nil }
-        let tag = String(text[start.upperBound..<end])
-        func attribute(_ name: String) -> String? {
-            var search = tag.startIndex
-            while let found = tag.range(of: name, range: search..<tag.endIndex) {
-                search = found.upperBound
-                // Whole names only: `width` is not the tail of `stroke-width`.
-                if found.lowerBound > tag.startIndex {
-                    let before = tag[tag.index(before: found.lowerBound)]
-                    guard before.isWhitespace else { continue }
-                }
-                var rest = tag[found.upperBound...].drop { $0.isWhitespace }
-                guard rest.first == "=" else { continue }
-                rest = rest.dropFirst().drop { $0.isWhitespace }
-                guard let quote = rest.first, quote == "\"" || quote == "'" else { continue }
-                rest = rest.dropFirst()
-                guard let close = rest.firstIndex(of: quote) else { return nil }
-                return String(rest[rest.startIndex..<close])
-            }
-            return nil
-        }
-        func length(_ text: String?) -> Double? {
-            guard var text = text?.trimmingCharacters(in: .whitespaces) else { return nil }
-            if text.hasSuffix("px") { text.removeLast(2) }
-            guard let value = Double(text), value.isFinite, value > 0 else { return nil }
-            return value
-        }
-        if let width = length(attribute("width")), let height = length(attribute("height")) {
-            return (Int(width.rounded()), Int(height.rounded()))
-        }
-        if let box = attribute("viewBox") {
-            let parts = box.split(whereSeparator: { $0 == " " || $0 == "," }).compactMap {
-                Double($0)
-            }
-            if parts.count == 4, parts[2] > 0, parts[3] > 0, parts[2].isFinite, parts[3].isFinite {
-                return (Int(parts[2].rounded()), Int(parts[3].rounded()))
-            }
-        }
-        return nil
     }
 }
