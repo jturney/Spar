@@ -18,6 +18,11 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `ProgressView`, linear | `div` with an optional title `span` and a `div.spar-progress-track` holding a `div.spar-progress-fill` | `spar-progress spar-progress-linear`, plus `spar-progress-indeterminate` without a value | `role="progressbar"`, `aria-label` the title, `aria-valuemin`, `aria-valuemax`, `aria-valuenow` only with a value; style `--spar-progress`, the percentage as a bare number | none |
 | `ProgressView`, circular | `div` holding an `svg` (`viewBox="0 0 24 24"`, `aria-hidden`) with two `svg:circle` children, a track and a fill with `pathLength="100"`, and an optional title `span` | `spar-progress spar-progress-circular`, plus `spar-progress-indeterminate` without a value | as the linear one: the `div` carries the `progressbar` role, so the title can sit beside the ring | none |
 | `Divider` | `div` | `spar-divider` | `role="separator"`; it spans the stack it's in | none |
+| `Icon` | `svg`, holding one `svg:use` | `spar-icon`, plus `spar-icon-directional` for an arrow or chevron, which mirrors in right-to-left text | `viewBox="0 0 24 24"`, `focusable="false"`; `aria-hidden="true"`, or with a label `role="img"` and `aria-label` | none |
+| an `Icon`'s drawing | `svg:use` | none | `href="#spar-icon-<name>"`, a symbol in the page's sprite | none |
+| `Label` | the `div` of a centered `HStack` holding the icon part, unless the style is `.titleOnly`, then the title part | `spar-hstack spar-align-center` | none | none |
+| a `Label`'s icon part | `span`, holding the icon | `spar-label-icon` | `aria-hidden="true"` | none |
+| a `Label`'s title part | `span`, holding the title | `spar-label-title`, plus `spar-visually-hidden` for `.iconOnly`, so assistive technology still reads the title | none | none |
 | `DisclosureGroup` | the `div` of a leading `VStack` holding its label row, then its content while expanded | `spar-vstack spar-align-leading` | none | none |
 | a `DisclosureGroup`'s label row | `button`, holding the label | `spar-disclosure-button` | `type="button"`, `aria-expanded` | `click` expands or collapses it |
 | `GroupBox` | the `div` of a leading `VStack` holding the label, in the headline font, then the content | `spar-vstack spar-align-leading spar-groupbox` | none | none |

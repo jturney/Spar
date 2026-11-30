@@ -174,6 +174,40 @@ private struct InputsFixture: View {
     }
 }
 
+/// Icons and labels beside text of each style, and in buttons.
+private struct LabelsFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Large title", icon: .gear).font(.largeTitle)
+            Label("Title", icon: .gear).font(.title)
+            Label("Headline", icon: .gear).font(.headline)
+            Label("Body", icon: .gear)
+            Label("Caption", icon: .gear).font(.caption)
+            HStack(spacing: 8) {
+                Button(action: {}) { Label("Save", icon: .save) }
+                Button(role: .cancel, action: {}) { Label("Back", icon: .arrowLeft) }
+                Button(role: .destructive, action: {}) { Label("Delete", icon: .trash) }
+                Button(action: {}) { Label("Next", icon: .chevronRight) }.disabled(true)
+            }
+            HStack(spacing: 8) {
+                Button(action: {}) { Label("Settings", icon: .gear) }
+                Button(action: {}) { Label("Search", icon: .search) }
+                Button(action: {}) { Label("Share", icon: .share) }
+            }
+            .labelStyle(.iconOnly)
+            Label("Title only", icon: .info).labelStyle(.titleOnly)
+            HStack(spacing: 12) {
+                Icon(.warning, label: "Warning").foregroundStyle(.negative)
+                Icon(.circleCheck, label: "Done").foregroundStyle(.positive)
+                Icon(.info, label: "Info").foregroundStyle(.secondary)
+                Icon(.star, label: "Starred").frame(width: 32, height: 32)
+            }
+        }
+        .padding()
+        .frame(width: 420)
+    }
+}
+
 /// A sheet over a page, with a field, a toggle and its buttons.
 private struct SheetFixture: View {
     var body: some View {
@@ -229,11 +263,12 @@ private struct AlertFixture: View {
         case "modifiers": ModifiersFixture()
         case "toggles": TogglesFixture()
         case "inputs": InputsFixture()
+        case "labels": LabelsFixture()
         default: Gallery()
         }
     }
 
-    @Test(arguments: ["gallery", "sheet", "alert", "modifiers", "toggles", "inputs"])
+    @Test(arguments: ["gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "labels"])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }
         var frames: [PatchFrame] = []

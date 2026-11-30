@@ -16,6 +16,7 @@ Zero, unitless numbers and percentages are allowed.
 | Shape | radii and the border width |
 | Elevation | `--spar-shadow-1`, `--spar-shadow-2`, and `--spar-shadow-3` for dialogs |
 | Controls | control height (`--spar-control-height-small`, `-regular`, `-large`) and padding, field width, switch and checkbox size, the progress thickness, circle size and cycle, focus ring width and offset, `--spar-table-row-height`, `--spar-devtools-width`, and `--spar-chart-line-width`, `--spar-chart-point-radius`, `--spar-chart-proportion-thickness` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
+| Icons | `--spar-icon-size-caption`, `-body`, `-headline`, `-title` and `-large-title`, which the text style classes copy into `--spar-icon-size`, and `--spar-icon-stroke`, the line weight in pixels, the same at every size |
 | Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-sheet-width` and `--spar-alert-width` |
 | Motion | `--spar-duration-fast` and `--spar-easing-standard`, and the spring of `Animation.default`, `--spar-motion-spring-duration` and `--spar-motion-spring-bounce` (`docs/motion.md`); durations are 0 when the OS asks for reduced motion |
 
@@ -60,6 +61,20 @@ Each meets 4.5:1 on the background, the surface and elevated surfaces, in both s
 Pair a positive or negative color with an arrow or a sign, so the color never carries the meaning alone.
 A style reaches captions inside it too, which are otherwise secondary.
 
+## Icons
+
+Spar's icons are Lucide's, one weight, from a curated list in `Renderer/icons/manifest.json`: Spar's name for each, its Lucide file, and whether it mirrors in right-to-left text.
+`node scripts/icons.ts` in `Renderer/` generates the three outputs from it and the pinned `lucide-static` package:
+
+- `Renderer/src/icon-sprite.ts`, the symbols (`symbol#spar-icon-<name>`, view box 24 by 24) the renderer appends once to the page, beside the container and outside it, as an `aria-hidden` `svg`;
+- `Sources/SparCore/IconName.swift`, the typed constants `Icon` and `Label` take, so a name that doesn't exist fails to compile;
+- `Renderer/test/icon-names.ts`, the list the manifest test compares the other two with.
+
+The sprite is built from DOM nodes and uses presentation attributes only, so it needs nothing from a page's content security policy.
+`npm test` fails if a committed output differs from a fresh generation, if the constants, the symbols and the list disagree, or if `Renderer/icons/LICENSE-lucide` differs from the package's license.
+To add an icon, add its line to the manifest, run the script, and commit the outputs.
+Lucide is under the ISC license (a few icons derived from Feather are MIT); both texts are in `Renderer/icons/LICENSE-lucide`.
+
 ## Controls
 
 - **Button:** filled with the accent color, 32 px tall, with hover and pressed states.
@@ -77,6 +92,11 @@ A style reaches captions inside it too, which are otherwise secondary.
 - **Divider:** `--spar-color-divider`, a decorative color with no contrast pair.
 - **DisclosureGroup:** a quiet label row the width of what's beside it, with a chevron drawn in the text color that points along the line while collapsed and turns down while expanded, over `--spar-duration-fast`, so at once with reduced motion; the hover color behind it, and the focus ring.
 - **GroupBox:** the surface color, a divider-colored border, the large radius, and 16 px of padding; no shadow, since a card is part of the page rather than above it. Text on it is checked against the surface.
+- **Icon:** a Lucide drawing from the sprite the renderer adds to the page (`Renderer/icons/`), as large as the text style it sits in and in the text color (`currentColor`), so foreground styles tint it and forced colors keep it.
+  The line is `--spar-icon-stroke` wide at every size, with round caps and joins and no fill.
+  A frame around an icon alone sizes it.
+  Arrows and chevrons mirror in right-to-left text.
+- **Label:** an icon and a title one `--spar-space-2` apart, centered on one line; `.iconOnly` moves the title out of sight with `spar-visually-hidden` (one pixel, clipped, not `display: none`) so it still names the icon.
 - **Layout overlay:** pink outlines and highlight, decorative, and a label whose text and background are a contrast pair; pink so it can't be mistaken for the app's own colors.
 - **Sheets and alerts:** the elevated color, the large radius and the third shadow, over the page dimmed by `--spar-color-backdrop`, which is decorative like the divider.
   The elevated color is white in light mode and lifted from the background in dark mode, and text, field borders and the focus ring are checked against it.
@@ -96,6 +116,7 @@ A style reaches captions inside it too, which are otherwise secondary.
 
 `Renderer/browser/theme.spec.ts` renders `Tests/VisualFixtures/gallery.bin`, every primitive in its usual states, in Chromium and WebKit, in light and dark, at rest and with keyboard focus on each kind of control.
 It also renders `sheet.bin` and `alert.bin`, a sheet and an alert over a page, shooting the whole viewport, since dialogs sit in the top layer.
+`Renderer/browser/icons.spec.ts` draws a sheet of every icon in the manifest, and `labels.bin`, labels beside each text style and in buttons, in the same engines and schemes; it also checks that icons draw, mirror in right-to-left text, keep their stroke in forced colors, and that an icon-only label names its button.
 Baselines live in `Renderer/browser/__screenshots__/<platform>/`, since font rendering differs by platform.
 
 A change to how anything looks fails until its screenshots are reviewed and committed:

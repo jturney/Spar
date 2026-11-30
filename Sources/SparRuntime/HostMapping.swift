@@ -79,6 +79,41 @@ private func baseRendering(
             content: column.columnContent,
             layout: .fixed(column.columnRole == .sidebar ? .vertical : [.horizontal, .vertical]))
     }
+    if let icon = view as? Icon {
+        var attributes: [String: PatchBatchBuilder.Value] = [
+            "viewBox": .string("0 0 24 24"), "focusable": .string("false"),
+        ]
+        if let label = icon.label {
+            attributes["role"] = .string("img")
+            attributes["aria-label"] = .string(label)
+        } else {
+            attributes["aria-hidden"] = .string("true")
+        }
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "svg",
+                classes: ["spar-icon"] + (icon.name.isDirectional ? ["spar-icon-directional"] : [])
+                    + extraClasses,
+                attributes: attributes),
+            content: IconGlyph(icon.name))
+    }
+    if let glyph = view as? IconGlyph {
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "svg:use", classes: extraClasses,
+                attributes: ["href": .string("#spar-icon-\(glyph.name.id)")]))
+    }
+    if let part = view as? any LabelPartProtocol {
+        let classes =
+            [part.isIcon ? "spar-label-icon" : "spar-label-title"]
+            + (part.isVisible ? [] : ["spar-visually-hidden"])
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "span", classes: classes + extraClasses,
+                attributes: part.isIcon ? ["aria-hidden": .string("true")] : [:]),
+            content: part.partContent,
+            layout: .wrapper(forces: [], blocks: []))
+    }
     if view is Divider {
         return ElementRendering(
             description: ElementDescription(

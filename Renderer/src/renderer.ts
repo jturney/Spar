@@ -1,6 +1,7 @@
 import { type SlotObserver, Session } from "./apply.ts";
 import { decodeFrame } from "./decode.ts";
 import type { FileOptions } from "./files.ts";
+import { ensureIconSprite } from "./icons.ts";
 import { FrameHeader, ProtocolError } from "./protocol.ts";
 import { PluginRegistry } from "./registry.ts";
 
@@ -59,6 +60,7 @@ export class Renderer {
     this.root = options.root;
     this.instance = options.instance;
     options.root.classList.add("spar-root");
+    ensureIconSprite(options.root);
     const embedding = options.instance === undefined ? undefined : { emit: options.instance.emit };
     this.session = new Session(options.root, options.send, this.registry, embedding, options.slots, options.files);
   }

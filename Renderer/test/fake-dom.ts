@@ -137,6 +137,16 @@ export class FakeElement extends FakeNode {
     this.insertBefore(node, null);
   }
 
+  /** Inserts a sibling after this element. */
+  after(node: FakeNode): void {
+    const parent = this.parentNode;
+    if (parent === null) {
+      throw new Error("HierarchyRequestError");
+    }
+    const next = parent.childNodes[parent.childNodes.indexOf(this) + 1] ?? null;
+    parent.insertBefore(node, next);
+  }
+
   get className(): string {
     return this.attributes.get("class") ?? "";
   }
@@ -360,11 +370,21 @@ export class FakeDocument {
     }
   }
 
+  private readonly created: FakeElement[] = [];
+
   createElement(name: string): FakeElement {
-    return new FakeElement(this, name, HTML_NAMESPACE);
+    return this.track(new FakeElement(this, name, HTML_NAMESPACE));
   }
   createElementNS(namespace: string, name: string): FakeElement {
-    return new FakeElement(this, name, namespace);
+    return this.track(new FakeElement(this, name, namespace));
+  }
+  private track(element: FakeElement): FakeElement {
+    this.created.push(element);
+    return element;
+  }
+  /** An element in the page, one that has a parent, with this `id`. */
+  getElementById(id: string): FakeElement | null {
+    return this.created.find((element) => element.parentNode !== null && element.getAttribute("id") === id) ?? null;
   }
   createTextNode(data: string): FakeText {
     return new FakeText(this, data);
@@ -391,6 +411,8 @@ export function serialize(node: FakeNode): string {
 export function setup(): { document: FakeDocument; root: FakeElement; messages: unknown[]; send: (message: string) => void } {
   const document = new FakeDocument();
   const root = document.createElement("main");
+  // The container sits in a page, as it does in a browser.
+  document.createElement("body").append(root);
   const messages: unknown[] = [];
   return { document, root, messages, send: (message: string) => messages.push(JSON.parse(message)) };
 }

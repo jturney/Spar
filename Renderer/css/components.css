@@ -8,6 +8,7 @@
   font-feature-settings: var(--spar-font-feature-settings);
   font-size: var(--spar-font-size-body);
   line-height: var(--spar-line-height-body);
+  --spar-icon-size: var(--spar-icon-size-body);
   font-weight: var(--spar-font-weight-regular);
   color: var(--spar-color-text);
   background-color: var(--spar-color-bg);
@@ -19,6 +20,7 @@
 .spar-font-large-title {
   font-size: var(--spar-font-size-large-title);
   line-height: var(--spar-line-height-large-title);
+  --spar-icon-size: var(--spar-icon-size-large-title);
   font-weight: var(--spar-font-weight-bold);
   letter-spacing: var(--spar-letter-spacing-large-title);
 }
@@ -26,6 +28,7 @@
 .spar-font-title {
   font-size: var(--spar-font-size-title);
   line-height: var(--spar-line-height-title);
+  --spar-icon-size: var(--spar-icon-size-title);
   font-weight: var(--spar-font-weight-semibold);
   letter-spacing: var(--spar-letter-spacing-title);
 }
@@ -33,21 +36,76 @@
 .spar-font-headline {
   font-size: var(--spar-font-size-headline);
   line-height: var(--spar-line-height-headline);
+  --spar-icon-size: var(--spar-icon-size-headline);
   font-weight: var(--spar-font-weight-semibold);
 }
 
 .spar-font-body {
   font-size: var(--spar-font-size-body);
   line-height: var(--spar-line-height-body);
+  --spar-icon-size: var(--spar-icon-size-body);
   font-weight: var(--spar-font-weight-regular);
 }
 
 .spar-font-caption {
   font-size: var(--spar-font-size-caption);
   line-height: var(--spar-line-height-caption);
+  --spar-icon-size: var(--spar-icon-size-caption);
   font-weight: var(--spar-font-weight-regular);
   /* Secondary, unless a foreground style further out says otherwise. */
   color: var(--spar-foreground, var(--spar-color-text-secondary));
+}
+
+/* Icons: a drawing from the sprite, as large as the text style it sits in and tinted by the text
+   color. The stroke is set here and read by the symbols' shapes. */
+.spar-icon {
+  flex: none;
+  width: var(--spar-icon-size);
+  height: var(--spar-icon-size);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--spar-icon-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* In a frame, the icon fills it, so `.frame(width:height:)` sizes the icon. */
+.spar-frame > .spar-icon:only-child {
+  width: 100%;
+  height: 100%;
+}
+
+/* Arrows and chevrons point the other way in right-to-left text. */
+.spar-icon-directional:dir(rtl) {
+  transform: scaleX(-1);
+}
+
+/* The sprite holds the symbols and draws nothing. */
+.spar-icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* A label: its icon, then its title, one gap apart. */
+.spar-label-icon,
+.spar-label-title {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Out of sight but still read by assistive technology: not display: none, which removes it. */
+.spar-visually-hidden {
+  position: absolute;
+  width: var(--spar-border-width);
+  height: var(--spar-border-width);
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* Foreground styles: the custom property reaches captions inside, which have a color of their own. */

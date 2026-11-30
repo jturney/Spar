@@ -1,0 +1,200 @@
+/**
+ * Generates what Spar's icon set is made of from `icons/manifest.json` and the Lucide SVG sources
+ * in the pinned `lucide-static` package (a dev dependency):
+ *
+ *   node scripts/icons.ts           writes the three outputs below
+ *   node scripts/icons.ts --check   fails if a committed output differs from a fresh generation
+ *
+ *   src/icon-sprite.ts              the symbols the renderer appends to the page once
+ *   test/icon-names.ts              the list the manifest test compares the others with
+ *   ../Sources/SparCore/IconName.swift   the typed constants
+ *
+ * To add an icon, add a line to the manifest (Spar's camelCase name, the Lucide file name without
+ * `.svg`, and whether the icon mirrors for right to left), then run this script and commit the
+ * outputs. To update Lucide, change the exact version in `package.json`, run `npm install`, run
+ * this script, and look at what changed. Lucide's license is copied to `icons/LICENSE-lucide`;
+ * a test fails if that copy differs from the package's.
+ */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+export const renderer = fileURLToPath(new URL("..", import.meta.url));
+const lucide = `${renderer}node_modules/lucide-static/`;
+
+/** The shapes a Lucide icon is drawn with. */
+const SHAPES = new Set(["path", "circle", "rect", "line", "polyline", "polygon", "ellipse"]);
+
+/** One icon in `icons/manifest.json`. */
+export interface ManifestEntry {
+  /** Spar's name for the icon: the Swift constant, in camelCase. */
+  name: string;
+  /** The Lucide file, without `.svg`. */
+  source: string;
+  /** Whether the icon mirrors in a right-to-left layout. */
+  directional: boolean;
+}
+
+/** `chevronRight` to `chevron-right`. */
+export function kebabCase(name: string): string {
+  return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+}
+
+/** The id of an icon's symbol in the sprite. */
+export function symbolID(name: string): string {
+  return `spar-icon-${kebabCase(name)}`;
+}
+
+/** Words Swift reserves, which a constant can't be named. */
+const SWIFT_KEYWORDS = new Set([
+  "as", "break", "case", "catch", "class", "continue", "default", "defer", "do", "else", "enum", "extension",
+  "for", "func", "guard", "if", "import", "in", "init", "inout", "internal", "is", "let", "nil", "operator",
+  "private", "protocol", "public", "repeat", "return", "self", "static", "struct", "subscript", "super",
+  "switch", "throw", "throws", "true", "false", "try", "typealias", "var", "where", "while", "Type", "Protocol",
+]);
+
+export function readManifest(): ManifestEntry[] {
+  const parsed = JSON.parse(readFileSync(`${renderer}icons/manifest.json`, "utf8")) as { icons: ManifestEntry[] };
+  const seen = new Set<string>();
+  for (const entry of parsed.icons) {
+    if (!/^[a-z][a-zA-Z0-9]*$/.test(entry.name)) {
+      throw new Error(`icon name ${JSON.stringify(entry.name)} is not a lowerCamelCase identifier`);
+    }
+    if (SWIFT_KEYWORDS.has(entry.name)) {
+      throw new Error(`icon name ${entry.name} is a Swift keyword`);
+    }
+    if (seen.has(entry.name)) {
+      throw new Error(`icon ${entry.name} is listed twice`);
+    }
+    seen.add(entry.name);
+  }
+  return parsed.icons;
+}
+
+type Shape = [string, Record<string, string>];
+
+/** The shapes inside a Lucide SVG file. */
+function shapes(source: string): Shape[] {
+  const file = `${lucide}icons/${source}.svg`;
+  if (!existsSync(file)) {
+    throw new Error(`lucide-static has no icon ${source} (${file}); run npm install`);
+  }
+  const text = readFileSync(file, "utf8");
+  if (!/viewBox="0 0 24 24"/.test(text)) {
+    throw new Error(`${source}.svg does not have a 24 by 24 view box`);
+  }
+  const body = text.slice(text.indexOf(">", text.indexOf("<svg")) + 1, text.lastIndexOf("</svg>"));
+  const found: Shape[] = [];
+  const elements = /<([a-z]+)\s([^>]*?)\s*\/>/g;
+  let rest = body;
+  for (const match of body.matchAll(elements)) {
+    const tag = match[1] ?? "";
+    if (!SHAPES.has(tag)) {
+      throw new Error(`${source}.svg has a ${tag} element, which the sprite does not carry`);
+    }
+    const attributes: Record<string, string> = {};
+    for (const attribute of (match[2] ?? "").matchAll(/([a-zA-Z][\w-]*)="([^"]*)"/g)) {
+      attributes[attribute[1] ?? ""] = attribute[2] ?? "";
+    }
+    found.push([tag, attributes]);
+    rest = rest.replace(match[0], "");
+  }
+  if (rest.trim() !== "" || found.length === 0) {
+    throw new Error(`${source}.svg has content the generator does not read: ${rest.trim()}`);
+  }
+  return found;
+}
+
+function spriteModule(manifest: ManifestEntry[]): string {
+  const lines = manifest.map((entry) => {
+    const drawn = shapes(entry.source).map(([tag, attributes]) => `[${JSON.stringify(tag)}, ${JSON.stringify(attributes)}]`);
+    return `  { id: ${JSON.stringify(symbolID(entry.name))}, shapes: [${drawn.join(", ")}] },`;
+  });
+  return `// Generated by scripts/icons.ts from icons/manifest.json and lucide-static. Do not edit.
+// Lucide is licensed under the ISC license; see icons/LICENSE-lucide.
+
+/** One icon's symbol in the sprite: its id and the shapes it is drawn with. */
+export interface IconSymbol {
+  readonly id: string;
+  readonly shapes: readonly (readonly [string, Readonly<Record<string, string>>])[];
+}
+
+/** Every icon, as the renderer appends them to the page. */
+export const ICON_SYMBOLS: readonly IconSymbol[] = [
+${lines.join("\n")}
+];
+`;
+}
+
+function namesModule(manifest: ManifestEntry[]): string {
+  const lines = manifest.map(
+    (entry) =>
+      `  { name: ${JSON.stringify(entry.name)}, id: ${JSON.stringify(symbolID(entry.name))}, directional: ${entry.directional} },`,
+  );
+  return `// Generated by scripts/icons.ts from icons/manifest.json. Do not edit.
+
+/** Every icon in the manifest, for the test that ties the Swift constants to the sprite. */
+export const ICON_NAMES: readonly { readonly name: string; readonly id: string; readonly directional: boolean }[] = [
+${lines.join("\n")}
+];
+`;
+}
+
+function swiftFile(manifest: ManifestEntry[]): string {
+  const constants = manifest.map(
+    (entry) => `    /// The ${kebabCase(entry.name).replaceAll("-", " ")} icon.
+    public static let ${entry.name} = IconName("${kebabCase(entry.name)}", isDirectional: ${entry.directional})`,
+  );
+  return `// Generated by Renderer/scripts/icons.ts from Renderer/icons/manifest.json. Do not edit.
+// The drawings are Lucide's, licensed under the ISC license; see Renderer/icons/LICENSE-lucide.
+
+/// An icon in Spar's set, for \`\`Icon\`\` and \`\`Label\`\`.
+///
+/// The set is a fixed list of constants, so a name that does not exist fails to compile instead
+/// of drawing nothing.
+public struct IconName: Hashable, Sendable {
+    /// The name as it is spelled in the page's sprite, after \`spar-icon-\`.
+    package let id: String
+    /// Whether the icon mirrors in a right-to-left layout.
+    package let isDirectional: Bool
+
+    private init(_ id: String, isDirectional: Bool) {
+        self.id = id
+        self.isDirectional = isDirectional
+    }
+}
+
+extension IconName {
+${constants.join("\n\n")}
+}
+`;
+}
+
+/** Every output, by path from the `Renderer` directory. */
+export function generate(): Map<string, string> {
+  const manifest = readManifest();
+  return new Map([
+    ["src/icon-sprite.ts", spriteModule(manifest)],
+    ["test/icon-names.ts", namesModule(manifest)],
+    ["../Sources/SparCore/IconName.swift", swiftFile(manifest)],
+  ]);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const check = process.argv.includes("--check");
+  let stale = false;
+  for (const [path, contents] of generate()) {
+    const file = `${renderer}${path}`;
+    if (check) {
+      if (!existsSync(file) || readFileSync(file, "utf8") !== contents) {
+        console.error(`icons: ${path} is out of date; run node scripts/icons.ts`);
+        stale = true;
+      }
+    } else {
+      writeFileSync(file, contents);
+      console.log(`icons: ${path}`);
+    }
+  }
+  if (stale) {
+    process.exit(1);
+  }
+}

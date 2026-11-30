@@ -218,6 +218,34 @@
                 ])
         }
 
+        @Test func iconsDrawFromTheSpriteInWKWebView() async throws {
+            let host = DesktopHost {
+                HStack {
+                    Label("Settings", icon: .gear)
+                    Icon(.warning, label: "Warning")
+                }
+            }
+            host.load()
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Settings')")
+            // The sprite is in the page, outside the root, and the icon's `use` finds its symbol.
+            let drawn = try await run(
+                host,
+                """
+                const sprite = document.getElementById('spar-icon-sprite');
+                const use = document.querySelector('svg.spar-icon use');
+                if (!sprite || !use) { return 'missing'; }
+                const box = use.getBBox();
+                return [
+                  sprite.querySelectorAll('symbol').length > 100,
+                  !document.querySelector('.spar-root').contains(sprite),
+                  box.width > 0 && box.height > 0,
+                  document.querySelector('svg[role=img][aria-label=Warning]') !== null,
+                ].join(',');
+                """)
+            #expect(drawn as? String == "true,true,true,true")
+            #expect(!host.reports.contains { $0.level == .error })
+        }
+
         @Test func thePageKnowsTheSystemsLocale() async throws {
             let host = DesktopHost { Counter() }
             host.load()

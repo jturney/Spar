@@ -141,6 +141,13 @@
   --spar-progress-thickness: 6px;
   --spar-progress-circle-size: 24px;
   --spar-progress-cycle: 1.2s;
+  /* Icons: the size follows the text style beside them, and the line is one weight at every size. */
+  --spar-icon-size-caption: 14px;
+  --spar-icon-size-body: 16px;
+  --spar-icon-size-headline: 16px;
+  --spar-icon-size-title: 20px;
+  --spar-icon-size-large-title: 28px;
+  --spar-icon-stroke: 1.5px;
   --spar-focus-ring-width: 2px;
   --spar-focus-ring-offset: 2px;
 

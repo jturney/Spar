@@ -72,6 +72,7 @@
             "page-renders-and-answers-clicks": pageRendersAndAnswersClicks,
             "page-navigates-nowhere-else": pageNavigatesNowhereElse,
             "form-takes-typing-toggles-lists-sheets-and-plugin-fields": formTakesInput,
+            "icons-draw-from-the-sprite-in-the-page": iconsDraw,
         ].merging(more) { first, _ in first }
 
         static let userDataFolder = FileManager.default.temporaryDirectory
@@ -127,6 +128,36 @@
             }
             let location = await evaluate(page, "location.href")
             check.expect(location == "app://spar/index.html", "the page is at \(location ?? "nil")")
+        }
+
+        static func iconsDraw(_ check: Check) async {
+            guard
+                let window = await open(
+                    HStack {
+                        Label("Settings", icon: .gear)
+                        Icon(.warning, label: "Warning")
+                    }, showing: "Settings", check)
+            else { return }
+            defer { window.close() }
+            // The sprite is in the page, outside the root, and the icon's `use` finds its symbol.
+            let drawn = await evaluate(
+                window.page,
+                """
+                (() => {
+                  const sprite = document.getElementById('spar-icon-sprite');
+                  const use = document.querySelector('svg.spar-icon use');
+                  if (!sprite || !use) { return 'missing'; }
+                  const box = use.getBBox();
+                  return [
+                    sprite.querySelectorAll('symbol').length > 100,
+                    !document.querySelector('.spar-root').contains(sprite),
+                    box.width > 0 && box.height > 0,
+                    document.querySelector('svg[role=img][aria-label=Warning]') !== null,
+                  ].join(',');
+                })()
+                """)
+            check.expect(drawn == "true,true,true,true", "the icon drew as \(drawn ?? "nil")")
+            noReports(window.page, check)
         }
 
         static func formTakesInput(_ check: Check) async {

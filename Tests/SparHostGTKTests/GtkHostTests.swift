@@ -243,6 +243,36 @@
             }
             #expect(await evaluate(page, "location.href") == "app://spar/index.html")
         }
+
+        @Test func iconsDrawFromTheSpritePageInWebKitGtk() async throws {
+            let window = await open(
+                HStack {
+                    Label("Settings", icon: .gear)
+                    Icon(.warning, label: "Warning")
+                }, showing: "Settings")
+            defer { window.close() }
+            // The sprite is in the page, outside the root, and the icon's `use` finds its symbol.
+            let drawn = await evaluate(
+                window.page,
+                """
+                (() => {
+                  const sprite = document.getElementById('spar-icon-sprite');
+                  const use = document.querySelector('svg.spar-icon use');
+                  if (!sprite || !use) { return 'missing'; }
+                  const box = use.getBBox();
+                  return [
+                    sprite.querySelectorAll('symbol').length > 100,
+                    !document.querySelector('.spar-root').contains(sprite),
+                    box.width > 0 && box.height > 0,
+                    document.querySelector('svg[role=img][aria-label=Warning]') !== null,
+                  ].join(',');
+                })()
+                """)
+            #expect(drawn == "true,true,true,true")
+            #expect(
+                window.page.server.reports.filter { $0.level != .debug }.isEmpty,
+                "\(window.page.server.reports)")
+        }
     }
     /// What a launched app has written to standard error so far, read from its log file.
     private struct OutputLog {

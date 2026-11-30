@@ -12,7 +12,9 @@
     "bundle": "esbuild src/index.ts --bundle --format=esm --target=es2022 --sourcemap --outfile=dist/spar-renderer.js && esbuild css/spar.css --bundle --loader:.woff2=file --asset-names=[name] --outfile=dist/spar.css",
     "build": "npm run typecheck && npm run bundle && npm run bundle:desktop",
     "test": "node --test \"test/**/*.test.ts\"",
-    "test:browser": "playwright test",
+    "icons": "node scripts/icons.ts",
+    "icons:check": "node scripts/icons.ts --check",
+    "test:browser":"playwright test",
     "example": "node scripts/example.ts",
     "bundle:desktop": "node scripts/build-desktop.ts",
     "test:server": "node --test --test-force-exit \"server-test/**/*.test.ts\" && playwright test --config playwright.server.config.ts"
@@ -21,6 +23,7 @@
     "@playwright/test": "1.65.1",
     "@types/node": "24.19.2",
     "esbuild": "0.28.2",
+    "lucide-static": "1.84.0",
     "typescript": "7.0.2",
     "uwasi": "1.5.2"
   },

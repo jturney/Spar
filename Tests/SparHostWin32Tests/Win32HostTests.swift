@@ -62,6 +62,10 @@
             try await run("page-navigates-nowhere-else")
         }
 
+        @Test func iconsDrawFromTheSpriteInThePage() async throws {
+            try await run("icons-draw-from-the-sprite-in-the-page")
+        }
+
         @Test func aFormTakesTypingTogglesListsSheetsAndItsPluginsFields() async throws {
             try await run("form-takes-typing-toggles-lists-sheets-and-plugin-fields")
         }
