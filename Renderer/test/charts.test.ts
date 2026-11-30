@@ -163,6 +163,36 @@ describe("chart geometry", () => {
     assert.equal(bandPath([]), "");
   });
 
+  test("rules widen the x axis, leave the y axis to the data, and read as a column of their labels", () => {
+    const events: ChartSpec = {
+      x: { label: "Year", kind: "number" },
+      y: { label: "Balance" },
+      series: [""],
+      marks: [
+        { type: "rule", x: 2030, label: "Event", text: "Alex retires" },
+        { type: "line", series: 0, x: 2026, y: "100" },
+        { type: "line", series: 0, x: 2040, y: "160" },
+        { type: "rule", x: 2050, label: "Event", text: "Home sold" },
+        { type: "rule", x: 2050, label: "Event", text: "Moved" },
+      ],
+    };
+    assert.deepEqual(xValues(events), [2026, 2030, 2040, 2050]);
+    assert.deepEqual(yTicks(events), [100, 120, 140, 160]);
+    assert.deepEqual(
+      tableColumns(events).map((column) => [column.heading, column.value]),
+      [
+        ["Balance", "y"],
+        ["Event", "text"],
+      ],
+    );
+    assert.deepEqual(tableRows(events), [
+      { x: 2026, values: ["100", null] },
+      { x: 2030, values: [null, "Alex retires"] },
+      { x: 2040, values: ["160", null] },
+      { x: 2050, values: [null, "Home sold; Moved"] },
+    ]);
+  });
+
   test("each series' line has its own dash", () => {
     assert.equal(new Set([0, 1, 2, 3, 4, 5].map(dash)).size, 6);
   });

@@ -624,6 +624,21 @@ spar-charts-chart {
   fill-opacity: var(--spar-chart-area-opacity);
 }
 
+/* A rule marking an event, over the marks, and its label above the plot. */
+.spar-chart-rule {
+  stroke: var(--spar-color-border-field);
+  stroke-width: var(--spar-border-width);
+}
+
+.spar-chart-rule-label {
+  fill: var(--spar-color-text-secondary);
+  font-size: var(--spar-font-size-caption);
+}
+
+.spar-chart-tooltip-rule {
+  --chart-color: var(--spar-color-text-secondary);
+}
+
 .spar-chart-point {
   r: var(--spar-chart-point-radius);
   fill: var(--chart-color);

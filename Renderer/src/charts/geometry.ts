@@ -23,9 +23,9 @@ export interface ChartSpec {
 }
 
 export interface ChartMark {
-  type: "line" | "area" | "bar";
-  /** The index of the mark's series. */
-  series: number;
+  type: "line" | "area" | "bar" | "rule";
+  /** The index of the mark's series; a rule, which measures nothing, has none. */
+  series?: number;
   /** A category's name, a number as text, or a date in milliseconds since 1970. */
   x: string | number;
   /** The value, as exact decimal text: money never becomes a binary float until it's drawn. */
@@ -36,6 +36,13 @@ export interface ChartMark {
   label?: string;
   /** What a range's start is. */
   label0?: string;
+  /** A rule's label, drawn at its top. */
+  text?: string;
+}
+
+/** Whether a mark is a rule: a line across the plot at an x, marking an event there. */
+export function isRule(mark: ChartMark): boolean {
+  return mark.type === "rule";
 }
 
 /** Whether a mark is a range: a band's span at its x, from `y0` to `y`. */
@@ -96,6 +103,7 @@ export function niceStep(rough: number): number {
 export function extentValues(spec: ChartSpec): number[] {
   const spans = barSpans(spec);
   return spec.marks
+    .filter((mark) => !isRule(mark))
     .flatMap((mark) => spans.get(mark) ?? (mark.y0 === undefined ? [Number(mark.y)] : [Number(mark.y0), Number(mark.y)]))
     .filter(Number.isFinite);
 }
@@ -105,7 +113,7 @@ export function extentValues(spec: ChartSpec): number[] {
  * what it shows. Lines and ranges show where values are, not how big they are.
  */
 export function includesZero(spec: ChartSpec): boolean {
-  return spec.marks.some((mark) => mark.type !== "line" && !isRange(mark));
+  return spec.marks.some((mark) => (mark.type === "bar" || mark.type === "area") && !isRange(mark));
 }
 
 /** The y axis's ticks: bars and areas always include zero, so their size means what it shows. */
@@ -210,7 +218,7 @@ export function barSpans(spec: ChartSpec): Map<ChartMark, [number, number]> {
   const grouped = spec.bars === "grouped";
   const above = new Map<string, number>();
   const below = new Map<string, number>();
-  const bars = spec.marks.filter((mark) => mark.type === "bar").sort((a, b) => a.series - b.series);
+  const bars = spec.marks.filter((mark) => mark.type === "bar").sort((a, b) => (a.series ?? 0) - (b.series ?? 0));
   for (const bar of bars) {
     const value = Number(bar.y);
     if (!Number.isFinite(value)) {
@@ -267,49 +275,52 @@ export function dash(series: number): string {
   return ["", "6 3", "2 3", "8 3 2 3", "1 3", "10 4"][series % 6] ?? "";
 }
 
-/** A column of the chart's table: one measure of one series, or one end of a range. */
+/** A column of the chart's table: one measure of one series, one end of a range, or the rules' labels. */
 export interface TableColumn {
-  series: number;
+  /** The column's series; none for the rules' labels. */
+  series: number | undefined;
   /** The column's heading: the series' name, the measure's label, or both. */
   heading: string;
   /** Which marks fill it. */
   key: string;
-  /** Which of a mark's values it shows: a range's start, or the value (a range's end). */
-  value: "y0" | "y";
+  /** Which of a mark's values it shows: a range's start, the value (a range's end), or a rule's label. */
+  value: "y0" | "y" | "text";
 }
 
 function columnKey(spec: ChartSpec, mark: ChartMark): string {
-  return JSON.stringify([mark.series, mark.label0 ?? null, mark.label ?? spec.y.label]);
+  return isRule(mark) ? JSON.stringify(["rule", mark.label ?? ""]) : JSON.stringify([mark.series, mark.label0 ?? null, mark.label ?? spec.y.label]);
 }
 
 /**
  * The table's columns, in the order their marks first appear: one for each series and measure,
  * and two for a range, its start and its end. A series' one column is headed with its name, and
- * an unnamed series' columns with their measures' labels.
+ * an unnamed series' columns with their measures' labels. The rules' labels come last, in a
+ * column for each of the rules' value labels.
  */
 export function tableColumns(spec: ChartSpec): TableColumn[] {
-  const found: { series: number; key: string; labels: [string, "y0" | "y"][] }[] = [];
+  const found: { series: number | undefined; key: string; labels: [string, TableColumn["value"]][] }[] = [];
   for (const mark of spec.marks) {
     const key = columnKey(spec, mark);
     if (found.some((each) => each.key === key)) {
       continue;
     }
     const label = mark.label ?? spec.y.label;
-    found.push({ series: mark.series, key, labels: isRange(mark) ? [[mark.label0 ?? "", "y0"], [label, "y"]] : [[label, "y"]] });
+    const labels: [string, TableColumn["value"]][] = isRule(mark) ? [[label, "text"]] : isRange(mark) ? [[mark.label0 ?? "", "y0"], [label, "y"]] : [[label, "y"]];
+    found.push({ series: mark.series, key, labels });
   }
-  const counts = new Map<number, number>();
+  const counts = new Map<number | undefined, number>();
   for (const each of found) {
     counts.set(each.series, (counts.get(each.series) ?? 0) + each.labels.length);
   }
-  const columns = found.flatMap((each) =>
+  const columns: TableColumn[] = found.flatMap((each) =>
     each.labels.map(([label, value]) => {
-      const name = spec.series[each.series] ?? "";
+      const name = each.series === undefined ? "" : (spec.series[each.series] ?? "");
       const heading = name === "" ? label : counts.get(each.series) === 1 ? name : `${name}, ${label}`;
       return { series: each.series, heading, key: each.key, value };
     }),
   );
-  // Each series' columns together, in the series' order.
-  return columns.sort((a, b) => a.series - b.series);
+  // Each series' columns together, in the series' order, then the rules'.
+  return columns.sort((a, b) => (a.series ?? Infinity) - (b.series ?? Infinity));
 }
 
 /** The data as a table: one row per x value, a value for each of `tableColumns`, empty where none. */
@@ -318,7 +329,12 @@ export function tableRows(spec: ChartSpec): { x: string | number; values: (strin
   return xValues(spec).map((value) => ({
     x: value,
     values: columns.map((column) => {
-      const mark = spec.marks.find((each) => String(each.x) === String(value) && columnKey(spec, each) === column.key);
+      const marks = spec.marks.filter((each) => String(each.x) === String(value) && columnKey(spec, each) === column.key);
+      if (column.value === "text") {
+        // Several rules at one x read as one, in order.
+        return marks.length === 0 ? null : marks.map((mark) => mark.text ?? "").join("; ");
+      }
+      const mark = marks[0];
       return (column.value === "y0" ? mark?.y0 : mark?.y) ?? null;
     }),
   }));

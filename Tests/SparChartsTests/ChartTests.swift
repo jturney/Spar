@@ -127,6 +127,36 @@ private let months = [
                 ]))
     }
 
+    @Test func aRuleCarriesItsLabelAndTakesNoSeriesOrAxisName() throws {
+        let fields = try spec(
+            of: Chart {
+                RuleMark(x: .value("Event", 2042))
+                    .annotation(position: .top) { Text("Home sold") }
+                LineMark(x: .value("Year", 2040), y: .value("Balance", 150))
+                    .foregroundStyle(by: .value("Fund", "Stocks"))
+                RuleMark(x: .value("Event", 2028))
+            })
+        #expect(fields["x"] == .object(["label": .string("Year"), "kind": .string("number")]))
+        #expect(fields["y"] == .object(["label": .string("Balance")]))
+        #expect(fields["series"] == .array([.string("Stocks")]))
+        guard case .array(let marks)? = fields["marks"] else {
+            Issue.record("no marks")
+            return
+        }
+        #expect(
+            marks.first
+                == .object([
+                    "type": .string("rule"), "x": .number(2042), "label": .string("Event"),
+                    "text": .string("Home sold"),
+                ]))
+        #expect(
+            marks.last
+                == .object([
+                    "type": .string("rule"), "x": .number(2028), "label": .string("Event"),
+                    "text": .string(""),
+                ]))
+    }
+
     @Test func hiddenAxesAndLegendGoInTheSpecAndShownOnesAddNothing() throws {
         let line = Chart(months) { month in
             LineMark(x: .value("Month", month.name), y: .value("Spent", month.spent))

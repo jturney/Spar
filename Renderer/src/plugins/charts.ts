@@ -1,5 +1,5 @@
 /**
- * The Charts plugin's renderer: `charts/chart`, a line, area, band or bar chart drawn as SVG from the
+ * The Charts plugin's renderer: `charts/chart`, a line, area, band or bar chart, with rules marking events, drawn as SVG from the
  * spec Swift sends.
  *
  * The chart redraws itself when its size changes, so resizing never waits on Swift. Moving the
@@ -19,6 +19,7 @@ import {
   extentValues,
   includesZero,
   isRange,
+  isRule,
   linear,
   linePath,
   nearestX,
@@ -232,7 +233,8 @@ class Chart extends SparElement {
     caption.textContent = spec.title ?? "";
     const head = document.createElement("thead");
     const headRow = document.createElement("tr");
-    for (const label of [spec.x.label, ...tableColumns(spec).map((column) => column.heading)]) {
+    const columns = tableColumns(spec);
+    for (const label of [spec.x.label, ...columns.map((column) => column.heading)]) {
       const cell = document.createElement("th");
       cell.scope = "col";
       cell.textContent = label;
@@ -246,9 +248,10 @@ class Chart extends SparElement {
       th.scope = "row";
       th.textContent = x(row.x);
       tr.append(th);
-      for (const each of row.values) {
+      for (const [index, each] of row.values.entries()) {
         const td = document.createElement("td");
-        td.textContent = each === null ? "" : value(each);
+        // A rule's label is text, not a value.
+        td.textContent = each === null ? "" : columns[index]?.value === "text" ? each : value(each);
         tr.append(td);
       }
       body.append(tr);
@@ -303,12 +306,15 @@ class Chart extends SparElement {
     const edge = Math.ceil(this.token("--spar-chart-line-width") / 2 + this.token("--spar-chart-point-radius"));
     const plot: Plot = { left: showsY ? Math.ceil(labelWidth) + margin : edge, top: showsY ? gap : edge, width: 0, height: 0 };
     plot.width = Math.max(1, width - plot.left - (showsX ? margin : edge));
+    // The rules' labels take rows above the plot, as many as keep them from overlapping.
+    const x = xScale(spec, plot);
+    const rules = this.layOutRules(spec, plot, x, width, line);
+    plot.top += rules.rows * line;
     plot.height = Math.max(1, height - plot.top - (showsX ? line + margin : edge));
     // Without labels to round to, the y axis spans the data itself, so a sparkline uses its height.
     const [low, high] = showsY ? [ticks[0] ?? 0, ticks[ticks.length - 1] ?? 1] : dataRange(spec);
     const y = linear([low, high], [plot.top + plot.height, plot.top]);
     const baseline = y(Math.min(Math.max(0, low), high));
-    const x = xScale(spec, plot);
     this.drawn = { plot, x, y, horizontal: false };
 
     const grid = svg(document, "g", { class: "spar-chart-grid" });
@@ -360,6 +366,12 @@ class Chart extends SparElement {
       marks.append(group);
     });
     this.svgElement.append(marks);
+    // Over the marks: a rule from its label down through the plot.
+    for (const rule of rules.placed) {
+      const at = Math.round(rule.x) + 0.5;
+      rules.group.append(svg(document, "line", { class: "spar-chart-rule", x1: at, x2: at, y1: rule.row * line, y2: plot.top + plot.height }));
+    }
+    this.svgElement.append(rules.group);
     if (showsX) {
       this.svgElement.append(svg(document, "line", { class: "spar-chart-axis", x1: plot.left, x2: plot.left + plot.width, y1: Math.round(baseline) + 0.5, y2: Math.round(baseline) + 0.5 }));
     }
@@ -465,6 +477,51 @@ class Chart extends SparElement {
     }
   }
 
+  /**
+   * Places the rules' labels above the plot: each beside its rule, on the side with room, in the
+   * first row where it overlaps no other label.
+   */
+  private layOutRules(
+    spec: ChartSpec,
+    plot: Plot,
+    x: XScale,
+    width: number,
+    line: number,
+  ): { group: SVGGElement; placed: { x: number; row: number }[]; rows: number } {
+    const document = this.ownerDocument;
+    const group = svg(document, "g", { class: "spar-chart-rules" });
+    // In the page while the labels are measured; appended again over the marks.
+    this.svgElement.append(group);
+    const space = this.token("--spar-space-1");
+    const labels = spec.marks
+      .filter(isRule)
+      .map((rule) => {
+        const center = x.center(rule.x);
+        const text = svg(document, "text", { class: "spar-chart-rule-label", "dominant-baseline": "hanging" });
+        text.textContent = rule.text ?? "";
+        group.append(text);
+        const length = text.getComputedTextLength?.() ?? 0;
+        // After the rule, or before it where the chart ends first.
+        const after = center + space + length <= width;
+        const start = after ? center + space : center - space - length;
+        return { text, center, start, end: start + length, after };
+      })
+      .sort((a, b) => a.start - b.start);
+    const rowEnds: number[] = [];
+    const placed = labels.map((label) => {
+      let row = rowEnds.findIndex((end) => label.start >= end + space * 2);
+      if (row < 0) {
+        row = rowEnds.length;
+      }
+      rowEnds[row] = label.end;
+      label.text.setAttribute("x", String(label.after ? label.start : label.end));
+      label.text.setAttribute("y", String(row * line));
+      label.text.setAttribute("text-anchor", label.after ? "start" : "end");
+      return { x: label.center, row };
+    });
+    return { group, placed, rows: rowEnds.length };
+  }
+
   private drawXAxis(spec: ChartSpec, plot: Plot, x: XScale, line: number, gap: number): void {
     const document = this.ownerDocument;
     const group = svg(document, "g", { class: "spar-chart-ticks" });
@@ -536,12 +593,13 @@ class Chart extends SparElement {
         return [];
       }
       const name = column.heading;
-      lines.push(`${name} ${format(value)}`);
+      const shown = column.value === "text" ? value : format(value);
+      lines.push(`${name} ${shown}`);
       const item = document.createElement("div");
-      item.className = `spar-chart-tooltip-item spar-chart-series-${(column.series % 6) + 1}`;
+      item.className = `spar-chart-tooltip-item ${column.series === undefined ? "spar-chart-tooltip-rule" : `spar-chart-series-${(column.series % 6) + 1}`}`;
       const swatch = document.createElement("span");
       swatch.className = "spar-chart-tooltip-swatch";
-      item.append(swatch, document.createTextNode(`${name}: ${format(value)}`));
+      item.append(swatch, document.createTextNode(`${name}: ${shown}`));
       return [item];
     });
     this.tooltip.replaceChildren(title, ...items);

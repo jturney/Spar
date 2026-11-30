@@ -5,7 +5,7 @@ import { build } from "esbuild";
 
 /**
  * The Charts plugin's renderer in real browsers: a gallery of a grouped bar, a line and an area
- * chart, then stacked bars, horizontal bars and a proportion bar, then a band under a line, drawn from specs as Swift sends them, with no Swift at all, so anything they do, such
+ * chart, then stacked bars, horizontal bars and a proportion bar, then a band under a line and a line with rules marking events, drawn from specs as Swift sends them, with no Swift at all, so anything they do, such
  * as redrawing on resize, happens in the page.
  */
 
@@ -96,6 +96,19 @@ const specs = {
       { type: "line", series: 0, x: 2026 + step * 2, y: String(100 + step * 20), label: "Median" },
     ]),
   },
+  events: {
+    title: "Savings and events",
+    format: { style: "currency", currency: "USD" },
+    x: { label: "Year", kind: "number" },
+    y: { label: "Balance" },
+    series: [""],
+    marks: [
+      ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((step) => ({ type: "line", series: 0, x: 2026 + step * 2, y: String(100 + step * 15 - (step > 8 ? 60 : 0)) })),
+      { type: "rule", x: 2028, label: "Event", text: "Alex retires" },
+      { type: "rule", x: 2030, label: "Event", text: "Sam retires" },
+      { type: "rule", x: 2042, label: "Event", text: "Home sold" },
+    ],
+  },
 };
 
 const page = `<!doctype html>
@@ -116,6 +129,7 @@ const page = `<!doctype html>
     <spar-charts-chart id="horizontal"></spar-charts-chart>
     <spar-charts-chart id="proportion"></spar-charts-chart>
     <spar-charts-chart id="band"></spar-charts-chart>
+    <spar-charts-chart id="events"></spar-charts-chart>
   </div>
   <script type="module">
     import "/charts.js";
@@ -171,7 +185,7 @@ async function open(browserPage: Page): Promise<string[]> {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  test(`the gallery's bar, line, area, stacked, horizontal, proportion and band charts, ${scheme}`, async ({ page: browserPage }) => {
+  test(`the gallery's bar, line, area, stacked, horizontal, proportion, band and event charts, ${scheme}`, async ({ page: browserPage }) => {
     await browserPage.emulateMedia({ colorScheme: scheme });
     await browserPage.setViewportSize({ width: 1060, height: 840 });
     const problems = await open(browserPage);
@@ -313,6 +327,49 @@ test("a band lies under its line, spans its ends rather than zero, and reads bot
   expect(await browserPage.getByRole("table", { name: "Outlook" }).locator("tr").evaluateAll((rows) => rows.slice(0, 2).map((row) => row.textContent))).toEqual([
     "YearLowHighMedian",
     "2026$90.00$110.00$100.00",
+  ]);
+  expect(problems).toEqual([]);
+});
+
+test("rules mark events over a line, their labels above the plot in rows that don't overlap, read with the data", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  // Measured in one step, since a font that finishes loading redraws the chart.
+  const drawn = await browserPage.locator("#events .spar-chart-plot svg").evaluate((plot) => {
+    const box = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    };
+    const groups = [...plot.children].map((child) => child.getAttribute("class"));
+    return {
+      groups,
+      rules: [...plot.querySelectorAll(".spar-chart-rule")].map(box),
+      labels: [...plot.querySelectorAll(".spar-chart-rule-label")].map((label) => ({ text: label.textContent, ...box(label) })),
+      gridTop: Math.min(...[...plot.querySelectorAll(".spar-chart-grid line")].map((line) => line.getBoundingClientRect().top)),
+    };
+  });
+  // Over the marks.
+  expect(drawn.groups.indexOf("spar-chart-rules")).toBeGreaterThan(drawn.groups.indexOf("spar-chart-marks"));
+  expect(drawn.rules).toHaveLength(3);
+  const [alex, sam, home] = ["Alex retires", "Sam retires", "Home sold"].map((text) => drawn.labels.find((label) => label.text === text)!);
+  // The first two retirements are too close for one row, so the second steps down; the sale fits in the first.
+  expect(sam!.top).toBeGreaterThan(alex!.top);
+  expect(home!.top).toBe(alex!.top);
+  expect(sam!.left).toBeGreaterThanOrEqual(alex!.left);
+  // Every label is above the plot's top gridline.
+  for (const label of drawn.labels) {
+    expect(label.bottom).toBeLessThanOrEqual(drawn.gridTop);
+  }
+
+  await browserPage.locator("#events .spar-chart-plot").focus();
+  for (let step = 0; step < 9; step += 1) {
+    await browserPage.keyboard.press("ArrowRight");
+  }
+  await expect(browserPage.locator("#events [aria-live]")).toHaveText("2042: Balance $220.00, Event Home sold");
+  expect(await browserPage.getByRole("table", { name: "Savings and events" }).locator("tr").evaluateAll((rows) => rows.slice(0, 4).map((row) => row.textContent))).toEqual([
+    "YearBalanceEvent",
+    "2026$100.00",
+    "2028$115.00Alex retires",
+    "2030$130.00Sam retires",
   ]);
   expect(problems).toEqual([]);
 });

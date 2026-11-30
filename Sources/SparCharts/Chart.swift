@@ -10,7 +10,7 @@ import SparProtocol
     @_exported import Foundation
 #endif
 
-/// A line, area, band or bar chart, drawn in the page from its marks.
+/// A line, area, band or bar chart, with rules marking events, drawn in the page from its marks.
 ///
 /// ```swift
 /// Chart(months) { month in
@@ -148,12 +148,15 @@ struct ChartSpec {
     var json: String {
         var series: [String] = []
         var index: [String: Int] = [:]
-        for mark in marks where index[mark.series] == nil {
+        // Rules measure nothing, so they're in no series, and the axes are named by the rest.
+        let measures = marks.filter { $0.type != .rule }
+        for mark in measures where index[mark.series] == nil {
             index[mark.series] = series.count
             series.append(mark.series)
         }
+        let first = measures.first ?? marks.first
         let kind =
-            marks.first.map { mark in
+            first.map { mark in
                 switch mark.x.value {
                 case .category: "category"
                 case .number: "number"
@@ -161,9 +164,9 @@ struct ChartSpec {
                 }
             } ?? "category"
         var x: [String: JSONValue] = [
-            "label": .string(marks.first?.x.label ?? ""), "kind": .string(kind),
+            "label": .string(first?.x.label ?? ""), "kind": .string(kind),
         ]
-        let yLabel = marks.first?.y.label ?? ""
+        let yLabel = measures.first?.y.label ?? ""
         var y: [String: JSONValue] = ["label": .string(yLabel)]
         if hidesXAxis {
             x["hidden"] = .bool(true)
@@ -177,6 +180,12 @@ struct ChartSpec {
             "series": .array(series.map { .string($0) }),
             "marks": .array(
                 marks.map { mark in
+                    if mark.type == .rule {
+                        return .object([
+                            "type": .string("rule"), "x": mark.x.value.json,
+                            "label": .string(mark.x.label), "text": .string(mark.text ?? ""),
+                        ])
+                    }
                     var fields: [String: JSONValue] = [
                         "type": .string(mark.type.rawValue),
                         "series": .number(Double(index[mark.series] ?? 0)),

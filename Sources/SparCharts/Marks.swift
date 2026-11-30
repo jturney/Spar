@@ -1,3 +1,4 @@
+import SparCore
 import SparProtocol
 
 // FoundationEssentials in Wasm only, as in Chart.swift.
@@ -10,7 +11,7 @@ import SparProtocol
 /// A mark on a chart, whatever its kind: what a chart's content builds.
 public struct ChartMark {
     enum Kind: String {
-        case line, area, bar
+        case line, area, bar, rule
     }
 
     let type: Kind
@@ -26,6 +27,8 @@ public struct ChartMark {
     var isHorizontal = false
     /// A bar that stands beside its series' others rather than stacking on them.
     var isGrouped = false
+    /// A rule's label, drawn at its top and read in the table.
+    var text: String?
 
     init<X: ChartXValue, Y: ChartYValue>(
         _ type: Kind, x: PlottableValue<X>, y: PlottableValue<Y>
@@ -33,6 +36,13 @@ public struct ChartMark {
         self.type = type
         self.x = (x.label, x.value.chartX.value)
         self.y = (y.label, y.value.chartY)
+    }
+
+    /// A rule across the plot at an x, which measures nothing.
+    init<X: ChartXValue>(rule x: PlottableValue<X>) {
+        type = .rule
+        self.x = (x.label, x.value.chartX.value)
+        y = ("", "")
     }
 }
 
@@ -132,6 +142,43 @@ public struct BarMark {
     }
 }
 
+/// A line across the plot at an x value, marking an event there, with a label.
+///
+/// ```swift
+/// RuleMark(x: .value("Event", 2042))
+///     .annotation(position: .top) { Text("Home sold") }
+/// ```
+///
+/// It's drawn over the chart's other marks in the secondary text color, with its label above
+/// it; labels that would overlap step down a line. The x axis reaches every rule, and the table
+/// and the pointer read the labels, in a column named by the rule's value label.
+public struct RuleMark {
+    var mark: ChartMark
+
+    /// Creates a vertical rule at an x value: a category, a number or a date.
+    public init<X: ChartXValue>(x: PlottableValue<X>) {
+        mark = ChartMark(rule: x)
+    }
+
+    /// Labels the rule. The label is text alone, since it's drawn in the chart.
+    @MainActor
+    public func annotation(
+        position: AnnotationPosition = .automatic, content: () -> Text
+    ) -> Self {
+        var copy = self
+        copy.mark.text = content().content
+        return copy
+    }
+}
+
+/// Where a mark's annotation goes.
+public enum AnnotationPosition: Hashable, Sendable {
+    /// Where the mark puts it: above a rule.
+    case automatic
+    /// Above the mark.
+    case top
+}
+
 /// Where a mark is along the x axis.
 enum XValue: Equatable {
     case category(String)
@@ -229,6 +276,11 @@ public enum ChartContentBuilder {
 
     /// A bar.
     public static func buildExpression(_ mark: BarMark) -> [ChartMark] {
+        [mark.mark]
+    }
+
+    /// A rule.
+    public static func buildExpression(_ mark: RuleMark) -> [ChartMark] {
         [mark.mark]
     }
 
