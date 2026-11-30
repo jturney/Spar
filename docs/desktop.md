@@ -177,6 +177,11 @@ The web view loads only `app://spar/`, which the host serves itself; nothing com
   The renderer sets styles through the CSSOM, which the policy allows.
 - The navigation delegate cancels any navigation that isn't `app://spar/`, including links that would open a new window.
 - Web Inspector is enabled in debug builds only.
+- The web view's own context menu (Reload, Back, Save As) never shows in a Spar window, with two exceptions.
+  The page decides: a `contextmenu` outside editable text is prevented, except in a debug build, which marks the page with `data-spar-debug` (a page script, like the locale) and keeps Inspect Element.
+  Editable text keeps the native editing menu (Cut, Copy, Paste, spelling).
+  On macOS and Linux `preventDefault` stops WKWebView's and WebKitGTK's menus, so the hosts change nothing.
+  On Windows WebView2's `AreDefaultContextMenusEnabled` stays enabled in release builds too, so that a text field gets Edge's editing menu and nothing else does; a release window used to show no menu even in a text field.
 
 ## Transport
 

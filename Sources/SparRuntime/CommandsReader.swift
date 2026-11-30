@@ -21,6 +21,8 @@ package struct MenuItemDescription {
     /// Whether the page shows the shortcut without taking its key: for editing commands, whose
     /// keys the page handles itself, better than a command sent for them.
     package var showsShortcutOnly = false
+    /// Whether the item discards or deletes, which a menu draws in the destructive color.
+    package var isDestructive = false
 
     package init(kind: Kind, title: String, shortcut: KeyboardShortcut?, isEnabled: Bool) {
         self.kind = kind
@@ -135,10 +137,11 @@ private func collectMenuItems(
         }
         collectMenuItems(modified.contentView, isEnabled: enabled, shortcut: key, into: &items)
     } else if let button = view as? any ButtonProtocol {
-        items.append(
-            MenuItemDescription(
-                kind: .action(button.buttonAction), title: plainText(of: button.labelView),
-                shortcut: shortcut, isEnabled: isEnabled))
+        var item = MenuItemDescription(
+            kind: .action(button.buttonAction), title: plainText(of: button.labelView),
+            shortcut: shortcut, isEnabled: isEnabled)
+        item.isDestructive = button.buttonRole == .destructive
+        items.append(item)
     } else if let toggle = view as? Toggle {
         items.append(
             MenuItemDescription(

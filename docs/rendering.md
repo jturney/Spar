@@ -44,6 +44,9 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | a `Menu`'s menu | `div`, right after the button | `spar-menu` | `role="menu"`, `popover="auto"` | none |
 | a `Menu`'s command | `button`, holding a title and a `span.spar-menu-shortcut` when the command has one | `spar-menu-item` | `type="button"`, `role="menuitem"`, or `role="menuitemcheckbox"` and `aria-checked` for a `Toggle`; `aria-disabled="true"` when disabled | `click` runs it, only while it's available |
 | a `Menu`'s `Divider` | `div` | `spar-menu-separator` | `role="separator"` | none |
+| `.contextMenu { }` | `div`, `display: contents`, holding the view's content and then its menu | `spar-contextmenu-anchor` | `data-spar-contextmenu` | none; the renderer opens the menu |
+| a `.contextMenu`'s menu | `div`, the anchor's last child | `spar-menu` | `role="menu"`, `popover="auto"` | none |
+| a `.contextMenu`'s command | as a `Menu`'s command, with a shortcut shown but not registered; `spar-menu-item-destructive` for `role: .destructive` | `spar-menu-item` | as a `Menu`'s | `click` runs it, only while it's available |
 | `Picker`, menu style | `div`, `display: contents`, holding a button and then a menu, as a `Menu` does | `spar-menu-anchor` | none | none |
 | a menu `Picker`'s button | `button`, holding a `span.spar-picker-label` that holds the current title (`span.spar-picker-value`, or `span.spar-picker-placeholder` with nothing chosen) and, up to 50 options, one `span.spar-picker-sizer[aria-hidden]` per option title and the placeholder, stacked in one grid cell so the button is as wide as the widest | `spar-picker-button`, plus `spar-picker-wide` above 50 options | `type="button"`, `aria-haspopup="menu"`, `aria-expanded`, which the renderer keeps, `aria-label` "title: current title"; `disabled` under `.disabled(true)` | none; the renderer opens the menu |
 | a menu `Picker`'s menu | `div`, right after the button, as a `Menu`'s | `spar-menu` | `role="menu"`, `popover="auto"` | none |
@@ -80,6 +83,10 @@ An available command's shortcut is a page shortcut while the menu is on screen, 
 There is no hoisting and, until a toolbar can take it, no merge into one: `.toolbar` placement only gives the field `--spar-search-width`.
 A field inside a split view's sidebar column is drawn as a sidebar's by the stylesheet, with no placement.
 "Search fields" in `docs/protocol.md` is the contract for what the renderer does with it.
+`.contextMenu` reads its items the same way, and `.disabled(true)` on the view greys them all out.
+Its anchor takes the same `.wrapper` layout as a `Menu`'s, so the content lays out as if the anchor were not there.
+Where context menus nest, the innermost anchor wins, and a view inside one with none falls through to its parent's.
+Submenus (a `Menu` among the items) are not read, as in `Menu`.
 The renderer opens, moves through and closes menus itself; "Menus" in `docs/protocol.md` is the contract.
 Every element that is flexible also has `spar-fill-h`, `spar-fill-v` or both, after its other classes; `docs/layout.md` gives the rules.
 An element with a scroll view inside it, up to a frame that fixes the size, also has `spar-shrink-h` or `spar-shrink-v` along the scroll view's axes, which lets it give up size to its siblings.

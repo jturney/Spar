@@ -93,6 +93,8 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
   Both use `--spar-progress-thickness` and the ring `--spar-progress-circle-size`; the indeterminate cycle is `--spar-progress-cycle`.
 - **Picker, menu style:** a field-colored button with the field border and a chevron in secondary text, as tall as the control height and as wide as its widest option; with nothing chosen it shows the placeholder color, and disabled it takes the control color.
   Its menu is the shared one, with a checkmark before the chosen option; a menu taller than `--spar-menu-max-height`, or than the window, scrolls.
+- **Context menu:** the shared menu, opened at the pointer; a destructive item reads in `--spar-color-text-destructive` (on `--spar-color-elevated`, a pair the theme test already checks) and, chosen, takes `--spar-color-destructive` with `--spar-color-text-on-destructive`.
+  `Renderer/browser/contextmenus.spec.ts` shows an open context menu in light and dark in Chromium and WebKit, and checks its place at the pointer, the flip at the window's edges, scrolling, the keyboard route, focus return and the menu above a modal dialog.
 - **Picker, segmented:** joined segments on the control color inside a field-border outline, with dividers between them; the checked segment is filled with the accent color and its on-accent text, a segment under the pointer takes the control hover color, and an unavailable one reads in secondary text.
   A checked segment that is unavailable cannot keep the accent fill, so it takes the hover color and a bar along its bottom edge, which changes no metrics.
   Segments follow the control height and padding.

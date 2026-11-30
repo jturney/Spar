@@ -228,6 +228,31 @@ A menu stays open or closed in the page alone: no op opens it and no message rep
   A menu button's `aria-keyshortcuts` may name `Alt+` and a letter, which opens its menu.
   In an app's session these keys work anywhere in the page; in an extension instance's, only inside its root.
 
+**Context menus.** A menu need not have a button.
+A view's context menu is an anchor, `div[data-spar-contextmenu]` with `display: contents` (class `spar-contextmenu-anchor`), that holds the view's content and, as its last child, a menu as above.
+Nothing on the content changes, and no `aria-haspopup` goes on it.
+The renderer opens the menu itself and Swift hears only the choices, as `click` events on the items.
+
+- A `contextmenu` event whose target is inside an anchor opens that anchor's menu with its top left corner at the pointer, and the menu itself focused (not an item), so the first Down chooses the first item.
+  The innermost anchor wins; an anchor with no menu as its last child opens nothing, and the event's default is still prevented.
+  A menu is at least `--spar-menu-min-width` wide, flips above the pointer when there is no room below, stays inside the window, and scrolls under `--spar-menu-max-height` as every menu does.
+- The renderer always calls `preventDefault` on a `contextmenu` event inside an anchor, so the web view's own menu never shows over the page's, except where the target is editable text (a text field, a text area, or editable content), which keeps the native editing menu.
+  A `contextmenu` event on an open menu's own items is prevented and opens nothing.
+- `ContextMenu` and Shift+F10 on a focused element inside an anchor open the menu below that element's bottom start corner (above it when there is no room) with the first available item focused.
+  The renderer prevents that key press and swallows the `contextmenu` event the browser may send for it within 500ms, so the menu opens once.
+  The keys do nothing on editable text, and a held key opens the menu once.
+- Engines differ on when `contextmenu` arrives: WebKit sends it while the button is still down, and a popover shown then is light-dismissed by the button's release.
+  The renderer therefore waits for the release (`pointerup` or `pointercancel` anywhere in the document) and opens the menu right after it, at the position of the `contextmenu` event.
+- The menu is a normal menu once open: Escape closes it and returns the focus to what had it before the right click (or, from the keyboard, to the element it came from), Tab closes it, a click outside light-dismisses it, and choosing an item closes it, returns the focus, and then sends the item's `click`.
+  Another right click replaces the open menu.
+  The renderer sets `data-spar-context` on the nearest `.spar-list-row` ancestor of the element that opened the menu while the menu is open, for a list to draw.
+- Swift sets `showsShortcutOnly` for the items of a context menu: a shortcut is shown after the title, and is not registered as a page shortcut, so a menu per row does not put hundreds of registrations on the page.
+  A `role: .destructive` button's item has the class `spar-menu-item-destructive`.
+- On the desktop page (not the browser's), a `contextmenu` event that nothing prevented and whose target is not editable text is prevented too, so Reload, Back and Save As never show in a Spar window.
+  A debug build marks the page with `data-spar-debug` on the root element, and skips this rule, so Inspect Element stays.
+  The browser keeps its own menu outside anchors.
+- Touch: no long-press handling is added; Chromium engines send `contextmenu` on a long press.
+
 **Radio groups.** The renderer moves the focus among the radios of a group itself, so the arrow keys never wait on Swift; over a server a round trip would show as a dead keyboard.
 
 - A radio group is an element with `role="radiogroup"` holding elements with `role="radio"`; `aria-disabled="true"` or `disabled` makes a radio unavailable.
@@ -472,7 +497,7 @@ v2 stays open through phase 2, collecting that phase's additions, and is frozen 
 **v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`), and the file calls on an app's root.
 It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.
 
-**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), the alignment string of `scrollIntoView` (see "`call`"), menus that hold a choice (`menuitemradio`, opening at the checked item, and a scrolling height), and radio groups (arrow keys that move the focus and click).
+**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), the alignment string of `scrollIntoView` (see "`call`"), menus that hold a choice (`menuitemradio`, opening at the checked item, and a scrolling height), context menus (`data-spar-contextmenu`, above), and radio groups (arrow keys that move the focus and click).
 A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; one that lacks the search field behavior would send every keystroke, never send `spar-submit`, and leave the clear button to do nothing; a v4 renderer says it has them by speaking v4.
 It only adds to v3, so a v4 renderer reads v2 and v3 frames too, and says `"protocol":[2,4]` in its `hello`: an extension built for v2 or v3 still runs in a v4 app, and a v4 runtime accepts any `hello` whose range includes 4.
 Frames are written as v4 and the ops and values are unchanged; a renderer that speaks only v3 refuses them by their version byte.

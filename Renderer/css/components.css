@@ -1793,7 +1793,8 @@ spar-devtools-inspector {
 }
 
 /* A Menu view's wrapper takes no box: its button sits in the stack as any button does. */
-.spar-menu-anchor {
+.spar-menu-anchor,
+.spar-contextmenu-anchor {
   display: contents;
 }
 
@@ -1854,6 +1855,20 @@ spar-devtools-inspector {
 
 .spar-menu-item:focus {
   outline: none;
+}
+
+/* A destructive item reads in the destructive color; chosen, it takes the destructive fill. */
+.spar-menu-item-destructive:not([aria-disabled="true"]) {
+  color: var(--spar-color-text-destructive);
+}
+
+.spar-menu-item-destructive:not([aria-disabled="true"]):is(:hover, :focus) {
+  background-color: var(--spar-color-destructive);
+  color: var(--spar-color-text-on-destructive);
+}
+
+.spar-menu-item-destructive:not([aria-disabled="true"]):is(:hover, :focus) .spar-menu-shortcut {
+  color: inherit;
 }
 
 /* A checked item's checkmark, in the space before its title. */

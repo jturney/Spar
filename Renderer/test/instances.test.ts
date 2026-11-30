@@ -136,7 +136,7 @@ describe("extension instance sessions", () => {
     assert.equal(serialize(slot), "<div><div></></>");
     assert.equal(button.listenerCount(), 0);
     assert.equal(container.listenerCount(), 0);
-    assert.equal(document.listenerCount(), documentListeners - 9, "the click recorder, the clipped text listener, the visibility listener, the tooltips' two, the sliders' three and the search fields' one are gone too");
+    assert.equal(document.listenerCount(), documentListeners - 11, "the click recorder, the clipped text listener, the visibility listener, the tooltips' two, the sliders' three and the search fields' one and the context menus' two are gone too");
     // Later frames and inputs are ignored, and ending again sends nothing.
     assert.deepEqual(instance.receive(new FrameBuilder().create(9, "p").insert(1, 9).frame()), []);
     instance.sendInput("{}");

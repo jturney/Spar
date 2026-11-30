@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 
-import { splitFrames, startDesktop } from "../src/desktop.ts";
+import { splitFrames, startDesktop, suppressWebViewMenu } from "../src/desktop.ts";
 import { browserPageDirectory, buildBrowserPage, buildDesktopAssets, webDirectory } from "../scripts/desktop-assets.ts";
 import { FrameBuilder } from "./encode.ts";
 import { serialize, setup } from "./fake-dom.ts";
@@ -97,5 +97,48 @@ describe("the browser page's committed script", () => {
       assert.ok(existsSync(path), `${name} is missing`);
       assert.ok(Buffer.from(contents).equals(readFileSync(path)), `${name} is stale`);
     }
+  });
+});
+
+describe("the web view's own context menu", () => {
+  /** A document with a `contextmenu` listener and a root element that may be marked as a debug build. */
+  function page(debug: boolean) {
+    let listener: ((event: unknown) => void) | undefined;
+    const document = {
+      documentElement: { hasAttribute: (name: string) => debug && name === "data-spar-debug" },
+      addEventListener: (type: string, handler: (event: unknown) => void) => {
+        if (type === "contextmenu") {
+          listener = handler;
+        }
+      },
+    };
+    suppressWebViewMenu(document as unknown as Document);
+    return (target: unknown, defaultPrevented = false) => {
+      const event = {
+        target,
+        defaultPrevented,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+      };
+      listener?.(event);
+      return event.defaultPrevented;
+    };
+  }
+  const element = (tag: string) => ({
+    nodeType: 1,
+    closest: (selector: string) => (tag === "input" && selector.startsWith("textarea") ? {} : null),
+  });
+
+  test("is suppressed outside editable text in a release build", () => {
+    assert.equal(page(false)(element("div")), true);
+  });
+
+  test("editable text keeps the editing menu", () => {
+    assert.equal(page(false)(element("input")), false);
+  });
+
+  test("a debug build keeps it, for Inspect Element", () => {
+    assert.equal(page(true)(element("div")), false);
   });
 });

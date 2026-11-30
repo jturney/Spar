@@ -13,6 +13,7 @@ import { HeldReports } from "./held-reports.ts";
 import { SearchFields } from "./searchfields.ts";
 import { Sliders } from "./sliders.ts";
 import { TextEditors } from "./texteditors.ts";
+import { ContextMenus } from "./contextmenus.ts";
 import { RadioGroups } from "./radiogroups.ts";
 import { Tooltips } from "./tooltips.ts";
 import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
@@ -201,6 +202,8 @@ export class Session {
   private readonly searchFields: SearchFields;
   /** Grows a text editor with its text where the engine does not do it in CSS. */
   private readonly textEditors: TextEditors;
+  /** Opens the context menus in this session's root, through `menus`. */
+  private readonly contextMenus: ContextMenus;
   /** The arrow keys of the radio groups in this session's root. */
   private readonly radioGroups: RadioGroups;
   /** The shared tooltip that shows `.help`. */
@@ -243,6 +246,7 @@ export class Session {
     this.sliders = new Sliders(root, undefined, this.held);
     this.searchFields = new SearchFields(root, this.held);
     this.textEditors = new TextEditors(root);
+    this.contextMenus = new ContextMenus(root, this.menus);
     this.radioGroups = new RadioGroups(root);
     this.tooltips = new Tooltips(root);
     this.clippedText = new ClippedText(this.document);
@@ -290,6 +294,7 @@ export class Session {
     this.sliders.close();
     this.searchFields.close();
     this.textEditors.close();
+    this.contextMenus.close();
     this.radioGroups.close();
     this.tooltips.close();
     this.clippedText.close();

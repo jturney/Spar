@@ -120,6 +120,9 @@ var ClippedText = class {
 };
 
 // src/placement.ts
+function pointRect(x, y) {
+  return { left: x, top: y, right: x, bottom: y };
+}
 function placeAt(anchor, size, view) {
   const left = Math.max(0, Math.min(anchor.left, view.width - size.width));
   const below = anchor.bottom;
@@ -224,16 +227,30 @@ var Menus = class {
     }
     this.show(button, menu, focus);
   }
-  /** Opens `menu` for `owner`, below the owner's rectangle. */
-  show(owner, menu, focus) {
-    if (this.open?.owner === owner) {
+  /**
+   * Opens a menu that has no button, such as a context menu, below `anchor`: the pointer's
+   * rectangle or the element the menu came from. A second call replaces the menu that is open.
+   * Choosing, Escape and a click outside close it as they do any menu; the focus goes back to
+   * `owner`.
+   */
+  openAt(owner, menu, anchor, focus) {
+    this.show(owner, menu, focus, anchor);
+  }
+  /**
+   * Opens `menu` for `owner`, below the owner's rectangle or, for a menu with no button, below
+   * `at`. A second opening for the same button only moves the focus.
+   */
+  show(owner, menu, focus, at) {
+    if (at === void 0 && this.open?.owner === owner) {
       if (focus !== "none") {
         this.focusItem(menu, focus);
       }
       return;
     }
     this.closeMenu("none");
-    this.open = { owner, menu };
+    const row = at === void 0 ? null : owner.closest(".spar-list-row");
+    row?.setAttribute("data-spar-context", "");
+    this.open = { owner, menu, row };
     if (owner.matches(MENU_BUTTON)) {
       owner.setAttribute("aria-expanded", "true");
     }
@@ -242,8 +259,8 @@ var Menus = class {
     }
     menu.showPopover?.();
     const view = this.viewSize();
-    const anchor = owner.getBoundingClientRect();
-    menu.style.minWidth = `max(var(--spar-menu-min-width), ${anchor.right - anchor.left}px)`;
+    const anchor = at ?? owner.getBoundingClientRect();
+    menu.style.minWidth = at === void 0 ? `max(var(--spar-menu-min-width), ${anchor.right - anchor.left}px)` : "var(--spar-menu-min-width)";
     menu.style.maxHeight = `min(var(--spar-menu-max-height), ${Math.max(0, view.height - 2 * EDGE_MARGIN)}px)`;
     const room = fitHeight(anchor, menu.getBoundingClientRect().height, view, EDGE_MARGIN);
     if (room < menu.getBoundingClientRect().height) {
@@ -270,6 +287,7 @@ var Menus = class {
       return;
     }
     this.open = null;
+    open.row?.removeAttribute("data-spar-context");
     if (open.owner.matches(MENU_BUTTON)) {
       open.owner.setAttribute("aria-expanded", "false");
     }
@@ -371,6 +389,7 @@ var Menus = class {
       const active = this.document.activeElement;
       const focusInside = active === null || active === this.document.body || open.menu.contains(active);
       this.open = null;
+      open.row?.removeAttribute("data-spar-context");
       if (open.owner.matches(MENU_BUTTON)) {
         open.owner.setAttribute("aria-expanded", "false");
       }
@@ -1063,6 +1082,160 @@ var TextEditors = class {
   }
 };
 
+// src/contextmenus.ts
+var EDITABLE = 'textarea, input:not([type="button"], [type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="submit"], [type="reset"], [type="image"]), [contenteditable]:not([contenteditable="false"])';
+var SWALLOW_MILLISECONDS = 500;
+function isElement4(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+function isEditableText(target) {
+  return isElement4(target) && target.closest(EDITABLE) !== null;
+}
+function menuOf2(anchor) {
+  const last = anchor.lastElementChild;
+  return last?.getAttribute("role") === "menu" ? last : null;
+}
+function isMenuKey(event) {
+  if (event.key === "ContextMenu") {
+    return !event.ctrlKey && !event.metaKey && !event.altKey;
+  }
+  return event.key === "F10" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+}
+var ContextMenus = class {
+  root;
+  document;
+  menus;
+  now;
+  defer;
+  /** Whether a pointer button is down, for a press that is not over yet. */
+  pressed = false;
+  /** A menu to open once the press that asked for it is over. */
+  pending = null;
+  /** Until when a `contextmenu` event is the follow-up of a key press that opened a menu. */
+  swallowUntil = 0;
+  /** What had the focus when the pointer went down, before the press moved it. */
+  focusBefore = null;
+  listeners = [];
+  /**
+   * @param root The element whose anchors this opens.
+   * @param menus Opens a menu below a rectangle.
+   * @param now The clock, for the swallow window; a parameter so tests can move it.
+   * @param defer Runs a callback after the current event's default action; a parameter so tests
+   *   can run it when they choose.
+   */
+  constructor(root2, menus, now = () => Date.now(), defer = (callback) => void setTimeout(callback, 0)) {
+    this.root = root2;
+    this.document = root2.ownerDocument;
+    this.menus = menus;
+    this.now = now;
+    this.defer = defer;
+    this.listen("contextmenu", (event) => this.contextMenu(event));
+    this.listen("keydown", (event) => this.keyDown(event));
+    this.listen("pointerdown", () => {
+      this.swallowUntil = 0;
+      this.pressed = true;
+      this.focusBefore = this.document.activeElement;
+    });
+    this.listenOn(this.document, "pointerup", () => this.released());
+    this.listenOn(this.document, "pointercancel", () => this.released());
+  }
+  /** Removes every listener, as the session closes. */
+  close() {
+    for (const [target, type, listener] of this.listeners) {
+      target.removeEventListener(type, listener, true);
+    }
+    this.listeners.length = 0;
+    this.pending = null;
+  }
+  listen(type, listener) {
+    this.listenOn(this.root, type, listener);
+  }
+  listenOn(target, type, listener) {
+    target.addEventListener(type, listener, true);
+    this.listeners.push([target, type, listener]);
+  }
+  released() {
+    this.pressed = false;
+    const open = this.pending;
+    this.pending = null;
+    if (open !== null) {
+      this.defer(open);
+    }
+  }
+  inRoot(target) {
+    return isElement4(target) && this.root.contains(target);
+  }
+  contextMenu(event) {
+    const target = event.target;
+    if (!this.inRoot(target)) {
+      return;
+    }
+    if (this.now() < this.swallowUntil) {
+      this.swallowUntil = 0;
+      event.preventDefault();
+      return;
+    }
+    if (isEditableText(target)) {
+      return;
+    }
+    if (target.closest('[role="menu"]') !== null) {
+      event.preventDefault();
+      return;
+    }
+    const anchor = target.closest("[data-spar-contextmenu]");
+    if (anchor === null || !this.root.contains(anchor)) {
+      return;
+    }
+    event.preventDefault();
+    const menu = menuOf2(anchor);
+    if (menu === null) {
+      return;
+    }
+    const before = this.focusBefore;
+    this.focusBefore = null;
+    const owner = this.inRoot(before) && before !== this.document.body && typeof before.focus === "function" ? before : target;
+    const anchorRect = pointRect(event.clientX, event.clientY);
+    const open = () => this.menus.openAt(owner, menu, anchorRect, "none");
+    if (this.pressed) {
+      this.pending = open;
+    } else {
+      open();
+    }
+  }
+  keyDown(event) {
+    if (!isMenuKey(event)) {
+      return;
+    }
+    const active = this.document.activeElement;
+    if (!this.inRoot(active) || active === this.document.body) {
+      return;
+    }
+    if (isEditableText(active) || active.closest('[role="menu"]') !== null) {
+      return;
+    }
+    const anchor = active.closest("[data-spar-contextmenu]");
+    if (anchor === null || !this.root.contains(anchor)) {
+      return;
+    }
+    const menu = menuOf2(anchor);
+    if (menu === null) {
+      return;
+    }
+    event.preventDefault();
+    if (event.repeat) {
+      return;
+    }
+    this.swallowUntil = this.now() + SWALLOW_MILLISECONDS;
+    const rect = active.getBoundingClientRect();
+    this.menus.openAt(
+      active,
+      menu,
+      { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+      "first"
+    );
+  }
+};
+
 // src/radiogroups.ts
 var GROUP = '[role="radiogroup"]';
 var RADIO = '[role="radio"]';
@@ -1096,7 +1269,7 @@ function radioTarget(available, from, key, rtl) {
   }
   return null;
 }
-function isElement4(target) {
+function isElement5(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 var RadioGroups = class {
@@ -1112,7 +1285,7 @@ var RadioGroups = class {
     this.root.removeEventListener("keydown", this.listener, true);
   }
   keydown(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !isElement4(event.target)) {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !isElement5(event.target)) {
       return;
     }
     const current = event.target.closest(RADIO);
@@ -1154,11 +1327,11 @@ var realTimers = {
   set: (callback, milliseconds) => setTimeout(callback, milliseconds),
   clear: (handle) => clearTimeout(handle)
 };
-function isElement5(target) {
+function isElement6(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function targetOf(target) {
-  return isElement5(target) ? target.closest(TARGET) : null;
+  return isElement6(target) ? target.closest(TARGET) : null;
 }
 function parseToken(text, unit) {
   const match = /^\s*(-?\d*\.?\d+)\s*(ms|s|px)?\s*$/.exec(text);
@@ -1235,7 +1408,7 @@ var Tooltips = class {
       return;
     }
     const to = event.relatedTarget;
-    const stays = isElement5(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
+    const stays = isElement6(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
     if (!stays && targetOf(event.target) === this.target) {
       this.leave();
     }
@@ -1366,7 +1539,7 @@ var Tooltips = class {
     tip.addEventListener("pointerover", () => this.cancelHide());
     tip.addEventListener("pointerout", (event) => {
       const to = event.relatedTarget;
-      const stays = isElement5(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
+      const stays = isElement6(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
       if (!stays) {
         this.leave();
       }
@@ -2430,6 +2603,8 @@ var Session = class {
   searchFields;
   /** Grows a text editor with its text where the engine does not do it in CSS. */
   textEditors;
+  /** Opens the context menus in this session's root, through `menus`. */
+  contextMenus;
   /** The arrow keys of the radio groups in this session's root. */
   radioGroups;
   /** The shared tooltip that shows `.help`. */
@@ -2462,6 +2637,7 @@ var Session = class {
     this.sliders = new Sliders(root2, void 0, this.held);
     this.searchFields = new SearchFields(root2, this.held);
     this.textEditors = new TextEditors(root2);
+    this.contextMenus = new ContextMenus(root2, this.menus);
     this.radioGroups = new RadioGroups(root2);
     this.tooltips = new Tooltips(root2);
     this.clippedText = new ClippedText(this.document);
@@ -2504,6 +2680,7 @@ var Session = class {
     this.sliders.close();
     this.searchFields.close();
     this.textEditors.close();
+    this.contextMenus.close();
     this.radioGroups.close();
     this.tooltips.close();
     this.clippedText.close();

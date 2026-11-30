@@ -48,6 +48,19 @@ package struct MenuTrigger: View {
     package var body: Never { primitiveBody(of: Self.self) }
 }
 
+/// A view and its context menu: the view's content, then the menu's items, which the renderer
+/// opens at the pointer ("Menus" in docs/protocol.md).
+@MainActor
+struct ContextMenuParts<Content: View>: View {
+    let content: Content
+    let items: [MenuItemDescription]
+
+    var body: some View {
+        content
+        MenuList(items: items)
+    }
+}
+
 /// A menu's list of items.
 @MainActor
 package struct MenuList: View {
@@ -181,6 +194,23 @@ func menuRendering(
             content: MenuParts(label: menu.menuLabel, items: items, style: .button),
             layout: .wrapper(forces: [], blocks: []))
     }
+    if let anchor = view as? any ContextMenuProtocol {
+        // A context menu's shortcuts are shown and not registered: a menu per row would put
+        // hundreds of competing registrations on the page.
+        let items = menuItems(in: anchor.contextItems).map { item in
+            var item = item
+            item.isEnabled = item.isEnabled && !isDisabled
+            item.showsShortcutOnly = true
+            return item
+        }
+        // `display: contents`, so the content takes the view's place in its stack.
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div", classes: ["spar-contextmenu-anchor"] + extraClasses,
+                attributes: ["data-spar-contextmenu": .string("")]),
+            content: contextMenuParts(anchor.contextContent, items: items),
+            layout: .wrapper(forces: [], blocks: []))
+    }
     if let trigger = view as? MenuTrigger {
         var attributes: [String: PatchBatchBuilder.Value] = [
             "type": .string("button"),
@@ -228,6 +258,10 @@ func menuRendering(
                 layout: .fixed([]))
         case .action, .toggle, .choice:
             var attributes: [String: PatchBatchBuilder.Value] = ["type": .string("button")]
+            var classes = ["spar-menu-item"]
+            if item.isDestructive {
+                classes.append("spar-menu-item-destructive")
+            }
             let perform: @MainActor () -> Void
             switch item.kind {
             case .choice(let isSelected, let choose):
@@ -250,7 +284,7 @@ func menuRendering(
             let label = item.shortcut.map { shortcutLabel($0, on: platform) }
             var rendering = ElementRendering(
                 description: ElementDescription(
-                    kind: "button", classes: ["spar-menu-item"] + extraClasses,
+                    kind: "button", classes: classes + extraClasses,
                     attributes: attributes),
                 actions: item.isEnabled ? ["click": { _ in perform() }] : [:],
                 content: MenuItemLabel(title: item.title, shortcut: label),
@@ -268,6 +302,14 @@ func menuRendering(
                 kind: "span", classes: ["spar-menu-shortcut"] + extraClasses, text: shortcut.text))
     }
     return nil
+}
+
+/// A context menu's content and items, opened from the content's type.
+@MainActor
+private func contextMenuParts<Content: View>(
+    _ content: Content, items: [MenuItemDescription]
+) -> any View {
+    ContextMenuParts(content: content, items: items)
 }
 
 /// An item's title, then its shortcut.

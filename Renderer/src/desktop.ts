@@ -6,6 +6,7 @@ import {
   parseInfo,
   Switchboard,
 } from "./extensions.ts";
+import { isEditableText } from "./contextmenus.ts";
 import { Renderer } from "./renderer.ts";
 
 /**
@@ -63,6 +64,7 @@ export async function startDesktop(options: DesktopOptions): Promise<void> {
   if (send === undefined) {
     throw new Error("no Spar host: this page must be loaded by the desktop host");
   }
+  suppressWebViewMenu(options.root.ownerDocument);
   const plugins = options.plugins ?? (await hostPlugins());
   const post = options.post ??
     (channel === undefined ? () => {} : (session: string, message: string) => channel.postMessage({ session, message }));
@@ -70,6 +72,23 @@ export async function startDesktop(options: DesktopOptions): Promise<void> {
   const renderer = new Renderer({ root: options.root, send, plugins, slots: new Switchboard(extensions) });
   renderer.start();
   await receiveFrames(renderer, options.framesURL ?? "app://spar/frames", options.fetchFrames ?? defaultFetch);
+}
+
+/**
+ * Keeps the web view's own context menu (Reload, Back, Save As) out of a Spar window: a
+ * `contextmenu` that nothing else handled is prevented, except on editable text, which keeps the
+ * editing menu, and in a debug build, which keeps Inspect Element (the host marks it with
+ * `data-spar-debug` on the root element). A `.contextMenu` area has already prevented its own.
+ */
+export function suppressWebViewMenu(document: Document): void {
+  document.addEventListener("contextmenu", (event) => {
+    if (event.defaultPrevented || document.documentElement.hasAttribute("data-spar-debug")) {
+      return;
+    }
+    if (!isEditableText(event.target)) {
+      event.preventDefault();
+    }
+  });
 }
 
 /**

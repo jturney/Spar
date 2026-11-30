@@ -74,6 +74,7 @@
             "form-takes-typing-toggles-lists-sheets-and-plugin-fields": formTakesInput,
             "icons-draw-from-the-sprite-in-the-page": iconsDraw,
             "data-images-draw-under-the-page-security-policy": dataImagesDraw,
+            "context-menus-are-the-pages-to-decide": contextMenusArePagesToDecide,
         ].merging(more) { first, _ in first }
 
         static let userDataFolder = FileManager.default.temporaryDirectory
@@ -202,6 +203,46 @@
             noReports(window.page, check)
         }
 
+        /// With WebView2's own menus enabled in a release build, the page keeps them away
+        /// everywhere but on editable text, and a context menu area opens its own menu.
+        static func contextMenusArePagesToDecide(_ check: Check) async {
+            guard let window = await open(ContextMenuArea(), showing: "Area", check) else {
+                return
+            }
+            defer { window.close() }
+            // A debug build keeps the web view's menu for Inspect Element; test the release rule.
+            _ = await evaluate(
+                window.page, "document.documentElement.removeAttribute('data-spar-debug'); 'ok'")
+            let script = """
+                (() => {
+                  const fire = (target) => {
+                    const event = new MouseEvent('contextmenu', {
+                      bubbles: true, cancelable: true, clientX: 30, clientY: 30 });
+                    target.dispatchEvent(event);
+                    return event.defaultPrevented;
+                  };
+                  const texts = [...document.querySelectorAll('.spar-text')];
+                  const area = texts.find((t) => t.textContent === 'Area');
+                  const plain = texts.find((t) => t.textContent === 'Plain');
+                  return [
+                    fire(area),
+                    fire(plain),
+                    fire(document.querySelector('input')),
+                  ].join(',');
+                })()
+                """
+            let decided = await evaluate(window.page, script)
+            check.expect(decided == "true,true,false", "the page decided \(decided ?? "nil")")
+            let shown = await check.waitFor("the context menu") {
+                await evaluate(
+                    window.page,
+                    "document.querySelector('[data-spar-contextmenu] [role=menu]').matches(':popover-open')"
+                ) == "true"
+            }
+            check.expect(shown, "the context menu opened")
+            noReports(window.page, check)
+        }
+
         static func formTakesInput(_ check: Check) async {
             guard
                 let window = await open(
@@ -258,6 +299,18 @@
             VStack {
                 Text("Count: \(count)")
                 Button("Increment") { count += 1 }
+            }
+        }
+    }
+
+    private struct ContextMenuArea: View {
+        var body: some View {
+            VStack {
+                Text("Area").contextMenu {
+                    Button("Rename") {}
+                }
+                Text("Plain")
+                TextField("Name", text: .constant(""))
             }
         }
     }

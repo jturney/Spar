@@ -94,6 +94,23 @@
         }
     }
 
+    private struct ContextMenus: View {
+        @State private var last = "none"
+
+        var body: some View {
+            VStack {
+                Text("Last \(last)")
+                Text("Area").contextMenu {
+                    Button("Rename") { last = "rename" }
+                }
+                Text("Plain")
+                TextField("Name", text: .constant("")).contextMenu {
+                    Button("Rename") { last = "field" }
+                }
+            }
+        }
+    }
+
     private struct Badge: PluginElement {
         static let kind = "test/badge"
         let label: String
@@ -349,6 +366,71 @@
                 """)
             #expect(drawn as? String == "8,8,16,true,Red square")
             #expect(!host.reports.contains { $0.level == .error })
+        }
+
+        /// Dispatches a `contextmenu` event on the first element matching `selector` and says
+        /// whether the page prevented its default, which is what keeps the web view's own menu
+        /// from showing.
+        private func rightClick(_ host: DesktopHost, _ selector: String) async throws -> Bool {
+            let script = """
+                const target = document.querySelector('\(selector)');
+                const event = new MouseEvent('contextmenu', {
+                    bubbles: true, cancelable: true, clientX: 30, clientY: 30 });
+                target.dispatchEvent(event);
+                return event.defaultPrevented;
+                """
+            return try await run(host, script) as? Bool ?? false
+        }
+
+        @Test func aContextMenuAreaOpensItsMenuAndKeepsTheWebViewsMenuAway() async throws {
+            let host = DesktopHost { ContextMenus() }
+            host.load()
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Last none')")
+            #expect(try await rightClick(host, "[data-spar-contextmenu] .spar-text"))
+            try await waitFor(
+                host,
+                "document.querySelector('[data-spar-contextmenu] [role=menu]').matches(':popover-open')"
+            )
+            _ = try await run(
+                host,
+                "[...document.querySelectorAll('[role=menuitem]')].find((item) => item.textContent === 'Rename').click();"
+            )
+            try await waitFor(
+                host, "document.getElementById('app').innerText.includes('Last rename')")
+            #expect(!host.reports.contains { $0.level == .error })
+        }
+
+        @Test func plainContentKeepsTheWebViewsMenuOnlyInADebugBuild() async throws {
+            let host = DesktopHost { ContextMenus() }
+            host.load()
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Last none')")
+            let plain =
+                "[...document.querySelectorAll('.spar-text')].find((t) => t.textContent === 'Plain')"
+            func prevented() async throws -> Bool {
+                let script = """
+                    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+                    \(plain).dispatchEvent(event);
+                    return event.defaultPrevented;
+                    """
+                return try await run(host, script) as? Bool ?? false
+            }
+            #if DEBUG
+                let marked = try await run(
+                    host, "return document.documentElement.hasAttribute('data-spar-debug');")
+                #expect(marked as? Bool == true)
+                #expect(try await prevented() == false, "Inspect Element stays in a debug build")
+                _ = try await run(
+                    host, "document.documentElement.removeAttribute('data-spar-debug');")
+            #endif
+            #expect(try await prevented(), "a release window shows no web view menu")
+        }
+
+        @Test func editableTextKeepsTheNativeEditingMenuInsideAContextMenuArea() async throws {
+            let host = DesktopHost { ContextMenus() }
+            host.load()
+            try await waitFor(host, "document.getElementById('app').innerText.includes('Last none')")
+            _ = try await run(host, "document.documentElement.removeAttribute('data-spar-debug');")
+            #expect(try await rightClick(host, "input") == false)
         }
 
         @Test func thePageKnowsTheSystemsLocale() async throws {

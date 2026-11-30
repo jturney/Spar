@@ -9,12 +9,14 @@
  *   `aria-disabled="true"` makes one unavailable. A menu with a checked `menuitemradio` opens
  *   with the focus on it, and a menu taller than the window, or than `--spar-menu-max-height`,
  *   scrolls.
+ * - A menu with no button, a context menu's (`contextmenus.ts`), opens through `openAt`, below
+ *   a rectangle, and is the same menu once open.
  * - A `role="menubar"` element holds menu buttons. Its `aria-keyshortcuts` may name `F10` and
  *   `Alt`, which move the focus into it, and each button's may name an `Alt+letter` that opens
  *   its menu.
  */
 
-import { fitHeight, placeFixed } from "./placement.ts";
+import { fitHeight, placeFixed, type Rect } from "./placement.ts";
 
 const MENU_BUTTON = 'button[aria-haspopup="menu"]';
 const ITEM = '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]';
@@ -61,7 +63,7 @@ export class Menus {
    * The menu that's open, and its owner: the menu button that opened it or, for a menu with no
    * button, the element the menu came from. Only a menu button carries `aria-expanded`.
    */
-  private open: { owner: HTMLElement; menu: PopoverElement } | null = null;
+  private open: { owner: HTMLElement; menu: PopoverElement; row: Element | null } | null = null;
   /** What had the focus before it moved into a menu bar, where a choice gives it back. */
   private returnFocus: HTMLElement | null = null;
   /** Set while the renderer clicks a chosen item itself, so its own click isn't a new choice. */
@@ -127,16 +129,32 @@ export class Menus {
     this.show(button, menu, focus);
   }
 
-  /** Opens `menu` for `owner`, below the owner's rectangle. */
-  private show(owner: HTMLElement, menu: PopoverElement, focus: "first" | "last" | "none"): void {
-    if (this.open?.owner === owner) {
+  /**
+   * Opens a menu that has no button, such as a context menu, below `anchor`: the pointer's
+   * rectangle or the element the menu came from. A second call replaces the menu that is open.
+   * Choosing, Escape and a click outside close it as they do any menu; the focus goes back to
+   * `owner`.
+   */
+  openAt(owner: HTMLElement, menu: HTMLElement, anchor: Rect, focus: "first" | "none"): void {
+    this.show(owner, menu as PopoverElement, focus, anchor);
+  }
+
+  /**
+   * Opens `menu` for `owner`, below the owner's rectangle or, for a menu with no button, below
+   * `at`. A second opening for the same button only moves the focus.
+   */
+  private show(owner: HTMLElement, menu: PopoverElement, focus: "first" | "last" | "none", at?: Rect): void {
+    if (at === undefined && this.open?.owner === owner) {
       if (focus !== "none") {
         this.focusItem(menu, focus);
       }
       return;
     }
     this.closeMenu("none");
-    this.open = { owner, menu };
+    // The row a context menu came from shows it, as the system marks the row a menu acts on.
+    const row = at === undefined ? null : owner.closest(".spar-list-row");
+    row?.setAttribute("data-spar-context", "");
+    this.open = { owner, menu, row };
     if (owner.matches(MENU_BUTTON)) {
       owner.setAttribute("aria-expanded", "true");
     }
@@ -145,9 +163,12 @@ export class Menus {
     }
     menu.showPopover?.();
     const view = this.viewSize();
-    const anchor = owner.getBoundingClientRect();
-    // A menu is at least as wide as its owner.
-    menu.style.minWidth = `max(var(--spar-menu-min-width), ${anchor.right - anchor.left}px)`;
+    const anchor = at ?? owner.getBoundingClientRect();
+    // A button's menu is at least as wide as its button.
+    menu.style.minWidth =
+      at === undefined
+        ? `max(var(--spar-menu-min-width), ${anchor.right - anchor.left}px)`
+        : "var(--spar-menu-min-width)";
     // A menu scrolls rather than run past the window: it is never taller than the window, and
     // when it fits neither below the owner nor above, it takes the room of the larger side.
     menu.style.maxHeight = `min(var(--spar-menu-max-height), ${Math.max(0, view.height - 2 * EDGE_MARGIN)}px)`;
@@ -178,6 +199,7 @@ export class Menus {
       return;
     }
     this.open = null;
+    open.row?.removeAttribute("data-spar-context");
     if (open.owner.matches(MENU_BUTTON)) {
       open.owner.setAttribute("aria-expanded", "false");
     }
@@ -290,6 +312,7 @@ export class Menus {
       const active = this.document.activeElement;
       const focusInside = active === null || active === this.document.body || open.menu.contains(active);
       this.open = null;
+      open.row?.removeAttribute("data-spar-context");
       if (open.owner.matches(MENU_BUTTON)) {
         open.owner.setAttribute("aria-expanded", "false");
       }

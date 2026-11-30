@@ -129,6 +129,12 @@
                 mount: { runtime in runtime.mount(makeRoot()) })
             reports.report = { [weak self] level, message in self?.report(level, message) }
             setLocale(.current)
+            #if DEBUG
+                // A debug build keeps the web view's own menu, for Inspect Element.
+                setPageScript(
+                    "debug-build",
+                    "document.documentElement.setAttribute('data-spar-debug', '');")
+            #endif
             extensionPage = self.extensions.attach(
                 DesktopExtensions.Page(
                     sendFrames: { [weak self] session, bytes in

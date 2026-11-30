@@ -759,8 +759,10 @@ static HRESULT controller_created(void *data, HRESULT result, void *value) {
         settings->lpVtbl->put_IsZoomControlEnabled(settings, FALSE);
 #ifdef NDEBUG
         settings->lpVtbl->put_AreDevToolsEnabled(settings, FALSE);
-        settings->lpVtbl->put_AreDefaultContextMenusEnabled(settings, FALSE);
 #endif
+        /* The page decides which context menu shows: it prevents the default everywhere but on
+           editable text, which keeps Edge's editing menu. */
+        settings->lpVtbl->put_AreDefaultContextMenusEnabled(settings, TRUE);
         RELEASE(settings);
     }
 

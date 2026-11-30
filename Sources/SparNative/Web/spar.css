@@ -1917,7 +1917,8 @@ spar-devtools-inspector {
   margin: 0;
   color: var(--spar-color-text-secondary);
 }
-.spar-menu-anchor {
+.spar-menu-anchor,
+.spar-contextmenu-anchor {
   display: contents;
 }
 .spar-menu {
@@ -1969,6 +1970,16 @@ spar-devtools-inspector {
 }
 .spar-menu-item:focus {
   outline: none;
+}
+.spar-menu-item-destructive:not([aria-disabled=true]) {
+  color: var(--spar-color-text-destructive);
+}
+.spar-menu-item-destructive:not([aria-disabled=true]):is(:hover, :focus) {
+  background-color: var(--spar-color-destructive);
+  color: var(--spar-color-text-on-destructive);
+}
+.spar-menu-item-destructive:not([aria-disabled=true]):is(:hover, :focus) .spar-menu-shortcut {
+  color: inherit;
 }
 .spar-menu-item[aria-checked=true]::before {
   content: "\2713";
