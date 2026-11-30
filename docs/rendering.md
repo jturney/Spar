@@ -13,7 +13,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `HStack` | `div` | `spar-hstack spar-align-<top, center or bottom>` | `gap` only when the app passes a spacing | none |
 | `Spacer` | `div` | `spar-spacer` | `--spar-min-length` when a minimum is given; the CSS applies it along the parent stack's axis | none |
 | `Button` | `button`, holding its label | `spar-button` | `type="button"` | `click` runs the action |
-| `Toggle` | `button` with one text node | `spar-toggle` | `type="button"`, `role="switch"`, `aria-checked` | `click` flips the binding |
+| `Toggle` | `button` with one text node | `spar-toggle`; `spar-toggle-checkbox` too under `.toggleStyle(.checkbox)` | `type="button"`, `role="switch"`, or `role="checkbox"` under `.toggleStyle(.checkbox)`, `aria-checked` | `click` flips the binding |
 | `Divider` | `div` | `spar-divider` | `role="separator"`; it spans the stack it's in | none |
 | `DisclosureGroup` | the `div` of a leading `VStack` holding its label row, then its content while expanded | `spar-vstack spar-align-leading` | none | none |
 | a `DisclosureGroup`'s label row | `button`, holding the label | `spar-disclosure-button` | `type="button"`, `aria-expanded` | `click` expands or collapses it |
@@ -60,6 +60,7 @@ No op is new: this is runtime-internal.
 | `.clipShape(_:)` | `spar-radius-<sm, md, lg>` for a rounded `rect`, `spar-clip` for a square one, `spar-radius-full` for a capsule, `spar-clip-circle` for a circle |
 | `.border(_:)` | `spar-border-<divider, field, accent, destructive>`: an inset outline of `--spar-border-width`, so the size never changes; a control's focus ring replaces it while focused |
 | `.tint(_:)` | `spar-tint-<accent, destructive>`, which remap the accent family for the subtree; of two tints on one element the one closer to the content wins |
+| `.controlSize(_:)` | `spar-control-size-<small, regular, large>`, which redefine `--spar-control-height` and `--spar-control-padding` for the subtree; small also takes the caption size. Of two sizes on one element the one closer to the content wins, and `regular` returns to the default inside a larger or smaller one |
 
 | Modifier | Style or attribute |
 | --- | --- |
@@ -68,6 +69,11 @@ No op is new: this is runtime-internal.
 | `.accessibilityHint(_:)` | `aria-description` |
 | `.accessibilityValue(_:)` | `aria-valuetext`, only on `slider`, `progressbar`, `meter` and `spinbutton` (and a focusable `separator`); elsewhere a warning and nothing sent |
 | `.accessibilityHidden(_:)` | `aria-hidden="true"`; a warning on an element that takes focus. `false` sends nothing |
+
+Some built-in modifiers change what a control is rather than how it looks, so a class cannot carry them.
+`.toggleStyle(_:)` passes its style down the graph's context, like `.disabled`, and the nearest one wins.
+`Toggle` reads it when it renders, and a change re-renders it; a `Toggle` inside a `Menu` is always a menu item.
+
 
 A built-in modifier may send only the style names on a fixed list (`modifierStyleNames` in `Sources/SparRuntime/HostMapping.swift`, pinned by a test), with a unitless number or a `var(--spar-...)` value, so the tokens-only rule also holds for what the runtime sends.
 Where two modifiers set the same style or attribute, the one further out wins.

@@ -88,13 +88,19 @@
   --spar-shadow-1: 0 1px 2px var(--spar-color-shadow);
   --spar-shadow-2: 0 2px 8px var(--spar-color-shadow);
   --spar-shadow-3: 0 12px 32px var(--spar-color-shadow), 0 2px 6px var(--spar-color-shadow);
-  --spar-control-height: 32px;
+  --spar-control-height-small: 24px;
+  --spar-control-height-regular: 32px;
+  --spar-control-height-large: 40px;
+  --spar-control-padding-small: var(--spar-space-2);
+  --spar-control-padding-regular: var(--spar-space-3);
+  --spar-control-padding-large: var(--spar-space-4);
+  --spar-control-height: var(--spar-control-height-regular);
   --spar-table-row-height: 32px;
   --spar-chart-line-width: 2px;
   --spar-chart-point-radius: 3px;
   --spar-chart-proportion-thickness: 16px;
   --spar-chart-area-opacity: 0.2;
-  --spar-control-padding: var(--spar-space-3);
+  --spar-control-padding: var(--spar-control-padding-regular);
   --spar-field-min-width: 200px;
   --spar-sidebar-width: 240px;
   --spar-sheet-width: 480px;
@@ -106,6 +112,7 @@
   --spar-switch-width: 36px;
   --spar-switch-height: 20px;
   --spar-switch-thumb-radius: 8px;
+  --spar-checkbox-size: 16px;
   --spar-focus-ring-width: 2px;
   --spar-focus-ring-offset: 2px;
   --spar-duration-fast: 120ms;
@@ -602,6 +609,62 @@
       circle var(--spar-switch-thumb-radius) at calc(100% - var(--spar-switch-height) / 2) center,
       var(--spar-color-switch-thumb) 96%,
       transparent 100%);
+}
+.spar-toggle-checkbox {
+  position: relative;
+}
+.spar-toggle-checkbox::after {
+  order: -1;
+  box-sizing: border-box;
+  width: var(--spar-checkbox-size);
+  height: var(--spar-checkbox-size);
+  border: var(--spar-border-width) solid var(--spar-color-border-field);
+  border-radius: var(--spar-radius-sm);
+  background-color: var(--spar-color-field);
+  background-image: none;
+}
+.spar-toggle-checkbox[aria-checked=true]::after {
+  border-color: var(--spar-color-switch-on);
+  background-color: var(--spar-color-switch-on);
+  background-image: none;
+}
+.spar-toggle-checkbox::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--spar-checkbox-size) * 0.36);
+  top: 50%;
+  box-sizing: border-box;
+  width: calc(var(--spar-checkbox-size) * 0.28);
+  height: calc(var(--spar-checkbox-size) * 0.5);
+  border-inline-end: calc(var(--spar-border-width) * 2) solid var(--spar-color-switch-thumb);
+  border-block-end: calc(var(--spar-border-width) * 2) solid var(--spar-color-switch-thumb);
+  transform: translateY(-60%) rotate(45deg);
+  opacity: 0;
+  transition: opacity var(--spar-duration-fast) var(--spar-easing-standard);
+}
+.spar-toggle-checkbox[aria-checked=true]::before {
+  opacity: 1;
+}
+.spar-toggle-checkbox:disabled::after,
+.spar-toggle-checkbox:disabled[aria-checked=true]::after {
+  border-color: var(--spar-color-border-field);
+  background-color: var(--spar-color-control);
+}
+.spar-toggle-checkbox:disabled::before {
+  border-color: var(--spar-color-text-secondary);
+}
+.spar-control-size-small {
+  --spar-control-height: var(--spar-control-height-small);
+  --spar-control-padding: var(--spar-control-padding-small);
+  font-size: var(--spar-font-size-caption);
+}
+.spar-control-size-regular {
+  --spar-control-height: var(--spar-control-height-regular);
+  --spar-control-padding: var(--spar-control-padding-regular);
+}
+.spar-control-size-large {
+  --spar-control-height: var(--spar-control-height-large);
+  --spar-control-padding: var(--spar-control-padding-large);
 }
 .spar-textfield {
   appearance: none;

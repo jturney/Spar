@@ -15,7 +15,7 @@ Zero, unitless numbers and percentages are allowed.
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
 | Elevation | `--spar-shadow-1`, `--spar-shadow-2`, and `--spar-shadow-3` for dialogs |
-| Controls | control height and padding, field width, switch size, focus ring width and offset, `--spar-table-row-height`, `--spar-devtools-width`, and `--spar-chart-line-width`, `--spar-chart-point-radius`, `--spar-chart-proportion-thickness` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
+| Controls | control height (`--spar-control-height-small`, `-regular`, `-large`) and padding, field width, switch and checkbox size, focus ring width and offset, `--spar-table-row-height`, `--spar-devtools-width`, and `--spar-chart-line-width`, `--spar-chart-point-radius`, `--spar-chart-proportion-thickness` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
 | Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-sheet-width` and `--spar-alert-width` |
 | Motion | `--spar-duration-fast` and `--spar-easing-standard`, and the spring of `Animation.default`, `--spar-motion-spring-duration` and `--spar-motion-spring-bounce` (`docs/motion.md`); durations are 0 when the OS asks for reduced motion |
 
@@ -65,6 +65,10 @@ A style reaches captions inside it too, which are otherwise secondary.
 - **Button:** filled with the accent color, 32 px tall, with hover and pressed states.
   A cancel button is text on the control color; a destructive button is filled with the destructive color.
 - **Toggle:** the title, then a switch drawn in CSS; `aria-checked` sets its state.
+- **Checkbox toggle:** `.toggleStyle(.checkbox)` draws a 16 px box before the title, in the field color with the field border; checked, it fills with the switch-on color and a check mark in the switch thumb color.
+  The focus ring is on the box, and a disabled checkbox keeps the control color with a secondary-text check mark.
+- **Control size:** `.controlSize(.small)` and `.large` set the control height to 24 px and 40 px and the padding to the small and large steps; small also uses the caption size.
+  Switch and checkbox sizes, and progress sizes, do not follow it.
 - **Text field:** a bordered field, 32 px tall and at least 200 px wide, with a placeholder color that meets AA.
 - **Disabled controls:** secondary text on the control color; a disabled switch's track takes the control color too.
 - **Divider:** `--spar-color-divider`, a decorative color with no contrast pair.
@@ -82,6 +86,8 @@ A style reaches captions inside it too, which are otherwise secondary.
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
 
 ## Screenshots
+
+`Renderer/browser/toggles.spec.ts` renders `toggles.bin`, toggle styles and control sizes, in light and dark in Chromium and WebKit, with keyboard focus on a checkbox, and checks the checkbox's box and the heights the sizes give.
 
 `Renderer/browser/modifiers.spec.ts` renders `modifiers.bin`, the small visual modifiers and the accessibility modifiers, in light and dark, with keyboard focus on a bordered button, and checks their geometry, paint and accessible names.
 

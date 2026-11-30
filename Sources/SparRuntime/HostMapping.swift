@@ -8,7 +8,7 @@ import SparProtocol
 func elementRendering(
     for view: any View, extraClasses: [String], isDisabled: Bool = false,
     focus: Binding<Bool>? = nil, shortcut: KeyboardShortcut? = nil,
-    platform: RendererPlatform = .apple
+    platform: RendererPlatform = .apple, controlStyles: ControlStyles = ControlStyles()
 ) -> ElementRendering? {
     if let menu = menuRendering(
         for: view, extraClasses: extraClasses, isDisabled: isDisabled, platform: platform)
@@ -16,7 +16,9 @@ func elementRendering(
         return menu
     }
     guard
-        var rendering = baseRendering(for: view, extraClasses: extraClasses, isDisabled: isDisabled)
+        var rendering = baseRendering(
+            for: view, extraClasses: extraClasses, isDisabled: isDisabled,
+            controlStyles: controlStyles)
     else { return nil }
     let focusable = view is any ButtonProtocol || view is Toggle || view is TextField
     if focusable, let focus {
@@ -34,7 +36,8 @@ func elementRendering(
 /// The element for a primitive, before focus and shortcuts.
 @MainActor
 private func baseRendering(
-    for view: any View, extraClasses: [String], isDisabled: Bool
+    for view: any View, extraClasses: [String], isDisabled: Bool,
+    controlStyles: ControlStyles = ControlStyles()
 ) -> ElementRendering? {
     let disabledAttribute: [String: PatchBatchBuilder.Value] =
         isDisabled ? ["disabled": .bool(true)] : [:]
@@ -167,12 +170,15 @@ private func baseRendering(
     }
     if let toggle = view as? Toggle {
         let isOn = toggle.isOn
+        let isCheckbox = controlStyles.toggle == .checkbox
         return ElementRendering(
             description: ElementDescription(
-                kind: "button", classes: ["spar-toggle"] + extraClasses,
+                kind: "button",
+                classes: ["spar-toggle"] + (isCheckbox ? ["spar-toggle-checkbox"] : [])
+                    + extraClasses,
                 attributes: [
                     "type": .string("button"),
-                    "role": .string("switch"),
+                    "role": .string(isCheckbox ? "checkbox" : "switch"),
                     "aria-checked": .string(isOn.wrappedValue ? "true" : "false"),
                 ].merging(disabledAttribute) { $1 },
                 text: toggle.title),
@@ -352,10 +358,14 @@ struct ModifierEffect: Equatable {
     var classes: [String] = []
     var styles: [String: PatchBatchBuilder.Value] = [:]
     var attributes: [String: PatchBatchBuilder.Value] = [:]
+    /// Structural styles of controls, which travel down the graph rather than onto an element.
+    var controlStyles = ControlStyleChange()
     /// Problems with the modifier itself, which the graph reports once each.
     var warnings: [String] = []
 
-    var isEmpty: Bool { classes.isEmpty && styles.isEmpty && attributes.isEmpty }
+    var isEmpty: Bool {
+        classes.isEmpty && styles.isEmpty && attributes.isEmpty && controlStyles.isEmpty
+    }
 }
 
 /// The effect of a built-in modifier, or `nil` if it is not one the runtime knows.
@@ -372,6 +382,13 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
         // Sets custom properties the buttons inside inherit, so the nearest style wins.
         return ModifierEffect(
             classes: style.style.name.isEmpty ? [] : ["spar-button-style-\(style.style.name)"])
+    }
+    if let style = modifier as? ToggleStyleModifier {
+        // The element's structure changes, so the style goes through the graph's context.
+        return ModifierEffect(controlStyles: ControlStyleChange(toggle: style.style))
+    }
+    if let size = modifier as? ControlSizeModifier {
+        return ModifierEffect(classes: ["spar-control-size-\(size.size.name)"])
     }
     if let font = modifier as? FontModifier {
         let style = kebabCase(font.font.style.rawValue)

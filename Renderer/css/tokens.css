@@ -111,7 +111,13 @@
   --spar-shadow-3: 0 12px 32px var(--spar-color-shadow), 0 2px 6px var(--spar-color-shadow);
 
   /* Controls. */
-  --spar-control-height: 32px;
+  --spar-control-height-small: 24px;
+  --spar-control-height-regular: 32px;
+  --spar-control-height-large: 40px;
+  --spar-control-padding-small: var(--spar-space-2);
+  --spar-control-padding-regular: var(--spar-space-3);
+  --spar-control-padding-large: var(--spar-space-4);
+  --spar-control-height: var(--spar-control-height-regular);
   --spar-table-row-height: 32px;
   --spar-chart-line-width: 2px;
   --spar-chart-point-radius: 3px;
@@ -119,7 +125,7 @@
   --spar-chart-proportion-thickness: 16px;
   /* How strongly an area chart fills under its line. */
   --spar-chart-area-opacity: 0.2;
-  --spar-control-padding: var(--spar-space-3);
+  --spar-control-padding: var(--spar-control-padding-regular);
   --spar-field-min-width: 200px;
   --spar-sidebar-width: 240px;
   --spar-sheet-width: 480px;
@@ -131,6 +137,7 @@
   --spar-switch-width: 36px;
   --spar-switch-height: 20px;
   --spar-switch-thumb-radius: 8px;
+  --spar-checkbox-size: 16px;
   --spar-focus-ring-width: 2px;
   --spar-focus-ring-offset: 2px;
 

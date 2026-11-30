@@ -362,6 +362,74 @@
   );
 }
 
+/* Checkbox style: the box comes before the title, and a check mark is drawn over it. */
+.spar-toggle-checkbox {
+  position: relative;
+}
+
+.spar-toggle-checkbox::after {
+  order: -1;
+  box-sizing: border-box;
+  width: var(--spar-checkbox-size);
+  height: var(--spar-checkbox-size);
+  border: var(--spar-border-width) solid var(--spar-color-border-field);
+  border-radius: var(--spar-radius-sm);
+  background-color: var(--spar-color-field);
+  background-image: none;
+}
+
+.spar-toggle-checkbox[aria-checked="true"]::after {
+  border-color: var(--spar-color-switch-on);
+  background-color: var(--spar-color-switch-on);
+  background-image: none;
+}
+
+.spar-toggle-checkbox::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--spar-checkbox-size) * 0.36);
+  top: 50%;
+  box-sizing: border-box;
+  width: calc(var(--spar-checkbox-size) * 0.28);
+  height: calc(var(--spar-checkbox-size) * 0.5);
+  border-inline-end: calc(var(--spar-border-width) * 2) solid var(--spar-color-switch-thumb);
+  border-block-end: calc(var(--spar-border-width) * 2) solid var(--spar-color-switch-thumb);
+  transform: translateY(-60%) rotate(45deg);
+  opacity: 0;
+  transition: opacity var(--spar-duration-fast) var(--spar-easing-standard);
+}
+
+.spar-toggle-checkbox[aria-checked="true"]::before {
+  opacity: 1;
+}
+
+.spar-toggle-checkbox:disabled::after,
+.spar-toggle-checkbox:disabled[aria-checked="true"]::after {
+  border-color: var(--spar-color-border-field);
+  background-color: var(--spar-color-control);
+}
+
+.spar-toggle-checkbox:disabled::before {
+  border-color: var(--spar-color-text-secondary);
+}
+
+/* Control size: the controls inside take their height, padding and (small) type size from it. */
+.spar-control-size-small {
+  --spar-control-height: var(--spar-control-height-small);
+  --spar-control-padding: var(--spar-control-padding-small);
+  font-size: var(--spar-font-size-caption);
+}
+
+.spar-control-size-regular {
+  --spar-control-height: var(--spar-control-height-regular);
+  --spar-control-padding: var(--spar-control-padding-regular);
+}
+
+.spar-control-size-large {
+  --spar-control-height: var(--spar-control-height-large);
+  --spar-control-padding: var(--spar-control-padding-large);
+}
+
 /* Text field. */
 .spar-textfield {
   appearance: none;

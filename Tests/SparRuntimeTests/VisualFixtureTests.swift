@@ -101,6 +101,41 @@ private struct ModifiersFixture: View {
     }
 }
 
+/// Toggle styles and control sizes.
+private struct TogglesFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Toggle styles").font(.headline)
+            HStack(spacing: 24) {
+                Toggle("Switch on", isOn: .constant(true))
+                Toggle("Switch off", isOn: .constant(false))
+                Toggle("Checked", isOn: .constant(true)).toggleStyle(.checkbox)
+                Toggle("Unchecked", isOn: .constant(false)).toggleStyle(.checkbox)
+            }
+            HStack(spacing: 24) {
+                Toggle("Disabled on", isOn: .constant(true)).toggleStyle(.checkbox)
+                    .disabled(true)
+                Toggle("Disabled off", isOn: .constant(false)).toggleStyle(.checkbox)
+                    .disabled(true)
+            }
+            Text("Control sizes").font(.headline)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(["Small", "Regular", "Large"], id: \.self) { name in
+                    HStack(spacing: 12) {
+                        Button(name) {}
+                        TextField(name, text: .constant(""))
+                        Toggle(name, isOn: .constant(true)).toggleStyle(.checkbox)
+                    }
+                    .controlSize(
+                        name == "Small" ? .small : name == "Large" ? .large : .regular)
+                }
+            }
+        }
+        .padding()
+        .frame(width: 520, alignment: .leading)
+    }
+}
+
 /// A sheet over a page, with a field, a toggle and its buttons.
 private struct SheetFixture: View {
     var body: some View {
@@ -154,11 +189,12 @@ private struct AlertFixture: View {
         case "sheet": SheetFixture()
         case "alert": AlertFixture()
         case "modifiers": ModifiersFixture()
+        case "toggles": TogglesFixture()
         default: Gallery()
         }
     }
 
-    @Test(arguments: ["gallery", "sheet", "alert", "modifiers"])
+    @Test(arguments: ["gallery", "sheet", "alert", "modifiers", "toggles"])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }
         var frames: [PatchFrame] = []

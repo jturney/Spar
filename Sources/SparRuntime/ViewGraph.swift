@@ -89,6 +89,8 @@ final class ViewGraph: DependencyReader {
         var attributes: [String: PatchBatchBuilder.Value] = [:]
         /// Whether a ``DisabledModifier`` above turned controls off.
         var isDisabled = false
+        /// The toggle and progress styles that change an element's structure.
+        var controlStyles = ControlStyles()
         /// The focus binding for the first focusable control down.
         var focus: Binding<Bool>?
         /// The keyboard shortcut for the first button down.
@@ -106,7 +108,12 @@ final class ViewGraph: DependencyReader {
             if effect.classes.contains(where: { $0.hasPrefix("spar-tint-") }) {
                 classes.removeAll { $0.hasPrefix("spar-tint-") }
             }
+            // A size closer to the content wins, as a tint does.
+            if effect.classes.contains(where: { $0.hasPrefix("spar-control-size-") }) {
+                classes.removeAll { $0.hasPrefix("spar-control-size-") }
+            }
             classes += effect.classes
+            controlStyles.apply(effect.controlStyles)
             styles.merge(effect.styles) { outer, _ in outer }
             if includingAttributes {
                 attributes.merge(effect.attributes) { outer, _ in outer }
@@ -612,7 +619,8 @@ final class ViewGraph: DependencyReader {
         }
         if let rendering = elementRendering(
             for: view, extraClasses: classes, isDisabled: context.isDisabled,
-            focus: context.focus, shortcut: context.shortcut, platform: platform)
+            focus: context.focus, shortcut: context.shortcut, platform: platform,
+            controlStyles: context.controlStyles)
         {
             for warning in rendering.warnings where warnedRenderings.insert(warning).inserted {
                 warn(warning)
@@ -961,7 +969,8 @@ final class ViewGraph: DependencyReader {
         if case .composite = node.kind, !isDirty, context.modifierContents.isEmpty,
             node.context.classes == context.classes, node.context.styles == context.styles,
             node.context.attributes == context.attributes,
-            node.context.isDisabled == context.isDisabled, context.focus == nil,
+            node.context.isDisabled == context.isDisabled,
+            node.context.controlStyles == context.controlStyles, context.focus == nil,
             node.context.shortcut == context.shortcut, valuesEqual(node.view, view)
         {
             return
