@@ -353,6 +353,12 @@ Rows may sit in groups, `div.spar-list-section[role="group"]` with an `aria-labe
   With several, a plain move only moves the focus; a move with Shift asks to `extend`; Space asks to `toggle`; Command or Control with A asks for `all`.
 - A click asks to `replace`; with several selectable, Command or Control asks to `toggle` and Shift asks to `extend`, and a Shift press does not select the text between rows.
   A right click asks for nothing: a context menu acts on the row it opened on and leaves the selection alone, and the row is marked `data-spar-context` while the menu is open.
+- A windowed list has the class `spar-list-windowed`, scrolls itself, and renders only some rows: every row is the height `--spar-list-row-height`, so the page knows where each is without measuring.
+  The rows sit in `div.spar-list-body[role="presentation"]`, which says which rows are rendered (`data-spar-first`, `data-spar-end`) of how many (`data-spar-count`), and is as tall as all of them with the rendered ones offset to where they belong; each row says its place with `aria-posinset` and `aria-setsize`.
+  The page works out the rows in view from the scroll position, and sends `spar-range` on the list, a custom event whose string `detail` is `first,end`, when the view comes within half a margin of the edge of the rows rendered, past it, or when far more are rendered than needed; the margin is a screen of rows, at least ten, on each side.
+  A key that moves to a row that is not rendered scrolls to it, asks for the range around it, and moves the focus and asks for the selection once the row is rendered.
+  It is the datagrid's protocol, from `windowing.ts`, which both share.
+  Type-ahead matches only the rows rendered.
 - Keys typed in something inside a row are left to it, and only a row of a selectable list sends a request.
 - `spar-select` is the event the datagrid sends too, from `selection.ts`, which both share; a mode the receiver does not know is a `replace`.
 

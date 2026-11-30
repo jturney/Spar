@@ -83,3 +83,12 @@ package enum RowSelection<ID: Hashable> {
         anchor.wrappedValue = id
     }
 }
+
+/// A range of rows the page reported, `first,end`, or `nil` for text that is not one.
+package func parseRowRange(_ value: String) -> Range<Int>? {
+    let parts = value.split(separator: ",")
+    guard parts.count == 2, let first = Int(parts[0]), let end = Int(parts[1]), first >= 0,
+        end >= first
+    else { return nil }
+    return first..<end
+}

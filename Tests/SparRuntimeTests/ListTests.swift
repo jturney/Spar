@@ -352,4 +352,114 @@ private struct SectionedList: View {
             })
         #expect(host.warnings.isEmpty)
     }
+
+    // MARK: Windowing
+
+    private func manyStations(_ count: Int) -> [Station] {
+        (1...count).map { Station(id: $0, name: "Station \($0)") }
+    }
+
+    private func body(_ host: HeadlessHost) -> HeadlessNode? {
+        host.findAll { $0.classes.contains("spar-list-body") }.first
+    }
+
+    @Test func aListWithARowHeightRendersOnlyTheRowsInView() throws {
+        let host = HeadlessHost(diagnostics: .development)
+        try host.mount(
+            List(manyStations(10_000), selection: .constant(nil)) { Text($0.name) }
+                .listRowHeight(28))
+        let list = try #require(list(host))
+        #expect(list.classes.contains("spar-list-windowed"))
+        #expect(list.styles["--spar-list-row-height"] == .string("28px"))
+        #expect(rows(host).count == 60)
+        let body = try #require(body(host))
+        #expect(attribute(body, "role") == "presentation")
+        #expect(attribute(body, "data-spar-first") == "0")
+        #expect(attribute(body, "data-spar-end") == "60")
+        #expect(attribute(body, "data-spar-count") == "10000")
+        #expect(body.styles["--spar-list-count"] == .string("10000"))
+        #expect(attribute(rows(host)[0], "aria-posinset") == "1")
+        #expect(attribute(rows(host)[0], "aria-setsize") == "10000")
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func theRangeThePageReportsMovesTheWindowWithoutRerenderingTheRest() async throws {
+        let host = HeadlessHost(diagnostics: .development)
+        try host.mount(
+            List(manyStations(10_000), selection: .constant(nil)) { Text($0.name) }
+                .listRowHeight(28))
+        try host.send(EventPayload(kind: "spar-range", value: "4000,4050"), to: list(host))
+        try await host.settle()
+        #expect(rows(host).count == 50)
+        #expect(host.text(of: rows(host)[0]) == "Station 4001")
+        #expect(attribute(rows(host)[0], "aria-posinset") == "4001")
+        #expect(attribute(body(host), "data-spar-first") == "4000")
+        // Nonsense from the page is ignored.
+        try host.send(EventPayload(kind: "spar-range", value: "x"), to: list(host))
+        try host.send(EventPayload(kind: "spar-range", value: "9,3"), to: list(host))
+        try await host.settle()
+        #expect(rows(host).count == 50)
+        // A range past the end is held to the rows there are.
+        try host.send(EventPayload(kind: "spar-range", value: "9990,10100"), to: list(host))
+        try await host.settle()
+        #expect(rows(host).count == 10)
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func aWindowedListStillSelectsByIdAcrossTheWholeData() async throws {
+        let picked = Picked()
+        picked.stations = manyStations(5_000)
+        let host = HeadlessHost()
+        try host.mount(
+            List(picked.stations, selection: Bindable(picked).many) { Text($0.name) }
+                .listRowHeight(28))
+        try select(host, "replace", row: 2)
+        try select(host, "all", row: 2)
+        #expect(picked.many.count == 5_000)
+        try select(host, "replace", row: 0)
+        try host.send(EventPayload(kind: "spar-range", value: "100,160"), to: list(host))
+        try await host.settle()
+        try select(host, "extend", row: 5)
+        #expect(picked.many == Set(1...106))
+    }
+
+    @Test func aListWithNoRowHeightRendersEveryRow() throws {
+        let host = HeadlessHost()
+        try host.mount(List(manyStations(300)) { Text($0.name) })
+        #expect(rows(host).count == 300)
+        #expect(body(host) == nil)
+        #expect(attribute(rows(host)[0], "aria-posinset") == nil)
+    }
+
+    @Test func aLongListWithNoRowHeightIsReportedInDevelopmentOnly() throws {
+        let development = HeadlessHost(diagnostics: .development)
+        try development.mount(List(manyStations(501)) { Text($0.name) })
+        #expect(development.warnings.count == 1)
+        #expect(development.warnings.first?.contains("listRowHeight") == true)
+        let short = HeadlessHost(diagnostics: .development)
+        try short.mount(List(manyStations(500)) { Text($0.name) })
+        #expect(short.warnings.isEmpty)
+        let fixed = HeadlessHost(diagnostics: .development)
+        try fixed.mount(List(manyStations(501)) { Text($0.name) }.listRowHeight(30))
+        #expect(fixed.warnings.isEmpty)
+        let release = HeadlessHost(diagnostics: .off)
+        try release.mount(List(manyStations(501)) { Text($0.name) })
+        #expect(release.warnings.isEmpty)
+    }
+
+    @Test func aRowHeightOnAListOfSectionsOrViewsIsReportedAndEveryRowRenders() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            List(
+                sections: [ListSection("All", allStations)],
+                selection: .constant(Optional<Int>.none)
+            ) { Text($0.name) }
+            .listRowHeight(30))
+        #expect(rows(host).count == 5)
+        #expect(list(host)?.classes.contains("spar-list-windowed") == false)
+        #expect(host.warnings.count == 1)
+        let views = HeadlessHost()
+        try views.mount(List { Text("a") }.listRowHeight(30))
+        #expect(views.warnings.count == 1)
+    }
 }

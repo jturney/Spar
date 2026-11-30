@@ -64,6 +64,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `TextEditor` | `textarea` | `spar-texteditor spar-textfield` | `rows` (the fewest lines), the prompt as both `placeholder` and `aria-label`, and the styles `--spar-editor-min-lines` and `--spar-editor-max-lines`; the value is sent with `setInputValue` | `input` writes the binding |
 | `List` | `div` | `spar-list`, plus `spar-list-plain` or `spar-list-sidebar` under `.listStyle` | `role="listbox"` for a list that selects (`aria-multiselectable="true"` for several), else `role="list"` | none |
 | a list's row | `div`, holding the row's views in a line | `spar-list-row spar-hstack spar-align-center` | `role="option"` with `aria-selected` for a selecting list, else `role="listitem"` | `spar-select` (`replace`, `toggle`, `extend`, `all`), only on a selecting list's row; the page asks, Swift computes the selection from the id and the mode |
+| a windowed list's body | `div` holding the rows rendered, only under `.listRowHeight(_:)` on a list of data with no sections | `spar-list-body` | `role="presentation"`, `data-spar-first`, `data-spar-end`, `data-spar-count`; the style `--spar-list-first` and `--spar-list-count` | none; the list reports `spar-range` (`first,end`), which sets the rows rendered |
 | a list's section | `div` holding a header, rows and a footer | `spar-list-section` | `role="group"`, `aria-label` the title | none |
 | a section's header and footer | `div` | `spar-list-section-header`, `spar-list-section-footer` | the header is `aria-hidden="true"`, as the group carries the title | none |
 | `SearchField` | `div` holding the magnifier icon (an `Icon`, `aria-hidden`), the `input` and the clear button | `spar-search`, plus `spar-search-sidebar` or `spar-search-toolbar` for those placements of `.searchable` | `role="search"` | none |
@@ -251,3 +252,8 @@ The development checks look for unstable identity, and report each `ForEach` onc
 - **Ids created in `body`.** When a `ForEach` replaces every item, with the same number of items, on 3 updates in a row, its ids are probably made while building the data, such as `names.map { Row(id: UUID(), name: $0) }`.
   An update that keeps any id, or changes the count, resets the streak.
   Paging through pages of equal size can trigger it too, which is why the warning says "probably".
+
+Two more checks concern lists.
+A `List` of over 500 rows with no `.listRowHeight(_:)` is reported once in development, since it renders every row; the height lets it render only the rows in view.
+A control (`Button`, `Toggle`, a text field and the like) in a row of a list that selects its rows is reported, found through the structure that can be read without running a custom view's body, in release builds too; a row with controls belongs in a list with no selection.
+`.listRowHeight(_:)` on a list of sections or of views has no effect and is reported.

@@ -147,6 +147,9 @@ class Node {
   readonly ownerDocument: { defaultView: undefined; documentElement: { clientHeight: number } };
   readonly dispatched: { type: string; detail: unknown }[] = [];
   textContent = "";
+  isConnected = true;
+  scrollTop = 0;
+  clientHeight = 160;
   focused = 0;
   height = 32;
   readonly kind: "list" | "row";
@@ -183,6 +186,10 @@ class Node {
   }
   querySelectorAll(selector: string): Node[] {
     return selector === ".spar-list-row" ? this.rows : [];
+  }
+  body: Node | null = null;
+  querySelector(selector: string): Node | null {
+    return selector === ".spar-list-body" ? this.body : null;
   }
   focus(): void {
     this.focused++;
@@ -413,5 +420,44 @@ describe("Lists pointer", () => {
     const { root, lists } = harness(["a"]);
     lists.close();
     assert.equal([...root.listeners.values()].flat().length, 0);
+  });
+});
+
+describe("Lists windowing", () => {
+  /** A windowed list of 100 rows, of which the first three are rendered. */
+  function windowed() {
+    const context = harness(["a", "b", "c"], { class: "spar-list spar-list-windowed" });
+    context.rows.forEach((row, index) => row.setAttribute("aria-posinset", String(index + 1)));
+    const body = new Node("list", null, {}, { clientHeight: 0 });
+    body.attributes.set("data-spar-first", "0");
+    body.attributes.set("data-spar-end", "3");
+    body.attributes.set("data-spar-count", "100");
+    context.list.body = body;
+    return context;
+  }
+
+  test("End scrolls to the last row, asks for the rows around it, and waits for them", () => {
+    const { rows, list, key, modes } = windowed();
+    key(rows[0] as Node, "End");
+    // Row 100 is 3168 pixels down; scrolled until its bottom edge is the view's.
+    assert.equal(list.scrollTop, 3040);
+    assert.deepEqual(list.dispatched, [{ type: "spar-range", detail: "85,100" }]);
+    assert.equal(focusedRow, undefined);
+    assert.deepEqual(modes(), []);
+  });
+
+  test("a move within the rows rendered needs no scrolling", () => {
+    const { rows, list, key, modes } = windowed();
+    key(rows[0] as Node, "ArrowDown");
+    assert.equal(focusedRow, rows[1]);
+    assert.equal(list.scrollTop, 0);
+    assert.deepEqual(modes(), ["spar-select replace"]);
+  });
+
+  test("the rows to move through are all of them, not the ones rendered", () => {
+    const { rows, key } = windowed();
+    // Down from the last row rendered, with 100 rows in all, goes to a row that is not there.
+    key(rows[2] as Node, "ArrowDown");
+    assert.equal(focusedRow, undefined);
   });
 });

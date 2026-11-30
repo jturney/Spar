@@ -3339,6 +3339,44 @@ var Popovers = class {
   }
 };
 
+// src/windowing.ts
+function visibleRows(scrollTop, viewportHeight, rowHeight, headerHeight = 0) {
+  const first = Math.floor(scrollTop / rowHeight);
+  const end = Math.ceil((scrollTop + viewportHeight - headerHeight) / rowHeight);
+  return { first, end: Math.max(first + 1, end) };
+}
+function nextRange(visible, rendered, lastReported) {
+  const { first, end, count } = rendered;
+  const margin = Math.max(10, visible.end - visible.first);
+  const wanted = {
+    first: Math.max(0, visible.first - margin),
+    end: Math.min(count, visible.end + margin)
+  };
+  const nearTop = first > 0 && visible.first < first + margin / 2;
+  const nearBottom = end < count && visible.end > end - margin / 2;
+  const outside = first > Math.min(visible.first, Math.max(0, count - 1)) || end < Math.min(visible.end, count);
+  const tooMany = end - first > wanted.end - wanted.first + margin;
+  if (!nearTop && !nearBottom && !outside && !tooMany) {
+    return void 0;
+  }
+  if (rangeKey(wanted) === lastReported || wanted.first === first && wanted.end === end) {
+    return void 0;
+  }
+  return wanted;
+}
+function rangeKey(range) {
+  return `${range.first},${range.end}`;
+}
+function revealScrollTop(top, rowHeight, scrollTop, viewportHeight) {
+  if (top < scrollTop) {
+    return top;
+  }
+  if (top + rowHeight > scrollTop + viewportHeight) {
+    return top + rowHeight - viewportHeight;
+  }
+  return scrollTop;
+}
+
 // src/selection.ts
 function clickMode(event, multiple) {
   if (!multiple) {
@@ -3367,6 +3405,8 @@ function holdTextSelection(event, row) {
 // src/lists.ts
 var LIST = ".spar-list";
 var ROW = ".spar-list-row";
+var BODY = ".spar-list-body";
+var WINDOWED = "spar-list-windowed";
 var TYPE_AHEAD_MILLISECONDS = 700;
 function pageClock3() {
   return {
@@ -3428,6 +3468,13 @@ function tabStopIndex(selected, active) {
 function isElement5(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
+function hasClass2(element, name) {
+  return (element.getAttribute("class") ?? "").split(" ").includes(name);
+}
+function numberAttribute(element, name) {
+  const value = Number(element.getAttribute(name));
+  return Number.isFinite(value) ? value : 0;
+}
 function isSelectable(list) {
   return list.getAttribute("role") === "listbox";
 }
@@ -3443,6 +3490,15 @@ var Lists = class {
   typedTimer;
   /** The lists whose rows changed since their tab stops were set. */
   changed = /* @__PURE__ */ new Set();
+  /** The range each windowed list last asked for. */
+  lastReported = /* @__PURE__ */ new WeakMap();
+  /** The windowed lists that wait for a frame to check their range. */
+  checking = /* @__PURE__ */ new Set();
+  /** The windowed lists whose size is watched. */
+  watched = /* @__PURE__ */ new WeakSet();
+  resizeObserver;
+  /** A row to focus, and select, once Swift renders it. */
+  pending;
   constructor(root, clock) {
     this.root = root;
     this.clock = clock ?? pageClock3();
@@ -3450,10 +3506,16 @@ var Lists = class {
     this.listen(root, "click", (event) => this.clicked(event));
     this.listen(root, "mousedown", (event) => this.pressed(event));
     this.listen(root, "focusin", (event) => this.focused(event));
+    this.listen(root, "scroll", (event) => this.scrolled(event));
     const Observer = root.ownerDocument.defaultView?.MutationObserver;
     if (Observer !== void 0) {
       this.observer = new Observer((records) => this.mutated(records));
-      this.observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-selected"] });
+      this.observer.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["aria-selected", "data-spar-first", "data-spar-end", "data-spar-count"]
+      });
     }
   }
   /** Removes every listener and stops watching, as the session closes. */
@@ -3464,6 +3526,10 @@ var Lists = class {
     this.listeners.length = 0;
     this.observer?.disconnect();
     this.observer = void 0;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = void 0;
+    this.checking.clear();
+    this.pending = void 0;
     if (this.typedTimer !== void 0) {
       this.clock.clearTimer(this.typedTimer);
       this.typedTimer = void 0;
@@ -3490,6 +3556,24 @@ var Lists = class {
     }
     return { row, list };
   }
+  /** The index of a row among all the rows: its place in a windowed list, else its order. */
+  indexOf(row, rows) {
+    const place = numberAttribute(row, "aria-posinset");
+    return place > 0 ? place - 1 : rows.indexOf(row);
+  }
+  /** How many rows the list holds, rendered or not. */
+  total(list, rows) {
+    const body = list.querySelector(BODY);
+    return body === null ? rows.length : numberAttribute(body, "data-spar-count");
+  }
+  /** The rendered row at an index among all the rows, if it is rendered. */
+  rowAt(rows, index) {
+    const first = rows[0];
+    if (first === void 0 || !first.hasAttribute("aria-posinset")) {
+      return rows[index];
+    }
+    return rows.find((row) => numberAttribute(row, "aria-posinset") - 1 === index);
+  }
   isMultiple(list) {
     return list.getAttribute("aria-multiselectable") === "true";
   }
@@ -3511,8 +3595,13 @@ var Lists = class {
     }
     for (const list of this.changed) {
       this.updateTabStops(list);
+      if (hasClass2(list, WINDOWED)) {
+        this.watch(list);
+        this.scheduleCheck(list);
+      }
     }
     this.changed.clear();
+    this.focusPending();
   }
   /** Marks the lists in or around a subtree as needing their tab stops set. */
   scan(node) {
@@ -3591,18 +3680,18 @@ var Lists = class {
       return;
     }
     const rows = this.rows(list);
-    const from = rows.indexOf(row);
     if (event.key.length === 1 && !control) {
       event.preventDefault();
-      this.typeAhead(rows, from, event.key, multiple);
+      this.typeAhead(rows, rows.indexOf(row), event.key, multiple);
       return;
     }
-    const target = listTarget(event.key, from, rows.length, this.page(list, rows));
+    const from = this.indexOf(row, rows);
+    const target = listTarget(event.key, from, this.total(list, rows), this.page(list, rows));
     if (target === void 0) {
       return;
     }
     event.preventDefault();
-    this.moveTo(rows, from, target, event.shiftKey, multiple);
+    this.moveTo(list, rows, from, target, event.shiftKey, multiple);
   }
   /** How many rows a screenful holds, less one so the row at the edge stays in view. */
   page(list, rows) {
@@ -3621,15 +3710,37 @@ var Lists = class {
     }
     return list.ownerDocument.documentElement;
   }
-  /** Moves the focus to a row, and asks for the selection a move makes. */
-  moveTo(rows, from, target, shift, multiple) {
-    const row = rows[target];
-    if (row === void 0) {
+  /**
+   * Moves the focus to the row at an index, and asks for the selection a move makes. A row that
+   * is not rendered is scrolled to, and reached once Swift has rendered it.
+   */
+  moveTo(list, rows, from, target, shift, multiple) {
+    const mode = target === from ? void 0 : moveMode(shift, multiple);
+    const row = this.rowAt(rows, target);
+    if (row !== void 0) {
+      row.focus();
+      this.select(row, mode);
       return;
     }
-    row.focus();
-    if (target !== from) {
-      this.select(row, moveMode(shift, multiple));
+    if (!hasClass2(list, WINDOWED)) {
+      return;
+    }
+    const height = this.rowHeight(list);
+    list.scrollTop = revealScrollTop(target * height, height, list.scrollTop, list.clientHeight);
+    this.pending = { list, index: target, mode };
+    this.checkRange(list);
+  }
+  /** Focuses, and selects, the row a move scrolled to, once it is rendered. */
+  focusPending() {
+    if (this.pending === void 0) {
+      return;
+    }
+    const { list, index, mode } = this.pending;
+    const row = this.rowAt(this.rows(list), index);
+    if (row !== void 0) {
+      this.pending = void 0;
+      row.focus({ preventScroll: true });
+      this.select(row, mode);
     }
   }
   select(row, mode) {
@@ -3652,8 +3763,79 @@ var Lists = class {
       this.typed
     );
     if (target !== void 0) {
-      this.moveTo(rows, from, target, false, multiple);
+      const row = rows[target];
+      if (row !== void 0) {
+        row.focus();
+        this.select(row, target === from ? void 0 : moveMode(false, multiple));
+      }
     }
+  }
+  // MARK: Windowing
+  /** The height of every row of a windowed list, from its token. */
+  rowHeight(list) {
+    const view = list.ownerDocument.defaultView;
+    const value = parseFloat(view?.getComputedStyle(list).getPropertyValue("--spar-list-row-height") ?? "");
+    return value > 0 ? value : 32;
+  }
+  scrolled(event) {
+    const target = event.target;
+    if (isElement5(target) && hasClass2(target, WINDOWED)) {
+      this.scheduleCheck(target);
+    }
+  }
+  /** Watches a windowed list's size, which changes the rows in view. */
+  watch(list) {
+    if (this.watched.has(list)) {
+      return;
+    }
+    this.watched.add(list);
+    const Observer = list.ownerDocument.defaultView?.ResizeObserver;
+    if (Observer !== void 0) {
+      this.resizeObserver ??= new Observer((entries) => {
+        for (const entry of entries) {
+          this.scheduleCheck(entry.target);
+        }
+      });
+      this.resizeObserver.observe(list);
+    }
+  }
+  scheduleCheck(list) {
+    if (this.checking.has(list)) {
+      return;
+    }
+    this.checking.add(list);
+    const view = list.ownerDocument.defaultView;
+    const run = () => {
+      this.checking.delete(list);
+      this.checkRange(list);
+    };
+    if (view === null || view === void 0) {
+      queueMicrotask(run);
+    } else {
+      view.requestAnimationFrame(run);
+    }
+  }
+  /** Asks Swift for a new range when the rows in view near the edge of the rows rendered. */
+  checkRange(list) {
+    const body = list.querySelector(BODY);
+    if (body === null || !list.isConnected) {
+      return;
+    }
+    const wanted = nextRange(
+      visibleRows(list.scrollTop, list.clientHeight, this.rowHeight(list)),
+      {
+        first: numberAttribute(body, "data-spar-first"),
+        end: numberAttribute(body, "data-spar-end"),
+        count: numberAttribute(body, "data-spar-count")
+      },
+      this.lastReported.get(list) ?? ""
+    );
+    if (wanted === void 0) {
+      return;
+    }
+    const detail = rangeKey(wanted);
+    this.lastReported.set(list, detail);
+    list.dispatchEvent(new CustomEvent("spar-range", { detail }));
   }
 };
 

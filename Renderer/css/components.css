@@ -1491,6 +1491,27 @@ spar-datagrid-header[aria-sort="descending"]::after {
   outline-offset: calc(-1 * var(--spar-focus-ring-width));
 }
 
+/* A windowed list scrolls inside the space it's given, as a table does, and every row is one
+   height, so the renderer knows where each row is without measuring. The body is the full
+   height of all the rows, with the rendered ones offset to where they belong. */
+.spar-list-windowed {
+  overflow-y: auto;
+  contain: size layout;
+  min-height: 0;
+}
+
+.spar-list-body {
+  display: block;
+  box-sizing: border-box;
+  padding-top: calc(var(--spar-list-first, 0) * var(--spar-list-row-height));
+  height: calc(var(--spar-list-count, 0) * var(--spar-list-row-height));
+}
+
+.spar-list-windowed .spar-list-row {
+  height: var(--spar-list-row-height);
+  overflow: hidden;
+}
+
 .spar-list-section-header,
 .spar-list-section-footer {
   padding: var(--spar-space-2) var(--spar-space-3) var(--spar-space-1);

@@ -1,5 +1,6 @@
 import Foundation
 import SparCore
+import SparHeadless
 import SparProtocol
 import SparRuntime
 import Testing
@@ -488,6 +489,21 @@ private struct ListsFixture: View {
         }
         .padding()
         .frame(width: 420, alignment: .leading)
+    }
+}
+
+/// Ten thousand rows of one height in a list that scrolls in a 320 point frame, with one row far
+/// down selected.
+private struct WindowedListFixture: View {
+    var body: some View {
+        List(
+            (1...10_000).map { ListRowItem(id: $0, title: "Row \($0)", icon: .info) },
+            selection: .constant(9_990)
+        ) { item in
+            Label(item.title, icon: item.icon)
+        }
+        .listRowHeight(32)
+        .frame(width: 300, height: 320)
     }
 }
 
@@ -1118,5 +1134,24 @@ private struct SplitPlainFixture: View {
             try Data(bytes).write(to: file)
         }
         #expect(try [UInt8](Data(contentsOf: file)) == bytes, "\(name).bin is stale")
+    }
+
+    /// The windowed list's mount frame, and the frame after the page asks for the rows at the end.
+    @Test func windowedListFixturesMatchTheRuntime() throws {
+        let host = HeadlessHost()
+        try host.mount(WindowedListFixture())
+        let mount = try #require(host.frames.first).encoded()
+        try host.send(
+            EventPayload(kind: "spar-range", value: "9980,10000"),
+            to: host.find(role: "listbox"))
+        try host.flushUpdates()
+        let end = try #require(host.frames.last).encoded()
+        for (name, bytes) in [("lists-windowed", mount), ("lists-windowed-end", end)] {
+            let file = Self.directory.appendingPathComponent("\(name).bin")
+            if ProcessInfo.processInfo.environment["SPAR_REGENERATE_FIXTURES"] == "1" {
+                try Data(bytes).write(to: file)
+            }
+            #expect(try [UInt8](Data(contentsOf: file)) == bytes, "\(name).bin is stale")
+        }
     }
 }

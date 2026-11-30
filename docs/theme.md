@@ -109,6 +109,7 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
   Plain rows have a divider under each in `--spar-color-divider`.
   The sidebar style, which is also the automatic style inside a split view's sidebar, has rounded rows (`--spar-radius-md`) a `--spar-space-1` apart, painted inside a transparent border so every row keeps one stride, no dividers, and no background, so the window's vibrancy shows.
   Section headers are in the caption size, semibold, in secondary text.
+  A windowed list's rows are exactly `--spar-list-row-height` tall, from the modifier or the token, and clip their content.
 - **Secure field:** the text field with its text masked; the engines' own reveal and fill buttons are hidden.
 - **Text editor:** the text field as tall as its text between the fewest and most lines (three to eight unless `.lineLimit` says otherwise), then scrolling; the line height is `--spar-line-height-body` and the vertical padding `--spar-space-2`.
   Where the engine has `field-sizing: content` the stylesheet sizes it; elsewhere the renderer sets its height from the text (see "Text editors" in `docs/protocol.md`).

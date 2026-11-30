@@ -21,13 +21,31 @@ async function open(page: Page, name: string): Promise<string[]> {
     const Renderer = (window as unknown as { SparRenderer: new (options: object) => { receive(frame: Uint8Array): unknown[] } })
       .SparRenderer;
     const send = (message: string) => void (window as unknown as { sparSent(m: string): void }).sparSent(message);
-    return new Renderer({ root, send }).receive(new Uint8Array(frame));
+    const app = new Renderer({ root, send });
+    (window as unknown as { sparApp: unknown }).sparApp = app;
+    return app.receive(new Uint8Array(frame));
   }, [...fixture(`VisualFixtures/${name}.bin`)]);
   expect(errors).toEqual([]);
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.fonts.check("14px 'Inter Variable'"))).toBe(true);
   return sent;
 }
+
+/** Applies another frame to the session `open` made, as Swift's answer to what the page sent. */
+async function receive(page: Page, name: string): Promise<void> {
+  const errors = await page.evaluate((frame) => {
+    const app = (window as unknown as { sparApp: { receive(frame: Uint8Array): unknown[] } }).sparApp;
+    return app.receive(new Uint8Array(frame));
+  }, [...fixture(`VisualFixtures/${name}.bin`)]);
+  expect(errors).toEqual([]);
+}
+
+/** The rows of a windowed list the page asked for, `first,end`. */
+const ranges = (sent: string[]) =>
+  sent
+    .map((text) => JSON.parse(text) as { kind?: string; value?: string })
+    .filter((message) => message.kind === "spar-range")
+    .map((message) => message.value);
 
 /** The selection requests the page sent, as the mode each asked for. */
 const requests = (sent: string[]) =>
@@ -233,5 +251,70 @@ test.describe("structure", () => {
     const plain = page.locator(".spar-split-detail .spar-list").first().getByRole("option").first();
     expect(await plain.evaluate((row) => getComputedStyle(row).borderTopLeftRadius)).toBe("0px");
     expect(await plain.evaluate((row) => getComputedStyle(row).borderBottomWidth)).toBe("1px");
+  });
+});
+
+test.describe("windowing", () => {
+  test.use({ colorScheme: "light", viewport: { width: 340, height: 360 } });
+
+  test("ten thousand rows render a bounded number, in a body as tall as all of them", async ({ page }) => {
+    const sent = await open(page, "lists-windowed");
+    const list = page.getByRole("listbox");
+    expect(await list.getByRole("option").count()).toBe(60);
+    // Sixty rows is more than the view needs, so the page asks for fewer.
+    await expect.poll(() => ranges(sent)).toEqual(["0,20"]);
+    expect(await list.locator(".spar-list-body").evaluate((body) => body.getBoundingClientRect().height)).toBe(320_000);
+    expect(await list.evaluate((element) => element.scrollHeight)).toBe(320_000);
+    // The list is the scroller, 320 pixels of the 10,000 rows.
+    expect(await list.evaluate((element) => element.clientHeight)).toBe(320);
+    await expect(list.getByRole("option").first()).toHaveAttribute("aria-posinset", "1");
+    await expect(list.getByRole("option").first()).toHaveAttribute("aria-setsize", "10000");
+  });
+
+  test("a row is one row height and clips what is taller", async ({ page }) => {
+    await open(page, "lists-windowed");
+    const heights = await page
+      .getByRole("option")
+      .evaluateAll((rows) => rows.slice(0, 5).map((row) => row.getBoundingClientRect().height));
+    expect(heights).toEqual([32, 32, 32, 32, 32]);
+  });
+
+  test("scrolling to the end asks for the rows there, and the frame that answers is drawn in place", async ({ page }) => {
+    const sent = await open(page, "lists-windowed");
+    const list = page.getByRole("listbox");
+    await list.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    await expect.poll(() => ranges(sent)).toContain("9980,10000");
+    await receive(page, "lists-windowed-end");
+    const rows = list.getByRole("option");
+    expect(await rows.count()).toBe(20);
+    await expect(rows.first()).toHaveAttribute("aria-posinset", "9981");
+    // The rows sit where they would if every row were there: the last at the bottom.
+    const last = await rows.last().boundingBox();
+    const box = await list.boundingBox();
+    expect((last?.y ?? 0) + (last?.height ?? 0)).toBeCloseTo((box?.y ?? 0) + (box?.height ?? 0), 0);
+    await expect(list.getByRole("option", { selected: true })).toHaveText("Row 9990");
+  });
+
+  test("End from the keyboard scrolls to the last row, waits for it, then focuses and selects it", async ({ page }) => {
+    const sent = await open(page, "lists-windowed");
+    await page.getByRole("option").first().focus();
+    await page.keyboard.press("End");
+    await expect.poll(() => ranges(sent)).toContain("9980,10000");
+    // Nothing is selected until the row exists.
+    expect(requests(sent)).toEqual([]);
+    await receive(page, "lists-windowed-end");
+    const last = page.getByRole("option").last();
+    await expect(last).toBeFocused();
+    await expect(last).toHaveAttribute("aria-posinset", "10000");
+    expect(requests(sent)).toEqual(["replace"]);
+  });
+
+  test("the focus ring of a row in a windowed list is not clipped", async ({ page }) => {
+    await open(page, "lists-windowed");
+    await page.keyboard.press("Shift");
+    await page.getByRole("option").nth(2).focus();
+    await expect(page.getByRole("listbox")).toHaveScreenshot("lists-windowed-focus-light.png");
   });
 });

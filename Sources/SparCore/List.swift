@@ -356,6 +356,9 @@ package struct ListPart: View {
         case sectionFooter
         /// A row.
         case row(ListRow)
+        /// The rows of a windowed list: rows `first` up to `end` of `count`, which the page
+        /// offsets to where they would be if every row were rendered.
+        case window(first: Int, end: Int, count: Int)
     }
 
     package let kind: Kind
@@ -376,6 +379,28 @@ package struct ListRoot {
     package var isSelectable: Bool
     /// Whether several rows can be selected.
     package var isMultiple: Bool
+    /// The one height of every row when the list renders only the rows in view; `nil` when it
+    /// renders them all.
+    package var rowHeight: Double?
+    /// Receives the rows the page asks for, `first,end`, of a windowed list.
+    package var onRange: (@MainActor (String) -> Void)?
+    /// How many rows the list holds, for the development check on long lists.
+    package var rowCount = 0
+    /// Whether a row height was given that the list cannot use, as with sections.
+    package var ignoresRowHeight = false
+
+    package init(
+        isSelectable: Bool, isMultiple: Bool, rowHeight: Double? = nil,
+        onRange: (@MainActor (String) -> Void)? = nil, rowCount: Int = 0,
+        ignoresRowHeight: Bool = false
+    ) {
+        self.isSelectable = isSelectable
+        self.isMultiple = isMultiple
+        self.rowHeight = rowHeight
+        self.onRange = onRange
+        self.rowCount = rowCount
+        self.ignoresRowHeight = ignoresRowHeight
+    }
 }
 
 /// What a row's element says.
@@ -384,6 +409,18 @@ package struct ListRow {
     package var selected: Bool?
     /// Asks for the row to be selected, in a mode; `nil` when the list has no selection.
     package var onSelect: (@MainActor (String) -> Void)?
+    /// The row's 1-based place among all the rows, and how many there are, when the list
+    /// renders only some of them.
+    package var position: (index: Int, of: Int)?
+
+    package init(
+        selected: Bool?, onSelect: (@MainActor (String) -> Void)?,
+        position: (index: Int, of: Int)? = nil
+    ) {
+        self.selected = selected
+        self.onSelect = onSelect
+        self.position = position
+    }
 }
 
 /// A row of a list of views, or a section of them.
@@ -422,25 +459,50 @@ private func listEntries(of view: any View, path: [AnyHashable]) -> [ListEntry] 
     return [ListEntry(id: AnyHashable(path), view: view)]
 }
 
+/// How many rows a windowed list renders before the page has said which are in view.
+private let listInitialRows = 60
+
 /// A list's rows: the part of a list that changes as the page scrolls or the selection moves.
 private struct ListBody: View {
     let source: ListSource
     @State private var anchor: AnyHashable?
+    /// The rows rendered, in a windowed list: the ones in view, and a margin.
+    @State private var range = 0..<listInitialRows
+    @Environment(\.listRowHeight) private var rowHeight
 
     var body: some View {
         switch source {
         case .content(let content):
             ListPart(
-                .root(ListRoot(isSelectable: false, isMultiple: false)),
-                content: ListContentRows(entries: listEntries(of: content, path: [])))
-        case .data(let data):
-            ListPart(
                 .root(
                     ListRoot(
-                        isSelectable: data.selection != nil,
-                        isMultiple: data.selection?.isMultiple ?? false)),
-                content: ListDataRows(data: data, anchor: $anchor))
+                        isSelectable: false, isMultiple: false, ignoresRowHeight: rowHeight != nil)),
+                content: ListContentRows(entries: listEntries(of: content, path: [])))
+        case .data(let data):
+            dataList(data)
         }
+    }
+
+    private func dataList(_ data: ListData) -> ListPart {
+        // Only rows that are all one height and not grouped can be found without measuring.
+        let height = data.sections.isEmpty ? rowHeight.map { max(1, $0) } : nil
+        let range = $range
+        var onRange: (@MainActor (String) -> Void)?
+        var window: Range<Int>?
+        if height != nil {
+            onRange = { value in
+                if let reported = parseRowRange(value), reported != range.wrappedValue {
+                    range.wrappedValue = reported
+                }
+            }
+            window = self.range.clamped(to: 0..<data.count)
+        }
+        let root = ListRoot(
+            isSelectable: data.selection != nil,
+            isMultiple: data.selection?.isMultiple ?? false, rowHeight: height, onRange: onRange,
+            rowCount: data.count, ignoresRowHeight: rowHeight != nil && height == nil)
+        return ListPart(
+            .root(root), content: ListDataRows(data: data, anchor: $anchor, window: window))
     }
 }
 
@@ -482,9 +544,15 @@ private struct ListSectionRows: View {
 private struct ListDataRows: View {
     let data: ListData
     @Binding var anchor: AnyHashable?
+    /// The rows to render, when the list is windowed.
+    let window: Range<Int>?
 
     var body: some View {
-        if data.sections.isEmpty {
+        if let window {
+            ListPart(
+                .window(first: window.lowerBound, end: window.upperBound, count: data.count),
+                content: ListDataRange(data: data, rows: window, anchor: $anchor, isWindowed: true))
+        } else if data.sections.isEmpty {
             rows(in: 0..<data.count)
         } else {
             ForEach(data.sections, id: \.title) { section in
@@ -519,19 +587,31 @@ private struct ListDataRange: View {
     let data: ListData
     let rows: Range<Int>
     @Binding var anchor: AnyHashable?
+    var isWindowed = false
 
     var body: some View {
-        ForEach(Array(rows).map { IndexedListRow(index: $0, id: data.id($0)) }, id: \.id) { entry in
+        let each = ForEach(Array(rows).map { IndexedListRow(index: $0, id: data.id($0)) }, id: \.id)
+        {
+            entry in
             ListPart(.row(row(at: entry.index)), content: data.row(entry.index))
+        }
+        // A window onto the rows: a jump can replace every row in it at once.
+        if isWindowed {
+            each.replacingItemsFreely()
+        } else {
+            each
         }
     }
 
     private func row(at index: Int) -> ListRow {
-        guard let selection = data.selection else { return ListRow(selected: nil, onSelect: nil) }
+        let position = isWindowed ? (index + 1, data.count) : nil
+        guard let selection = data.selection else {
+            return ListRow(selected: nil, onSelect: nil, position: position)
+        }
         let anchor = $anchor
         return ListRow(
             selected: selection.isSelected(index),
-            onSelect: { mode in selection.select(index, mode, anchor) })
+            onSelect: { mode in selection.select(index, mode, anchor) }, position: position)
     }
 }
 

@@ -19,11 +19,22 @@
  *   extends. The page sends a request as `spar-select` on the row (`selection.ts`).
  *
  * A right click selects nothing: a context menu acts on the row it opened on.
+ *
+ * A list with the class `spar-list-windowed` renders only the rows in view, between
+ * `div.spar-list-body`, which says which rows (`data-spar-first`, `data-spar-end`) of how many
+ * (`data-spar-count`) are there, and each row says its place with `aria-posinset`. The list
+ * scrolls itself and every row is the height `--spar-list-row-height`, so the module works out the
+ * rows in view from the scroll position and asks Swift for a new range with a `spar-range` event
+ * (`windowing.ts`). A key that moves to a row not rendered scrolls to it and moves the focus,
+ * and asks for the selection, once Swift has rendered it.
  */
+import { nextRange, rangeKey, revealScrollTop, visibleRows } from "./windowing.ts";
 import { clickMode, holdTextSelection, moveMode, requestSelect, spaceMode, type SelectMode } from "./selection.ts";
 
 const LIST = ".spar-list";
 const ROW = ".spar-list-row";
+const BODY = ".spar-list-body";
+const WINDOWED = "spar-list-windowed";
 
 /** How long letters typed one after another count as one word. */
 export const TYPE_AHEAD_MILLISECONDS = 700;
@@ -119,6 +130,17 @@ function isElement(target: unknown): target is Element {
   return typeof target === "object" && target !== null && (target as Node).nodeType === 1;
 }
 
+/** Whether an element has a class, by its `class` attribute. */
+function hasClass(element: Element, name: string): boolean {
+  return (element.getAttribute("class") ?? "").split(" ").includes(name);
+}
+
+/** A number attribute, or 0. */
+function numberAttribute(element: Element, name: string): number {
+  const value = Number(element.getAttribute(name));
+  return Number.isFinite(value) ? value : 0;
+}
+
 /** Whether a list selects rows: a `listbox`, as opposed to a plain `list`. */
 function isSelectable(list: Element): boolean {
   return list.getAttribute("role") === "listbox";
@@ -136,6 +158,15 @@ export class Lists {
   private typedTimer: number | undefined;
   /** The lists whose rows changed since their tab stops were set. */
   private readonly changed = new Set<Element>();
+  /** The range each windowed list last asked for. */
+  private readonly lastReported = new WeakMap<Element, string>();
+  /** The windowed lists that wait for a frame to check their range. */
+  private readonly checking = new Set<Element>();
+  /** The windowed lists whose size is watched. */
+  private readonly watched = new WeakSet<Element>();
+  private resizeObserver: ResizeObserver | undefined;
+  /** A row to focus, and select, once Swift renders it. */
+  private pending: { list: Element; index: number; mode: SelectMode | undefined } | undefined;
 
   constructor(root: Element, clock?: ListClock) {
     this.root = root;
@@ -144,10 +175,17 @@ export class Lists {
     this.listen(root, "click", (event) => this.clicked(event as MouseEvent));
     this.listen(root, "mousedown", (event) => this.pressed(event as MouseEvent));
     this.listen(root, "focusin", (event) => this.focused(event));
+    // A scroll does not bubble, but a capturing listener on the root hears every scroller.
+    this.listen(root, "scroll", (event) => this.scrolled(event));
     const Observer = root.ownerDocument.defaultView?.MutationObserver;
     if (Observer !== undefined) {
       this.observer = new Observer((records) => this.mutated(records));
-      this.observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-selected"] });
+      this.observer.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["aria-selected", "data-spar-first", "data-spar-end", "data-spar-count"],
+      });
     }
   }
 
@@ -159,6 +197,10 @@ export class Lists {
     this.listeners.length = 0;
     this.observer?.disconnect();
     this.observer = undefined;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = undefined;
+    this.checking.clear();
+    this.pending = undefined;
     if (this.typedTimer !== undefined) {
       this.clock.clearTimer(this.typedTimer);
       this.typedTimer = undefined;
@@ -190,6 +232,27 @@ export class Lists {
     return { row, list };
   }
 
+  /** The index of a row among all the rows: its place in a windowed list, else its order. */
+  private indexOf(row: Element, rows: readonly Element[]): number {
+    const place = numberAttribute(row, "aria-posinset");
+    return place > 0 ? place - 1 : rows.indexOf(row as HTMLElement);
+  }
+
+  /** How many rows the list holds, rendered or not. */
+  private total(list: Element, rows: readonly Element[]): number {
+    const body = list.querySelector(BODY);
+    return body === null ? rows.length : numberAttribute(body, "data-spar-count");
+  }
+
+  /** The rendered row at an index among all the rows, if it is rendered. */
+  private rowAt(rows: readonly HTMLElement[], index: number): HTMLElement | undefined {
+    const first = rows[0];
+    if (first === undefined || !first.hasAttribute("aria-posinset")) {
+      return rows[index];
+    }
+    return rows.find((row) => numberAttribute(row, "aria-posinset") - 1 === index);
+  }
+
   private isMultiple(list: Element): boolean {
     return list.getAttribute("aria-multiselectable") === "true";
   }
@@ -213,8 +276,13 @@ export class Lists {
     }
     for (const list of this.changed) {
       this.updateTabStops(list);
+      if (hasClass(list, WINDOWED)) {
+        this.watch(list);
+        this.scheduleCheck(list);
+      }
     }
     this.changed.clear();
+    this.focusPending();
   }
 
   /** Marks the lists in or around a subtree as needing their tab stops set. */
@@ -302,18 +370,18 @@ export class Lists {
       return;
     }
     const rows = this.rows(list);
-    const from = rows.indexOf(row);
     if (event.key.length === 1 && !control) {
       event.preventDefault();
-      this.typeAhead(rows, from, event.key, multiple);
+      this.typeAhead(rows, rows.indexOf(row), event.key, multiple);
       return;
     }
-    const target = listTarget(event.key, from, rows.length, this.page(list, rows));
+    const from = this.indexOf(row, rows);
+    const target = listTarget(event.key, from, this.total(list, rows), this.page(list, rows));
     if (target === undefined) {
       return;
     }
     event.preventDefault();
-    this.moveTo(rows, from, target, event.shiftKey, multiple);
+    this.moveTo(list, rows, from, target, event.shiftKey, multiple);
   }
 
   /** How many rows a screenful holds, less one so the row at the edge stays in view. */
@@ -335,15 +403,45 @@ export class Lists {
     return list.ownerDocument.documentElement;
   }
 
-  /** Moves the focus to a row, and asks for the selection a move makes. */
-  private moveTo(rows: readonly HTMLElement[], from: number, target: number, shift: boolean, multiple: boolean): void {
-    const row = rows[target];
-    if (row === undefined) {
+  /**
+   * Moves the focus to the row at an index, and asks for the selection a move makes. A row that
+   * is not rendered is scrolled to, and reached once Swift has rendered it.
+   */
+  private moveTo(
+    list: Element,
+    rows: readonly HTMLElement[],
+    from: number,
+    target: number,
+    shift: boolean,
+    multiple: boolean,
+  ): void {
+    const mode = target === from ? undefined : moveMode(shift, multiple);
+    const row = this.rowAt(rows, target);
+    if (row !== undefined) {
+      row.focus();
+      this.select(row, mode);
       return;
     }
-    row.focus();
-    if (target !== from) {
-      this.select(row, moveMode(shift, multiple));
+    if (!hasClass(list, WINDOWED)) {
+      return;
+    }
+    const height = this.rowHeight(list);
+    list.scrollTop = revealScrollTop(target * height, height, list.scrollTop, list.clientHeight);
+    this.pending = { list, index: target, mode };
+    this.checkRange(list);
+  }
+
+  /** Focuses, and selects, the row a move scrolled to, once it is rendered. */
+  private focusPending(): void {
+    if (this.pending === undefined) {
+      return;
+    }
+    const { list, index, mode } = this.pending;
+    const row = this.rowAt(this.rows(list), index);
+    if (row !== undefined) {
+      this.pending = undefined;
+      row.focus({ preventScroll: true });
+      this.select(row, mode);
     }
   }
 
@@ -368,7 +466,84 @@ export class Lists {
       this.typed,
     );
     if (target !== undefined) {
-      this.moveTo(rows, from, target, false, multiple);
+      const row = rows[target];
+      if (row !== undefined) {
+        row.focus();
+        this.select(row, target === from ? undefined : moveMode(false, multiple));
+      }
     }
+  }
+
+  // MARK: Windowing
+
+  /** The height of every row of a windowed list, from its token. */
+  private rowHeight(list: Element): number {
+    const view = list.ownerDocument.defaultView;
+    const value = parseFloat(view?.getComputedStyle(list).getPropertyValue("--spar-list-row-height") ?? "");
+    return value > 0 ? value : 32;
+  }
+
+  private scrolled(event: Event): void {
+    const target = event.target;
+    if (isElement(target) && hasClass(target, WINDOWED)) {
+      this.scheduleCheck(target);
+    }
+  }
+
+  /** Watches a windowed list's size, which changes the rows in view. */
+  private watch(list: Element): void {
+    if (this.watched.has(list)) {
+      return;
+    }
+    this.watched.add(list);
+    const Observer = list.ownerDocument.defaultView?.ResizeObserver;
+    if (Observer !== undefined) {
+      this.resizeObserver ??= new Observer((entries) => {
+        for (const entry of entries) {
+          this.scheduleCheck(entry.target);
+        }
+      });
+      this.resizeObserver.observe(list);
+    }
+  }
+
+  private scheduleCheck(list: Element): void {
+    if (this.checking.has(list)) {
+      return;
+    }
+    this.checking.add(list);
+    const view = list.ownerDocument.defaultView;
+    const run = () => {
+      this.checking.delete(list);
+      this.checkRange(list);
+    };
+    if (view === null || view === undefined) {
+      queueMicrotask(run);
+    } else {
+      view.requestAnimationFrame(run);
+    }
+  }
+
+  /** Asks Swift for a new range when the rows in view near the edge of the rows rendered. */
+  private checkRange(list: Element): void {
+    const body = list.querySelector(BODY);
+    if (body === null || !list.isConnected) {
+      return;
+    }
+    const wanted = nextRange(
+      visibleRows(list.scrollTop, list.clientHeight, this.rowHeight(list)),
+      {
+        first: numberAttribute(body, "data-spar-first"),
+        end: numberAttribute(body, "data-spar-end"),
+        count: numberAttribute(body, "data-spar-count"),
+      },
+      this.lastReported.get(list) ?? "",
+    );
+    if (wanted === undefined) {
+      return;
+    }
+    const detail = rangeKey(wanted);
+    this.lastReported.set(list, detail);
+    list.dispatchEvent(new CustomEvent("spar-range", { detail }));
   }
 }

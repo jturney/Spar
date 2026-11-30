@@ -9,6 +9,7 @@
  * into selection events for Swift. `docs/datagrid.md` describes the grid.
  */
 import { SparElement } from "../plugin.ts";
+import { nextRange, rangeKey, revealScrollTop, visibleRows, type RowRange } from "../windowing.ts";
 import { clickMode, holdTextSelection, moveMode, requestSelect, spaceMode, type SelectMode } from "../selection.ts";
 
 const CELL = '[role="gridcell"], [role="columnheader"]';
@@ -120,47 +121,29 @@ class Table extends SparElement {
   }
 
   /** The data rows in view: the first, and one past the last, by index from 0. */
-  private visibleRows(): { first: number; end: number } {
-    const height = this.rowHeight();
-    const headerHeight = this.header?.offsetHeight ?? 0;
-    const first = Math.floor(this.scrollTop / height);
-    const end = Math.ceil((this.scrollTop + this.clientHeight - headerHeight) / height);
-    return { first, end: Math.max(first + 1, end) };
+  private visibleRows(): RowRange {
+    return visibleRows(this.scrollTop, this.clientHeight, this.rowHeight(), this.header?.offsetHeight ?? 0);
   }
 
   /**
    * Asks Swift for a new range when the rows in view come within half a margin of the edge of
-   * the rows rendered, or past it, or when far more rows are rendered than needed. The margin is
-   * a screen of rows on each side.
+   * the rows rendered, or past it, or when far more rows are rendered than needed (`windowing.ts`).
    */
   private checkRange(): void {
     const body = this.body;
     if (body === null || !this.isConnected) {
       return;
     }
-    const count = numberAttribute(body, "count");
-    const first = numberAttribute(body, "first");
-    const end = numberAttribute(body, "end");
-    const visible = this.visibleRows();
-    const margin = Math.max(10, visible.end - visible.first);
-    const wanted = {
-      first: Math.max(0, visible.first - margin),
-      end: Math.min(count, visible.end + margin),
-    };
-    const nearTop = first > 0 && visible.first < first + margin / 2;
-    const nearBottom = end < count && visible.end > end - margin / 2;
-    const outside = first > Math.min(visible.first, Math.max(0, count - 1)) || end < Math.min(visible.end, count);
-    // Far more rendered than the view and its margins need, as before the first report.
-    const tooMany = end - first > wanted.end - wanted.first + margin;
-    if (!nearTop && !nearBottom && !outside && !tooMany) {
+    const wanted = nextRange(
+      this.visibleRows(),
+      { first: numberAttribute(body, "first"), end: numberAttribute(body, "end"), count: numberAttribute(body, "count") },
+      this.lastReported,
+    );
+    if (wanted === undefined) {
       return;
     }
-    const range = `${wanted.first},${wanted.end}`;
-    if (range === this.lastReported || (wanted.first === first && wanted.end === end)) {
-      return;
-    }
-    this.lastReported = range;
-    this.dispatchEvent(new CustomEvent("spar-range", { detail: range }));
+    this.lastReported = rangeKey(wanted);
+    this.dispatchEvent(new CustomEvent("spar-range", { detail: this.lastReported }));
   }
 
   // MARK: Clipped text
@@ -232,12 +215,7 @@ class Table extends SparElement {
     if (row >= 2) {
       const height = this.rowHeight();
       const headerHeight = this.header?.offsetHeight ?? 0;
-      const top = (row - 2) * height;
-      if (top < this.scrollTop) {
-        this.scrollTop = top;
-      } else if (top + height > this.scrollTop + this.clientHeight - headerHeight) {
-        this.scrollTop = top + height - (this.clientHeight - headerHeight);
-      }
+      this.scrollTop = revealScrollTop((row - 2) * height, height, this.scrollTop, this.clientHeight - headerHeight);
     }
     const cell = this.cellAt(row, column);
     if (cell === null) {

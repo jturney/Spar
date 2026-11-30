@@ -66,6 +66,7 @@ With one height, the page knows where every row is without measuring:
 ## Shared with `List`
 
 The selection gestures (which mode a click, Space or a move of the focus asks for, the `spar-select` request, and the Shift-click that selects no text) are `Renderer/src/selection.ts`, and Swift turns a request into a selection in `RowSelection` in `SparCore`; `List` uses both.
+The windowing arithmetic (the rows in view, when to ask for a new range, and the scroll position that reveals a row) is `Renderer/src/windowing.ts`, which `List` uses when it is given a row height; `spar-range` and the offset body work the same way there.
 `Table` behaves as before.
 
 ## The renderer

@@ -634,12 +634,25 @@ final class ViewGraph: DependencyReader {
         return .element(withTransition(applied.rendering, context.transition))
     }
 
+    /// A list of more rows than this with no fixed row height is reported in development.
+    private static var longListRows: Int { 500 }
+
     private func shape(of view: any View, in context: Context, at index: NodeIndex) -> Shape {
         let classes = context.classes
         // First: a dynamic cast unwraps an optional, so `Text?.some(text) as? Text` succeeds,
         // and any later check would mistake a present optional for its wrapped view.
         if let optional = view as? any OptionalViewProtocol {
             return .optional(optional.wrappedView)
+        }
+        if diagnostics == .development, let part = view as? ListPart,
+            case .root(let root) = part.kind, root.rowCount > Self.longListRows,
+            root.rowHeight == nil
+        {
+            let message =
+                "a List holds over \(Self.longListRows) rows and has no fixed row height, so it renders every one; give it listRowHeight(_:) to render only the rows in view"
+            if warnedRenderings.insert(message).inserted {
+                warn(message)
+            }
         }
         if let element = view as? any PluginElement {
             if let problem = plugins.problem(with: element.elementKind) {

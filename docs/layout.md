@@ -156,6 +156,8 @@ A `Grid` lines up the cells of its `GridRow`s in columns.
 - A list fills the width it is offered and is as tall as its rows, so it has no scroller of its own: in a split view's sidebar the column scrolls it, and elsewhere the page or a `ScrollView` does.
   It is `fixed` horizontally, so what its rows hold never changes how a stack counts it.
 - A row is a line of its views, at least `--spar-list-row-height` (32 px) tall; it takes the layout of an `HStack`, so a `Spacer` in it pushes the views after it to the trailing edge.
+- A list given `.listRowHeight(_:)` renders only the rows in view (a list of data with no sections), is the height of the space it is offered, and scrolls inside it as a `Table` does; every row is that height, and content taller than it is clipped.
+  It is `fixed` along both axes, with size containment, so what it renders never changes its size.
 - Inside a split view's sidebar, `.automatic` is the sidebar style (a CSS descendant selector, not the environment); anywhere else it is plain.
 
 ## Spacer
