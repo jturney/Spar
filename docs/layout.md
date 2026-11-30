@@ -21,7 +21,7 @@ Flexibility comes from a few views and spreads outward through every container, 
 | `.frame(width:height:)` | no, when it gives a width; otherwise if its content is | the same, for the height |
 | `.frame(minWidth:maxWidth:...)` | yes, when it gives a maximum width; otherwise if its content is | the same, for the height |
 | `Divider` | in a `VStack`, as the stack is flexible across | in an `HStack`, likewise |
-| `TextField`, `TextEditor` | yes | no |
+| `TextField`, `SecureField`, `TextEditor` | yes | no |
 | `Slider` | yes | no |
 | `SizeReader` | yes | yes |
 | `ScrollView(.vertical)` | if its content is | yes |

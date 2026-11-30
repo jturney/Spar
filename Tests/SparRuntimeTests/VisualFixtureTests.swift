@@ -219,6 +219,20 @@ private struct TextEditorsFixture: View {
     }
 }
 
+/// Secure fields: empty, with the prompts of the content types, and disabled.
+private struct SecureFieldsFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SecureField("Password", text: .constant(""))
+            SecureField("New password", text: .constant(""), contentType: .newPassword)
+            TextField("Username", text: .constant(""), contentType: .username)
+            SecureField("Locked", text: .constant("")).disabled(true)
+        }
+        .padding()
+        .frame(width: 420, alignment: .leading)
+    }
+}
+
 /// Icons and labels beside text of each style, and in buttons.
 private struct LabelsFixture: View {
     var body: some View {
@@ -420,6 +434,7 @@ private struct ScrollNavigationFixture: View {
         case "inputs": InputsFixture()
         case "sliders": SlidersFixture()
         case "texteditors": TextEditorsFixture()
+        case "securefields": SecureFieldsFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
         case "scroll", "scroll-grown": ScrollFixture()
@@ -430,7 +445,8 @@ private struct ScrollNavigationFixture: View {
     }
 
     @Test(arguments: [
-        "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors", "labels", "text", "scroll",
+        "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
+        "securefields", "labels", "text", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {

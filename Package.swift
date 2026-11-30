@@ -70,7 +70,9 @@ import PackageDescription
             ]),
         .testTarget(
             name: "SparServerTests",
-            dependencies: ["SparServer", .product(name: "NIOCore", package: "swift-nio")]),
+            dependencies: [
+                "SparServer", "SparHeadless", .product(name: "NIOCore", package: "swift-nio"),
+            ]),
         // A small app whose server's authentication and limits the server tests set.
         .executableTarget(
             name: "ServerFixture", dependencies: ["SparServer", "SparApp"],

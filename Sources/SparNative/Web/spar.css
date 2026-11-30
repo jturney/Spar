@@ -1082,6 +1082,14 @@
   border-color: var(--spar-color-focus-ring);
   outline-offset: calc(-1 * var(--spar-border-width));
 }
+.spar-securefield::-ms-reveal,
+.spar-securefield::-ms-clear,
+.spar-securefield::-webkit-credentials-auto-fill-button,
+.spar-securefield::-webkit-contacts-auto-fill-button {
+  display: none !important;
+  visibility: hidden;
+  pointer-events: none;
+}
 .spar-texteditor {
   --spar-editor-padding: var(--spar-space-2);
   display: block;

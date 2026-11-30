@@ -888,6 +888,17 @@
   outline-offset: calc(-1 * var(--spar-border-width));
 }
 
+/* Secure field: the engines' own button that reveals the text or fills a saved one is hidden, so
+   every host behaves the same. */
+.spar-securefield::-ms-reveal,
+.spar-securefield::-ms-clear,
+.spar-securefield::-webkit-credentials-auto-fill-button,
+.spar-securefield::-webkit-contacts-auto-fill-button {
+  display: none !important;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* Text editor: a text field of several lines. It grows with its text between the fewest and the
    most lines the runtime sends, then scrolls. Where the engine has field-sizing the CSS does it
    all; elsewhere the renderer sets the height from the text, and the limits below clamp it. */

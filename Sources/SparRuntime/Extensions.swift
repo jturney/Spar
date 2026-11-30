@@ -203,7 +203,10 @@ public final class ExtensionSessions {
         do {
             message = try RendererMessage(json: text)
         } catch {
-            report(.warning, "ignoring a message for instance \(id) that isn't valid: \(error)")
+            report(
+                .warning,
+                "ignoring a message for instance \(id) that isn't valid: "
+                    + ((error as? MessageError)?.redactedDescription ?? "unreadable"))
             return
         }
         if let instance = instances[id] {

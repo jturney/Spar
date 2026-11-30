@@ -164,15 +164,22 @@ public struct TextField: View {
     package let prompt: String
     /// The value the field reads and writes.
     package let text: Binding<String>
+    /// What the field holds, which a browser's autofill reads.
+    package let contentType: TextContentType
 
     /// Creates a text field.
     ///
     /// - Parameters:
     ///   - prompt: The hint shown while the field is empty.
     ///   - text: The value the field reads and writes.
-    public init(_ prompt: String, text: Binding<String>) {
+    ///   - contentType: What the field holds, such as ``TextContentType/username``, so a
+    ///     password manager in a browser can recognize it. The desktop web views ignore it.
+    public init(
+        _ prompt: String, text: Binding<String>, contentType: TextContentType = .none
+    ) {
         self.prompt = prompt
         self.text = text
+        self.contentType = contentType
     }
 
     /// Primitive views have no body.

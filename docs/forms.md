@@ -40,6 +40,25 @@ Form(isValid: $canSave, showsAllMessages: triedToSave) {
 - `CalendarDate` is a day on the calendar, with no time and no time zone, so it can't move a day when read elsewhere.
   It's written `YYYY-MM-DD` in JSON and in the date input.
 
+## Secrets
+
+`SecureField(_:text:contentType:)`, in core, is write-only to the page.
+What the user types reaches the binding, and nothing else of it leaves.
+The runtime never sends a non-empty value to the page, so the text is not in a patch frame, the string table or a server's replay log; the only value it sends is the empty string, to clear the field.
+The element description holds a digest of the binding's text, not the text, so the runtime can tell what the user typed from what the app set.
+Text the app puts in the binding does not show in the field, and in development the runtime warns once for the field, naming its prompt and not the text.
+The graph inspector shows no values at all, and no warning, render record or report of a message that isn't valid repeats a message's own text.
+
+The one place the secret travels is the `input` message the page sends to Swift for each edit.
+Over a server it passes through the server, and it sits in the page's queue of recent messages (up to 1,000, `docs/protocol.md`).
+Run a server behind TLS, as `docs/server.md` says.
+Sending only when the field loses focus would shrink that, but it would break a live binding, such as a disabled Sign In button.
+
+`TextField` takes the same `contentType:` (`.username`, `.oneTimeCode`, and the others), which sets `autocomplete` so a password manager in a browser can recognize the field.
+`.none` writes `autocomplete="off"`.
+The desktop web views ignore it.
+`SecureField` has no button that shows the text: the engines' own reveal buttons are hidden, so every host behaves the same.
+
 ## Formatting as the user types
 
 A number field formats in the page, on every keystroke, so the cursor never waits on Swift:

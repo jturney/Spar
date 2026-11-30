@@ -157,6 +157,37 @@
             #expect(host.find(kind: "devtools/inspector") == nil)
         }
 
+        struct SignIn: View {
+            @State private var password = ""
+
+            var body: some View {
+                VStack {
+                    SecureField("Password", text: $password)
+                    Text(password.isEmpty ? "empty" : "typed")
+                }
+            }
+        }
+
+        @Test func aSecureFieldsTextIsNotInTheSnapshotOrAnyFrame() throws {
+            let secret = "inspector-CANARY-5521"
+            DevTools.enable()
+            let host = HeadlessHost(
+                diagnostics: .development, focusedValues: nil, overlayShortcut: true)
+            try host.mount(SignIn())
+            _ = try open(host)
+            try host.type(secret, into: host.find(kind: "input"))
+            let panel = try #require(host.find(kind: "devtools/inspector"))
+            guard case .string(let snapshot)? = panel.attributes[".snapshot"] else {
+                Issue.record("the panel has no snapshot")
+                return
+            }
+            #expect(!snapshot.contains(secret))
+            #expect(snapshot.contains("SignIn"), "the panel did show the tree")
+            let bytes = try host.frames.flatMap { try $0.encoded() }
+            #expect(!String(decoding: bytes, as: UTF8.self).contains(secret))
+            #expect(host.warnings.allSatisfy { !$0.contains(secret) })
+        }
+
         @Test func withoutDevelopmentDiagnosticsThereIsNoShortcut() throws {
             DevTools.enable()
             let host = HeadlessHost(diagnostics: .off, focusedValues: nil, overlayShortcut: true)

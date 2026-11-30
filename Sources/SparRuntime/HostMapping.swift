@@ -23,7 +23,7 @@ func elementRendering(
     else { return nil }
     let focusable =
         view is any ButtonProtocol || view is Toggle || view is TextField
-        || view is TextEditor || isSliderControl(view)
+        || view is SecureField || view is TextEditor || isSliderControl(view)
     if focusable, let focus {
         rendering.takesFocus = true
         rendering.description.wantsFocus = focus.wrappedValue
@@ -277,6 +277,7 @@ private func baseRendering(
                 attributes: [
                     "type": .string("text"), "placeholder": .string(field.prompt),
                     "aria-label": .string(field.prompt),
+                    "autocomplete": .string(field.contentType.autocomplete),
                 ].merging(disabledAttribute) { $1 },
                 inputValue: text.wrappedValue),
             actions: [
@@ -287,6 +288,10 @@ private func baseRendering(
                 }
             ],
             layout: .fixed(.horizontal))
+    }
+    if let field = view as? SecureField {
+        return secureFieldRendering(
+            field, extraClasses: extraClasses, disabledAttribute: disabledAttribute)
     }
     if let editor = view as? TextEditor {
         return textEditorRendering(

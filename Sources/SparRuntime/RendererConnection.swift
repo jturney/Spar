@@ -100,7 +100,10 @@ public final class RendererConnection {
         do {
             message = try RendererMessage(json: text)
         } catch {
-            report(.warning, "ignoring a message that isn't valid: \(error)")
+            report(
+                .warning,
+                "ignoring a message that isn't valid: "
+                    + ((error as? MessageError)?.redactedDescription ?? "unreadable"))
             return
         }
         receive(message)

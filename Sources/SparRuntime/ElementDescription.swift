@@ -21,6 +21,12 @@ struct ElementDescription: Equatable {
     /// rendered again after one: the binding may hold a different value from the one the page
     /// reported, which no state change would otherwise say.
     var correctsEdits = false
+    /// Whether the element's value is a secret, which is never sent to the page: `inputValue`
+    /// is the empty string, to clear it, or `nil`.
+    var isSecret = false
+    /// A digest of the secret the binding holds, so the runtime can tell text the user typed
+    /// from text the app set. A digest, not the text, so no copy of the secret is kept here.
+    var secretDigest: Int?
 }
 
 /// What a handler does with an event.

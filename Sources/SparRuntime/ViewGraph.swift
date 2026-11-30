@@ -357,7 +357,14 @@ final class ViewGraph: DependencyReader {
             // The renderer already shows this value; record it so the next render doesn't echo
             // it back.
             element.inputSeq = event.seq ?? element.inputSeq
-            element.description.inputValue = event.value ?? element.description.inputValue
+            if element.description.isSecret {
+                // The page keeps what the user typed; only an empty value is ever sent back.
+                let typed = event.value ?? ""
+                element.description.inputValue = typed.isEmpty ? "" : nil
+                element.description.secretDigest = typed.isEmpty ? nil : typed.hashValue
+            } else {
+                element.description.inputValue = event.value ?? element.description.inputValue
+            }
             node.kind = .element(element)
             nodes[target.node.raw] = node
         }
@@ -768,6 +775,7 @@ final class ViewGraph: DependencyReader {
                 shortcutsChanged = true
             }
             builder.create(host, kind: rendering.description.kind)
+            warnIfSecretWasSet(from: nil, to: element.description)
             emitInitialProperties(of: &element)
             set(index, kind: .element(element))
             hostIndex[host] = index
@@ -913,6 +921,22 @@ final class ViewGraph: DependencyReader {
         return index
     }
 
+    /// Warns, once for each field, when the app puts text into a secure field's binding, which
+    /// the page never shows. The warning names the field's prompt, not its text.
+    private func warnIfSecretWasSet(from old: ElementDescription?, to new: ElementDescription) {
+        guard diagnostics == .development, new.isSecret, let digest = new.secretDigest,
+            digest != old?.secretDigest
+        else { return }
+        var name = ""
+        if case .string(let prompt)? = new.attributes["aria-label"] { name = " \"\(prompt)\"" }
+        let message =
+            "SecureField\(name) cannot show text the app sets, and never sends it to the page; "
+            + "only the user can type into it"
+        if warnedRenderings.insert(message).inserted {
+            warn(message)
+        }
+    }
+
     private func emitInitialProperties(of element: inout Element) {
         let host = element.host
         let description = element.description
@@ -1001,6 +1025,7 @@ final class ViewGraph: DependencyReader {
                 replace(index, with: view, in: context)
                 return
             }
+            warnIfSecretWasSet(from: element.description, to: rendering.description)
             emitChanges(from: element.description, to: rendering.description, of: &element)
             if element.shortcut != nil || rendering.shortcut != nil {
                 shortcutsChanged = true

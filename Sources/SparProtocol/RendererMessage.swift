@@ -207,6 +207,18 @@ public enum MessageError: Error, Equatable, Sendable {
     case missingField(String)
     /// A field has the wrong type or an out-of-range value.
     case invalidField(String)
+
+    /// What went wrong, with none of the message's own text: a message can carry what the user
+    /// typed into a secure field, and a report must not repeat it.
+    package var redactedDescription: String {
+        switch self {
+        case .invalidJSON(let error): "not valid JSON, at byte \(error.offset)"
+        case .notAnObject: "not a JSON object"
+        case .unknownType: "an unknown message type"
+        case .missingField(let name): "missing the field \(name)"
+        case .invalidField(let name): "an invalid field \(name)"
+        }
+    }
 }
 
 private struct FieldReader {
