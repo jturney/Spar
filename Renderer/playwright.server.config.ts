@@ -33,6 +33,9 @@ export default defineConfig({
   ],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
+  // A failing test keeps its trace (each step's DOM snapshot, events, console and network),
+  // which CI uploads with the test results; `npx playwright show-trace` opens it.
+  use: { trace: "retain-on-failure" },
   // The same baselines as the Wasm builds': the server must draw the same pages.
   snapshotPathTemplate: "{testDir}/__screenshots__/{platform}/{projectName}/{arg}{ext}",
   updateSnapshots: "none",

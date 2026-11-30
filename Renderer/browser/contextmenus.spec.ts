@@ -131,7 +131,7 @@ test("a right click opens the menu at the pointer, prevents the native one, and 
   browserName,
 }) => {
   test.fixme(
-    browserName === "webkit" && process.platform === "linux",
+    browserName === "webkit" && process.platform === "linux" && !process.env["SPAR_RUN_KNOWN_OPEN"],
     "Linux WebKit delivers the right click's contextmenu, but the menu doesn't end up open there; under investigation",
   );
   await withContextMenu(browserPage);
@@ -190,7 +190,7 @@ test("near the right and bottom edges the menu flips and stays inside the window
 
 test("a menu taller than the room scrolls under the shared maximum height", async ({ page: browserPage, browserName }) => {
   test.fixme(
-    browserName === "webkit" && process.platform === "linux",
+    browserName === "webkit" && process.platform === "linux" && !process.env["SPAR_RUN_KNOWN_OPEN"],
     "Linux WebKit delivers the right click's contextmenu, but the menu doesn't end up open there; under investigation",
   );
   await browserPage.setViewportSize({ width: 400, height: 120 });
@@ -238,7 +238,7 @@ test("Escape closes the menu and returns the focus to what had it", async ({ pag
 
 test("choosing an item sends its click, closes the menu and returns the focus", async ({ page: browserPage, browserName }) => {
   test.fixme(
-    browserName === "webkit" && process.platform === "linux",
+    browserName === "webkit" && process.platform === "linux" && !process.env["SPAR_RUN_KNOWN_OPEN"],
     "Linux WebKit delivers the right click's contextmenu, but the menu doesn't end up open there; under investigation",
   );
   await withContextMenu(browserPage);

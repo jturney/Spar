@@ -7,6 +7,9 @@ export default defineConfig({
   testIgnore: ["server.spec.ts", "server-extensions.spec.ts", "server-desktop.spec.ts", "server-files.spec.ts", "server-assets.spec.ts"],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
+  // A failing test keeps its trace (each step's DOM snapshot, events, console and network),
+  // which CI uploads with the test results; `npx playwright show-trace` opens it.
+  use: { trace: "retain-on-failure" },
   // Screenshots differ by platform (font rendering), so each platform keeps its own baselines.
   snapshotPathTemplate: "{testDir}/__screenshots__/{platform}/{projectName}/{arg}{ext}",
   // A missing baseline is written, here and in CI; CI then fails until a person has reviewed and

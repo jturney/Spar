@@ -1,0 +1,133 @@
+name: Debug
+
+# A short loop for a failure that only shows on one CI platform: run one browser spec on Linux, or
+# package one app on Windows, in a few minutes instead of a full CI run. Started by hand:
+#   gh workflow run debug.yml --ref <branch> -f target=browser-linux -f spec=browser/contextmenus.spec.ts -f project=webkit
+#   gh workflow run debug.yml --ref <branch> -f target=package-windows -f product=Counter
+# Specs that need the example apps or the server don't run here; use CI for those.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: What to run
+        type: choice
+        options: [browser-linux, package-windows]
+        default: browser-linux
+      spec:
+        description: "browser-linux: the spec file, from Renderer/"
+        default: browser/contextmenus.spec.ts
+      project:
+        description: "browser-linux: chromium, webkit or firefox"
+        default: webkit
+      grep:
+        description: "browser-linux: only tests whose title matches (optional)"
+        default: ""
+      repeat:
+        description: "browser-linux: runs of each test"
+        default: "1"
+      product:
+        description: "package-windows: the app to package and check"
+        default: Counter
+
+permissions:
+  contents: read
+
+jobs:
+  browser-linux:
+    name: Browser (Linux, one spec)
+    if: inputs.target == 'browser-linux'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Renderer
+    env:
+      # Runs the tests marked fixme for a known open problem, so they can be debugged.
+      SPAR_RUN_KNOWN_OPEN: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: Renderer/.nvmrc
+          cache: npm
+          cache-dependency-path: Renderer/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Install the browser
+        run: npx playwright install --with-deps "${{ inputs.project }}"
+
+      - name: Build
+        run: npm run build
+
+      # Every test keeps a trace: each step's DOM snapshot, events, console and network.
+      - name: Run the spec
+        env:
+          SPEC: ${{ inputs.spec }}
+          PROJECT: ${{ inputs.project }}
+          GREP: ${{ inputs.grep }}
+          REPEAT: ${{ inputs.repeat }}
+        run: |
+          args=("$SPEC" "--project=$PROJECT" "--trace=on" "--repeat-each=$REPEAT" "--reporter=list")
+          if [ -n "$GREP" ]; then args+=("--grep=$GREP"); fi
+          npx playwright test "${args[@]}"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: debug-browser-results
+          path: Renderer/test-results/
+          if-no-files-found: ignore
+
+  package-windows:
+    name: Package (Windows, one app)
+    if: inputs.target == 'package-windows'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-windows
+        timeout-minutes: 15
+
+      - name: Package
+        timeout-minutes: 40
+        env:
+          PRODUCT: ${{ inputs.product }}
+        run: ./scripts/package-windows.ps1 $env:PRODUCT
+
+      # What the build made and what the package holds, links included, whatever the outcome.
+      - name: List the build's resource folders and the package
+        if: ${{ !cancelled() }}
+        env:
+          PRODUCT: ${{ inputs.product }}
+        run: |
+          $bin = (swift build -c release -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --show-bin-path).Trim()
+          Write-Host "bin: $bin"
+          Get-ChildItem $bin -Directory | Where-Object { $_.Extension -in '.bundle', '.resources' } | ForEach-Object {
+              Write-Host "built: $($_.Name) link=$($_.LinkType)"
+              Get-ChildItem $_.FullName -Recurse -Depth 2 -Force | ForEach-Object { Write-Host "  $($_.FullName.Substring($bin.Length)) link=$($_.LinkType) target=$($_.Target)" }
+          }
+          $app = Join-Path '.build\apps' $env:PRODUCT
+          if (Test-Path $app) {
+              Get-ChildItem $app -Recurse -Depth 3 -Force | ForEach-Object { Write-Host "package: $($_.FullName) link=$($_.LinkType)" }
+          }
+
+      - name: The app runs from its folder
+        timeout-minutes: 5
+        env:
+          PRODUCT: ${{ inputs.product }}
+        run: ./scripts/check-app.ps1 $env:PRODUCT
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: debug-windows-app
+          path: .build/apps/
+          if-no-files-found: ignore
