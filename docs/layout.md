@@ -76,6 +76,15 @@ Its content is laid out like the root: a column with the default spacing, at the
 - Its children are 12 px apart (`--spar-space-3`) rather than a stack's 8, and its padding is 16 px (`--spar-space-4`).
 - It's as wide as its content; give cards side by side `.frame(maxWidth: .infinity)` to share a row.
 
+## Section
+
+- A `Section` is a leading `VStack` of its header, its content and its footer, with the stack's default spacing between them, so it lays out and is flexible as that stack is.
+  An absent header or footer adds nothing, not even a gap.
+- A section that follows another section in the same container has `margin-block-start: var(--spar-space-4)` (16 px), on top of the container's gap.
+  Between two sections in a stack that is 24 px with the default spacing.
+  This is the one place a layout rule uses a margin; the layout fixture `section-adds-space-above-the-next-section` covers it.
+  The sections must be adjacent elements: another view between them leaves each without the margin.
+
 ## Spacer
 
 - In a stack, a `Spacer` is at least its minimum length along the stack's line: `minLength`, or 8 px (`--spar-space-2`) when it's `nil`.

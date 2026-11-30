@@ -501,6 +501,11 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     if modifier is GroupBoxSurfaceModifier {
         return ModifierEffect(classes: ["spar-groupbox"])
     }
+    if let section = modifier as? SectionModifier {
+        return ModifierEffect(
+            classes: ["spar-section"],
+            attributes: section.title.map { ["aria-label": .string($0)] } ?? [:])
+    }
     if let foreground = modifier as? ForegroundStyleModifier {
         return ModifierEffect(classes: ["spar-foreground-\(foreground.style.name.rawValue)"])
     }

@@ -263,3 +263,9 @@
 .spar-hstack > .spar-spacer {
   flex: 1 0 var(--spar-min-length, var(--spar-space-2));
 }
+
+/* A section that follows another has extra space above it, on top of its parent's gap. This is
+   the one layout rule that uses a margin. */
+.spar-section + .spar-section {
+  margin-block-start: var(--spar-space-4);
+}

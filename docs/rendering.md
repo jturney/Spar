@@ -30,6 +30,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `DisclosureGroup` | the `div` of a leading `VStack` holding its label row, then its content while expanded | `spar-vstack spar-align-leading` | none | none |
 | a `DisclosureGroup`'s label row | `button`, holding the label | `spar-disclosure-button` | `type="button"`, `aria-expanded` | `click` expands or collapses it |
 | `GroupBox` | the `div` of a leading `VStack` holding the label, in the headline font, then the content | `spar-vstack spar-align-leading spar-groupbox` | none | none |
+| `Section` | the `div` of a leading `VStack` holding the header, in the headline font, then the content, then the footer, in the caption font | `spar-vstack spar-align-leading spar-section` | with a string title, `aria-label` set to it and so `role="group"`; with a view header, neither | none |
 | `Menu` | `div`, `display: contents`, holding its button and then its menu | `spar-menu-anchor` | none | none |
 | a `Menu`'s button | `button`, holding the label | `spar-button spar-menu-button` | `type="button"`, `aria-haspopup="menu"`, `aria-expanded`, which the renderer keeps | none; the renderer opens the menu |
 | a `Menu`'s menu | `div`, right after the button | `spar-menu` | `role="menu"`, `popover="auto"` | none |

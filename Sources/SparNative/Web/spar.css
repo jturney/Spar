@@ -373,6 +373,9 @@
 .spar-hstack > .spar-spacer {
   flex: 1 0 var(--spar-min-length, var(--spar-space-2));
 }
+.spar-section + .spar-section {
+  margin-block-start: var(--spar-space-4);
+}
 
 /* css/components.css */
 .spar-root {

@@ -450,6 +450,36 @@ private struct ScrollNavigationFixture: View {
     }
 }
 
+/// Sections: a settings column of three sections, one with a string title and a footer, one with
+/// a view header, and one without a header.
+private struct SectionsFixture: View {
+    var body: some View {
+        VStack(alignment: .leading) {
+            Section("Profile") {
+                TextField("Name", text: .constant("Ada Lovelace"))
+                TextField("Email", text: .constant(""))
+            } footer: {
+                Text("Shown to people you write to.")
+            }
+            Section {
+                Toggle("Daily summary", isOn: .constant(true))
+                Toggle("Product news", isOn: .constant(false))
+            } header: {
+                HStack {
+                    Text("Notifications")
+                    Spacer()
+                    Text("2 options").font(.caption)
+                }
+            }
+            Section {
+                Button("Sign out") {}
+            }
+        }
+        .padding()
+        .frame(width: 360)
+    }
+}
+
 /// Keeps `Tests/VisualFixtures/` in step with the runtime. The browser tests apply the frames
 /// with the built stylesheet and compare screenshots.
 ///
@@ -477,6 +507,7 @@ private struct ScrollNavigationFixture: View {
         case "scroll", "scroll-grown": ScrollFixture()
         case "scroll-unbounded": ScrollUnboundedFixture()
         case "scroll-navigation": ScrollNavigationFixture()
+        case "sections": SectionsFixture()
         default: Gallery()
         }
     }
@@ -484,7 +515,7 @@ private struct ScrollNavigationFixture: View {
     @Test(arguments: [
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "scroll",
-        "scroll-grown", "scroll-navigation", "scroll-unbounded",
+        "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }

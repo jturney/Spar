@@ -159,6 +159,25 @@ private struct OptionalField: View {
         try await host.settle()
         #expect(toggle.isValid == true)
     }
+
+    @Test func aFormGroupsItsFieldsInSections() throws {
+        let host = HeadlessHost(plugins: [FormsPlugin.self])
+        try host.mount(
+            Form(isValid: .constant(true)) {
+                Section("Account") {
+                    CurrencyField("Monthly budget", value: .constant(nil), currency: "USD")
+                }
+                Section("Dates") {
+                    DateField("Start date", value: .constant(nil))
+                }
+            })
+        let sections = host.findAll { $0.classes.contains("spar-section") }
+        #expect(sections.count == 2)
+        let labels = sections.map { $0.attributes["aria-label"] }
+        #expect(labels == [.string("Account"), .string("Dates")])
+        #expect(host.findAll { $0.kind == "forms/number" }.count == 1)
+        #expect(host.findAll { $0.kind == "forms/date" }.count == 1)
+    }
 }
 
 @Suite struct CalendarDateTests {

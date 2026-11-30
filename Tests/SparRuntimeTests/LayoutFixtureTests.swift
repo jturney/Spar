@@ -360,6 +360,25 @@ extension LayoutCase {
                 Rect("spar-frame", 0, 164, 60, 50),
                 Rect("spar-frame", 0, 180, 100, 20),
             ]),
+        LayoutCase(
+            name: "section-adds-space-above-the-next-section",
+            description:
+                "A Section that follows another has 16 px (--spar-space-4) of margin above it on top of its parent's 8 px gap, so the second starts 24 px below the first; the margin is the one margin a layout rule uses.",
+            view: {
+                VStack(alignment: .leading) {
+                    Section { box(60, 20) }
+                    Section { box(60, 20) }
+                    box(60, 20)
+                }
+            },
+            rects: [
+                Rect("spar-vstack", 0, 0, 60, 92),
+                Rect("spar-vstack", 0, 0, 60, 20),
+                Rect("spar-frame", 0, 0, 60, 20),
+                Rect("spar-vstack", 0, 44, 60, 20),
+                Rect("spar-frame", 0, 44, 60, 20),
+                Rect("spar-frame", 0, 72, 60, 20),
+            ]),
     ]
 }
 

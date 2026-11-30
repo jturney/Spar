@@ -1,0 +1,12 @@
+{
+  "description": "A Section that follows another has 16 px (--spar-space-4) of margin above it on top of its parent's 8 px gap, so the second starts 24 px below the first; the margin is the one margin a layout rule uses.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 60, "height": 92 },
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 60, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 60, "height": 20 },
+    { "element": "spar-vstack", "x": 0, "y": 44, "width": 60, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 44, "width": 60, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 72, "width": 60, "height": 20 }
+  ]
+}
