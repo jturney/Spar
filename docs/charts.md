@@ -131,6 +131,12 @@ The geometry and formatting are in `Renderer/src/charts/`, tested on their own i
 - The chart is a `figure` labelled by its title.
   The SVG is hidden from assistive technology, which reads a table of the data instead: one row per x position and one column per series, or, for a series with several measures, one for each measure and two for a range, its start and its end, headed "Series, label"; the rules' labels come last, in a column headed by the rules' value label, several rules at one x joined by semicolons; captioned with the title and formatted as the axes are.
   The table is visually hidden until "Show data" shows it.
+- "Show data" swaps the plot for the table inside the chart's own box; it doesn't add to it.
+  The chart keeps the height its frame, or the space it's offered, gives it, so the views after it never move or get drawn over.
+  The table takes the plot's place, under the legend and above the button, and scrolls inside that space when it has more rows than fit; with no fixed height the space is simply whatever the chart is offered, as for the plot, so there is no separate bound to learn.
+  The button stays below it, reads "Hide data" while the table shows, and keeps the keyboard focus it had, with `aria-expanded` and `aria-controls` pointing at the table.
+  The scrolling table is a focusable region named "<title> data", so the keyboard can scroll it; "Hide data" brings the plot back and removes the region from the tab order.
+  The layout rules in `docs/layout.md` are unchanged: the chart is a flexible view, and its box is the same in both states.
 
 ## Screenshots
 

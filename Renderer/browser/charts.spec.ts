@@ -423,6 +423,133 @@ test("no rule's line crosses another rule's label, however many crowd together",
   expect(problems).toEqual([]);
 });
 
+/** A column as a VStack lays one out: a chart, then a line of text under it. */
+async function stackWithChart(browserPage: Page, chartStyle: string, stackStyle: string): Promise<void> {
+  await browserPage.evaluate(
+    ({ spec, chartStyle: style, stackStyle: stack }) => {
+      document.getElementById("gallery")?.remove();
+      const column = document.createElement("div");
+      column.id = "stack";
+      column.style.cssText = `display: flex; flex-direction: column; gap: 16px; width: 360px; padding: 16px; background: var(--spar-color-bg); ${stack}`;
+      const chart = document.createElement("spar-charts-chart");
+      chart.id = "framed";
+      chart.style.cssText = style;
+      const after = document.createElement("p");
+      after.id = "after";
+      after.textContent = "Text after the chart";
+      after.style.margin = "0";
+      column.append(chart, after);
+      document.body.append(column);
+      (chart as unknown as { spec: string }).spec = JSON.stringify(spec);
+    },
+    {
+      spec: {
+        title: "Spending by month",
+        format: { style: "currency", currency: "USD" },
+        x: { label: "Month", kind: "category" },
+        y: { label: "Spent" },
+        series: ["Food", "Rent"],
+        marks: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].flatMap((month, index) => [
+          { type: "bar", series: 0, x: month, y: String(400 + index * 35.5) },
+          { type: "bar", series: 1, x: month, y: "1200" },
+        ]),
+      },
+      chartStyle,
+      stackStyle,
+    },
+  );
+  await browserPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(browserPage.locator("#framed .spar-chart-marks rect")).toHaveCount(24);
+}
+
+/** The boxes that matter, measured in one step, since a redraw replaces the plot's marks. */
+async function boxes(browserPage: Page) {
+  return browserPage.evaluate(() => {
+    const boxOf = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, height: rect.height, width: rect.width };
+    };
+    const box = (selector: string) => boxOf(document.querySelector(selector)!);
+    // The element that holds the table.
+    const holder = document.querySelector("#framed .spar-chart-table")!.parentElement!;
+    return {
+      chart: box("#framed"),
+      plot: box("#framed .spar-chart-plot"),
+      table: box("#framed .spar-chart-table"),
+      holder: boxOf(holder),
+      toggle: box("#framed .spar-chart-toggle"),
+      after: box("#after"),
+      scrolls: holder.scrollHeight > holder.clientHeight,
+    };
+  });
+}
+
+for (const [name, chartStyle, stackStyle] of [
+  ["a fixed-height chart", "height: 340px", ""],
+  ["a chart with no height of its own, in a column that sizes it", "flex: 1 1 auto", "height: 340px; box-sizing: content-box"],
+] as const) {
+  test(`Show data replaces the plot inside the box of ${name}, scrolls there, and Hide data brings the plot back`, async ({ page: browserPage }) => {
+    const problems = await open(browserPage);
+    await stackWithChart(browserPage, chartStyle, stackStyle);
+    const before = await boxes(browserPage);
+    expect(before.plot.height).toBeGreaterThan(150);
+    expect(before.after.top).toBeGreaterThanOrEqual(before.chart.bottom);
+
+    // By keyboard, as the button keeps the focus it had (WebKit does not focus a button on a click).
+    await browserPage.locator("#framed").getByRole("button", { name: "Show data" }).focus();
+    await browserPage.keyboard.press("Enter");
+    const button = browserPage.locator("#framed").getByRole("button", { name: "Hide data" });
+    await expect(button).toHaveAttribute("aria-expanded", "true");
+    const shown = await boxes(browserPage);
+    // The chart keeps its size, and nothing moves under it.
+    expect(shown.chart.height).toBe(before.chart.height);
+    expect(shown.after.top).toBe(before.after.top);
+    // The table is inside the chart's box, above the button, and well clear of the text after.
+    expect(shown.holder.top).toBeGreaterThanOrEqual(shown.chart.top);
+    expect(shown.holder.bottom).toBeLessThanOrEqual(shown.toggle.top);
+    expect(shown.toggle.bottom).toBeLessThanOrEqual(shown.chart.bottom);
+    expect(shown.holder.bottom).toBeLessThanOrEqual(shown.after.top);
+    expect(shown.holder.left).toBeGreaterThanOrEqual(shown.chart.left);
+    expect(shown.holder.right).toBeLessThanOrEqual(shown.chart.right);
+    // The plot isn't squeezed beside it: it's gone while the table shows, and the table scrolls.
+    expect(shown.plot.height).toBe(0);
+    expect(shown.holder.height).toBeGreaterThan(150);
+    expect(shown.scrolls).toBe(true);
+    // The button is reachable, still named for what it does, and keeps the focus it had.
+    await expect(button).toBeVisible();
+    expect(await button.evaluate((element) => element === document.activeElement)).toBe(true);
+    await expect(browserPage.locator("#framed").getByRole("region", { name: "Spending by month data" })).toBeVisible();
+
+    // The last row is reachable by scrolling the table's own box, not the page.
+    await browserPage.locator("#framed .spar-chart-table").locator("..").evaluate((holder) => holder.scrollTo(0, holder.scrollHeight));
+    const last = await browserPage.locator("#framed .spar-chart-table tbody tr").last().evaluate((row) => row.getBoundingClientRect().bottom);
+    expect(last).toBeLessThanOrEqual((await boxes(browserPage)).holder.bottom + 1);
+
+    await button.click();
+    await expect(browserPage.locator("#framed").getByRole("button", { name: "Show data" })).toHaveAttribute("aria-expanded", "false");
+    await expect(browserPage.locator("#framed .spar-chart-marks rect")).toHaveCount(24);
+    const hidden = await boxes(browserPage);
+    expect(hidden.chart.height).toBe(before.chart.height);
+    expect(hidden.plot.height).toBeGreaterThan(150);
+    expect(hidden.holder.width).toBeLessThanOrEqual(1);
+    expect(problems).toEqual([]);
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`a framed chart showing its data, ${scheme}`, async ({ page: browserPage }) => {
+    await browserPage.emulateMedia({ colorScheme: scheme });
+    const problems = await open(browserPage);
+    await stackWithChart(browserPage, "height: 340px", "");
+    await browserPage.locator("#framed").getByRole("button", { name: "Show data" }).click();
+    await expect(browserPage.locator("#framed").getByRole("button", { name: "Hide data" })).toBeVisible();
+    // Taken without the focus ring, which depends on how the browser reports focus.
+    await browserPage.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await expect(browserPage.locator("#stack")).toHaveScreenshot(`charts-data-${scheme}.png`);
+    expect(problems).toEqual([]);
+  });
+}
+
 test("each chart's data is a table, which Show data shows", async ({ page: browserPage }) => {
   const problems = await open(browserPage);
   await expect(browserPage.getByRole("figure", { name: "Spending", exact: true })).toBeVisible();

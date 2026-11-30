@@ -348,14 +348,9 @@ var Chart = class extends SparElement {
     this.table.className = "spar-chart-table";
     this.tableHolder = document.createElement("div");
     this.tableHolder.id = `${id}-table`;
-    this.tableHolder.className = "spar-chart-hidden";
+    this.tableHolder.className = "spar-chart-data spar-chart-hidden";
     this.tableHolder.append(this.table);
-    this.toggle.addEventListener("click", () => {
-      const shown = this.toggle.getAttribute("aria-expanded") !== "true";
-      this.toggle.setAttribute("aria-expanded", String(shown));
-      this.toggle.textContent = shown ? "Hide data" : "Show data";
-      this.tableHolder.classList.toggle("spar-chart-hidden", !shown);
-    });
+    this.toggle.addEventListener("click", () => this.showData(this.toggle.getAttribute("aria-expanded") !== "true"));
     this.plotElement.addEventListener("pointermove", (event) => {
       const bounds = this.plotElement.getBoundingClientRect();
       this.showAt(this.drawn?.horizontal === true ? event.clientY - bounds.top : event.clientX - bounds.left);
@@ -363,6 +358,27 @@ var Chart = class extends SparElement {
     this.plotElement.addEventListener("pointerleave", () => this.hideTooltip());
     this.plotElement.addEventListener("keydown", (event) => this.onKey(event));
     this.plotElement.addEventListener("blur", () => this.hideTooltip());
+  }
+  /**
+   * Shows the table in place of the plot, inside the chart's own box, where it scrolls, or brings
+   * the plot back. The chart keeps its size either way, so a frame's height means what it says.
+   */
+  showData(shown) {
+    this.toggle.setAttribute("aria-expanded", String(shown));
+    this.toggle.textContent = shown ? "Hide data" : "Show data";
+    this.classList.toggle("spar-chart-data-shown", shown);
+    this.tableHolder.classList.toggle("spar-chart-hidden", !shown);
+    if (shown) {
+      this.tableHolder.tabIndex = 0;
+      this.tableHolder.setAttribute("role", "region");
+      this.tableHolder.setAttribute("aria-label", `${this.parsed.title || "Chart"} data`);
+    } else {
+      this.tableHolder.removeAttribute("tabindex");
+      this.tableHolder.removeAttribute("role");
+      this.tableHolder.removeAttribute("aria-label");
+    }
+    this.hideTooltip();
+    this.scheduleDraw();
   }
   /** The chart, as JSON text. */
   get spec() {
@@ -380,7 +396,7 @@ var Chart = class extends SparElement {
   }
   connectedCallback() {
     if (this.plotElement.parentNode === null) {
-      this.append(this.legend, this.plotElement, this.live, this.toggle, this.tableHolder);
+      this.append(this.legend, this.plotElement, this.tableHolder, this.live, this.toggle);
     }
     this.adoptProperties("spec");
     const Observer = this.ownerDocument.defaultView?.ResizeObserver;
@@ -425,6 +441,9 @@ var Chart = class extends SparElement {
     this.buildLegend(spec);
     this.buildTable(spec);
     this.toggle.hidden = isSparkline(spec);
+    if (this.toggle.hidden && this.toggle.getAttribute("aria-expanded") === "true") {
+      this.showData(false);
+    }
     this.classList.toggle("spar-chart-proportion", isProportion(spec));
     this.scheduleDraw();
   }

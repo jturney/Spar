@@ -1744,6 +1744,24 @@ spar-charts-chart.spar-chart-proportion {
   display: none;
 }
 
+/* "Show data" swaps the plot for the table inside the chart's box, so a frame's height holds: the
+   table takes the plot's place and scrolls in it, and the button stays below. */
+.spar-chart-data-shown > .spar-chart-plot {
+  display: none;
+}
+
+.spar-chart-data-shown > .spar-chart-data {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border-radius: var(--spar-radius-md);
+}
+
+.spar-chart-data:focus-visible {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-offset);
+}
+
 .spar-chart-table {
   border-collapse: collapse;
   font-size: var(--spar-font-size-caption);
