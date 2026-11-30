@@ -84,7 +84,7 @@ describe("extension slots", () => {
     await settle();
     assert.deepEqual(events(20), ["loading"]);
     assert.deepEqual(module.messages, [
-      { instance: "x1", message: { t: "hello", protocol: [2, 3], plugins: [], platform: "apple", instance: "x1", element: "stamps/card" } },
+      { instance: "x1", message: { t: "hello", protocol: [2, 4], plugins: [], platform: "apple", instance: "x1", element: "stamps/card" } },
       { instance: "x1", message: { t: "input", value: '{"city":"Kyoto"}' } },
     ]);
     const frame = new FrameBuilder().create(2, "p").text(3, "Passport: Kyoto").insert(2, 3).insert(1, 2).frame();
@@ -262,7 +262,7 @@ describe("the extension loader", () => {
     ["a module whose hash doesn't match", { module: new Uint8Array([...bytes, 0]) }, /^extension "stamps"'s module doesn't match its SHA-256 in the extension index$/],
     ["a module that isn't an extension", { starts: () => {} }, /^extension "stamps"'s module isn't a Spar extension$/],
     ["a module that is another extension", { starts: (bridge) => bridge.connectExtension(info("maps"), () => {}) }, /^extension "stamps"'s module is extension "maps"$/],
-    ["a module that speaks another protocol", { starts: (bridge) => bridge.connectExtension(info("stamps", [1, 1]), () => {}) }, /^extension "stamps" speaks protocol 1\.\.\.1, but this app speaks 2\.\.\.3$/],
+    ["a module that speaks another protocol", { starts: (bridge) => bridge.connectExtension(info("stamps", [1, 1]), () => {}) }, /^extension "stamps" speaks protocol 1\.\.\.1, but this app speaks 2\.\.\.4$/],
   ];
   for (const [name, options, reason] of refusals) {
     test(`refuses ${name}, saying why`, async () => {
@@ -321,7 +321,7 @@ describe("desktop extensions", () => {
   test("a helper that answers as another extension, or speaks another protocol, is refused", async () => {
     for (const [answer, reason] of [
       [JSON.stringify({ id: "maps", protocol: [2, 2], elements: [] }), `extension "stamps"'s helper is extension "maps"`],
-      [JSON.stringify({ id: "stamps", protocol: [1, 1], elements: [] }), `extension "stamps" speaks protocol 1...1, but this app speaks 2...3`],
+      [JSON.stringify({ id: "stamps", protocol: [1, 1], elements: [] }), `extension "stamps" speaks protocol 1...1, but this app speaks 2...4`],
     ]) {
       const { source } = withHost({ "app://spar/extensions/stamps.json": [() => new Response(answer)] });
       await assert.rejects(source.load("stamps"), { message: reason });

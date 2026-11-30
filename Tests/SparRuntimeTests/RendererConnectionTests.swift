@@ -42,15 +42,15 @@ import Testing
     @Test func helloMountsTheAppOnce() {
         let harness = Harness()
         #expect(harness.connection.runtime == nil, "nothing happens before hello")
-        harness.connection.receive(#"{"t":"hello","protocol":[2,3]}"#)
-        harness.connection.receive(#"{"t":"hello","protocol":[2,3]}"#)
+        harness.connection.receive(#"{"t":"hello","protocol":[2,4]}"#)
+        harness.connection.receive(#"{"t":"hello","protocol":[2,4]}"#)
         #expect(harness.mounts == 1)
         #expect(harness.button.map { harness.tree.textContent(of: $0.id) } == "Count: 0")
     }
 
     enum ChartsPlugin: FrameworkPlugin {
         static let id = "charts"
-        static let protocolVersions = 2...3
+        static let protocolVersions = 2...4
         static func register(in registry: inout PluginRegistry) {}
     }
 
@@ -65,16 +65,16 @@ import Testing
         #expect(harness.reports.map(\.0) == [.error])
         #expect(
             harness.reports.first?.1
-                == #"plugin "old" speaks protocol 1...1, but this runtime speaks 3"#)
+                == #"plugin "old" speaks protocol 1...1, but this runtime speaks 4"#)
     }
 
     @Test func aRegisteredPluginThePageCantRenderIsReportedAtHello() {
         let harness = Harness(plugins: [ChartsPlugin.self])
-        harness.connection.receive(#"{"t":"hello","protocol":[2,3],"plugins":["charts"]}"#)
+        harness.connection.receive(#"{"t":"hello","protocol":[2,4],"plugins":["charts"]}"#)
         #expect(harness.reports.isEmpty)
 
         let missing = Harness(plugins: [ChartsPlugin.self])
-        missing.connection.receive(#"{"t":"hello","protocol":[2,3],"plugins":[]}"#)
+        missing.connection.receive(#"{"t":"hello","protocol":[2,4],"plugins":[]}"#)
         #expect(
             missing.reports.map(\.1) == [
                 #"the page has no renderer for plugin "charts", which the app registers; its elements won't show"#
@@ -84,15 +84,15 @@ import Testing
 
     @Test func aRendererThatDoesntSpeakThisVersionIsReportedAndNotMounted() {
         let harness = Harness()
-        harness.connection.receive(#"{"t":"hello","protocol":[4,5]}"#)
+        harness.connection.receive(#"{"t":"hello","protocol":[5,6]}"#)
         #expect(harness.mounts == 0)
         #expect(harness.reports.map(\.0) == [.error])
-        #expect(harness.reports.first?.1.contains("protocol 4...5") == true)
+        #expect(harness.reports.first?.1.contains("protocol 5...6") == true)
     }
 
     @Test func anExtensionInstancesMessagesToAnAppsSessionAreIgnoredWithAWarning() {
         let harness = Harness()
-        harness.connection.receive(#"{"t":"hello","protocol":[2,3]}"#)
+        harness.connection.receive(#"{"t":"hello","protocol":[2,4]}"#)
         harness.connection.receive(#"{"t":"input","value":"{}"}"#)
         harness.connection.receive(#"{"t":"end"}"#)
         #expect(harness.mounts == 1)
@@ -104,7 +104,7 @@ import Testing
 
     @Test func eventsRunTheirHandlers() throws {
         let harness = Harness()
-        harness.connection.receive(#"{"t":"hello","protocol":[2,3]}"#)
+        harness.connection.receive(#"{"t":"hello","protocol":[2,4]}"#)
         let handler = try #require(harness.button?.listeners["click"])
         harness.connection.receive(#"{"t":"event","h":\#(handler.rawValue),"kind":"click"}"#)
         harness.scheduler.runPendingFrames()
@@ -122,7 +122,7 @@ import Testing
     @Test func rendersAreReportedOnlyWhenAsked() throws {
         for logRenders in [false, true] {
             let harness = Harness(logRenders: logRenders)
-            harness.connection.receive(#"{"t":"hello","protocol":[2,3]}"#)
+            harness.connection.receive(#"{"t":"hello","protocol":[2,4]}"#)
             let handler = try #require(harness.button?.listeners["click"])
             harness.connection.receive(#"{"t":"event","h":\#(handler.rawValue),"kind":"click"}"#)
             harness.scheduler.runPendingFrames()

@@ -121,6 +121,7 @@ extension AccessibilityLabelModifier: BuiltinModifier {}
 extension AccessibilityHintModifier: BuiltinModifier {}
 extension AccessibilityValueModifier: BuiltinModifier {}
 extension AccessibilityHiddenModifier: BuiltinModifier {}
+extension HelpModifier: BuiltinModifier {}
 
 /// A modifier that is applied only while it is active.
 @MainActor

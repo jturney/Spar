@@ -5,7 +5,7 @@ import { FrameHeader } from "../src/protocol.ts";
 
 test("frame header constants match the spec", () => {
   assert.deepEqual(FrameHeader.magic, [0x55, 0x49]);
-  assert.equal(FrameHeader.protocolVersion, 3);
+  assert.equal(FrameHeader.protocolVersion, 4);
   assert.equal(FrameHeader.oldestVersion, 2);
   assert.equal(FrameHeader.byteCount, 8);
 });

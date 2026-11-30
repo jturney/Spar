@@ -509,6 +509,9 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     if let hidden = modifier as? AccessibilityHiddenModifier {
         return ModifierEffect(attributes: hidden.isHidden ? ["aria-hidden": .string("true")] : [:])
     }
+    if let help = modifier as? HelpModifier {
+        return ModifierEffect(attributes: ["data-spar-help": .string(help.text)])
+    }
     return nil
 }
 
@@ -588,6 +591,7 @@ func isAllowedModifierStyle(name: String, value: PatchBatchBuilder.Value) -> Boo
 /// The attributes a built-in modifier may send.
 let modifierAttributeNames: Set<String> = [
     "aria-label", "aria-description", "aria-valuetext", "aria-hidden",
+    "data-spar-help",
 ]
 
 /// The roles on which `aria-valuetext` is meaningful.
@@ -662,6 +666,12 @@ func applyingModifierEffects(
                 warnings.append(
                     "accessibilityHidden on a \(rendering.description.kind) that takes focus hides it from assistive technology but not from the keyboard"
                 )
+            }
+        case "data-spar-help":
+            // The tooltip text is also the description, unless an accessibility hint on the same
+            // element gives one, whichever of the two modifiers is further out.
+            if attributes["aria-description"] == nil {
+                rendering.description.attributes["aria-description"] = value
             }
         case "aria-label":
             if rendering.description.attributes["role"] == nil,

@@ -1,4 +1,4 @@
-# Patch protocol v3
+# Patch protocol v4
 
 This is the source of truth for the wire format between the Spar runtime and a renderer.
 Any new op or field means a protocol version bump and Jet's approval.
@@ -11,7 +11,7 @@ The same format is used in Wasm (shared memory), on desktop (IPC) and from a ser
 
 ```text
 bytes 0-1   magic 0x55 0x49 ("UI")
-byte  2     protocol version = 3 (a renderer also reads 2; see "Versioning")
+byte  2     protocol version = 4 (a renderer also reads 2 and 3; see "Versioning")
 byte  3     frame kind: 0x01 patch batch
 bytes 4-7   payload length, u32 little-endian
 payload     sequence of ops, applied in order
@@ -59,8 +59,8 @@ payload     sequence of ops, applied in order
 ## Messages (renderer → Swift), UTF-8 JSON
 
 ```text
-{"t":"hello","protocol":[2,3],"plugins":["charts"],"platform":"apple","location":"#/[...]"}   sent once at start
-{"t":"hello","protocol":[2,3],"plugins":[],"instance":"x1","element":"reports/summary"}
+{"t":"hello","protocol":[2,4],"plugins":["charts"],"platform":"apple","location":"#/[...]"}   sent once at start
+{"t":"hello","protocol":[2,4],"plugins":[],"instance":"x1","element":"reports/summary"}
 {"t":"input","value":"{\"year\":2026}"}
 {"t":"end"}
 {"t":"event","h":42,"kind":"click"}
@@ -218,6 +218,21 @@ A menu stays open or closed in the page alone: no op opens it and no message rep
 - The bar's `aria-keyshortcuts` may name `F10` and `Alt`: each moves the focus into the bar, and again back to where it was, as Escape on one of its buttons does.
   A menu button's `aria-keyshortcuts` may name `Alt+` and a letter, which opens its menu.
   In an app's session these keys work anywhere in the page; in an extension instance's, only inside its root.
+
+**Tooltips.** The renderer shows `.help` itself: Swift sends the text as a `data-spar-help` attribute on the modified view's element, and hears nothing back.
+Swift also sets the same text as `aria-description` on that element, unless an accessibility hint on it gives one, so assistive technology has the text without a hover.
+
+- One element, `div.spar-tooltip[popover=manual][role=tooltip][aria-hidden=true]`, is made on first use and shared by every element with the attribute.
+  It is hidden from assistive technology because the text is already the target's description.
+  It is in the top layer, so it shows above a sheet, and showing it closes no menu or popover.
+- After `--spar-tooltip-delay` (500ms) with the pointer over an element that has the attribute, or one of its descendants, it shows the text below the element, above it when there is no room below, inside the window, `--spar-popover-offset` away.
+  Moving to another such element while one shows, or within 300ms of one hiding, shows the next at once.
+  Touch pointers show nothing: there is no hover, and the description is a touch user's route to the text.
+- Keyboard focus, as `:focus-visible` decides, shows it after the same delay; focus from a press does not.
+- The pointer may move onto the tooltip without it hiding.
+  It hides 150ms after the pointer leaves both the element and the tooltip, at once when the element loses focus, on a press, on any scroll, and on Escape.
+  Escape hides it only when it shows, and then ends there: the key goes no further and the focus does not move, so a dialog under it stays open.
+- A change to the attribute while the tooltip shows changes its text; removing the attribute or the element hides it.
 
 **History.** `pushHistory(url, index)` and `replaceHistory(url, index)` take a string and an integer (`invalidValue` otherwise).
 They call `history.pushState` and `history.replaceState` with the URL and the state `{ spar: index }`.
@@ -398,3 +413,7 @@ v2 stays open through phase 2, collecting that phase's additions, and is frozen 
 
 **v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`), and the file calls on an app's root.
 It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.
+
+**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above).
+It only adds to v3, so a v4 renderer reads v2 and v3 frames too, and says `"protocol":[2,4]` in its `hello`: an extension built for v2 or v3 still runs in a v4 app, and a v4 runtime accepts any `hello` whose range includes 4.
+Frames are written as v4 and the ops and values are unchanged; a renderer that speaks only v3 refuses them by their version byte.

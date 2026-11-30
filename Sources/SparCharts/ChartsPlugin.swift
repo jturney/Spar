@@ -12,7 +12,7 @@ public enum ChartsPlugin: FrameworkPlugin {
     /// The plugin's namespace.
     public static let id = "charts"
     /// The protocol versions its renderer speaks.
-    public static let protocolVersions = 2...3
+    public static let protocolVersions = 2...4
 
     /// Adds the chart's element.
     public static func register(in registry: inout PluginRegistry) {

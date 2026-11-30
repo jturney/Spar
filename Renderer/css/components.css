@@ -1575,3 +1575,39 @@ spar-devtools-inspector {
   --spar-color-text-on-accent: var(--spar-tint-base-text-on-accent);
   --spar-color-switch-on: var(--spar-tint-base-switch-on);
 }
+
+/* The tooltip of `.help`: one element the renderer shows and places itself, in the top layer so
+   it appears above a sheet. The pointer may move onto it, so it takes pointer events. */
+.spar-tooltip {
+  inset: auto;
+  box-sizing: border-box;
+  max-width: var(--spar-tooltip-max-width);
+  margin: 0;
+  padding: var(--spar-space-1) var(--spar-space-2);
+  overflow: visible;
+  border: var(--spar-border-width) solid var(--spar-color-divider);
+  border-radius: var(--spar-radius-md);
+  background-color: var(--spar-color-elevated);
+  box-shadow: var(--spar-shadow-2);
+  color: var(--spar-color-text);
+  font-family: var(--spar-font-family);
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+  overflow-wrap: break-word;
+  pointer-events: auto;
+  opacity: 0;
+  transition:
+    opacity var(--spar-duration-fast) var(--spar-easing-standard),
+    display var(--spar-duration-fast) allow-discrete,
+    overlay var(--spar-duration-fast) allow-discrete;
+}
+
+.spar-tooltip:popover-open {
+  opacity: 1;
+}
+
+@starting-style {
+  .spar-tooltip:popover-open {
+    opacity: 0;
+  }
+}

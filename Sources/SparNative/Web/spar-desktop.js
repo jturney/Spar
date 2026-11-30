@@ -3,8 +3,8 @@ var FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
   magic: [85, 73],
   /** The patch protocol version this renderer speaks. */
-  protocolVersion: 3,
-  /** The oldest version it reads: v3 only adds to v2, so a v2 build's frames read the same. */
+  protocolVersion: 4,
+  /** The oldest version it reads: v3 and v4 only add to v2, so a v2 build's frames read the same. */
   oldestVersion: 2,
   /** The frame kind of a patch batch, the only kind in version 1. */
   patchBatchKind: 1,
@@ -533,6 +533,261 @@ var Menus = class {
         }
       }
     }
+  }
+};
+
+// src/tooltips.ts
+var TARGET = "[data-spar-help]";
+var DEFAULT_DELAY = 500;
+var DEFAULT_OFFSET = 8;
+var WARM_WINDOW = 300;
+var LEAVE_GRACE = 150;
+var realTimers = {
+  now: () => performance.now(),
+  set: (callback, milliseconds) => setTimeout(callback, milliseconds),
+  clear: (handle) => clearTimeout(handle)
+};
+function isElement2(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+function targetOf(target) {
+  return isElement2(target) ? target.closest(TARGET) : null;
+}
+function parseToken(text, unit) {
+  const match = /^\s*(-?\d*\.?\d+)\s*(ms|s|px)?\s*$/.exec(text);
+  if (match === null) {
+    return null;
+  }
+  const value = Number(match[1]);
+  if (unit === "ms") {
+    return match[2] === "s" ? value * 1e3 : value;
+  }
+  return match[2] === "px" || match[2] === void 0 ? value : null;
+}
+var Tooltips = class {
+  root;
+  document;
+  timers;
+  listeners = [];
+  /** The shared element, made on first use. */
+  tip = null;
+  /** The element the tooltip shows for, or is waiting to show for. */
+  target = null;
+  visible = false;
+  showTimer = null;
+  hideTimer = null;
+  /** When the last tooltip hid, for the warm window. */
+  hiddenAt = Number.NEGATIVE_INFINITY;
+  observer = null;
+  constructor(root2, timers = realTimers) {
+    this.root = root2;
+    this.document = root2.ownerDocument;
+    this.timers = timers;
+    this.listen(root2, "pointerover", (event) => this.pointerover(event), true);
+    this.listen(root2, "pointerout", (event) => this.pointerout(event), true);
+    this.listen(root2, "focusin", (event) => this.focusin(event), true);
+    this.listen(root2, "focusout", (event) => this.focusout(event), true);
+    this.listen(root2, "pointerdown", () => this.hide(), true);
+    this.listen(this.document, "keydown", (event) => this.keydown(event), true);
+    this.listen(this.document, "scroll", () => this.hide(), true);
+  }
+  /** Removes every listener and the tooltip element, as the session closes. */
+  close() {
+    this.hide();
+    for (const [target, type, listener, capture] of this.listeners) {
+      target.removeEventListener(type, listener, capture);
+    }
+    this.listeners.length = 0;
+    this.tip?.remove();
+    this.tip = null;
+  }
+  listen(target, type, listener, capture) {
+    target.addEventListener(type, listener, capture);
+    this.listeners.push([target, type, listener, capture]);
+  }
+  inRoot(target) {
+    return target !== null && this.root.contains(target);
+  }
+  // MARK: Events
+  pointerover(event) {
+    if (event.pointerType === "touch") {
+      return;
+    }
+    const target = targetOf(event.target);
+    if (!this.inRoot(target)) {
+      return;
+    }
+    this.cancelHide();
+    if (target === this.target) {
+      return;
+    }
+    this.request(target);
+  }
+  pointerout(event) {
+    if (event.pointerType === "touch" || this.target === null) {
+      return;
+    }
+    const to = event.relatedTarget;
+    const stays = isElement2(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
+    if (!stays && targetOf(event.target) === this.target) {
+      this.leave();
+    }
+  }
+  focusin(event) {
+    const target = targetOf(event.target);
+    if (!this.inRoot(target) || !this.isKeyboardFocus(event.target)) {
+      return;
+    }
+    this.cancelHide();
+    if (target !== this.target) {
+      this.request(target);
+    }
+  }
+  focusout(event) {
+    if (this.target !== null && targetOf(event.target) === this.target) {
+      this.hide();
+    }
+  }
+  keydown(event) {
+    if (event.key !== "Escape" || !this.visible) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    this.hide();
+  }
+  /** Whether focus on `element` came from the keyboard, which is the only focus that shows a tip. */
+  isKeyboardFocus(element) {
+    try {
+      return element.matches(":focus-visible");
+    } catch {
+      return true;
+    }
+  }
+  // MARK: Showing and hiding
+  /** Shows the tooltip for `target` after the delay, or at once right after another hid. */
+  request(target) {
+    const wasVisible = this.visible;
+    this.hide();
+    this.target = target;
+    const warm = wasVisible || this.timers.now() - this.hiddenAt < WARM_WINDOW;
+    if (warm) {
+      this.show();
+    } else {
+      this.showTimer = this.timers.set(() => this.show(), this.delay());
+    }
+  }
+  /** The pointer left the element and the tooltip: hide after a moment, unless it comes back. */
+  leave() {
+    if (!this.visible) {
+      this.hide();
+      return;
+    }
+    this.cancelHide();
+    this.hideTimer = this.timers.set(() => this.hide(), LEAVE_GRACE);
+  }
+  cancelHide() {
+    if (this.hideTimer !== null) {
+      this.timers.clear(this.hideTimer);
+      this.hideTimer = null;
+    }
+  }
+  show() {
+    this.showTimer = null;
+    const target = this.target;
+    const text = target?.getAttribute("data-spar-help") ?? "";
+    if (target === null || text === "" || !this.root.contains(target)) {
+      this.hide();
+      return;
+    }
+    const tip = this.element();
+    const home = target.closest("dialog") ?? this.document.body ?? this.root;
+    if (tip.parentNode !== home) {
+      home.append(tip);
+    }
+    tip.textContent = text;
+    tip.showPopover?.();
+    this.visible = true;
+    this.place(tip, target);
+    this.watch(target);
+  }
+  hide() {
+    if (this.showTimer !== null) {
+      this.timers.clear(this.showTimer);
+      this.showTimer = null;
+    }
+    this.cancelHide();
+    this.observer?.disconnect();
+    this.observer = null;
+    if (this.visible) {
+      this.tip?.hidePopover?.();
+      this.visible = false;
+      this.hiddenAt = this.timers.now();
+    }
+    this.target = null;
+  }
+  /** Keeps the text right while it shows, and hides it when its element goes. */
+  watch(target) {
+    if (typeof MutationObserver === "undefined") {
+      return;
+    }
+    this.observer = new MutationObserver(() => {
+      const text = target.getAttribute("data-spar-help") ?? "";
+      if (!this.root.contains(target) || text === "") {
+        this.hide();
+      } else if (this.tip !== null && this.tip.textContent !== text) {
+        this.tip.textContent = text;
+        this.place(this.tip, target);
+      }
+    });
+    this.observer.observe(this.root, {
+      attributes: true,
+      attributeFilter: ["data-spar-help"],
+      childList: true,
+      subtree: true
+    });
+  }
+  element() {
+    if (this.tip !== null) {
+      return this.tip;
+    }
+    const tip = this.document.createElement("div");
+    tip.className = "spar-tooltip";
+    tip.setAttribute("popover", "manual");
+    tip.setAttribute("role", "tooltip");
+    tip.setAttribute("aria-hidden", "true");
+    tip.addEventListener("pointerover", () => this.cancelHide());
+    tip.addEventListener("pointerout", (event) => {
+      const to = event.relatedTarget;
+      const stays = isElement2(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
+      if (!stays) {
+        this.leave();
+      }
+    });
+    this.tip = tip;
+    return tip;
+  }
+  place(tip, target) {
+    const view = this.document.defaultView;
+    const offset = this.token("--spar-popover-offset", "px") ?? DEFAULT_OFFSET;
+    const rect = target.getBoundingClientRect();
+    tip.style.left = "0px";
+    tip.style.top = "0px";
+    placeFixed(
+      tip,
+      { left: rect.left, top: rect.top - offset, right: rect.right, bottom: rect.bottom + offset },
+      { width: view?.innerWidth ?? 0, height: view?.innerHeight ?? 0 }
+    );
+  }
+  delay() {
+    return this.token("--spar-tooltip-delay", "ms") ?? DEFAULT_DELAY;
+  }
+  token(name, unit) {
+    const view = this.document.defaultView;
+    if (typeof view?.getComputedStyle !== "function") {
+      return null;
+    }
+    return parseToken(view.getComputedStyle(this.root).getPropertyValue(name), unit);
   }
 };
 
@@ -1500,6 +1755,8 @@ var Session = class {
   motion;
   /** The menus in this session's root, which the renderer opens and moves through itself. */
   menus;
+  /** The shared tooltip that shows `.help`. */
+  tooltips;
   /** Titles the texts a line limit cut with their full text. */
   clippedText;
   /** The files the app opens and saves through the page, made when it first asks. */
@@ -1515,6 +1772,7 @@ var Session = class {
     this.nodes.set(ROOT_NODE, record(root2, ROOT_KIND));
     this.motion = new Motion({ send }, root2);
     this.menus = new Menus(root2, embedding === void 0);
+    this.tooltips = new Tooltips(root2);
     this.clippedText = new ClippedText(this.document);
     this.clickListener = (event) => {
       const target = event.target;
@@ -1552,6 +1810,7 @@ var Session = class {
     this.document.removeEventListener("click", this.clickListener, true);
     this.motion.close();
     this.menus.close();
+    this.tooltips.close();
     this.clippedText.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;

@@ -80,6 +80,7 @@ No op is new: this is runtime-internal.
 | `.opacity(_:)` | style `opacity`, clamped to 0 to 1 with a warning outside it; not animated, and the view stays in the accessibility tree and focus order |
 | `.accessibilityLabel(_:)` | `aria-label`, and a `role` when the element has none that takes a name: `img` for text, `svg` and `img`; `group` for a container; `region` for a scroll region. Buttons, fields and dialogs get none |
 | `.accessibilityHint(_:)` | `aria-description` |
+| `.help(_:)` | `data-spar-help`, which the renderer shows as a tooltip ("Tooltips" in `docs/protocol.md`), and `aria-description` with the same text unless `.accessibilityHint` is on the same element, which wins whichever modifier is further out. Touch has no hover, so the description is a touch user's route to the text |
 | `.accessibilityValue(_:)` | `aria-valuetext`, only on `slider`, `progressbar`, `meter` and `spinbutton` (and a focusable `separator`); elsewhere a warning and nothing sent |
 | `.accessibilityHidden(_:)` | `aria-hidden="true"`; a warning on an element that takes focus. `false` sends nothing |
 

@@ -20,7 +20,7 @@ describe("history and the title (protocol v2)", () => {
     renderer.start();
     assert.deepEqual(messages.at(-1), {
       t: "hello",
-      protocol: [2, 3],
+      protocol: [2, 4],
       plugins: [],
       platform: "apple",
       location: '#/[{"record":{"_0":7}}]',

@@ -103,7 +103,7 @@ test("an app and an instance render side by side, each into its own root", async
   await expect(browserPage.locator("[data-spar-extension] > #instance.spar-root > button")).toHaveText("Inside");
   expect((await sent(browserPage, "app")).map((message) => message.t)).toEqual(["hello"]);
   expect(await sent(browserPage, "instance")).toEqual([
-    { t: "hello", protocol: [2, 3], plugins: [], platform: "apple", instance: "x1", element: "reports/summary" },
+    { t: "hello", protocol: [2, 4], plugins: [], platform: "apple", instance: "x1", element: "reports/summary" },
   ]);
 });
 

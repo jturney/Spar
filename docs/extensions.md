@@ -89,7 +89,7 @@ When a slot for an extension first appears, the page:
 
 Each extension loads once for all its slots.
 Modules start one at a time, since each finds its host object at `globalThis.__sparHost` while it starts.
-A failure at any step fails every slot of that extension, with the reason in its status, for example `extension "stamps" speaks protocol 1...1, but this app speaks 2...3`.
+A failure at any step fails every slot of that extension, with the reason in its status, for example `extension "stamps" speaks protocol 1...1, but this app speaks 2...4`.
 
 Then the page opens a session for each slot, as "Extension instance sessions" in `docs/protocol.md` describes, rendering into a `div.spar-extension-root` it adds inside the slot.
 The app's own runtime never sees the instance's frames.
@@ -105,7 +105,7 @@ stamps.sparextension/
   Contents/
     Info.plist                 CFBundleExecutable names the helper; package type BNDL
     MacOS/Stamps               the helper
-    Resources/manifest.json    { "id": "stamps", "protocol": [3, 3], "elements": ["card"], "executable": "Stamps" }
+    Resources/manifest.json    { "id": "stamps", "protocol": [4, 4], "elements": ["card"], "executable": "Stamps" }
 ```
 
 It's a bundle so that its signature seals the manifest along with the helper's code, and so that macOS's strict signature check and notarization accept an app that ships it in `Contents/PlugIns/`; a plain folder there fails both.
@@ -142,7 +142,7 @@ No OS signature covers a folder there, so an extension bundle carries a Spar bun
 
 ```text
 stamps.sparextension/
-  manifest.json      { "id": "stamps", "protocol": [3, 3], "elements": ["card"], "executable": "Stamps.exe" }
+  manifest.json      { "id": "stamps", "protocol": [4, 4], "elements": ["card"], "executable": "Stamps.exe" }
   Stamps.exe         the helper (Stamps on Linux)
   signature.json     every other file's SHA-256, and the publisher's Ed25519 signature over that list
 ```

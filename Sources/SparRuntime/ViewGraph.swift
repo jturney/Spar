@@ -2021,6 +2021,11 @@ final class ViewGraph: DependencyReader {
                 case .element(var element)? = nodes[elementIndex.raw]?.kind
             else { continue }
             var removed = names
+            if let help = effect.attributes["data-spar-help"],
+                element.description.attributes["aria-description"] == help
+            {
+                removed.append("aria-description")
+            }
             if effect.attributes["aria-label"] != nil,
                 case .string(let role)? = element.description.attributes["role"],
                 role == addedLabelRole(for: element.description)

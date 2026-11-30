@@ -40,7 +40,7 @@ struct BundleSignatureTrustTests {
         try FileManager.default.copyItem(
             at: helper, to: bundle.appendingPathComponent(Self.helperName))
         try Data(
-            #"{"id":"stamps","protocol":[3,3],"elements":["card"],"executable":"\#(Self.helperName)"}"#
+            #"{"id":"stamps","protocol":[4,4],"elements":["card"],"executable":"\#(Self.helperName)"}"#
                 .utf8
         ).write(to: bundle.appendingPathComponent("manifest.json"))
         _ = try BundleSigning.sign(bundle, with: key)

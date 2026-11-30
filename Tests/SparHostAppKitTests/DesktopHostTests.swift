@@ -53,7 +53,7 @@
 
     private enum TestPlugin: FrameworkPlugin {
         static let id = "test"
-        static let protocolVersions = 2...3
+        static let protocolVersions = 2...4
         static func register(in registry: inout PluginRegistry) {
             registry.addElement(Badge.self)
         }

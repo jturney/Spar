@@ -109,6 +109,8 @@
   --spar-menubar-height: 28px;
   --spar-menu-item-height: 28px;
   --spar-menu-min-width: 200px;
+  --spar-popover-offset: 8px;
+  --spar-tooltip-max-width: 280px;
   --spar-switch-width: 36px;
   --spar-switch-height: 20px;
   --spar-switch-thumb-radius: 8px;
@@ -125,6 +127,7 @@
   --spar-focus-ring-width: 2px;
   --spar-focus-ring-offset: 2px;
   --spar-duration-fast: 120ms;
+  --spar-tooltip-delay: 500ms;
   --spar-easing-standard: cubic-bezier(0.2, 0, 0, 1);
   --spar-motion-spring-duration: 0.4s;
   --spar-motion-spring-bounce: 0;
@@ -1618,6 +1621,37 @@ spar-devtools-inspector {
   --spar-color-accent-pressed: var(--spar-tint-base-accent-pressed);
   --spar-color-text-on-accent: var(--spar-tint-base-text-on-accent);
   --spar-color-switch-on: var(--spar-tint-base-switch-on);
+}
+.spar-tooltip {
+  inset: auto;
+  box-sizing: border-box;
+  max-width: var(--spar-tooltip-max-width);
+  margin: 0;
+  padding: var(--spar-space-1) var(--spar-space-2);
+  overflow: visible;
+  border: var(--spar-border-width) solid var(--spar-color-divider);
+  border-radius: var(--spar-radius-md);
+  background-color: var(--spar-color-elevated);
+  box-shadow: var(--spar-shadow-2);
+  color: var(--spar-color-text);
+  font-family: var(--spar-font-family);
+  font-size: var(--spar-font-size-caption);
+  line-height: var(--spar-line-height-caption);
+  overflow-wrap: break-word;
+  pointer-events: auto;
+  opacity: 0;
+  transition:
+    opacity var(--spar-duration-fast) var(--spar-easing-standard),
+    display var(--spar-duration-fast) allow-discrete,
+    overlay var(--spar-duration-fast) allow-discrete;
+}
+.spar-tooltip:popover-open {
+  opacity: 1;
+}
+@starting-style {
+  .spar-tooltip:popover-open {
+    opacity: 0;
+  }
 }
 
 /* css/spar.css */

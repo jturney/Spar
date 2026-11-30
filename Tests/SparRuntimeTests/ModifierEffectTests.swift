@@ -382,4 +382,53 @@ private struct Fragment<Content: View>: View {
         try host.update(Toggled(on: false))
         #expect(host.find(text: "t")?.attributes["aria-label"] == nil)
     }
+
+    // MARK: Help
+
+    @Test func helpIsATooltipAttributeAndTheDescription() throws {
+        let host = HeadlessHost()
+        try host.mount(Button("Go") {}.help("Starts the run"))
+        let button = try #require(host.find(kind: "button"))
+        #expect(button.attributes["data-spar-help"]?.description == "Starts the run")
+        #expect(button.attributes["aria-description"]?.description == "Starts the run")
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func anAccessibilityHintWinsTheDescriptionWhicheverIsFurtherOut() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Button("A") {}.help("Tip").accessibilityHint("Hint")
+                Button("B") {}.accessibilityHint("Hint").help("Tip")
+            })
+        for button in host.findAll { $0.kind == "button" } {
+            #expect(button.attributes["data-spar-help"]?.description == "Tip")
+            #expect(button.attributes["aria-description"]?.description == "Hint")
+        }
+    }
+
+    @Test func helpOnSeveralElementsIsIgnoredWithAWarning() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Fragment {
+                    Text("a")
+                    Text("b")
+                }.help("Both")
+            })
+        #expect(host.find(text: "a")?.attributes["data-spar-help"] == nil)
+        #expect(host.find(text: "a")?.attributes["aria-description"] == nil)
+        #expect(host.warnings.count == 1)
+        #expect(host.warnings.first?.contains("one element") == true)
+    }
+
+    @Test func changingHelpSendsSetProps() throws {
+        let host = HeadlessHost()
+        try host.mount(Button("Go") {}.help("one"))
+        try host.update(Button("Go") {}.help("two"))
+        #expect(
+            Set(host.lastOps) == [
+                "setProp 2 \"aria-description\"=\"two\"", "setProp 2 \"data-spar-help\"=\"two\"",
+            ])
+    }
 }

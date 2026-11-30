@@ -56,7 +56,7 @@ import Testing
     }
 
     @Test func aFrameFromAV2BuildStillDecodes() throws {
-        // v3 only adds to v2: a v2 extension helper's frames read the same.
+        // v3 and v4 only add to v2: a v2 extension helper's frames read the same.
         let frame = try #require(
             try? PatchFrame(decoding: [0x55, 0x49, 2, 0x01, 2, 0, 0, 0, 0x09, 0x02]))
         #expect(frame.ops == [.remove(NodeID(2))])

@@ -17,8 +17,8 @@ Zero, unitless numbers and percentages are allowed.
 | Elevation | `--spar-shadow-1`, `--spar-shadow-2`, and `--spar-shadow-3` for dialogs |
 | Controls | control height (`--spar-control-height-small`, `-regular`, `-large`) and padding, field width, switch and checkbox size, the progress thickness, circle size and cycle, focus ring width and offset, `--spar-table-row-height`, `--spar-devtools-width`, and `--spar-chart-line-width`, `--spar-chart-point-radius`, `--spar-chart-proportion-thickness` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
 | Icons | `--spar-icon-size-caption`, `-body`, `-headline`, `-title` and `-large-title`, which the text style classes copy into `--spar-icon-size`, and `--spar-icon-stroke`, the line weight in pixels, the same at every size |
-| Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-sheet-width` and `--spar-alert-width` |
-| Motion | `--spar-duration-fast` and `--spar-easing-standard`, and the spring of `Animation.default`, `--spar-motion-spring-duration` and `--spar-motion-spring-bounce` (`docs/motion.md`); durations are 0 when the OS asks for reduced motion |
+| Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-sheet-width` and `--spar-alert-width`; `--spar-popover-offset`, the gap between a floating element and what it points at, and `--spar-tooltip-max-width` |
+| Motion | `--spar-duration-fast` and `--spar-easing-standard`, and the spring of `Animation.default`, `--spar-motion-spring-duration` and `--spar-motion-spring-bounce` (`docs/motion.md`); `--spar-tooltip-delay`, how long a tooltip waits (the renderer reads it); durations are 0 when the OS asks for reduced motion |
 
 ## Color schemes
 
@@ -97,6 +97,8 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
   A frame around an icon alone sizes it.
   Arrows and chevrons mirror in right-to-left text.
 - **Label:** an icon and a title one `--spar-space-2` apart, centered on one line; `.iconOnly` moves the title out of sight with `spar-visually-hidden` (one pixel, clipped, not `display: none`) so it still names the icon.
+- **Tooltip:** `.help`'s text in the caption size on the elevated color, with the divider border, the medium radius and the second shadow, at most `--spar-tooltip-max-width` wide and `--spar-popover-offset` from its element.
+  It fades in over `--spar-duration-fast`, so at once with reduced motion, and the text is checked against the elevated color like a sheet's.
 - **Layout overlay:** pink outlines and highlight, decorative, and a label whose text and background are a contrast pair; pink so it can't be mistaken for the app's own colors.
 - **Sheets and alerts:** the elevated color, the large radius and the third shadow, over the page dimmed by `--spar-color-backdrop`, which is decorative like the divider.
   The elevated color is white in light mode and lifted from the background in dark mode, and text, field borders and the focus ring are checked against it.
