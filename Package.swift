@@ -37,6 +37,22 @@ import PackageDescription
     let gtkModule: [Target.Dependency] = []
 #endif
 
+// Software updates for packaged macOS apps, in SparUpdates only; Jet approved Sparkle for that
+// module. Declared only when the package is built on macOS: Sparkle is a binary target, and
+// SwiftPM downloads a binary target for every build that declares it, which on Linux and Windows
+// only adds a download that can fail.
+#if os(macOS)
+    let sparkle: [Package.Dependency] = [
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1")
+    ]
+    let sparkleModule: [Target.Dependency] = [
+        .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS]))
+    ]
+#else
+    let sparkle: [Package.Dependency] = []
+    let sparkleModule: [Target.Dependency] = []
+#endif
+
 // Server mode (SparServer, docs/server.md): SwiftNIO for its HTTP server and WebSockets, which Jet
 // approved for that module. Servers run on Linux, and on macOS for development; it's left out on
 // Windows, where SwiftNIO's support is partial.
@@ -111,13 +127,10 @@ let package = Package(
         .executable(name: "Workspace", targets: ["Workspace"]),
         .executable(name: "WorkspaceRemote", targets: ["WorkspaceRemote"]),
     ] + serverProducts,
-    dependencies: javaScriptKit + nio + [
-        // Software updates for packaged macOS apps, in SparUpdates only; Jet approved it for
-        // that module.
-        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1"),
+    dependencies: javaScriptKit + nio + sparkle + [
         // Ed25519 for extension bundles' signatures off Apple's platforms, in SparBundleSigning
         // only; Jet approved it for that. On Apple's platforms it's CryptoKit.
-        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.1.1"),
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.1.1")
     ],
     targets: [
         // Framework modules. Dependencies only point downward.
@@ -215,11 +228,7 @@ let package = Package(
         // Updates for packaged macOS apps, opt-in; empty commands elsewhere.
         .target(
             name: "SparUpdates",
-            dependencies: [
-                "SparCore",
-                .product(
-                    name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS])),
-            ]),
+            dependencies: ["SparCore"] + sparkleModule),
         // Plugin modules: their Swift views, and renderers in Renderer/src/plugins/.
         .target(name: "SparForms", dependencies: ["SparCore", "SparRuntime"]),
         .target(name: "SparDataGrid", dependencies: ["SparCore", "SparRuntime"]),
