@@ -94,7 +94,7 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
 - **Picker, menu style:** a field-colored button with the field border and a chevron in secondary text, as tall as the control height and as wide as its widest option; with nothing chosen it shows the placeholder color, and disabled it takes the control color.
   Its menu is the shared one, with a checkmark before the chosen option; a menu taller than `--spar-menu-max-height`, or than the window, scrolls.
 - **Picker, segmented:** joined segments on the control color inside a field-border outline, with dividers between them; the checked segment is filled with the accent color and its on-accent text, a segment under the pointer takes the control hover color, and an unavailable one reads in secondary text.
-  A checked segment that is unavailable cannot keep the accent fill, so it takes the hover color and a semibold weight.
+  A checked segment that is unavailable cannot keep the accent fill, so it takes the hover color and a bar along its bottom edge, which changes no metrics.
   Segments follow the control height and padding.
 - **Picker, radio group:** a column of radios, each a 16 px (`--spar-radio-size`) circle in the field color with the field border before its title; the checked one has the switch-on border and a dot of the switch-on color, and the focus ring is on the circle.
   An unavailable radio reads in secondary text, and its dot too when checked.

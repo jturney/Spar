@@ -156,6 +156,22 @@ test.describe("geometry", () => {
     }
   });
 
+  test("a segment's width does not depend on what is checked or disabled", async ({ page }) => {
+    const widths = async (name: string) => {
+      const group = page.getByRole("radiogroup", { name }).first();
+      const group_ = (await group.boundingBox())?.width ?? 0;
+      const segments = await group.getByRole("radio").evaluateAll((elements) =>
+        elements.map((element) => element.getBoundingClientRect().width),
+      );
+      return { group: group_, segments };
+    };
+    // Plan checks Team, Empty nothing, Legacy a disabled option, Locked a disabled group.
+    const reference = await widths("Plan");
+    for (const name of ["Empty", "Legacy", "Locked"]) {
+      expect(await widths(name)).toEqual(reference);
+    }
+  });
+
   test("a control size sets the height of the segments", async ({ page }) => {
     const heights: number[] = [];
     for (const name of ["Small", "Large"]) {

@@ -1278,7 +1278,10 @@
 .spar-segment[aria-checked=true]:is([aria-disabled=true], :disabled) {
   background-color: var(--spar-color-control-hover);
   color: var(--spar-color-text);
-  font-weight: var(--spar-font-weight-semibold);
+  background-image: linear-gradient(var(--spar-color-text), var(--spar-color-text));
+  background-repeat: no-repeat;
+  background-position: center calc(100% - var(--spar-border-width));
+  background-size: calc(100% - 2 * var(--spar-control-padding)) calc(2 * var(--spar-border-width));
 }
 .spar-radiogroup {
   display: inline-flex;
