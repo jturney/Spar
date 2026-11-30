@@ -170,6 +170,9 @@
             case .toggle(let binding):
                 perform = { binding.wrappedValue.toggle() }
                 stateful = 1
+            case .choice(_, let choose):
+                perform = choose
+                stateful = 1
             }
             guard let action = spar_action_new(name, stateful, item.isOn ? 1 : 0) else { return }
             spar_action_set_enabled(action, item.isEnabled ? 1 : 0)

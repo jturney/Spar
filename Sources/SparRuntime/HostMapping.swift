@@ -16,6 +16,9 @@ func elementRendering(
     {
         return menu
     }
+    if let picker = pickerRendering(for: view, extraClasses: extraClasses, isDisabled: isDisabled) {
+        return picker
+    }
     guard
         var rendering = baseRendering(
             for: view, extraClasses: extraClasses, isDisabled: isDisabled,
@@ -547,6 +550,9 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     if let style = modifier as? ToggleStyleModifier {
         // The element's structure changes, so the style goes through the graph's context.
         return ModifierEffect(controlStyles: ControlStyleChange(toggle: style.style))
+    }
+    if let style = modifier as? PickerStyleModifier {
+        return ModifierEffect(controlStyles: ControlStyleChange(picker: style.style))
     }
     if let style = modifier as? ProgressViewStyleModifier {
         return ModifierEffect(controlStyles: ControlStyleChange(progress: style.style))

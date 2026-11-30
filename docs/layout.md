@@ -30,7 +30,7 @@ Flexibility comes from a few views and spreads outward through every container, 
 | `ScrollView(.vertical)` | if its content is | yes |
 | `ScrollView(.horizontal)` | yes | if its content is |
 | `ScrollView([.horizontal, .vertical])` | yes | yes |
-| `Text`, `Toggle` | no | no |
+| `Text`, `Toggle`, `Picker` | no | no |
 | `Image` | no | no |
 | `Image` with `.resizable()` | yes | yes |
 | `Image` with `.resizable()` and a ratio | yes | no |

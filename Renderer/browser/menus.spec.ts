@@ -232,3 +232,97 @@ test("hovering another of the bar's buttons, with a menu open, opens that menu",
   await expect(editMenu(browserPage)).toBeVisible();
   await expect(fileMenu(browserPage)).toBeHidden();
 });
+
+/**
+ * A picker's menu: a field-like button and a menu of `menuitemradio` items, `checked` of
+ * `count` checked, and a field in the page.
+ */
+async function withChoiceMenu(browserPage: Page, count: number, checked: number): Promise<void> {
+  await open(browserPage);
+  const b = new FrameBuilder();
+  const attribute = (node: number, key: string, value: string) => b.prop(node, key, b.str(value));
+  b.create(2, "button").text(3, "Choice");
+  attribute(2, "class", "spar-picker-button");
+  attribute(2, "type", "button");
+  attribute(2, "aria-haspopup", "menu");
+  attribute(2, "aria-expanded", "false");
+  b.insert(2, 3);
+  b.create(4, "div");
+  attribute(4, "class", "spar-menu");
+  attribute(4, "role", "menu");
+  attribute(4, "popover", "auto");
+  for (let index = 0; index < count; index++) {
+    const node = 10 + index * 2;
+    b.create(node, "button").text(node + 1, `Option ${index}`).insert(node, node + 1);
+    attribute(node, "class", "spar-menu-item");
+    attribute(node, "type", "button");
+    attribute(node, "role", "menuitemradio");
+    attribute(node, "aria-checked", String(index === checked));
+    if (index === 1) {
+      attribute(node, "aria-disabled", "true");
+    }
+    b.listen(node, "click", 100 + index);
+    b.insert(4, node);
+  }
+  b.insert(1, 2).insert(1, 4);
+  const errors = await browserPage.evaluate(
+    (bytes) =>
+      (window as unknown as { app: { receive(frame: Uint8Array): unknown[] } }).app.receive(new Uint8Array(bytes)),
+    [...b.frame()],
+  );
+  expect(errors).toEqual([]);
+}
+
+test("a menu of choices opens at the checked one, skips a disabled one, and sends the choice", async ({
+  page: browserPage,
+}) => {
+  await withChoiceMenu(browserPage, 5, 3);
+  const choice = browserPage.getByRole("button", { name: "Choice" });
+  await choice.click();
+  expect(await focused(browserPage)).toBe("Option 3");
+  await browserPage.keyboard.press("ArrowUp");
+  expect(await focused(browserPage)).toBe("Option 2");
+  await browserPage.keyboard.press("ArrowUp");
+  expect(await focused(browserPage)).toBe("Option 0");
+  await browserPage.keyboard.press("Enter");
+  expect(await heard(browserPage)).toEqual([100]);
+  await expect(browserPage.locator("#root [role=menu]")).toBeHidden();
+  expect(await focused(browserPage)).toBe("Choice");
+
+  // Up opens a menu at its last item, Down at the checked one.
+  await browserPage.keyboard.press("ArrowUp");
+  expect(await focused(browserPage)).toBe("Option 4");
+  await browserPage.keyboard.press("Escape");
+  await browserPage.keyboard.press("ArrowDown");
+  expect(await focused(browserPage)).toBe("Option 3");
+});
+
+test("a menu with nothing checked opens at its first item", async ({ page: browserPage }) => {
+  await withChoiceMenu(browserPage, 3, -1);
+  await browserPage.getByRole("button", { name: "Choice" }).click();
+  expect(await focused(browserPage)).toBe("Option 0");
+});
+
+test("a long menu scrolls, and opens with its checked item in view", async ({ page: browserPage }) => {
+  await withChoiceMenu(browserPage, 200, 150);
+  await browserPage.getByRole("button", { name: "Choice" }).click();
+  expect(await focused(browserPage)).toBe("Option 150");
+  const state = await browserPage.evaluate(() => {
+    const menu = document.querySelector<HTMLElement>("#root [role=menu]") as HTMLElement;
+    const item = document.activeElement as HTMLElement;
+    const box = menu.getBoundingClientRect();
+    const itemBox = item.getBoundingClientRect();
+    return {
+      height: box.height,
+      scrolls: menu.scrollHeight > menu.clientHeight,
+      inView: itemBox.top >= box.top && itemBox.bottom <= box.bottom,
+      fits: box.top >= 0 && box.bottom <= window.innerHeight,
+    };
+  });
+  expect(state.height).toBeLessThanOrEqual(320);
+  expect(state.scrolls).toBe(true);
+  expect(state.inView).toBe(true);
+  expect(state.fits).toBe(true);
+  await browserPage.keyboard.press("End");
+  expect(await focused(browserPage)).toBe("Option 199");
+});

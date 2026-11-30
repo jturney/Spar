@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { placeAt, placeFixed, pointRect, type Rect } from "../src/placement.ts";
+import { fitHeight, placeAt, placeFixed, pointRect, type Rect } from "../src/placement.ts";
 
 const view = { width: 800, height: 600 };
 const rect = (left: number, top: number, right: number, bottom: number): Rect => ({ left, top, right, bottom });
@@ -55,5 +55,22 @@ describe("placeFixed", () => {
     assert.equal(element.style.margin, "0");
     assert.equal(element.style.left, "600px");
     assert.equal(element.style.top, "380px");
+  });
+});
+
+describe("fitHeight", () => {
+  test("keeps the whole height when it fits below or above", () => {
+    assert.equal(fitHeight(rect(0, 100, 60, 130), 300, view, 8), 300);
+    assert.equal(fitHeight(rect(0, 500, 60, 530), 300, view, 8), 300);
+  });
+
+  test("keeps the room on the side with more when it fits neither", () => {
+    assert.equal(fitHeight(rect(0, 300, 60, 330), 400, view, 8), 292);
+    assert.equal(fitHeight(rect(0, 330, 60, 360), 400, view, 8), 322);
+    assert.equal(fitHeight(rect(0, 500, 60, 530), 700, view, 8), 492);
+  });
+
+  test("is never negative", () => {
+    assert.equal(fitHeight(rect(0, 2, 60, 598), 50, view, 8), 0);
   });
 });

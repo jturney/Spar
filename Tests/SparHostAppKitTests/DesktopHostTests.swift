@@ -81,6 +81,19 @@
         }
     }
 
+    private struct Choosing: View {
+        @State private var order = "name"
+
+        var body: some View {
+            VStack {
+                Text("Sorted by \(order)")
+                Picker("Sort by", selection: $order, options: ["name", "date", "size"]) {
+                    PickerOption($0.capitalized)
+                }
+            }
+        }
+    }
+
     private struct Badge: PluginElement {
         static let kind = "test/badge"
         let label: String
@@ -171,6 +184,31 @@
                 "[...document.querySelectorAll('spar-test-badge')].map((b) => b.textContent).join() === 'badge one,badge two'"
             )
             #expect(try await run(host, "return globalThis.__testLoads;") as? Int == 1)
+            #expect(!host.reports.contains { $0.level == .error })
+        }
+
+        @Test func choosingFromAPickerMenuReachesTheBinding() async throws {
+            let host = DesktopHost { Choosing() }
+            host.load()
+            try await waitFor(
+                host, "document.getElementById('app').innerText.includes('Sorted by name')")
+            _ = try await run(host, "document.querySelector('.spar-picker-button').click();")
+            try await waitFor(host, "document.querySelector('.spar-menu').matches(':popover-open')")
+            // The menu opens with the focus on the checked item.
+            try await waitFor(
+                host,
+                "document.activeElement?.getAttribute('role') === 'menuitemradio' && document.activeElement.textContent === 'Name'"
+            )
+            _ = try await run(
+                host,
+                "[...document.querySelectorAll('[role=menuitemradio]')].find((item) => item.textContent === 'Size').click();"
+            )
+            try await waitFor(
+                host, "document.getElementById('app').innerText.includes('Sorted by size')")
+            try await waitFor(
+                host,
+                "document.querySelector('.spar-picker-button').getAttribute('aria-label') === 'Sort by: Size'"
+            )
             #expect(!host.reports.contains { $0.level == .error })
         }
 

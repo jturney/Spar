@@ -41,6 +41,17 @@ export function placeAt(anchor: Rect, size: Size, view: Size): Point {
   return { left, top: Math.max(0, top) };
 }
 
+/**
+ * The height an element of `height` may keep when placed by `placeAt`: all of it when it fits
+ * below the anchor or above it, and otherwise the room on the side with more, less `margin`, so
+ * that it fits the window and scrolls.
+ */
+export function fitHeight(anchor: Rect, height: number, view: Size, margin: number): number {
+  const below = view.height - anchor.bottom - margin;
+  const above = anchor.top - margin;
+  return height <= below || height <= above ? height : Math.max(0, Math.min(height, Math.max(below, above)));
+}
+
 /** Places a floating element below an anchor rectangle, with `position: fixed`. */
 export function placeFixed(element: HTMLElement, anchor: Rect, view: Size): void {
   element.style.position = "fixed";

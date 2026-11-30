@@ -9,6 +9,9 @@ import SparProtocol
 package enum MenuButtonStyle: Equatable, Sendable {
     case button
     case menuBar
+    /// A picker's field-like button, named for its title and value. A wide picker has too many
+    /// options to size the button by each of them.
+    case picker(accessibleName: String, isWide: Bool)
 }
 
 /// A menu's button and its list of items, side by side, as the renderer expects them.
@@ -187,8 +190,19 @@ func menuRendering(
         if let key = trigger.accessKey {
             attributes["aria-keyshortcuts"] = .string("Alt+\(String(key).uppercased())")
         }
-        let classes =
-            trigger.style == .menuBar ? ["spar-menubar-item"] : ["spar-button", "spar-menu-button"]
+        var classes = ["spar-button", "spar-menu-button"]
+        switch trigger.style {
+        case .button:
+            break
+        case .menuBar:
+            classes = ["spar-menubar-item"]
+        case .picker(let name, let isWide):
+            classes = ["spar-picker-button"] + (isWide ? ["spar-picker-wide"] : [])
+            attributes["aria-label"] = .string(name)
+            if isDisabled {
+                attributes["disabled"] = .bool(true)
+            }
+        }
         return ElementRendering(
             description: ElementDescription(
                 kind: "button", classes: classes + extraClasses, attributes: attributes),
@@ -212,10 +226,14 @@ func menuRendering(
                     kind: "div", classes: ["spar-menu-separator"] + extraClasses,
                     attributes: ["role": .string("separator")]),
                 layout: .fixed([]))
-        case .action, .toggle:
+        case .action, .toggle, .choice:
             var attributes: [String: PatchBatchBuilder.Value] = ["type": .string("button")]
             let perform: @MainActor () -> Void
             switch item.kind {
+            case .choice(let isSelected, let choose):
+                attributes["role"] = .string("menuitemradio")
+                attributes["aria-checked"] = .string(isSelected ? "true" : "false")
+                perform = choose
             case .toggle(let binding):
                 attributes["role"] = .string("menuitemcheckbox")
                 attributes["aria-checked"] = .string(binding.wrappedValue ? "true" : "false")

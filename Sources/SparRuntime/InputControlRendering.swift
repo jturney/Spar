@@ -6,14 +6,16 @@ import SparProtocol
 struct ControlStyles: Equatable {
     var toggle = ToggleStyle.automatic
     var progress = ProgressViewStyle.automatic
+    var picker = PickerStyle.automatic
 }
 
 /// What one modifier changes in the structural styles; a style it leaves `nil` stays.
 struct ControlStyleChange: Equatable {
     var toggle: ToggleStyle?
     var progress: ProgressViewStyle?
+    var picker: PickerStyle?
 
-    var isEmpty: Bool { toggle == nil && progress == nil }
+    var isEmpty: Bool { toggle == nil && progress == nil && picker == nil }
 }
 
 extension ControlStyles {
@@ -21,6 +23,7 @@ extension ControlStyles {
     mutating func apply(_ change: ControlStyleChange) {
         if let toggle = change.toggle { self.toggle = toggle }
         if let progress = change.progress { self.progress = progress }
+        if let picker = change.picker { self.picker = picker }
     }
 }
 

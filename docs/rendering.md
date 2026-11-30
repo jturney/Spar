@@ -44,6 +44,10 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | a `Menu`'s menu | `div`, right after the button | `spar-menu` | `role="menu"`, `popover="auto"` | none |
 | a `Menu`'s command | `button`, holding a title and a `span.spar-menu-shortcut` when the command has one | `spar-menu-item` | `type="button"`, `role="menuitem"`, or `role="menuitemcheckbox"` and `aria-checked` for a `Toggle`; `aria-disabled="true"` when disabled | `click` runs it, only while it's available |
 | a `Menu`'s `Divider` | `div` | `spar-menu-separator` | `role="separator"` | none |
+| `Picker`, menu style | `div`, `display: contents`, holding a button and then a menu, as a `Menu` does | `spar-menu-anchor` | none | none |
+| a menu `Picker`'s button | `button`, holding a `span.spar-picker-label` that holds the current title (`span.spar-picker-value`, or `span.spar-picker-placeholder` with nothing chosen) and, up to 50 options, one `span.spar-picker-sizer[aria-hidden]` per option title and the placeholder, stacked in one grid cell so the button is as wide as the widest | `spar-picker-button`, plus `spar-picker-wide` above 50 options | `type="button"`, `aria-haspopup="menu"`, `aria-expanded`, which the renderer keeps, `aria-label` "title: current title"; `disabled` under `.disabled(true)` | none; the renderer opens the menu |
+| a menu `Picker`'s menu | `div`, right after the button, as a `Menu`'s | `spar-menu` | `role="menu"`, `popover="auto"` | none |
+| a menu `Picker`'s option | `button`, holding the title | `spar-menu-item` | `type="button"`, `role="menuitemradio"`, `aria-checked`; `aria-disabled="true"` for a disabled option, or every option under `.disabled(true)`; with a `clearTitle`, a first item for `nil` | `click` writes the binding, only while the option is available |
 | `TextField` | `input` | `spar-textfield` | `type="text"`, `autocomplete` from its content type (`off` by default), and the prompt as both `placeholder` and `aria-label`, so the field keeps its accessible name once text is typed; the value is sent with `setInputValue` | `input` writes the binding |
 | `SecureField` | `input` | `spar-textfield spar-securefield` | `type="password"`, the prompt as `placeholder` and `aria-label`, `autocomplete` from its content type (`current-password` by default), and `spellcheck="false"`, `autocapitalize="off"` and `autocorrect="off"`; the runtime sends `setInputValue` only with the empty string, to clear it | `input` writes the binding |
 | `TextEditor` | `textarea` | `spar-texteditor spar-textfield` | `rows` (the fewest lines), the prompt as both `placeholder` and `aria-label`, and the styles `--spar-editor-min-lines` and `--spar-editor-max-lines`; the value is sent with `setInputValue` | `input` writes the binding |
@@ -67,6 +71,7 @@ The frame alignment classes are `top-leading`, `top`, `top-trailing`, `leading`,
 A control inside `.disabled(true)` gets the `disabled` attribute, and Swift also ignores any event that arrives for it; disabling anywhere above a control disables it, and `.disabled(false)` below can't undo that.
 `.keyboardShortcut` on a button is both a page shortcut (see "Keyboard shortcuts" below) and, in a menu, the command's key equivalent.
 A `Menu`'s content is commands, read as a menu bar reads them: buttons, toggles and dividers, through any structure.
+A `Picker`'s menu is made from its options, not read from views, so it holds a choice item (`menuitemradio`) where a `Menu` holds commands.
 An available command's shortcut is a page shortcut while the menu is on screen, and the item shows it after its title: `⇧⌘D` on Apple's platforms and `Ctrl+Shift+D` elsewhere.
 `.disabled(true)` on a `Menu` greys out every command in it.
 `.searchable(text:placement:prompt:debounce:onSubmit:)` makes the modified view a `VStack` of a `SearchField` and the view, so the field is its first row.
@@ -116,8 +121,9 @@ No op is new: this is runtime-internal.
 | `.accessibilityHidden(_:)` | `aria-hidden="true"`; a warning on an element that takes focus. `false` sends nothing |
 
 Some built-in modifiers change what a control is rather than how it looks, so a class cannot carry them.
-`.toggleStyle(_:)` and `.progressViewStyle(_:)` pass their style down the graph's context, like `.disabled`, and the nearest one wins.
-`Toggle` and `ProgressView` read it when they render, and a change re-renders them; a `Toggle` inside a `Menu` is always a menu item.
+`.toggleStyle(_:)`, `.progressViewStyle(_:)` and `.pickerStyle(_:)` pass their style down the graph's context, like `.disabled`, and the nearest one wins.
+`Toggle`, `ProgressView` and `Picker` read it when they render, and a change re-renders them; a `Toggle` inside a `Menu` is always a menu item.
+A `Picker`'s style changes its element's structure and role, so changing it remounts the picker.
 A slider's value travels as the decimal text of its `Value`, read with `NumericTextConvertible` (`Int`, the other standard integers, `Double`, `Float` and `Decimal`), so a `Decimal` never passes through a `Double`.
 `Decimal` does not conform to `LosslessStringConvertible` in Foundation or in Wasm's FoundationEssentials, which is why that protocol exists.
 The runtime brings what the page reports into the range and onto the step's grid before it reaches the binding, answers with `setInputValue` if the binding then holds something other than what the page showed, and warns, without quoting the text, about text that is not a number.
@@ -153,6 +159,19 @@ There is no `.if { }` helper: its two branches would be different views, so swit
   When it turns off, the content's elements are moved out before the body is removed.
   A body without a placeholder unmounts the content, and a second placeholder mounts a new copy.
   The modifier's own `@State` is kept while it is off; views inside the body, other than the content, start fresh each time it turns on.
+
+## Where controls differ from SwiftUI
+
+Some of SwiftUI's quirks are not carried over, because they compile, run and quietly do the wrong thing.
+Each deliberate difference is a row here.
+
+| SwiftUI quirk | Spar |
+| --- | --- |
+| A `Picker`'s selection is matched against each option's `.tag`, whose type must equal the selection's type; a mismatch (a `String?` binding against `.tag("a")`) selects nothing and says nothing | The options are data of the selection's own type, `Picker(_:selection:options:option:)`, and there are no tags. Selection and options share one `Value`, so a mismatch does not compile. A selection that is not among the options, which types cannot rule out, shows the placeholder with nothing checked and is reported |
+
+A `Picker` has a `PickerOption` per value, a title and an enabled flag, rather than a view: the menu style can show only text, and a typed title makes dropping anything else impossible.
+It draws no title; the title is its accessible name, as a `TextField`'s prompt is.
+`.pickerStyle(.automatic)` is `.menu`; there is no switching by size.
 
 ## Updates
 
@@ -201,6 +220,8 @@ Primitives' own reads count too; a `Toggle` bound to a parent's state depends on
 `Runtime` and `HeadlessHost` take a `RuntimeDiagnostics`.
 `.development`, the default in debug builds, runs checks for mistakes that compile and run but quietly lose state; `.off`, the default in release builds, skips them.
 Warnings about errors that did happen, such as duplicate `ForEach` ids or a write during `body`, are reported either way.
+
+A `Picker` whose selection is not one of its options, or that has duplicate options, is reported once, in release builds too, naming its title and its option count and never the value, since a value can be data; duplicates show the first of each.
 
 The development checks look for unstable identity, and report each `ForEach` once:
 

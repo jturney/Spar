@@ -8,6 +8,8 @@ package struct MenuItemDescription {
         case action(@MainActor () -> Void)
         /// A command with a checkmark; performing it flips the binding.
         case toggle(Binding<Bool>)
+        /// A choice among several, checked while it is the current one; performing it chooses it.
+        case choice(isSelected: Bool, perform: @MainActor () -> Void)
         /// A separator.
         case separator
     }
@@ -29,10 +31,11 @@ package struct MenuItemDescription {
 
     /// Whether the item shows a checkmark.
     package var isOn: Bool {
-        if case .toggle(let binding) = kind {
-            return binding.wrappedValue
+        switch kind {
+        case .toggle(let binding): return binding.wrappedValue
+        case .choice(let isSelected, _): return isSelected
+        case .action, .separator: return false
         }
-        return false
     }
 }
 

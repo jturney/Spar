@@ -140,6 +140,8 @@
                 perform = action
             case .toggle(let binding):
                 perform = { binding.wrappedValue.toggle() }
+            case .choice(_, let choose):
+                perform = choose
             }
             let action = MenuAction(perform)
             actions.append(action)

@@ -126,6 +126,11 @@ function placeAt(anchor, size, view) {
   const top = below + size.height <= view.height || anchor.top < size.height ? below : anchor.top - size.height;
   return { left, top: Math.max(0, top) };
 }
+function fitHeight(anchor, height, view, margin) {
+  const below = view.height - anchor.bottom - margin;
+  const above = anchor.top - margin;
+  return height <= below || height <= above ? height : Math.max(0, Math.min(height, Math.max(below, above)));
+}
 function placeFixed(element, anchor, view) {
   element.style.position = "fixed";
   element.style.margin = "0";
@@ -136,7 +141,9 @@ function placeFixed(element, anchor, view) {
 
 // src/menus.ts
 var MENU_BUTTON = 'button[aria-haspopup="menu"]';
-var ITEM = '[role="menuitem"], [role="menuitemcheckbox"]';
+var ITEM = '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]';
+var CHECKED_CHOICE = '[role="menuitemradio"][aria-checked="true"]';
+var EDGE_MARGIN = 8;
 function menuOf(button) {
   const next = button.nextElementSibling;
   return next?.getAttribute("role") === "menu" ? next : null;
@@ -234,7 +241,15 @@ var Menus = class {
       menu.tabIndex = -1;
     }
     menu.showPopover?.();
-    placeFixed(menu, owner.getBoundingClientRect(), this.viewSize());
+    const view = this.viewSize();
+    const anchor = owner.getBoundingClientRect();
+    menu.style.minWidth = `max(var(--spar-menu-min-width), ${anchor.right - anchor.left}px)`;
+    menu.style.maxHeight = `min(var(--spar-menu-max-height), ${Math.max(0, view.height - 2 * EDGE_MARGIN)}px)`;
+    const room = fitHeight(anchor, menu.getBoundingClientRect().height, view, EDGE_MARGIN);
+    if (room < menu.getBoundingClientRect().height) {
+      menu.style.maxHeight = `${room}px`;
+    }
+    placeFixed(menu, anchor, view);
     if (focus === "none") {
       menu.focus({ preventScroll: true });
     } else {
@@ -273,9 +288,11 @@ var Menus = class {
       }
     }
   }
+  /** Focuses the first or last available item; opening at "first" prefers a checked choice. */
   focusItem(menu, which) {
     const items = enabledItems(menu);
-    (which === "first" ? items[0] : items.at(-1))?.focus();
+    const checked = items.find((item) => item.matches(CHECKED_CHOICE));
+    (which === "first" ? checked ?? items[0] : items.at(-1))?.focus();
   }
   /** Chooses an item: the menu closes, the focus goes back where it was, and Swift hears a click. */
   choose(item) {

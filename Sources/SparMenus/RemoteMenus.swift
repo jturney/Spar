@@ -237,6 +237,8 @@ package final class RemoteMenus {
                 actions.append(action)
             case .toggle(let binding):
                 actions.append { binding.wrappedValue.toggle() }
+            case .choice(_, let perform):
+                actions.append(perform)
             }
             return .command(
                 id: String(actions.count - 1), title: description.title,

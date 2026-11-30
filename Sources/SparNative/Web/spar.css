@@ -109,6 +109,7 @@
   --spar-menubar-height: 28px;
   --spar-menu-item-height: 28px;
   --spar-menu-min-width: 200px;
+  --spar-menu-max-height: 320px;
   --spar-popover-offset: 8px;
   --spar-tooltip-max-width: 280px;
   --spar-switch-width: 36px;
@@ -118,6 +119,7 @@
   --spar-search-width: 220px;
   --spar-slider-track-height: 4px;
   --spar-slider-thumb-size: 16px;
+  --spar-chevron-size: 8px;
   --spar-progress-thickness: 6px;
   --spar-progress-circle-size: 24px;
   --spar-progress-cycle: 1.2s;
@@ -1168,6 +1170,62 @@
     animation: none;
   }
 }
+.spar-picker-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spar-space-3);
+  box-sizing: border-box;
+  min-height: var(--spar-control-height);
+  margin: 0;
+  padding: 0 var(--spar-control-padding);
+  border: var(--spar-border-width) solid var(--spar-color-border-field);
+  border-radius: var(--spar-radius-md);
+  background-color: var(--spar-color-field);
+  color: var(--spar-color-text);
+  font: inherit;
+  text-align: start;
+  cursor: default;
+  user-select: none;
+}
+.spar-picker-button::after {
+  content: "";
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: var(--spar-chevron-size);
+  height: var(--spar-chevron-size);
+  border-inline-end: calc(var(--spar-border-width) * 2) solid var(--spar-color-text-secondary);
+  border-block-end: calc(var(--spar-border-width) * 2) solid var(--spar-color-text-secondary);
+  transform: translateY(-25%) rotate(45deg);
+}
+.spar-picker-button:focus-visible {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-offset);
+}
+.spar-picker-button:disabled {
+  background-color: var(--spar-color-control);
+  color: var(--spar-color-text-secondary);
+}
+.spar-picker-label {
+  display: inline-grid;
+}
+.spar-picker-label > * {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+.spar-picker-sizer {
+  visibility: hidden;
+}
+.spar-picker-placeholder {
+  color: var(--spar-color-text-placeholder);
+}
+.spar-picker-button:disabled .spar-picker-placeholder {
+  color: var(--spar-color-text-secondary);
+}
+.spar-picker-wide {
+  min-width: var(--spar-field-min-width);
+}
 .spar-textfield {
   appearance: none;
   box-sizing: border-box;
@@ -1756,6 +1814,8 @@ spar-devtools-inspector {
   box-shadow: var(--spar-shadow-2);
   color: var(--spar-color-text);
   font: inherit;
+  max-height: var(--spar-menu-max-height);
+  overflow-y: auto;
 }
 .spar-menu:focus {
   outline: none;

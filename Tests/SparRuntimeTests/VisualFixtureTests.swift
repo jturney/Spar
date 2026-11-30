@@ -136,6 +136,61 @@ private struct TogglesFixture: View {
     }
 }
 
+private enum FixturePlan: String, CaseIterable, Hashable {
+    case free, team, business, legacy
+
+    var title: String { rawValue.capitalized }
+}
+
+/// Pickers in the menu style: closed, empty, disabled, in each control size, and with a long list.
+private struct PickersFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Menu").font(.headline)
+            HStack(spacing: 16) {
+                Picker(
+                    "Plan", selection: .constant(FixturePlan.team), options: FixturePlan.allCases
+                ) {
+                    PickerOption($0.title, isEnabled: $0 != .legacy)
+                }
+                Picker(
+                    "Owner", selection: .constant(FixturePlan?.none), options: FixturePlan.allCases,
+                    placeholder: "Choose an owner", clearTitle: "No owner"
+                ) { PickerOption($0.title) }
+                Picker(
+                    "Locked", selection: .constant(FixturePlan.free), options: FixturePlan.allCases
+                ) {
+                    PickerOption($0.title)
+                }.disabled(true)
+            }
+            Text("Sizes").font(.headline)
+            HStack(spacing: 16) {
+                Picker(
+                    "Small", selection: .constant(FixturePlan.free), options: FixturePlan.allCases
+                ) {
+                    PickerOption($0.title)
+                }.controlSize(.small)
+                Picker(
+                    "Regular", selection: .constant(FixturePlan.free), options: FixturePlan.allCases
+                ) {
+                    PickerOption($0.title)
+                }
+                Picker(
+                    "Large", selection: .constant(FixturePlan.free), options: FixturePlan.allCases
+                ) {
+                    PickerOption($0.title)
+                }.controlSize(.large)
+            }
+            Text("Long list").font(.headline)
+            Picker("Number", selection: .constant(120), options: Array(0..<200)) {
+                PickerOption("Item \($0)")
+            }
+        }
+        .padding()
+        .frame(width: 520, alignment: .leading)
+    }
+}
+
 /// Steppers and progress views.
 private struct InputsFixture: View {
     var body: some View {
@@ -701,6 +756,7 @@ private struct ScrollToFixture: View {
         case "texteditors": TextEditorsFixture()
         case "securefields": SecureFieldsFixture()
         case "searchfields": SearchFieldsFixture()
+        case "pickers": PickersFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
         case "scroll", "scroll-grown": ScrollFixture()
@@ -718,7 +774,7 @@ private struct ScrollToFixture: View {
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
-        "scroll-to", "scroll-to-call", "images",
+        "scroll-to", "scroll-to-call", "images", "pickers",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }

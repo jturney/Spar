@@ -5,17 +5,23 @@
  *
  * - A menu is an element with `role="menu"` and the `popover` attribute, right after its button,
  *   a `button` with `aria-haspopup="menu"`.
- * - Its items have `role="menuitem"` or `role="menuitemcheckbox"`; `aria-disabled="true"` makes
- *   one unavailable.
+ * - Its items have `role="menuitem"`, `role="menuitemcheckbox"` or `role="menuitemradio"`;
+ *   `aria-disabled="true"` makes one unavailable. A menu with a checked `menuitemradio` opens
+ *   with the focus on it, and a menu taller than the window, or than `--spar-menu-max-height`,
+ *   scrolls.
  * - A `role="menubar"` element holds menu buttons. Its `aria-keyshortcuts` may name `F10` and
  *   `Alt`, which move the focus into it, and each button's may name an `Alt+letter` that opens
  *   its menu.
  */
 
-import { placeFixed } from "./placement.ts";
+import { fitHeight, placeFixed } from "./placement.ts";
 
 const MENU_BUTTON = 'button[aria-haspopup="menu"]';
-const ITEM = '[role="menuitem"], [role="menuitemcheckbox"]';
+const ITEM = '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]';
+const CHECKED_CHOICE = '[role="menuitemradio"][aria-checked="true"]';
+
+/** The space a menu keeps from the window's edges when it is lowered to fit. */
+const EDGE_MARGIN = 8;
 
 type PopoverElement = HTMLElement & { showPopover?: () => void; hidePopover?: () => void };
 
@@ -138,7 +144,18 @@ export class Menus {
       menu.tabIndex = -1;
     }
     menu.showPopover?.();
-    placeFixed(menu, owner.getBoundingClientRect(), this.viewSize());
+    const view = this.viewSize();
+    const anchor = owner.getBoundingClientRect();
+    // A menu is at least as wide as its owner.
+    menu.style.minWidth = `max(var(--spar-menu-min-width), ${anchor.right - anchor.left}px)`;
+    // A menu scrolls rather than run past the window: it is never taller than the window, and
+    // when it fits neither below the owner nor above, it takes the room of the larger side.
+    menu.style.maxHeight = `min(var(--spar-menu-max-height), ${Math.max(0, view.height - 2 * EDGE_MARGIN)}px)`;
+    const room = fitHeight(anchor, menu.getBoundingClientRect().height, view, EDGE_MARGIN);
+    if (room < menu.getBoundingClientRect().height) {
+      menu.style.maxHeight = `${room}px`;
+    }
+    placeFixed(menu, anchor, view);
     if (focus === "none") {
       menu.focus({ preventScroll: true });
     } else {
@@ -180,9 +197,11 @@ export class Menus {
     }
   }
 
+  /** Focuses the first or last available item; opening at "first" prefers a checked choice. */
   private focusItem(menu: Element, which: "first" | "last"): void {
     const items = enabledItems(menu);
-    (which === "first" ? items[0] : items.at(-1))?.focus();
+    const checked = items.find((item) => item.matches(CHECKED_CHOICE));
+    (which === "first" ? (checked ?? items[0]) : items.at(-1))?.focus();
   }
 
   /** Chooses an item: the menu closes, the focus goes back where it was, and Swift hears a click. */

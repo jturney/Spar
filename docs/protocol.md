@@ -212,12 +212,14 @@ An Escape that ends an input method's composition stays with the field.
 A menu stays open or closed in the page alone: no op opens it and no message reports it.
 
 - A menu is an element with `role="menu"` and the `popover` attribute (`auto`), right after its button, a `button` with `aria-haspopup="menu"`.
-- Its items have `role="menuitem"`, or `role="menuitemcheckbox"` with `aria-checked`; `aria-disabled="true"` makes an item unavailable.
+- Its items have `role="menuitem"`, or `role="menuitemcheckbox"` or `role="menuitemradio"` with `aria-checked`; `aria-disabled="true"` makes an item unavailable.
   The renderer skips an unavailable item and stops a click on it before any listener, so Swift never hears it.
-- A click, Enter, Space or Down on the button opens the menu below the button (above it when there's no room below), sets the button's `aria-expanded` to `true`, and focuses the first available item; Up opens it at the last.
+- A click, Enter, Space or Down on the button opens the menu below the button (above it when there's no room below), sets the button's `aria-expanded` to `true`, and focuses the first available item, or the checked `menuitemradio` when there is an available one; Up opens it at the last.
 - In an open menu, Down, Up, Home and End move between available items, wrapping around, and a letter moves to the next item whose text starts with it.
   Enter or Space chooses the focused item.
 - Choosing an item closes the menu, moves the focus, and then sends the item's `click`: to the menu's button, or, in a menu bar, to what had the focus before the bar, so that a command such as Copy acts where the user was.
+- A menu is at least as wide as its button, and at most `--spar-menu-max-height` tall and never taller than the window; where it fits neither below the button nor above, it takes the room of the larger side.
+  A menu taller than that scrolls, and the focused item is scrolled into view.
 - Escape closes the menu and focuses its button; Tab closes it and moves on; a click outside closes it, as an `auto` popover does.
 - A `role="menubar"` element holds menu buttons.
   Left and Right move between them, and in an open menu they open the next menu instead; Home and End go to the first and last.
@@ -459,7 +461,7 @@ v2 stays open through phase 2, collecting that phase's additions, and is frozen 
 **v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`), and the file calls on an app's root.
 It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.
 
-**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), and the alignment string of `scrollIntoView` (see "`call`").
+**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), the alignment string of `scrollIntoView` (see "`call`"), and menus that hold a choice (`menuitemradio`, opening at the checked item, and a scrolling height).
 A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; one that lacks the search field behavior would send every keystroke, never send `spar-submit`, and leave the clear button to do nothing; a v4 renderer says it has them by speaking v4.
 It only adds to v3, so a v4 renderer reads v2 and v3 frames too, and says `"protocol":[2,4]` in its `hello`: an extension built for v2 or v3 still runs in a v4 app, and a v4 runtime accepts any `hello` whose range includes 4.
 Frames are written as v4 and the ops and values are unchanged; a renderer that speaks only v3 refuses them by their version byte.

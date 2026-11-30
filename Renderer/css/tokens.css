@@ -134,6 +134,8 @@
   --spar-menubar-height: 28px;
   --spar-menu-item-height: 28px;
   --spar-menu-min-width: 200px;
+  /* A menu taller than this scrolls; the renderer lowers it to fit the window. */
+  --spar-menu-max-height: 320px;
   --spar-popover-offset: 8px;
   --spar-tooltip-max-width: 280px;
   --spar-switch-width: 36px;
@@ -143,6 +145,7 @@
   --spar-search-width: 220px;
   --spar-slider-track-height: 4px;
   --spar-slider-thumb-size: 16px;
+  --spar-chevron-size: 8px;
   --spar-progress-thickness: 6px;
   --spar-progress-circle-size: 24px;
   --spar-progress-cycle: 1.2s;

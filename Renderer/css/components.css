@@ -862,6 +862,77 @@
   }
 }
 
+/* Picker, in the menu style: a field-like button that opens the shared menu. */
+.spar-picker-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spar-space-3);
+  box-sizing: border-box;
+  min-height: var(--spar-control-height);
+  margin: 0;
+  padding: 0 var(--spar-control-padding);
+  border: var(--spar-border-width) solid var(--spar-color-border-field);
+  border-radius: var(--spar-radius-md);
+  background-color: var(--spar-color-field);
+  color: var(--spar-color-text);
+  font: inherit;
+  text-align: start;
+  cursor: default;
+  user-select: none;
+}
+
+/* The chevron is a square's two edges, turned. */
+.spar-picker-button::after {
+  content: "";
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: var(--spar-chevron-size);
+  height: var(--spar-chevron-size);
+  border-inline-end: calc(var(--spar-border-width) * 2) solid var(--spar-color-text-secondary);
+  border-block-end: calc(var(--spar-border-width) * 2) solid var(--spar-color-text-secondary);
+  transform: translateY(-25%) rotate(45deg);
+}
+
+.spar-picker-button:focus-visible {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-offset);
+}
+
+.spar-picker-button:disabled {
+  background-color: var(--spar-color-control);
+  color: var(--spar-color-text-secondary);
+}
+
+/* The value and an invisible copy of every title share one cell, so the button is as wide as
+   the widest title and choosing does not move what is beside it. */
+.spar-picker-label {
+  display: inline-grid;
+}
+
+.spar-picker-label > * {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+
+.spar-picker-sizer {
+  visibility: hidden;
+}
+
+.spar-picker-placeholder {
+  color: var(--spar-color-text-placeholder);
+}
+
+.spar-picker-button:disabled .spar-picker-placeholder {
+  color: var(--spar-color-text-secondary);
+}
+
+/* Too many options to size the button by each of them. */
+.spar-picker-wide {
+  min-width: var(--spar-field-min-width);
+}
+
 /* Text field. */
 .spar-textfield {
   appearance: none;
@@ -1608,6 +1679,9 @@ spar-devtools-inspector {
   box-shadow: var(--spar-shadow-2);
   color: var(--spar-color-text);
   font: inherit;
+  /* A long list scrolls; the renderer lowers the maximum to fit the window. */
+  max-height: var(--spar-menu-max-height);
+  overflow-y: auto;
 }
 
 .spar-menu:focus {
