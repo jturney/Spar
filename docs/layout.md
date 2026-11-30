@@ -151,6 +151,13 @@ A `Grid` lines up the cells of its `GridRow`s in columns.
   This is the one place a layout rule uses a margin; the layout fixture `section-adds-space-above-the-next-section` covers it.
   The sections must be adjacent elements: another view between them leaves each without the margin.
 
+## List
+
+- A list fills the width it is offered and is as tall as its rows, so it has no scroller of its own: in a split view's sidebar the column scrolls it, and elsewhere the page or a `ScrollView` does.
+  It is `fixed` horizontally, so what its rows hold never changes how a stack counts it.
+- A row is a line of its views, at least `--spar-list-row-height` (32 px) tall; it takes the layout of an `HStack`, so a `Spacer` in it pushes the views after it to the trailing edge.
+- Inside a split view's sidebar, `.automatic` is the sidebar style (a CSS descendant selector, not the environment); anywhere else it is plain.
+
 ## Spacer
 
 - In a stack, a `Spacer` is at least its minimum length along the stack's line: `minLength`, or 8 px (`--spar-space-2`) when it's `nil`.

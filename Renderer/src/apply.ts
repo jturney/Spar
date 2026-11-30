@@ -14,6 +14,7 @@ import { SearchFields } from "./searchfields.ts";
 import { Sliders } from "./sliders.ts";
 import { TextEditors } from "./texteditors.ts";
 import { Popovers } from "./popovers.ts";
+import { Lists } from "./lists.ts";
 import { ContextMenus } from "./contextmenus.ts";
 import { RadioGroups } from "./radiogroups.ts";
 import { Toolbars } from "./toolbars.ts";
@@ -217,6 +218,8 @@ export class Session {
   private readonly tooltips: Tooltips;
   /** Opens, places and dismisses the popovers in this session's root. */
   private readonly popovers: Popovers;
+  /** The keyboard, focus and clicks of the selectable lists in this session's root. */
+  private readonly lists: Lists;
   /** Titles the texts a line limit cut with their full text. */
   private readonly clippedText: ClippedText;
   /** The files the app opens and saves through the page, made when it first asks. */
@@ -260,6 +263,7 @@ export class Session {
     this.toolbars = new Toolbars(root);
     this.tooltips = new Tooltips(root);
     this.popovers = new Popovers(root);
+    this.lists = new Lists(root);
     this.clippedText = new ClippedText(this.document);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
     // return the focus; the clicked element stands in.
@@ -310,6 +314,7 @@ export class Session {
     this.toolbars.close();
     this.tooltips.close();
     this.popovers.close();
+    this.lists.close();
     this.clippedText.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;

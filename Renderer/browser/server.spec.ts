@@ -66,7 +66,7 @@ test("Workspace on a server: what the user does while the connection is down hap
   const problems = await openExample(page, "Workspace", "Choose a station");
   const search = page.locator(".spar-split-sidebar").getByRole("textbox", { name: "Search stations" });
   await search.fill("gap");
-  await expect(page.locator(".spar-split-sidebar").getByRole("button")).toHaveText(["Basalt Gap"]);
+  await expect(page.locator(".spar-split-sidebar").getByRole("option")).toHaveText(["Basalt Gap"]);
 
   await line.cut();
   await expect(reconnecting(page)).toBeVisible();
@@ -78,7 +78,7 @@ test("Workspace on a server: what the user does while the connection is down hap
   await expect(reconnecting(page)).toBeHidden();
   // The session kept its state: the search is as the user left it.
   await expect(search).toHaveValue("gap");
-  await expect(page.locator(".spar-split-sidebar").getByRole("button")).toHaveText(["Basalt Gap"]);
+  await expect(page.locator(".spar-split-sidebar").getByRole("option")).toHaveText(["Basalt Gap"]);
   expect(problems).toEqual([]);
 });
 
@@ -103,7 +103,7 @@ test("Workspace on a server: a page that comes back after its session ended star
   const problems = await openExample(page, "Workspace", "Choose a station");
   const search = page.locator(".spar-split-sidebar").getByRole("textbox", { name: "Search stations" });
   await search.fill("gap");
-  await expect(page.locator(".spar-split-sidebar").getByRole("button")).toHaveText(["Basalt Gap"]);
+  await expect(page.locator(".spar-split-sidebar").getByRole("option")).toHaveText(["Basalt Gap"]);
 
   await line.cut();
   // Longer than the server's reconnect window of 6 seconds.
@@ -111,7 +111,7 @@ test("Workspace on a server: a page that comes back after its session ended star
   line.restore();
 
   // The page reloads into a new session, whose search is empty.
-  await expect(page.locator(".spar-split-sidebar").getByRole("button")).toHaveCount(12, backAgain);
+  await expect(page.locator(".spar-split-sidebar").getByRole("option")).toHaveCount(12, backAgain);
   await expect(search).toHaveValue("");
   await expect(reconnecting(page)).toBeHidden();
   expect(problems).toEqual([]);

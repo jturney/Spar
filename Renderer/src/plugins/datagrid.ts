@@ -9,6 +9,7 @@
  * into selection events for Swift. `docs/datagrid.md` describes the grid.
  */
 import { SparElement } from "../plugin.ts";
+import { clickMode, holdTextSelection, moveMode, requestSelect, spaceMode, type SelectMode } from "../selection.ts";
 
 const CELL = '[role="gridcell"], [role="columnheader"]';
 
@@ -35,12 +36,9 @@ class Table extends SparElement {
     this.addEventListener("click", (event) => this.onClick(event));
     // Shift-click extends the row selection; without this it would also select the text
     // between the two clicks. The cell still takes the focus.
-    this.addEventListener("mousedown", (event) => {
-      if (event.shiftKey) {
-        event.preventDefault();
-        (event.target as Element | null)?.closest?.<HTMLElement>(CELL)?.focus({ preventScroll: true });
-      }
-    });
+    this.addEventListener("mousedown", (event) =>
+      holdTextSelection(event, (event.target as Element | null)?.closest?.<HTMLElement>(CELL)),
+    );
     this.addEventListener("focusin", (event) => this.onFocus(event));
     this.addEventListener("pointerover", (event) => this.showFullText(event));
     this.observer = new MutationObserver(() => {
@@ -291,7 +289,7 @@ class Table extends SparElement {
           (cell as HTMLElement).click();
         } else if (event.key === " " && rowElement !== null) {
           event.preventDefault();
-          this.select(rowElement, this.isMultiselectable() ? "toggle" : "replace");
+          this.select(rowElement, spaceMode(this.isMultiselectable()));
         }
         return;
       default:
@@ -304,7 +302,7 @@ class Table extends SparElement {
     this.focusCell(row, column);
     // Moving to another row selects it: alone with single selection, or extending with Shift.
     if (movedRow && row >= 2) {
-      const mode = this.isMultiselectable() ? (event.shiftKey ? "extend" : undefined) : "replace";
+      const mode = moveMode(event.shiftKey, this.isMultiselectable());
       if (mode !== undefined) {
         this.whenRendered(row, (target) => this.select(target, mode));
       }
@@ -334,10 +332,8 @@ class Table extends SparElement {
   }
 
   /** Asks Swift to select a row: `replace`, `toggle`, or `extend` from the last row selected. */
-  private select(row: Element, mode: string): void {
-    if (row.hasAttribute("aria-selected")) {
-      row.dispatchEvent(new CustomEvent("spar-select", { detail: mode }));
-    }
+  private select(row: Element, mode: SelectMode): void {
+    requestSelect(row, mode);
   }
 
   private onClick(event: MouseEvent): void {
@@ -345,8 +341,7 @@ class Table extends SparElement {
     if (row === null || row === undefined || row.hasAttribute("header")) {
       return;
     }
-    const mode = event.metaKey || event.ctrlKey ? "toggle" : event.shiftKey ? "extend" : "replace";
-    this.select(row, this.isMultiselectable() ? mode : "replace");
+    this.select(row, clickMode(event, this.isMultiselectable()));
   }
 }
 

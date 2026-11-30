@@ -12,6 +12,31 @@ var SparElement = class extends HTMLElement {
   }
 };
 
+// src/selection.ts
+function clickMode(event, multiple) {
+  if (!multiple) {
+    return "replace";
+  }
+  return event.metaKey || event.ctrlKey ? "toggle" : event.shiftKey ? "extend" : "replace";
+}
+function moveMode(shift, multiple) {
+  return multiple ? shift ? "extend" : void 0 : "replace";
+}
+function spaceMode(multiple) {
+  return multiple ? "toggle" : "replace";
+}
+function requestSelect(row, mode) {
+  if (row.hasAttribute("aria-selected")) {
+    row.dispatchEvent(new CustomEvent("spar-select", { detail: mode }));
+  }
+}
+function holdTextSelection(event, row) {
+  if (event.shiftKey) {
+    event.preventDefault();
+    row?.focus({ preventScroll: true });
+  }
+}
+
 // src/plugins/datagrid.ts
 var CELL = '[role="gridcell"], [role="columnheader"]';
 function numberAttribute(element, name, fallback = 0) {
@@ -33,12 +58,10 @@ var Table = class extends SparElement {
     this.addEventListener("scroll", () => this.scheduleCheck(), { passive: true });
     this.addEventListener("keydown", (event) => this.onKey(event));
     this.addEventListener("click", (event) => this.onClick(event));
-    this.addEventListener("mousedown", (event) => {
-      if (event.shiftKey) {
-        event.preventDefault();
-        event.target?.closest?.(CELL)?.focus({ preventScroll: true });
-      }
-    });
+    this.addEventListener(
+      "mousedown",
+      (event) => holdTextSelection(event, event.target?.closest?.(CELL))
+    );
     this.addEventListener("focusin", (event) => this.onFocus(event));
     this.addEventListener("pointerover", (event) => this.showFullText(event));
     this.observer = new MutationObserver(() => {
@@ -276,7 +299,7 @@ var Table = class extends SparElement {
           cell.click();
         } else if (event.key === " " && rowElement !== null) {
           event.preventDefault();
-          this.select(rowElement, this.isMultiselectable() ? "toggle" : "replace");
+          this.select(rowElement, spaceMode(this.isMultiselectable()));
         }
         return;
       default:
@@ -288,7 +311,7 @@ var Table = class extends SparElement {
     const movedRow = row !== numberAttribute(rowElement ?? cell, "aria-rowindex");
     this.focusCell(row, column);
     if (movedRow && row >= 2) {
-      const mode = this.isMultiselectable() ? event.shiftKey ? "extend" : void 0 : "replace";
+      const mode = moveMode(event.shiftKey, this.isMultiselectable());
       if (mode !== void 0) {
         this.whenRendered(row, (target) => this.select(target, mode));
       }
@@ -315,17 +338,14 @@ var Table = class extends SparElement {
   }
   /** Asks Swift to select a row: `replace`, `toggle`, or `extend` from the last row selected. */
   select(row, mode) {
-    if (row.hasAttribute("aria-selected")) {
-      row.dispatchEvent(new CustomEvent("spar-select", { detail: mode }));
-    }
+    requestSelect(row, mode);
   }
   onClick(event) {
     const row = event.target?.closest?.('[role="row"]');
     if (row === null || row === void 0 || row.hasAttribute("header")) {
       return;
     }
-    const mode = event.metaKey || event.ctrlKey ? "toggle" : event.shiftKey ? "extend" : "replace";
-    this.select(row, this.isMultiselectable() ? mode : "replace");
+    this.select(row, clickMode(event, this.isMultiselectable()));
   }
 };
 var Body = class extends SparElement {

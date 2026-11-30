@@ -86,55 +86,16 @@ struct TableGrid<Row: Identifiable>: View {
         let selection = selection
         let rows = rows
         let anchor = $anchor
-        return RowElement(
-            index: index + 2, isHeader: false,
-            selected: {
-                if case .none = selection { return nil }
-                return selection.contains(id)
-            }(),
-            onSelect: {
-                if case .none = selection { return nil }
-                return { mode in
-                    Self.select(id, mode: mode, in: rows, selection: selection, anchor: anchor)
-                }
-            }(),
-            content: RowCells(row: row, columns: columns))
-    }
-
-    /// Applies a click or key on a row: `replace` selects only it, `toggle` adds or removes
-    /// it, and `extend` selects the rows from the anchor to it.
-    static func select(
-        _ id: Row.ID, mode: String, in rows: [Row], selection: TableSelection<Row.ID>,
-        anchor: Binding<Row.ID?>
-    ) {
-        switch selection {
-        case .none:
-            return
-        case .single(let selected):
-            selected.wrappedValue = mode == "toggle" && selected.wrappedValue == id ? nil : id
-        case .multiple(let selected):
-            switch mode {
-            case "toggle":
-                if selected.wrappedValue.contains(id) {
-                    selected.wrappedValue.remove(id)
-                } else {
-                    selected.wrappedValue.insert(id)
-                }
-            case "extend":
-                guard let from = anchor.wrappedValue,
-                    let start = rows.firstIndex(where: { $0.id == from }),
-                    let end = rows.firstIndex(where: { $0.id == id })
-                else {
-                    selected.wrappedValue = [id]
-                    break
-                }
-                selected.wrappedValue = Set(rows[min(start, end)...max(start, end)].map(\.id))
-                return
-            default:
-                selected.wrappedValue = [id]
+        var onSelect: (@MainActor (String) -> Void)?
+        if selection.isSelectable {
+            onSelect = { mode in
+                selection.select(id, mode: mode, in: rows.map(\.id), anchor: anchor)
             }
         }
-        anchor.wrappedValue = id
+        return RowElement(
+            index: index + 2, isHeader: false,
+            selected: selection.isSelectable ? selection.contains(id) : nil,
+            onSelect: onSelect, content: RowCells(row: row, columns: columns))
     }
 
     /// A range the page reported, `first,end`.

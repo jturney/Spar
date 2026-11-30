@@ -116,24 +116,7 @@ public struct Table<Row: Identifiable>: View {
 }
 
 /// How a table's rows are selected.
-@MainActor
-enum TableSelection<ID: Hashable> {
-    case none
-    case single(Binding<ID?>)
-    case multiple(Binding<Set<ID>>)
-
-    func contains(_ id: ID) -> Bool {
-        switch self {
-        case .none: false
-        case .single(let selected): selected.wrappedValue == id
-        case .multiple(let selected): selected.wrappedValue.contains(id)
-        }
-    }
-
-    var isMultiple: Bool {
-        if case .multiple = self { true } else { false }
-    }
-}
+typealias TableSelection<ID: Hashable> = RowSelection<ID>
 
 /// A column of a ``Table``: its title, the view for each row's cell, and how it sorts.
 public struct TableColumn<Row> {

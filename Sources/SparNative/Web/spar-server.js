@@ -1344,14 +1344,332 @@ var Popovers = class {
   }
 };
 
-// src/contextmenus.ts
-var EDITABLE = 'textarea, input:not([type="button"], [type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="submit"], [type="reset"], [type="image"]), [contenteditable]:not([contenteditable="false"])';
-var SWALLOW_MILLISECONDS2 = 500;
+// src/selection.ts
+function clickMode(event, multiple) {
+  if (!multiple) {
+    return "replace";
+  }
+  return event.metaKey || event.ctrlKey ? "toggle" : event.shiftKey ? "extend" : "replace";
+}
+function moveMode(shift, multiple) {
+  return multiple ? shift ? "extend" : void 0 : "replace";
+}
+function spaceMode(multiple) {
+  return multiple ? "toggle" : "replace";
+}
+function requestSelect(row, mode) {
+  if (row.hasAttribute("aria-selected")) {
+    row.dispatchEvent(new CustomEvent("spar-select", { detail: mode }));
+  }
+}
+function holdTextSelection(event, row) {
+  if (event.shiftKey) {
+    event.preventDefault();
+    row?.focus({ preventScroll: true });
+  }
+}
+
+// src/lists.ts
+var LIST = ".spar-list";
+var ROW = ".spar-list-row";
+var TYPE_AHEAD_MILLISECONDS = 700;
+function pageClock3() {
+  return {
+    setTimer: (callback, milliseconds) => setTimeout(callback, milliseconds),
+    clearTimer: (handle) => clearTimeout(handle)
+  };
+}
+function listTarget(key, from, count, page) {
+  if (count <= 0) {
+    return void 0;
+  }
+  let target;
+  switch (key) {
+    case "ArrowUp":
+      target = from - 1;
+      break;
+    case "ArrowDown":
+      target = from + 1;
+      break;
+    case "PageUp":
+      target = from - Math.max(1, page);
+      break;
+    case "PageDown":
+      target = from + Math.max(1, page);
+      break;
+    case "Home":
+      target = 0;
+      break;
+    case "End":
+      target = count - 1;
+      break;
+    default:
+      return void 0;
+  }
+  return Math.min(Math.max(target, 0), count - 1);
+}
+function typeAheadTarget(texts, from, typed) {
+  const prefix = typed.toLowerCase();
+  const count = texts.length;
+  if (prefix === "" || count === 0) {
+    return void 0;
+  }
+  const start = typed.length === 1 ? from + 1 : from;
+  for (let offset = 0; offset < count; offset++) {
+    const index = ((start + offset) % count + count) % count;
+    if ((texts[index] ?? "").trim().toLowerCase().startsWith(prefix)) {
+      return index;
+    }
+  }
+  return void 0;
+}
+function tabStopIndex(selected, active) {
+  if (active >= 0 && active < selected.length) {
+    return active;
+  }
+  const first = selected.indexOf(true);
+  return first >= 0 ? first : 0;
+}
 function isElement5(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
+function isSelectable(list) {
+  return list.getAttribute("role") === "listbox";
+}
+var Lists = class {
+  root;
+  clock;
+  listeners = [];
+  observer;
+  /** The row each list had the focus on last, which takes the Tab stop. */
+  active = /* @__PURE__ */ new WeakMap();
+  /** The letters typed so far, and the timer that forgets them. */
+  typed = "";
+  typedTimer;
+  /** The lists whose rows changed since their tab stops were set. */
+  changed = /* @__PURE__ */ new Set();
+  constructor(root2, clock) {
+    this.root = root2;
+    this.clock = clock ?? pageClock3();
+    this.listen(root2, "keydown", (event) => this.keydown(event));
+    this.listen(root2, "click", (event) => this.clicked(event));
+    this.listen(root2, "mousedown", (event) => this.pressed(event));
+    this.listen(root2, "focusin", (event) => this.focused(event));
+    const Observer = root2.ownerDocument.defaultView?.MutationObserver;
+    if (Observer !== void 0) {
+      this.observer = new Observer((records) => this.mutated(records));
+      this.observer.observe(root2, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-selected"] });
+    }
+  }
+  /** Removes every listener and stops watching, as the session closes. */
+  close() {
+    for (const [target, type, listener] of this.listeners) {
+      target.removeEventListener(type, listener, true);
+    }
+    this.listeners.length = 0;
+    this.observer?.disconnect();
+    this.observer = void 0;
+    if (this.typedTimer !== void 0) {
+      this.clock.clearTimer(this.typedTimer);
+      this.typedTimer = void 0;
+    }
+  }
+  listen(target, type, listener) {
+    target.addEventListener(type, listener, true);
+    this.listeners.push([target, type, listener]);
+  }
+  // MARK: The rows
+  /** The rows of a list, in order, leaving out those of a list inside one of its rows. */
+  rows(list) {
+    return [...list.querySelectorAll(ROW)].filter((row) => row.closest(LIST) === list);
+  }
+  /** The row and list of an event's target, when the list is selectable. */
+  rowOf(target) {
+    if (!isElement5(target)) {
+      return void 0;
+    }
+    const row = target.closest(ROW);
+    const list = row?.closest(LIST);
+    if (row === null || row === void 0 || list === null || list === void 0 || !isSelectable(list)) {
+      return void 0;
+    }
+    return { row, list };
+  }
+  isMultiple(list) {
+    return list.getAttribute("aria-multiselectable") === "true";
+  }
+  // MARK: Tab stops
+  mutated(records) {
+    for (const record2 of records) {
+      const target = record2.target;
+      if (isElement5(target)) {
+        const list = target.closest(LIST);
+        if (list !== null) {
+          this.changed.add(list);
+        }
+      }
+      for (const node of record2.addedNodes) {
+        if (isElement5(node)) {
+          this.scan(node);
+        }
+      }
+    }
+    for (const list of this.changed) {
+      this.updateTabStops(list);
+    }
+    this.changed.clear();
+  }
+  /** Marks the lists in or around a subtree as needing their tab stops set. */
+  scan(node) {
+    const around = node.closest(LIST);
+    if (around !== null) {
+      this.changed.add(around);
+    }
+    for (const list of node.querySelectorAll(LIST)) {
+      this.changed.add(list);
+    }
+  }
+  /** Gives one row of a selectable list the Tab stop and every other row none. */
+  updateTabStops(list) {
+    if (!isSelectable(list)) {
+      return;
+    }
+    const rows = this.rows(list);
+    if (rows.length === 0) {
+      return;
+    }
+    const active = this.active.get(list);
+    const stop = tabStopIndex(
+      rows.map((row) => row.getAttribute("aria-selected") === "true"),
+      active === void 0 ? -1 : rows.indexOf(active)
+    );
+    rows.forEach((row, index) => {
+      const tabIndex = index === stop ? "0" : "-1";
+      if (row.getAttribute("tabindex") !== tabIndex) {
+        row.setAttribute("tabindex", tabIndex);
+      }
+    });
+  }
+  focused(event) {
+    const found = this.rowOf(event.target);
+    if (found === void 0) {
+      return;
+    }
+    this.active.set(found.list, found.row);
+    this.updateTabStops(found.list);
+  }
+  // MARK: Pointer
+  pressed(event) {
+    const found = this.rowOf(event.target);
+    if (found !== void 0 && this.isMultiple(found.list)) {
+      holdTextSelection(event, found.row);
+    }
+  }
+  clicked(event) {
+    const found = this.rowOf(event.target);
+    if (found !== void 0) {
+      requestSelect(found.row, clickMode(event, this.isMultiple(found.list)));
+    }
+  }
+  // MARK: Keyboard
+  keydown(event) {
+    if (event.defaultPrevented || event.altKey) {
+      return;
+    }
+    const found = this.rowOf(event.target);
+    if (found === void 0 || found.row !== event.target) {
+      return;
+    }
+    const { row, list } = found;
+    const multiple = this.isMultiple(list);
+    const control = event.ctrlKey || event.metaKey;
+    if (control && event.key.toLowerCase() === "a") {
+      if (multiple) {
+        event.preventDefault();
+        requestSelect(row, "all");
+      }
+      return;
+    }
+    if (event.key === " " && this.typed === "") {
+      event.preventDefault();
+      requestSelect(row, spaceMode(multiple));
+      return;
+    }
+    const rows = this.rows(list);
+    const from = rows.indexOf(row);
+    if (event.key.length === 1 && !control) {
+      event.preventDefault();
+      this.typeAhead(rows, from, event.key, multiple);
+      return;
+    }
+    const target = listTarget(event.key, from, rows.length, this.page(list, rows));
+    if (target === void 0) {
+      return;
+    }
+    event.preventDefault();
+    this.moveTo(rows, from, target, event.shiftKey, multiple);
+  }
+  /** How many rows a screenful holds, less one so the row at the edge stays in view. */
+  page(list, rows) {
+    const rowHeight = rows[0]?.getBoundingClientRect().height ?? 0;
+    const view = this.scroller(list)?.clientHeight ?? 0;
+    return rowHeight > 0 ? Math.floor(view / rowHeight) - 1 : 1;
+  }
+  /** The nearest ancestor that scrolls, the list included. */
+  scroller(list) {
+    const view = list.ownerDocument.defaultView;
+    for (let at = list; at !== null; at = at.parentElement) {
+      const overflow = view?.getComputedStyle(at).overflowY;
+      if ((overflow === "auto" || overflow === "scroll") && at.scrollHeight > at.clientHeight) {
+        return at;
+      }
+    }
+    return list.ownerDocument.documentElement;
+  }
+  /** Moves the focus to a row, and asks for the selection a move makes. */
+  moveTo(rows, from, target, shift, multiple) {
+    const row = rows[target];
+    if (row === void 0) {
+      return;
+    }
+    row.focus();
+    if (target !== from) {
+      this.select(row, moveMode(shift, multiple));
+    }
+  }
+  select(row, mode) {
+    if (mode !== void 0) {
+      requestSelect(row, mode);
+    }
+  }
+  typeAhead(rows, from, letter, multiple) {
+    this.typed += letter;
+    if (this.typedTimer !== void 0) {
+      this.clock.clearTimer(this.typedTimer);
+    }
+    this.typedTimer = this.clock.setTimer(() => {
+      this.typed = "";
+      this.typedTimer = void 0;
+    }, TYPE_AHEAD_MILLISECONDS);
+    const target = typeAheadTarget(
+      rows.map((row) => row.textContent ?? ""),
+      from,
+      this.typed
+    );
+    if (target !== void 0) {
+      this.moveTo(rows, from, target, false, multiple);
+    }
+  }
+};
+
+// src/contextmenus.ts
+var EDITABLE = 'textarea, input:not([type="button"], [type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="submit"], [type="reset"], [type="image"]), [contenteditable]:not([contenteditable="false"])';
+var SWALLOW_MILLISECONDS2 = 500;
+function isElement6(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
 function isEditableText(target) {
-  return isElement5(target) && target.closest(EDITABLE) !== null;
+  return isElement6(target) && target.closest(EDITABLE) !== null;
 }
 function menuOf2(anchor) {
   const last = anchor.lastElementChild;
@@ -1425,7 +1743,7 @@ var ContextMenus = class {
     }
   }
   inRoot(target) {
-    return isElement5(target) && this.root.contains(target);
+    return isElement6(target) && this.root.contains(target);
   }
   contextMenu(event) {
     const target = event.target;
@@ -1531,7 +1849,7 @@ function radioTarget(available, from, key, rtl) {
   }
   return null;
 }
-function isElement6(target) {
+function isElement7(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 var RadioGroups = class {
@@ -1547,7 +1865,7 @@ var RadioGroups = class {
     this.root.removeEventListener("keydown", this.listener, true);
   }
   keydown(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !isElement6(event.target)) {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !isElement7(event.target)) {
       return;
     }
     const current = event.target.closest(RADIO);
@@ -2973,6 +3291,8 @@ var Session = class {
   tooltips;
   /** Opens, places and dismisses the popovers in this session's root. */
   popovers;
+  /** The keyboard, focus and clicks of the selectable lists in this session's root. */
+  lists;
   /** Titles the texts a line limit cut with their full text. */
   clippedText;
   /** The files the app opens and saves through the page, made when it first asks. */
@@ -3006,6 +3326,7 @@ var Session = class {
     this.toolbars = new Toolbars(root2);
     this.tooltips = new Tooltips(root2);
     this.popovers = new Popovers(root2);
+    this.lists = new Lists(root2);
     this.clippedText = new ClippedText(this.document);
     this.clickListener = (event) => {
       const target = event.target;
@@ -3051,6 +3372,7 @@ var Session = class {
     this.toolbars.close();
     this.tooltips.close();
     this.popovers.close();
+    this.lists.close();
     this.clippedText.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;

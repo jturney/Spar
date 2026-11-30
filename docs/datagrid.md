@@ -63,6 +63,11 @@ With one height, the page knows where every row is without measuring:
   With one, moving the focus to another row selects it; with several, Space toggles the focused row and Shift with an arrow extends.
 - The page sends a selection as a `spar-select` event on the row: `replace`, `toggle` or `extend`.
 
+## Shared with `List`
+
+The selection gestures (which mode a click, Space or a move of the focus asks for, the `spar-select` request, and the Shift-click that selects no text) are `Renderer/src/selection.ts`, and Swift turns a request into a selection in `RowSelection` in `SparCore`; `List` uses both.
+`Table` behaves as before.
+
 ## The renderer
 
 `Renderer/src/plugins/datagrid.ts` defines `datagrid/table`, which scrolls, reports the range and handles the keyboard and clicks; `datagrid/body`, which offsets the rows; and `datagrid/row`, `datagrid/header` and `datagrid/cell`.

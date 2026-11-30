@@ -338,6 +338,24 @@ A popover is not modal: the rest of the page stays live and its shortcuts keep w
   Swift never sets it, so a late frame cannot pull the filled part of the track from the thumb.
 - A slider that leaves the page during a drag sends no `end`.
 
+**Lists.** The renderer looks after the keyboard, the focus and the clicks of a selectable list, so an arrow key never waits on Swift.
+A selectable list is `div.spar-list[role="listbox"]` of rows `div.spar-list-row[role="option"]`, each with `aria-selected`; `aria-multiselectable="true"` lets it select several.
+A list that selects nothing is `role="list"` of `role="listitem"` rows, and the renderer does nothing for it.
+Rows may sit in groups, `div.spar-list-section[role="group"]` with an `aria-label`, whose header `div.spar-list-section-header` is `aria-hidden`.
+
+- Swift owns `aria-selected`; the renderer owns the focus and every row's `tabindex`, which is not part of what Swift sends.
+  One row takes the Tab stop (`tabindex="0"`): the row that last had the focus, else the first selected row, else the first.
+- Up and Down move the focus to the previous or next row, Home and End to the first and last, and Page Up and Page Down by a screenful less a row; a move stops at the ends.
+  A letter moves the focus to the next row whose text starts with it, and letters typed within 700 ms of each other match the start of the text together.
+- A request to select goes to Swift as a `spar-select` event on the row, a custom event whose string `detail` is the mode: `replace` selects only the row, `toggle` adds or removes it, `extend` selects from the last row selected to it, and `all` selects every row.
+  The renderer never guesses the selection; under latency the focus moves at once and the highlight follows by a round trip.
+- With one row selectable, every move of the focus to another row, and Space, asks to `replace`.
+  With several, a plain move only moves the focus; a move with Shift asks to `extend`; Space asks to `toggle`; Command or Control with A asks for `all`.
+- A click asks to `replace`; with several selectable, Command or Control asks to `toggle` and Shift asks to `extend`, and a Shift press does not select the text between rows.
+  A right click asks for nothing: a context menu acts on the row it opened on and leaves the selection alone, and the row is marked `data-spar-context` while the menu is open.
+- Keys typed in something inside a row are left to it, and only a row of a selectable list sends a request.
+- `spar-select` is the event the datagrid sends too, from `selection.ts`, which both share; a mode the receiver does not know is a `replace`.
+
 **Search fields.** The renderer looks after every `input` of `type="search"` with the class `spar-search-input`, inside a `div.spar-search` that also holds its clear button, `button.spar-search-clear`.
 
 - Clear: a click on the clear button, or on anything inside it, sets the field's value to empty, dispatches a bubbling `input` event on it and focuses it; Escape does the same in a field that has text, and then goes no further (its default is prevented and it is not propagated), while in an empty field it does nothing and the key goes on, so a dialog's Escape still works.
@@ -539,7 +557,7 @@ v2 stays open through phase 2, collecting that phase's additions, and is frozen 
 **v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`), and the file calls on an app's root.
 It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.
 
-**v4** adds renderer behavior in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), the alignment string of `scrollIntoView` (see "`call`"), menus that hold a choice (`menuitemradio`, opening at the checked item, and a scrolling height), context menus (`data-spar-contextmenu`, above), radio groups (arrow keys that move the focus and click), toolbars (arrow keys that move the focus), and popovers (above), which also add two `call` methods, `showPopover` and `hidePopover`, legal only on an element with a `popover` attribute.
-A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; one that lacks the search field behavior would send every keystroke, never send `spar-submit`, and leave the clear button to do nothing; a v4 renderer says it has them by speaking v4.
+**v4** adds renderer behavior in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), the alignment string of `scrollIntoView` (see "`call`"), menus that hold a choice (`menuitemradio`, opening at the checked item, and a scrolling height), context menus (`data-spar-contextmenu`, above), radio groups (arrow keys that move the focus and click), toolbars (arrow keys that move the focus), lists (the keyboard, focus and `spar-select` requests of a selectable list, above), and popovers (above), which also add two `call` methods, `showPopover` and `hidePopover`, legal only on an element with a `popover` attribute.
+A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; one that lacks the search field behavior would send every keystroke, never send `spar-submit`, and leave the clear button to do nothing; one that lacks the list behavior would leave every row out of the Tab order and send no selection; a v4 renderer says it has them by speaking v4.
 It only adds to v3, so a v4 renderer reads v2 and v3 frames too, and says `"protocol":[2,4]` in its `hello`: an extension built for v2 or v3 still runs in a v4 app, and a v4 runtime accepts any `hello` whose range includes 4.
 Frames are written as v4 and the ops and values are unchanged; a renderer that speaks only v3 refuses them by their version byte.

@@ -7,6 +7,7 @@ struct ControlStyles: Equatable {
     var toggle = ToggleStyle.automatic
     var progress = ProgressViewStyle.automatic
     var picker = PickerStyle.automatic
+    var list = ListStyle.automatic
 }
 
 /// What one modifier changes in the structural styles; a style it leaves `nil` stays.
@@ -14,8 +15,9 @@ struct ControlStyleChange: Equatable {
     var toggle: ToggleStyle?
     var progress: ProgressViewStyle?
     var picker: PickerStyle?
+    var list: ListStyle?
 
-    var isEmpty: Bool { toggle == nil && progress == nil && picker == nil }
+    var isEmpty: Bool { toggle == nil && progress == nil && picker == nil && list == nil }
 }
 
 extension ControlStyles {
@@ -24,6 +26,7 @@ extension ControlStyles {
         if let toggle = change.toggle { self.toggle = toggle }
         if let progress = change.progress { self.progress = progress }
         if let picker = change.picker { self.picker = picker }
+        if let list = change.list { self.list = list }
     }
 }
 

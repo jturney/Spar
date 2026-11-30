@@ -66,6 +66,15 @@
                 """)
         }
 
+        private func click(row text: String) async throws {
+            try await page(
+                """
+                const row = [...document.querySelectorAll('[role=option]')]
+                  .find((each) => each.textContent.trim() === \(quoted(text)));
+                row.click();
+                """)
+        }
+
         private func quoted(_ text: String) -> String {
             "'" + text.replacingOccurrences(of: "'", with: "\\'") + "'"
         }
@@ -94,7 +103,7 @@
             #expect(menuItem("Station", "Edit")?.isEnabled == false, "no station is selected")
 
             // Navigate: a station's screen, its title, and the menu following the selection.
-            try await click(button: "Basalt Gap")
+            try await click(row: "Basalt Gap")
             try await waitForPage(
                 "document.body.innerText.includes('1440 hourly readings')", "the station")
             try await waitUntil({ window.window.title == "Basalt Gap" }, "the window title")

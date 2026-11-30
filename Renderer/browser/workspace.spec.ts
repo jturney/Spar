@@ -8,7 +8,7 @@ import { emulatePlatform, openExample } from "./harness.ts";
  */
 
 async function openStation(page: Page, name: string): Promise<void> {
-  await page.getByRole("button", { name, exact: true }).click();
+  await page.locator(".spar-split-sidebar").getByRole("option", { name, exact: true }).click();
   await expect(page.getByRole("heading", { name }).or(page.getByText(name, { exact: true }).nth(1))).toBeVisible();
   await expect(page.getByText("1440 hourly readings")).toBeVisible();
 }
@@ -28,15 +28,15 @@ test.beforeEach(async ({ page }) => {
 test("Workspace: the sidebar's search narrows the stations, and a station opens its screen", async ({ page }) => {
   const problems = await openExample(page, "Workspace", "Choose a station");
   const sidebar = page.locator(".spar-split-sidebar");
-  await expect(sidebar.getByRole("button")).toHaveCount(12);
+  await expect(sidebar.getByRole("option")).toHaveCount(12);
   // The search matches names and regions.
   await sidebar.getByRole("textbox", { name: "Search stations" }).fill("kestrel");
-  await expect(sidebar.getByRole("button")).toHaveText(["Kestrel Ridge"]);
+  await expect(sidebar.getByRole("option")).toHaveText(["Kestrel Ridge"]);
   await sidebar.getByRole("textbox", { name: "Search stations" }).fill("zzz");
-  await expect(sidebar.getByRole("button")).toHaveCount(0);
+  await expect(sidebar.getByRole("option")).toHaveCount(0);
   await expect(sidebar.getByText("No station matches “zzz”.")).toBeVisible();
   await sidebar.getByRole("textbox", { name: "Search stations" }).fill("");
-  await expect(sidebar.getByRole("button")).toHaveCount(12);
+  await expect(sidebar.getByRole("option")).toHaveCount(12);
 
   await openStation(page, "Basalt Gap");
   await expect(page).toHaveTitle("Basalt Gap");
@@ -69,7 +69,7 @@ test("Workspace: the edit sheet holds unsaved changes against Escape, and Save r
   await expect(sheet).toBeVisible();
   await sheet.getByRole("button", { name: "Save" }).click();
   await expect(sheet).toHaveCount(0);
-  await expect(page.locator(".spar-split-sidebar").getByRole("button", { name: "Basalt Gap North" })).toBeVisible();
+  await expect(page.locator(".spar-split-sidebar").getByRole("option", { name: "Basalt Gap North" })).toBeVisible();
   await expect(page).toHaveTitle("Basalt Gap North");
   expect(problems).toEqual([]);
 });
@@ -144,14 +144,14 @@ test("Workspace: shortcuts add a station and remove it after confirming", async 
   await expect(sheet.getByRole("textbox", { name: "Name" })).toHaveValue("New Station 1");
   await sheet.getByRole("textbox", { name: "Name" }).fill("Osprey Cove");
   await sheet.getByRole("button", { name: "Save" }).click();
-  await expect(sidebar.getByRole("button", { name: "Osprey Cove" })).toBeVisible();
-  await expect(sidebar.getByRole("button")).toHaveCount(13);
+  await expect(sidebar.getByRole("option", { name: "Osprey Cove" })).toBeVisible();
+  await expect(sidebar.getByRole("option")).toHaveCount(13);
 
   await page.keyboard.press("Meta+Backspace");
   const confirm = page.getByRole("alertdialog", { name: "Remove Osprey Cove?" });
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "Remove" }).click();
-  await expect(sidebar.getByRole("button", { name: "Osprey Cove" })).toHaveCount(0);
+  await expect(sidebar.getByRole("option", { name: "Osprey Cove" })).toHaveCount(0);
   await expect(page.getByText("Choose a station")).toBeVisible();
   expect(problems).toEqual([]);
 });

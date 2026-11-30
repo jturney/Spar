@@ -24,6 +24,9 @@ func elementRendering(
     {
         return picker
     }
+    if let list = listRendering(for: view, extraClasses: extraClasses, style: controlStyles.list) {
+        return list
+    }
     guard
         var rendering = baseRendering(
             for: view, extraClasses: extraClasses, isDisabled: isDisabled,
@@ -588,6 +591,9 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     }
     if let style = modifier as? PickerStyleModifier {
         return ModifierEffect(controlStyles: ControlStyleChange(picker: style.style))
+    }
+    if let style = modifier as? ListStyleModifier {
+        return ModifierEffect(controlStyles: ControlStyleChange(list: style.style))
     }
     if let style = modifier as? ProgressViewStyleModifier {
         return ModifierEffect(controlStyles: ControlStyleChange(progress: style.style))

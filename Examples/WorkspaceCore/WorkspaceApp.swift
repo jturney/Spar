@@ -222,21 +222,30 @@ struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Stations").font(.headline)
-            TextField("Search stations", text: Bindable(workspace).search)
-            ForEach(workspace.visibleStations) { station in
-                Button(station.name + (station.isOnline ? "" : " (offline)")) {
-                    workspace.select(station)
-                }
-                .buttonStyle(station.id == workspace.selected?.id ? .bordered : .borderless)
-                .transition(.slide.combined(with: .opacity))
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Stations").font(.headline)
+                TextField("Search stations", text: Bindable(workspace).search)
+            }
+            .padding([.top, .horizontal])
+            List(workspace.visibleStations, selection: selection) { station in
+                Text(station.name + (station.isOnline ? "" : " (offline)"))
             }
             if workspace.visibleStations.isEmpty {
                 Text("No station matches “\(workspace.search)”.").font(.caption)
+                    .padding(.horizontal)
             }
         }
-        .animation(.snappy, value: workspace.search)
-        .padding()
+    }
+
+    /// The selected station is the one the detail shows; choosing a row shows its screen.
+    private var selection: Binding<Int?> {
+        Binding(
+            get: { workspace.selected?.id },
+            set: { id in
+                if let station = workspace.stations.first(where: { $0.id == id }) {
+                    workspace.select(station)
+                }
+            })
     }
 }
 

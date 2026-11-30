@@ -441,6 +441,77 @@ private struct SearchFieldsFixture: View {
     }
 }
 
+/// A row of a list fixture.
+private struct ListRowItem: Identifiable {
+    let id: Int
+    let title: String
+    let icon: IconName
+}
+
+private let listFolders = [
+    ListRowItem(id: 1, title: "Inbox", icon: .info),
+    ListRowItem(id: 2, title: "Drafts", icon: .edit),
+    ListRowItem(id: 3, title: "Sent", icon: .share),
+    ListRowItem(id: 4, title: "Archive", icon: .folder),
+]
+
+/// Plain lists: one selected row, several selected with sections, and a list of views grouped by
+/// `Section`s that selects nothing.
+private struct ListsFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("One selected row").font(.caption)
+            List(listFolders, selection: .constant(2)) { folder in
+                Label(folder.title, icon: folder.icon)
+            }
+            .listStyle(.plain)
+            .frame(width: 240)
+            Text("Sections, several selected").font(.caption)
+            List(
+                sections: [
+                    ListSection("Pinned", Array(listFolders.prefix(2))),
+                    ListSection("Other", Array(listFolders.dropFirst(2))),
+                ], selection: .constant([1, 4])
+            ) { Text($0.title) }
+            .frame(width: 240)
+            Text("Views and sections, no selection").font(.caption)
+            List {
+                Section("Favorites") {
+                    Text("Today")
+                    Text("This week")
+                }
+                Section("Folders") {
+                    Text("Archive")
+                }
+            }
+            .frame(width: 240)
+        }
+        .padding()
+        .frame(width: 420, alignment: .leading)
+    }
+}
+
+/// A sidebar list in a split view, in the automatic style, with sections, and a plain list
+/// beside the same rows in the detail column.
+private struct ListsSidebarFixture: View {
+    var body: some View {
+        NavigationSplitView {
+            List(
+                sections: [
+                    ListSection("Mailboxes", Array(listFolders.prefix(3))),
+                    ListSection("Other", Array(listFolders.dropFirst(3))),
+                ], selection: .constant(2)
+            ) { folder in
+                Label(folder.title, icon: folder.icon)
+            }
+        } detail: {
+            List(listFolders, selection: .constant([1, 3])) { Text($0.title) }
+                .padding(8)
+        }
+        .frame(height: 300)
+    }
+}
+
 /// Icons and labels beside text of each style, and in buttons.
 private struct LabelsFixture: View {
     var body: some View {
@@ -982,6 +1053,8 @@ private struct SplitPlainFixture: View {
         case "searchfields": SearchFieldsFixture()
         case "pickers": PickersFixture()
         case "contextmenu": ContextMenuFixture()
+        case "lists": ListsFixture()
+        case "lists-sidebar": ListsSidebarFixture()
         case "popover-bottom": PopoverFixture(edge: .bottom)
         case "popover-top": PopoverFixture(edge: .top)
         case "popover-leading": PopoverFixture(edge: .leading)
@@ -1008,7 +1081,8 @@ private struct SplitPlainFixture: View {
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
-        "scroll-to", "scroll-to-call", "images", "pickers", "radios", "contextmenu",
+        "scroll-to", "scroll-to-call", "images", "pickers", "radios", "contextmenu", "lists",
+        "lists-sidebar",
         "popover-bottom", "popover-top", "popover-leading", "popover-trailing", "popover-clamped",
         "toolbar", "toolbar-split", "split-plain",
     ])
