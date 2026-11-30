@@ -374,6 +374,55 @@ test("rules mark events over a line, their labels above the plot in rows that do
   expect(problems).toEqual([]);
 });
 
+test("no rule's line crosses another rule's label, however many crowd together", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const crossings = await browserPage.evaluate(() => {
+    const years = Array.from({ length: 34 }, (_, index) => String(2026 + index));
+    const events: [string, string][] = [
+      ["2028", "Alex retires; Jordan retires"],
+      ["2029", "Jordan's pension starts"],
+      ["2030", "Alex claims Social Security; Replace the car: $40,000"],
+      ["2031", "Jordan claims Social Security"],
+      ["2034", "Mortgage paid off"],
+      ["2042", "Home sold; Travel ends"],
+    ];
+    const chart = document.createElement("spar-charts-chart");
+    chart.style.cssText = "display: flex; width: 640px; height: 320px";
+    document.body.append(chart);
+    (chart as unknown as { spec: string }).spec = JSON.stringify({
+      title: "Plan",
+      x: { label: "Year", kind: "category" },
+      y: { label: "Balance" },
+      series: [""],
+      marks: [
+        ...years.map((year, index) => ({ type: "line", series: 0, x: year, y: String(1000 + index * 50) })),
+        ...events.map(([year, text]) => ({ type: "rule", x: year, label: "Event", text })),
+      ],
+    });
+    return new Promise<string[]>((resolve) =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const lines = [...chart.querySelectorAll(".spar-chart-rule")].map((line) => line.getBoundingClientRect());
+          const labels = [...chart.querySelectorAll(".spar-chart-rule-label")].map((label) => ({ text: label.textContent ?? "", box: label.getBoundingClientRect() }));
+          // A label's own rule is the one nearest its edge; any other line inside its box crosses it.
+          const found: string[] = [];
+          labels.forEach((label, index) => {
+            lines.forEach((line, other) => {
+              const inside = line.left > label.box.left && line.left < label.box.right && line.top < label.box.bottom && line.bottom > label.box.top;
+              if (other !== index && inside) {
+                found.push(`${events[other]?.[1]} crosses ${label.text}`);
+              }
+            });
+          });
+          resolve(found);
+        }),
+      ),
+    );
+  });
+  expect(crossings).toEqual([]);
+  expect(problems).toEqual([]);
+});
+
 test("each chart's data is a table, which Show data shows", async ({ page: browserPage }) => {
   const problems = await open(browserPage);
   await expect(browserPage.getByRole("figure", { name: "Spending", exact: true })).toBeVisible();

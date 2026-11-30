@@ -35,7 +35,8 @@ The API is a subset of Swift Charts'.
   }
   ```
 - `RuleMark(x:)` draws a line across the plot at an x value, a category, a number or a date, marking an event there, and `.annotation(position: .top) { Text("Home sold") }` labels it; the label is text alone, since it's drawn in the chart.
-  Rules are drawn over the other marks in the axis color, each with its label above the plot beside it, after the rule or before it where the chart ends first; labels that would overlap step down a row.
+  Rules are drawn over the other marks in the axis color, each with its label above the plot beside it, after the rule or before it where the chart ends first.
+  Each label takes the first row where it overlaps no other label and no other rule's line runs through it, since a line runs down from its own label; crowded events step down in rows, which come out of the chart's height.
   The x axis reaches every rule, rules don't change the y axis, and they're in no series and no legend:
 
   ```swift

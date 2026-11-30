@@ -673,8 +673,10 @@ var Chart = class extends SparElement {
     }
   }
   /**
-   * Places the rules' labels above the plot: each beside its rule, on the side with room, in the
-   * first row where it overlaps no other label.
+   * Places the rules' labels above the plot, each beside its rule, after it or before it. A
+   * rule's line runs down from its label's row, so a label goes in the first row where it
+   * overlaps no other label, no line from a row above runs through it, and its own line runs
+   * through no label below; on the side with room, else the other side.
    */
   layOutRules(spec, plot, x, width, line) {
     const document = this.ownerDocument;
@@ -682,28 +684,40 @@ var Chart = class extends SparElement {
     this.svgElement.append(group);
     const space = this.token("--spar-space-1");
     const labels = spec.marks.filter(isRule).map((rule) => {
-      const center = x.center(rule.x);
       const text = svg(document, "text", { class: "spar-chart-rule-label", "dominant-baseline": "hanging" });
       text.textContent = rule.text ?? "";
       group.append(text);
-      const length = text.getComputedTextLength?.() ?? 0;
-      const after = center + space + length <= width;
-      const start = after ? center + space : center - space - length;
-      return { text, center, start, end: start + length, after };
-    }).sort((a, b) => a.start - b.start);
-    const rowEnds = [];
-    const placed = labels.map((label) => {
-      let row = rowEnds.findIndex((end) => label.start >= end + space * 2);
-      if (row < 0) {
-        row = rowEnds.length;
-      }
-      rowEnds[row] = label.end;
-      label.text.setAttribute("x", String(label.after ? label.start : label.end));
-      label.text.setAttribute("y", String(row * line));
-      label.text.setAttribute("text-anchor", label.after ? "start" : "end");
-      return { x: label.center, row };
+      return { text, center: x.center(rule.x), length: text.getComputedTextLength?.() ?? 0, row: 0, start: 0, end: 0 };
     });
-    return { group, placed, rows: rowEnds.length };
+    const spans = (label, after) => after ? [label.center + space, label.center + space + label.length] : [label.center - space - label.length, label.center - space];
+    const placed = [];
+    const fits = (label, row, [start, end]) => placed.every((other) => {
+      if (other.row === row) {
+        return end + space * 2 <= other.start || start >= other.end + space * 2;
+      }
+      const clear = (center, from, to) => center < from - space || center > to + space;
+      return other.row < row ? clear(other.center, start, end) : clear(label.center, other.start, other.end);
+    });
+    let rows = 0;
+    for (const label of [...labels].sort((a, b) => a.center - b.center)) {
+      const sides = label.center + space + label.length <= width ? [true, false] : [false, true];
+      let choice;
+      for (let row = 0; row <= rows && choice === void 0; row += 1) {
+        const after = sides.find((side) => (side || spans(label, side)[0] >= 0) && fits(label, row, spans(label, side)));
+        if (after !== void 0) {
+          choice = { row, after };
+        }
+      }
+      choice ??= { row: rows, after: sides[0] };
+      [label.start, label.end] = spans(label, choice.after);
+      label.row = choice.row;
+      rows = Math.max(rows, choice.row + 1);
+      placed.push(label);
+      label.text.setAttribute("x", String(choice.after ? label.start : label.end));
+      label.text.setAttribute("y", String(choice.row * line));
+      label.text.setAttribute("text-anchor", choice.after ? "start" : "end");
+    }
+    return { group, placed: labels.map((label) => ({ x: label.center, row: label.row })), rows };
   }
   drawXAxis(spec, plot, x, line, gap) {
     const document = this.ownerDocument;
