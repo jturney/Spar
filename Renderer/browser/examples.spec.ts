@@ -617,7 +617,7 @@ test("FormDemo: a number field keeps the bounds for when you leave, and steps wi
   page,
 }) => {
   const problems = await open(page, "FormDemo", "Hello!");
-  const years = page.getByLabel("Years to save");
+  const years = page.getByLabel("Copies");
   await expect(years).toHaveAttribute("inputmode", "numeric");
   await years.click();
   await page.keyboard.type("60");
@@ -625,7 +625,7 @@ test("FormDemo: a number field keeps the bounds for when you leave, and steps wi
   await page.keyboard.press("Tab");
   // Swift brings 60 to the range's top once the field is left.
   await expect(years).toHaveValue("50");
-  await expect(years).toHaveAccessibleDescription("Plans over 40 years need a review");
+  await expect(years).toHaveAccessibleDescription("Over 40 copies needs a second printer");
 
   // Whole numbers take no decimal separator, and Up and Down step by one.
   await years.fill("");
@@ -649,7 +649,7 @@ test("FormDemo: a number field keeps the bounds for when you leave, and steps wi
 
 test("FormDemo: a decimal number field shows its fewest digits when finished, and steps exactly", async ({ page }) => {
   const problems = await open(page, "FormDemo", "Hello!");
-  const growth = page.getByLabel("Yearly growth factor");
+  const growth = page.getByLabel("Scale");
   await expect(growth).toHaveAttribute("inputmode", "decimal");
   await growth.click();
   await page.keyboard.type("1.2345");
@@ -685,7 +685,7 @@ test("FormDemo: a decimal number field shows its fewest digits when finished, an
 
 test("FormDemo: a number field's message sits in its line", async ({ page }) => {
   const problems = await open(page, "FormDemo", "Hello!");
-  const years = page.getByLabel("Years to save");
+  const years = page.getByLabel("Copies");
   await years.fill("45");
   await page.keyboard.press("Tab");
   await expect(years).toHaveAttribute("aria-invalid", "true");

@@ -23,7 +23,7 @@ Form(isValid: $canSave, showsAllMessages: triedToSave) {
     PercentField("Savings rate", value: $rate)
         .validate { ($0 ?? 0) > 1 ? "At most 100%" : nil }
     DateField("Start date", value: $start)
-    NumberField("Years to save", value: $years, in: 1...50).step(1)
+    NumberField("Copies", value: $copies, in: 1...50).step(1)
 }
 ```
 
