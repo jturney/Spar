@@ -188,7 +188,8 @@ The web view loads only `app://spar/`, which the host serves itself; nothing com
 ## Images from the app
 
 An app's `Assets` folder (`docs/rendering.md`, "App assets") is served at `app://spar/assets/<name>`, from the app's own resource bundle, by `PageServer` on all three native hosts.
-`AppAssets.discover` finds it: it looks in the app's resources folder and beside the executable for `<package>_<executable>.bundle` and takes its `Assets` folder.
+`AppAssets.discover` finds it: it looks in the app's resources folder and beside the executable for `<package>_<executable>.bundle` (macOS, with `Assets` in `Contents/Resources`) or `<package>_<executable>.resources` (Linux and Windows, a plain folder with `Assets` in it) and takes its `Assets` folder.
+`AppAssetsTests` builds each layout in a temporary folder.
 A request is answered only for a plain file name with an image extension (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`; `contentType(of:)` knows them), and only when the file, with symbolic links followed, is a regular file inside the folder: `..`, an encoded `/`, a subfolder, a link out of the folder and a link to a missing file are all 404, and each is reported to the host's log as an error.
 The page's policy is unchanged: `img-src app: data:` already allowed the app's own scheme, and remote images stay blocked.
 An image response carries a policy of its own, `default-src 'none'; style-src 'unsafe-inline'; sandbox`, so one opened as a document, an SVG for instance, runs nothing; as an `img` an SVG never does.

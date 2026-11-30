@@ -174,6 +174,62 @@
                     == nil)
         }
 
+        /// Each platform's SwiftPM lays a target's resource bundle out differently; the same app
+        /// finds its folder in all of them, built here in a temporary folder.
+        @Test(arguments: [
+            // macOS: a bundle with Contents/Resources, in the app's Resources folder.
+            ("Spar_Tool.bundle/Contents/Resources/Assets", "Tool"),
+            // Linux and Windows: a plain folder named .resources, beside the executable.
+            ("Spar_Tool.resources/Assets", "Tool"),
+            // A flat .bundle, as the other build system writes it.
+            ("Spar_Tool.bundle/Assets", "Tool"),
+            // Windows: the executable carries .exe, the folder does not.
+            ("Spar_Tool.resources/Assets", "Tool.exe"),
+            ("Spar_Tool.bundle/Assets", "Tool.exe"),
+        ])
+        func everyPlatformsLayoutIsFound(layout: String, executable: String) throws {
+            let tree = try Tree()
+            defer { tree.remove() }
+            let beside = tree.root.appendingPathComponent("bin")
+            let folder = beside.appendingPathComponent(layout)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try tree.write("mark.png", "x", in: folder)
+            // Another module's folder, and the page's own, are never taken for the app's.
+            for other in ["Spar_Other.resources/Assets", "Spar_SparNative.resources/Assets"] {
+                let otherFolder = beside.appendingPathComponent(other)
+                try FileManager.default.createDirectory(
+                    at: otherFolder, withIntermediateDirectories: true)
+                try tree.write("other.png", "x", in: otherFolder)
+            }
+            let found = AppAssets.discover(
+                executable: beside.appendingPathComponent(executable), searching: [beside])
+            #expect(found?.names == ["mark.png"])
+        }
+
+        @Test func aBundleWithoutAssetsIsNotAnAppsFolder() throws {
+            let tree = try Tree()
+            defer { tree.remove() }
+            let beside = tree.root.appendingPathComponent("bin")
+            try FileManager.default.createDirectory(
+                at: beside.appendingPathComponent("Spar_Tool.resources/Other"),
+                withIntermediateDirectories: true)
+            #expect(
+                AppAssets.discover(
+                    executable: beside.appendingPathComponent("Tool"), searching: [beside]) == nil)
+        }
+
+        @Test func theFolderIsFoundInTheDefaultPlaces() throws {
+            // With no directories given, it looks beside the executable.
+            let tree = try Tree()
+            defer { tree.remove() }
+            let folder = tree.root.appendingPathComponent("Spar_Tool.resources/Assets")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try tree.write("mark.png", "x", in: folder)
+            #expect(
+                AppAssets.discover(executable: tree.root.appendingPathComponent("Tool"))?.names
+                    == ["mark.png"])
+        }
+
         // MARK: Through the page server
 
         private final class Request: SchemeRequest {

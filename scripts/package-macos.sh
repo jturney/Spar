@@ -113,6 +113,9 @@ done
 assets=$(find "$app/Contents/Resources" -type d -name Assets -path "*_$product.bundle/*" | head -n 1)
 if [[ -n $assets ]]; then
     echo "package: assets: $(find "$assets" -type f | wc -l | tr -d ' ') file(s) from $(basename "$(dirname "$(dirname "$(dirname "$assets")")")")"
+elif compgen -G "$bin/*_$product.bundle/Assets" >/dev/null ||
+    compgen -G "$bin/*_$product.bundle/Contents/Resources/Assets" >/dev/null; then
+    fail "$product declares an Assets folder but none was packaged"
 fi
 find "$app/Contents/Resources" -path "*/Web/plugins/devtools.js" -delete
 

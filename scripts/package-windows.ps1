@@ -332,8 +332,18 @@ foreach ($resources in $bundles) {
         Copy-Item $resources.FullName $app -Recurse
     }
 }
-foreach ($assets in Get-ChildItem $app -Directory -Filter "*_$Product.*" | ForEach-Object { Join-Path $_.FullName 'Assets' } | Where-Object { Test-Path $_ }) {
-    Write-Host "package: assets: $((Get-ChildItem $assets -File -Recurse).Count) file(s) in $assets"
+# An app that declares Assets has them in its resource folder in the build (SwiftPM names it
+# <package>_<Product>.resources here); the package must carry them, or Image("name") draws nothing.
+$built = Get-ChildItem $bin -Directory -Filter "*_$Product.*" | Where-Object { $_.Extension -in '.bundle', '.resources' } |
+    ForEach-Object { Join-Path $_.FullName 'Assets' } | Where-Object { Test-Path $_ }
+if ($built) {
+    $packaged = 0
+    foreach ($assets in Get-ChildItem $app -Directory -Filter "*_$Product.*" | ForEach-Object { Join-Path $_.FullName 'Assets' } | Where-Object { Test-Path $_ }) {
+        $count = (Get-ChildItem $assets -File -Recurse | Measure-Object).Count
+        $packaged += $count
+        Write-Host "package: assets: $count file(s) in $assets"
+    }
+    if ($packaged -eq 0) { Fail "$Product declares an Assets folder ($($built -join ', ')) but none was packaged" }
 }
 # Every app has Spar's page and renderer; without them it can't start.
 if (-not (Get-ChildItem $app -Directory -Filter 'Spar_SparNative.*')) {

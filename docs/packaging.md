@@ -89,7 +89,7 @@ It runs on Windows, with the WebView2 SDK fetched (`scripts/fetch-webview2.ps1`)
 | --- | --- |
 | `<Product>.exe` | The release executable, with the icon and the version embedded |
 | `Spar_SparNative.bundle\` | The page, renderer, stylesheet, font and plugin renderers, as SwiftPM builds them; the graph inspector's renderer is left out |
-| `<package>_<Product>.bundle\` | The app's own resources, with its `Assets` folder (`docs/rendering.md`); always copied, since nothing in the executable names it |
+| `<package>_<Product>.resources\` | The app's own resources, with its `Assets` folder (`docs/rendering.md`); always copied, since nothing in the executable names it, and the script fails if the build has an `Assets` folder and none was packaged |
 | `*.dll` | The DLLs the executable imports, and those they import: Swift's runtime and Foundation, from the folders on `PATH` where Swift's installer puts them, and the C++ runtime, from Visual Studio's redistributable files |
 | `WebView2Loader.dll` | WebView2's loader, from the SDK |
 | `extensions.pub`, `Extensions\<id>.sparextension\` | The publisher's key and the extension bundles, from `-Extension <Product>=<id>:<element>,...`; each bundle carries the DLLs its helper imports and is signed with the key (`docs/extensions.md`) |
@@ -152,7 +152,7 @@ Building needs the network, for SwiftPM to fetch the package's dependencies; Fla
 | --- | --- |
 | `/app/bin/<Product>` | The release executable, with Swift's runtime and Foundation linked in (`--static-swift-stdlib`) |
 | `/app/bin/Spar_SparNative.bundle/` | The page, renderer, stylesheet, font and plugin renderers, beside the executable, where SwiftPM's resource accessor looks for them; the graph inspector's renderer is left out |
-| `/app/bin/<package>_<Product>.bundle/` | The app's own resources, with its `Assets` folder, beside the executable where the host looks; always copied |
+| `/app/bin/<package>_<Product>.resources/` | The app's own resources, with its `Assets` folder, beside the executable where the host looks; always copied, and the script fails if the build has an `Assets` folder and none was packaged |
 | `/app/bin/extensions.pub`, `/app/lib/<Product>/extensions/<id>.sparextension/` | The publisher's key and the extension bundles, from `--extension <Product>=<id>:<element>,...`, each signed with the key (`docs/extensions.md`) |
 | `/app/share/applications/<app-id>.desktop` | The desktop entry, with `--name` as the name the launcher shows |
 | `/app/share/icons/hicolor/scalable/apps/<app-id>.svg` | The icon |

@@ -9,7 +9,8 @@
     ///
     /// An app declares the folder as a resource of its executable target,
     /// `resources: [.copy("Assets")]`, and SwiftPM builds it into `<package>_<target>.bundle`
-    /// beside the executable. ``discover(executable:searching:)`` finds that bundle by the
+    /// beside the executable (`<package>_<target>.resources` on Linux and Windows, where the
+    /// folder holds `Assets` directly). ``discover(executable:searching:)`` finds that bundle by the
     /// executable's name, so packaging only has to carry the bundle, as it does the page's.
     ///
     /// Every lookup is by a plain file name with an image extension, and the file it names must
@@ -33,8 +34,8 @@
         /// none.
         ///
         /// It looks in each of `directories` (by default the app's resources folder and the
-        /// executable's own) for a resource bundle named `<package>_<executable>`, and in it for
-        /// `Assets`.
+        /// executable's own) for a resource bundle or folder named `<package>_<executable>`, with
+        /// a `.bundle` or `.resources` extension, and in it for `Assets`.
         package static func discover(
             executable: URL? = Bundle.main.executableURL, searching directories: [URL]? = nil
         ) -> AppAssets? {
@@ -53,17 +54,26 @@
                     guard ["bundle", "resources"].contains(name.pathExtension),
                         name.deletingPathExtension().lastPathComponent.hasSuffix("_" + product)
                     else { continue }
-                    let bundle = directory.appendingPathComponent(entry)
-                    let candidates = [
-                        Bundle(url: bundle)?.url(forResource: "Assets", withExtension: nil),
-                        bundle.appendingPathComponent("Assets"),
-                        bundle.appendingPathComponent("Contents/Resources/Assets"),
-                    ]
-                    for case let candidate? in candidates {
-                        if let assets = AppAssets(folder: candidate) {
-                            return assets
-                        }
+                    if let assets = Self.assets(inBundle: directory.appendingPathComponent(entry)) {
+                        return assets
                     }
+                }
+            }
+            return nil
+        }
+
+        /// The `Assets` folder of a resource bundle, in whichever layout the platform's SwiftPM
+        /// builds: `Assets` directly inside a plain folder (`<package>_<target>.resources` on Linux
+        /// and Windows, and a flat `.bundle`), or inside the Apple bundle's `Contents/Resources`.
+        package static func assets(inBundle bundle: URL) -> AppAssets? {
+            let candidates = [
+                bundle.appendingPathComponent("Assets"),
+                bundle.appendingPathComponent("Contents/Resources/Assets"),
+                Bundle(url: bundle)?.url(forResource: "Assets", withExtension: nil),
+            ]
+            for case let candidate? in candidates {
+                if let assets = AppAssets(folder: candidate) {
+                    return assets
                 }
             }
             return nil

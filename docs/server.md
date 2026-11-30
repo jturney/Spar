@@ -209,7 +209,7 @@ The menus and windows are tested against the fixture server by `Renderer/browser
 
 ## Deploying
 
-A server is one executable, with SparNative's resource bundle beside it, as `swift build -c release --static-swift-stdlib --product <Server>` makes them; with Swift's runtime linked in, it runs on a Linux machine without Swift, and without GTK or WebKitGTK.
+A server is one executable, with SparNative's resource bundle (and its own, if it declares an `Assets` folder, as `<package>_<Server>.resources` on Linux) beside it, as `swift build -c release --static-swift-stdlib --product <Server>` makes them; with Swift's runtime linked in, it runs on a Linux machine without Swift, and without GTK or WebKitGTK.
 Run it under a service manager that restarts it, behind a reverse proxy that terminates TLS and passes WebSockets through.
 
 With Caddy, which gets and renews the certificate itself:

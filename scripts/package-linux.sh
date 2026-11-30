@@ -121,8 +121,18 @@ if $stage; then
             cp -R "$resources" /app/bin/
         fi
     done
-    for assets in /app/bin/*_"$product".*/Assets; do
-        [[ -d $assets ]] && echo "package: assets: $(find "$assets" -type f | wc -l) file(s) in $assets"
+    # An app that declares Assets has them in its resource folder in the build (SwiftPM names it
+    # <package>_<product>.resources on Linux); the package must carry them, or Image("name")
+    # draws nothing.
+    for built in "$bin"/*_"$product".resources/Assets "$bin"/*_"$product".bundle/Assets; do
+        [[ -d $built ]] || continue
+        packaged=0
+        for assets in /app/bin/*_"$product".*/Assets; do
+            [[ -d $assets ]] || continue
+            packaged=$(find "$assets" -type f | wc -l | tr -d ' ')
+            echo "package: assets: $packaged file(s) in $assets"
+        done
+        [[ $packaged -gt 0 ]] || fail "$product declares an Assets folder ($built) but none was packaged"
     done
     if ! compgen -G "/app/bin/Spar_SparNative.*" >/dev/null; then
         echo "package: the build folder, $bin, has no Spar_SparNative bundle; what .build has:" >&2
