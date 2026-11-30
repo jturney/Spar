@@ -63,7 +63,7 @@ export class Menus {
    * The menu that's open, and its owner: the menu button that opened it or, for a menu with no
    * button, the element the menu came from. Only a menu button carries `aria-expanded`.
    */
-  private open: { owner: HTMLElement; menu: PopoverElement; row: Element | null } | null = null;
+  private open: { owner: HTMLElement; menu: PopoverElement; row: Element | null; manual: boolean } | null = null;
   /** What had the focus before it moved into a menu bar, where a choice gives it back. */
   private returnFocus: HTMLElement | null = null;
   /** Set while the renderer clicks a chosen item itself, so its own click isn't a new choice. */
@@ -89,6 +89,9 @@ export class Menus {
     const keys = documentKeys ? this.document : root;
     this.listen(keys, "keydown", (event) => this.keydown(event as KeyboardEvent), true);
     this.listen(keys, "keyup", (event) => this.keyup(event as KeyboardEvent), true);
+    // A context menu is a `manual` popover, so a press outside it dismisses it here, the way an
+    // `auto` popover would be.
+    this.listen(this.document, "pointerdown", (event) => this.pressed(event), true);
     // A light-dismissed popover (a click outside, or Escape the browser handles) closes without
     // us; its toggle event keeps the button's state right.
     this.listen(this.root, "toggle", (event) => this.toggled(event), true);
@@ -154,7 +157,14 @@ export class Menus {
     // The row a context menu came from shows it, as the system marks the row a menu acts on.
     const row = at === undefined ? null : owner.closest(".spar-list-row");
     row?.setAttribute("data-spar-context", "");
-    this.open = { owner, menu, row };
+    // A context menu opens on a press and, in some engines, before the release, so it is a
+    // `manual` popover: the browser's light dismiss, which a release can trigger, never applies,
+    // and `pointerdown` below dismisses it for a press that begins after it opened.
+    const manual = at !== undefined;
+    if (manual) {
+      menu.setAttribute("popover", "manual");
+    }
+    this.open = { owner, menu, row, manual };
     if (owner.matches(MENU_BUTTON)) {
       owner.setAttribute("aria-expanded", "true");
     }
@@ -274,6 +284,19 @@ export class Menus {
     }
   }
 
+  private pressed(event: Event): void {
+    const open = this.open;
+    if (open === null || !open.manual) {
+      return;
+    }
+    const target = event.target;
+    if (isElement(target) && open.menu.contains(target)) {
+      return;
+    }
+    // The focus goes back to the owner, and the press then moves it where it lands.
+    this.closeMenu("button");
+  }
+
   private rememberFocus(): void {
     const active = this.document.activeElement;
     this.returnFocus = isFocusable(active) && active !== this.document.body ? active : null;
@@ -358,6 +381,18 @@ export class Menus {
 
   private keydown(event: KeyboardEvent): void {
     this.altAlone = event.key === "Alt" && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    // Escape closes a context menu the focus has left, as it does any popover.
+    const shown = this.open;
+    if (
+      event.key === "Escape" &&
+      shown !== null &&
+      shown.manual &&
+      !(isElement(event.target) && shown.menu.contains(event.target))
+    ) {
+      event.preventDefault();
+      this.closeMenu("button");
+      return;
+    }
     // The menu bar's own keys work from anywhere in an app's page, which the app owns; the
     // rest only inside the root.
     if (!this.documentKeys && !this.inRoot(event.target)) {

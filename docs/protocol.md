@@ -241,9 +241,11 @@ The renderer opens the menu itself and Swift hears only the choices, as `click` 
 - `ContextMenu` and Shift+F10 on a focused element inside an anchor open the menu below that element's bottom start corner (above it when there is no room) with the first available item focused.
   The renderer prevents that key press and swallows the `contextmenu` event the browser may send for it within 500ms, so the menu opens once.
   The keys do nothing on editable text, and a held key opens the menu once.
-- Engines differ on when `contextmenu` arrives: WebKit sends it while the button is still down, and a popover shown then is light-dismissed by the button's release.
-  The renderer therefore waits for the release (`pointerup` or `pointercancel` anywhere in the document) and opens the menu right after it, at the position of the `contextmenu` event.
-- The menu is a normal menu once open: Escape closes it and returns the focus to what had it before the right click (or, from the keyboard, to the element it came from), Tab closes it, a click outside light-dismisses it, and choosing an item closes it, returns the focus, and then sends the item's `click`.
+- Engines differ on when `contextmenu` arrives: WebKit on macOS sends it while the button is still down, WebKit on Linux may never deliver the release to the page, and a browser's light dismiss would close a popover on that release.
+  The renderer therefore opens the menu at once, on `contextmenu`, at the pointer, in every engine, and sets the menu's `popover` attribute to `manual` while it is a context menu, so the browser never light-dismisses it.
+  It implements the dismissal itself: a `pointerdown` outside the menu closes it, and so does Escape when the focus is outside it.
+  The press that opened the menu has already gone down, so its release and click cannot dismiss it.
+- The menu is a normal menu once open: Escape closes it and returns the focus to what had it before the right click (or, from the keyboard, to the element it came from), Tab closes it, a press outside dismisses it, and choosing an item closes it, returns the focus, and then sends the item's `click`.
   Another right click replaces the open menu.
   The renderer sets `data-spar-context` on the nearest `.spar-list-row` ancestor of the element that opened the menu while the menu is open, for a list to draw.
 - Swift sets `showsShortcutOnly` for the items of a context menu: a shortcut is shown after the title, and is not registered as a page shortcut, so a menu per row does not put hundreds of registrations on the page.

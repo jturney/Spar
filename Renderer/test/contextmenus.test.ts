@@ -146,7 +146,6 @@ class Opener implements MenuOpener {
 
 /** A root with an outer anchor holding an inner one, a plain area, and a field in the outer one. */
 function scene(now: () => number = () => 0) {
-  const deferred: (() => void)[] = [];
   const document = new StubDocument();
   const root = document.create("div");
   (root as unknown as { ownerDocument: unknown }).ownerDocument = document;
@@ -160,8 +159,8 @@ function scene(now: () => number = () => 0) {
   const plain = root.add(document.create("div"));
   const plainContent = plain.add(document.create("button"));
   const opener = new Opener();
-  const menus = new ContextMenus(root as unknown as Element, opener, now, (callback) => deferred.push(callback));
-  return { deferred, document, root, outer, outerContent, inner, innerContent, innerMenu, outerMenu, field, plainContent, opener, menus };
+  const menus = new ContextMenus(root as unknown as Element, opener, now);
+  return { document, root, outer, outerContent, inner, innerContent, innerMenu, outerMenu, field, plainContent, opener, menus };
 }
 
 const pointer = (target: Stub, x = 50, y = 60) => new StubEvent("contextmenu", { target, clientX: x, clientY: y });
@@ -295,48 +294,31 @@ describe("context menus", () => {
     assert.equal(opener.openings.length, 0);
   });
 
-  test("while the button is still down the menu waits for its release", () => {
-    const { deferred, document, root, outerContent, outerMenu, opener } = scene();
+  test("contextmenu before the release opens the menu at once, at the pointer", () => {
+    const { root, outerContent, outerMenu, opener } = scene();
     root.fire(new StubEvent("pointerdown", { target: outerContent }));
-    const event = root.fire(pointer(outerContent, 50, 60));
+    const event = root.fire(Object.assign(pointer(outerContent, 50, 60), { buttons: 2 }));
     assert.equal(event.defaultPrevented, true);
-    assert.equal(opener.openings.length, 0, "a popover shown now would be dismissed by the release");
-    document.fire(new StubEvent("pointerup", { target: outerContent }));
-    assert.equal(opener.openings.length, 0, "and by the release's own default action");
-    for (const run of deferred) {
-      run();
-    }
-    assert.equal(opener.openings.length, 1);
+    assert.equal(opener.openings.length, 1, "no wait for a release");
     assert.equal(opener.openings[0]?.menu, outerMenu);
     assert.deepEqual(opener.openings[0]?.anchor, { left: 50, top: 60, right: 50, bottom: 60 });
   });
 
-  test("a press that has ended opens the menu at once", () => {
+  test("contextmenu after the release opens the menu at once", () => {
     const { document, root, outerContent, opener } = scene();
     root.fire(new StubEvent("pointerdown", { target: outerContent }));
     document.fire(new StubEvent("pointerup", { target: outerContent }));
-    root.fire(pointer(outerContent));
+    root.fire(Object.assign(pointer(outerContent), { buttons: 0 }));
     assert.equal(opener.openings.length, 1);
   });
 
-  test("a contextmenu sent after the release opens the menu at once, even when no pointerup was seen", () => {
+  test("contextmenu opens the menu though no release is ever delivered", () => {
     const { root, outerContent, opener } = scene();
     root.fire(new StubEvent("pointerdown", { target: outerContent }));
-    root.fire(Object.assign(pointer(outerContent, 50, 60), { buttons: 0 }));
-    assert.equal(opener.openings.length, 1);
-    assert.deepEqual(opener.openings[0]?.anchor, { left: 50, top: 60, right: 50, bottom: 60 });
-  });
-
-  test("a contextmenu sent with the button down waits for the release", () => {
-    const { deferred, document, root, outerContent, opener } = scene();
-    root.fire(new StubEvent("pointerdown", { target: outerContent }));
     root.fire(Object.assign(pointer(outerContent), { buttons: 2 }));
-    assert.equal(opener.openings.length, 0);
-    document.fire(new StubEvent("pointerup", { target: outerContent }));
-    for (const run of deferred) {
-      run();
-    }
     assert.equal(opener.openings.length, 1);
+    root.fire(Object.assign(pointer(outerContent), { buttons: 2 }));
+    assert.equal(opener.openings.length, 2, "a later right click opens again");
   });
 
   test("closing removes the listeners", () => {

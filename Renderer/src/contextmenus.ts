@@ -59,11 +59,6 @@ export class ContextMenus {
   private readonly document: Document;
   private readonly menus: MenuOpener;
   private readonly now: () => number;
-  private readonly defer: (callback: () => void) => void;
-  /** Whether a pointer button is down, for a press that is not over yet. */
-  private pressed = false;
-  /** A menu to open once the press that asked for it is over. */
-  private pending: (() => void) | null = null;
   /** Until when a `contextmenu` event is the follow-up of a key press that opened a menu. */
   private swallowUntil = 0;
   /** What had the focus when the pointer went down, before the press moved it. */
@@ -74,34 +69,24 @@ export class ContextMenus {
    * @param root The element whose anchors this opens.
    * @param menus Opens a menu below a rectangle.
    * @param now The clock, for the swallow window; a parameter so tests can move it.
-   * @param defer Runs a callback after the current event's default action; a parameter so tests
-   *   can run it when they choose.
    */
   constructor(
     root: Element,
     menus: MenuOpener,
     now: () => number = () => Date.now(),
-    defer: (callback: () => void) => void = (callback) => void setTimeout(callback, 0),
   ) {
     this.root = root;
     this.document = root.ownerDocument;
     this.menus = menus;
     this.now = now;
-    this.defer = defer;
     this.listen("contextmenu", (event) => this.contextMenu(event as MouseEvent));
     this.listen("keydown", (event) => this.keyDown(event as KeyboardEvent));
     // A press of the pointer ends any key's follow-up window, and may move the focus, which a
     // context menu gives back to where it was.
     this.listen("pointerdown", () => {
       this.swallowUntil = 0;
-      this.pressed = true;
       this.focusBefore = this.document.activeElement;
     });
-    // WebKit sends `contextmenu` while the button is still down, and a popover shown then is
-    // light-dismissed by the button's release, so the menu waits for it. The release may be
-    // anywhere in the window.
-    this.listenOn(this.document, "pointerup", () => this.released());
-    this.listenOn(this.document, "pointercancel", () => this.released());
   }
 
   /** Removes every listener, as the session closes. */
@@ -110,7 +95,6 @@ export class ContextMenus {
       target.removeEventListener(type, listener, true);
     }
     this.listeners.length = 0;
-    this.pending = null;
   }
 
   private listen(type: string, listener: (event: Event) => void): void {
@@ -120,15 +104,6 @@ export class ContextMenus {
   private listenOn(target: EventTarget, type: string, listener: (event: Event) => void): void {
     target.addEventListener(type, listener, true);
     this.listeners.push([target, type, listener]);
-  }
-
-  private released(): void {
-    this.pressed = false;
-    const open = this.pending;
-    this.pending = null;
-    if (open !== null) {
-      this.defer(open);
-    }
   }
 
   private inRoot(target: unknown): target is Element {
@@ -170,16 +145,10 @@ export class ContextMenus {
         ? (before as HTMLElement)
         : (target as HTMLElement);
     const anchorRect = pointRect(event.clientX, event.clientY);
-    const open = () => this.menus.openAt(owner, menu, anchorRect, "none");
-    // The event says whether the button is down: WebKit on macOS sends `contextmenu` on the press,
-    // WebKit on Linux after the release, and a release that never reports must not hold the menu.
-    const down = typeof event.buttons === "number" ? event.buttons !== 0 : this.pressed;
-    if (down) {
-      this.pending = open;
-    } else {
-      this.pressed = false;
-      open();
-    }
+    // The menu opens at once, whatever the engine's order of press, `contextmenu` and release:
+    // `Menus` dismisses a context menu only by a press that begins after it opened, so the
+    // release of the press that asked for it can never close it.
+    this.menus.openAt(owner, menu, anchorRect, "none");
   }
 
   private keyDown(event: KeyboardEvent): void {

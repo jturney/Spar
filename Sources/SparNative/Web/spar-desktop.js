@@ -222,6 +222,7 @@ var Menus = class {
     const keys = documentKeys ? this.document : root2;
     this.listen(keys, "keydown", (event) => this.keydown(event), true);
     this.listen(keys, "keyup", (event) => this.keyup(event), true);
+    this.listen(this.document, "pointerdown", (event) => this.pressed(event), true);
     this.listen(this.root, "toggle", (event) => this.toggled(event), true);
   }
   /** Removes every listener, as the session closes. */
@@ -275,7 +276,11 @@ var Menus = class {
     this.closeMenu("none");
     const row = at === void 0 ? null : owner.closest(".spar-list-row");
     row?.setAttribute("data-spar-context", "");
-    this.open = { owner, menu, row };
+    const manual = at !== void 0;
+    if (manual) {
+      menu.setAttribute("popover", "manual");
+    }
+    this.open = { owner, menu, row, manual };
     if (owner.matches(MENU_BUTTON)) {
       owner.setAttribute("aria-expanded", "true");
     }
@@ -380,6 +385,17 @@ var Menus = class {
       this.closeMenu(inBar ? "return" : "button");
     }
   }
+  pressed(event) {
+    const open = this.open;
+    if (open === null || !open.manual) {
+      return;
+    }
+    const target = event.target;
+    if (isElement(target) && open.menu.contains(target)) {
+      return;
+    }
+    this.closeMenu("button");
+  }
   rememberFocus() {
     const active = this.document.activeElement;
     this.returnFocus = isFocusable(active) && active !== this.document.body ? active : null;
@@ -456,6 +472,12 @@ var Menus = class {
   }
   keydown(event) {
     this.altAlone = event.key === "Alt" && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    const shown = this.open;
+    if (event.key === "Escape" && shown !== null && shown.manual && !(isElement(event.target) && shown.menu.contains(event.target))) {
+      event.preventDefault();
+      this.closeMenu("button");
+      return;
+    }
     if (!this.documentKeys && !this.inRoot(event.target)) {
       return;
     }
@@ -1868,11 +1890,6 @@ var ContextMenus = class {
   document;
   menus;
   now;
-  defer;
-  /** Whether a pointer button is down, for a press that is not over yet. */
-  pressed = false;
-  /** A menu to open once the press that asked for it is over. */
-  pending = null;
   /** Until when a `contextmenu` event is the follow-up of a key press that opened a menu. */
   swallowUntil = 0;
   /** What had the focus when the pointer went down, before the press moved it. */
@@ -1882,24 +1899,18 @@ var ContextMenus = class {
    * @param root The element whose anchors this opens.
    * @param menus Opens a menu below a rectangle.
    * @param now The clock, for the swallow window; a parameter so tests can move it.
-   * @param defer Runs a callback after the current event's default action; a parameter so tests
-   *   can run it when they choose.
    */
-  constructor(root2, menus, now = () => Date.now(), defer = (callback) => void setTimeout(callback, 0)) {
+  constructor(root2, menus, now = () => Date.now()) {
     this.root = root2;
     this.document = root2.ownerDocument;
     this.menus = menus;
     this.now = now;
-    this.defer = defer;
     this.listen("contextmenu", (event) => this.contextMenu(event));
     this.listen("keydown", (event) => this.keyDown(event));
     this.listen("pointerdown", () => {
       this.swallowUntil = 0;
-      this.pressed = true;
       this.focusBefore = this.document.activeElement;
     });
-    this.listenOn(this.document, "pointerup", () => this.released());
-    this.listenOn(this.document, "pointercancel", () => this.released());
   }
   /** Removes every listener, as the session closes. */
   close() {
@@ -1907,7 +1918,6 @@ var ContextMenus = class {
       target.removeEventListener(type, listener, true);
     }
     this.listeners.length = 0;
-    this.pending = null;
   }
   listen(type, listener) {
     this.listenOn(this.root, type, listener);
@@ -1915,14 +1925,6 @@ var ContextMenus = class {
   listenOn(target, type, listener) {
     target.addEventListener(type, listener, true);
     this.listeners.push([target, type, listener]);
-  }
-  released() {
-    this.pressed = false;
-    const open = this.pending;
-    this.pending = null;
-    if (open !== null) {
-      this.defer(open);
-    }
   }
   inRoot(target) {
     return isElement6(target) && this.root.contains(target);
@@ -1957,14 +1959,7 @@ var ContextMenus = class {
     this.focusBefore = null;
     const owner = this.inRoot(before) && before !== this.document.body && typeof before.focus === "function" ? before : target;
     const anchorRect = pointRect(event.clientX, event.clientY);
-    const open = () => this.menus.openAt(owner, menu, anchorRect, "none");
-    const down = typeof event.buttons === "number" ? event.buttons !== 0 : this.pressed;
-    if (down) {
-      this.pending = open;
-    } else {
-      this.pressed = false;
-      open();
-    }
+    this.menus.openAt(owner, menu, anchorRect, "none");
   }
   keyDown(event) {
     if (!isMenuKey(event)) {
