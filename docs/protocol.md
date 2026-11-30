@@ -264,6 +264,20 @@ The renderer opens the menu itself and Swift hears only the choices, as `click` 
   The focus ring moves at once and the checked mark follows a round trip later, as a `Toggle`'s does.
 - Space and Enter on a radio are the browser's own click on a button.
 
+**Toolbars.** The renderer moves the focus among the controls of a toolbar itself, so the arrow keys never wait on Swift; over a server a round trip would show as a dead keyboard.
+
+- A toolbar is an element with `role="toolbar"` and `aria-orientation="horizontal"`; Swift names it with `aria-label` from its first principal item's text, when it has one.
+  It holds up to three clusters, in this order, each present only when it has items: `spar-toolbar-leading`, `spar-toolbar-center` and `spar-toolbar-trailing`.
+- Left and Right, with no modifier, move the focus to the previous or next control in the toolbar, wrapping around; Home and End go to the first and last.
+  Left and Right swap in right-to-left text.
+  The renderer calls `preventDefault` on a key it handles, so the page does not scroll.
+- The controls are the toolbar's buttons, links and checkbox inputs, and anything else with a `tabindex` other than `-1`.
+  Text entry (`input` other than a checkbox or a button, `textarea`, `select`, `contenteditable`, and the roles `textbox`, `searchbox`, `combobox`, `spinbutton`, `slider`, `radio` and `tab`) keeps the arrow keys while it has the focus, and is not a stop for them; it is reached with Tab.
+  Items of a menu or a popover inside the toolbar are not controls of it, and neither are the keys while one has the focus.
+- There is no roving `tabindex`: every control stays a Tab stop, so a toolbar holding a text field needs no special case.
+- The renderer sends nothing and changes no attribute.
+  The bar's sticky position and its clusters' layout are CSS.
+
 **Tooltips.** The renderer shows `.help` itself: Swift sends the text as a `data-spar-help` attribute on the modified view's element, and hears nothing back.
 Swift also sets the same text as `aria-description` on that element, unless an accessibility hint on it gives one, so assistive technology has the text without a hover.
 
@@ -525,7 +539,7 @@ v2 stays open through phase 2, collecting that phase's additions, and is frozen 
 **v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`), and the file calls on an app's root.
 It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.
 
-**v4** adds renderer behavior in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), the alignment string of `scrollIntoView` (see "`call`"), menus that hold a choice (`menuitemradio`, opening at the checked item, and a scrolling height), context menus (`data-spar-contextmenu`, above), radio groups (arrow keys that move the focus and click), and popovers (above), which also add two `call` methods, `showPopover` and `hidePopover`, legal only on an element with a `popover` attribute.
+**v4** adds renderer behavior in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), the alignment string of `scrollIntoView` (see "`call`"), menus that hold a choice (`menuitemradio`, opening at the checked item, and a scrolling height), context menus (`data-spar-contextmenu`, above), radio groups (arrow keys that move the focus and click), toolbars (arrow keys that move the focus), and popovers (above), which also add two `call` methods, `showPopover` and `hidePopover`, legal only on an element with a `popover` attribute.
 A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; one that lacks the search field behavior would send every keystroke, never send `spar-submit`, and leave the clear button to do nothing; a v4 renderer says it has them by speaking v4.
 It only adds to v3, so a v4 renderer reads v2 and v3 frames too, and says `"protocol":[2,4]` in its `hello`: an extension built for v2 or v3 still runs in a v4 app, and a v4 runtime accepts any `hello` whose range includes 4.
 Frames are written as v4 and the ops and values are unchanged; a renderer that speaks only v3 refuses them by their version byte.

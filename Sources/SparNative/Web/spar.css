@@ -107,6 +107,7 @@
   --spar-devtools-width: 380px;
   --spar-alert-width: 360px;
   --spar-menubar-height: 28px;
+  --spar-toolbar-height: 44px;
   --spar-menu-item-height: 28px;
   --spar-menu-min-width: 200px;
   --spar-menu-max-height: 320px;
@@ -321,6 +322,9 @@
   align-self: stretch;
   flex-grow: 1;
   min-height: 0;
+}
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-measured, .spar-scroll-content) > .spar-split {
+  flex-shrink: 1;
 }
 .spar-split > .spar-split-sidebar {
   flex: none;
@@ -796,6 +800,30 @@
 }
 .spar-split-detail {
   background-color: var(--spar-color-bg);
+}
+.spar-toolbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--spar-space-2);
+  box-sizing: border-box;
+  min-height: var(--spar-toolbar-height);
+  padding: 0 var(--spar-space-3);
+  border-bottom: var(--spar-border-width) solid var(--spar-color-divider);
+  background-color: var(--spar-color-bg);
+}
+.spar-toolbar > .spar-toolbar-center {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+}
+.spar-toolbar:not(:has(> .spar-toolbar-center)) > .spar-toolbar-trailing {
+  margin-inline-start: auto;
+}
+.spar-split-sidebar .spar-toolbar {
+  background-color: var(--spar-color-surface);
 }
 .spar-sheet,
 .spar-alert {

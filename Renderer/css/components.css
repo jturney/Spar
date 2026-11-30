@@ -404,6 +404,38 @@
   background-color: var(--spar-color-bg);
 }
 
+/* Toolbar: a row above a view's content that stays at the top of the column that scrolls it.
+   Sticky keeps to the column's content edge, below any padding for the window's title bar. */
+.spar-toolbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--spar-space-2);
+  box-sizing: border-box;
+  min-height: var(--spar-toolbar-height);
+  padding: 0 var(--spar-space-3);
+  border-bottom: var(--spar-border-width) solid var(--spar-color-divider);
+  background-color: var(--spar-color-bg);
+}
+
+/* The principal items take what the others leave, centered; with none, the trailing items still
+   go to the end. */
+.spar-toolbar > .spar-toolbar-center {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+}
+
+.spar-toolbar:not(:has(> .spar-toolbar-center)) > .spar-toolbar-trailing {
+  margin-inline-start: auto;
+}
+
+.spar-split-sidebar .spar-toolbar {
+  background-color: var(--spar-color-surface);
+}
+
 /* Sheets, alerts and confirmation dialogs: modal dialogs on the elevated color over a dimmed
    page, with their content laid out top to bottom. */
 .spar-sheet,

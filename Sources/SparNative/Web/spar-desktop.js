@@ -1578,6 +1578,94 @@ var RadioGroups = class {
   }
 };
 
+// src/toolbars.ts
+var TOOLBAR = '[role="toolbar"]';
+var KEEPS_ARROWS = [
+  "textarea",
+  "select",
+  '[contenteditable]:not([contenteditable="false"])',
+  '[role="textbox"]',
+  '[role="searchbox"]',
+  '[role="combobox"]',
+  '[role="radio"]',
+  '[role="slider"]',
+  '[role="spinbutton"]',
+  '[role="menu"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="tab"]',
+  'input:not([type="checkbox"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"])'
+].join(",");
+var FOCUSABLE2 = ["button:not([disabled])", "a[href]", "input:not([disabled])", '[tabindex]:not([tabindex="-1"])'].join(
+  ","
+);
+function toolbarTarget(count, from, key, rtl) {
+  if (count === 0) {
+    return null;
+  }
+  if (key === "Home") {
+    return 0;
+  }
+  if (key === "End") {
+    return count - 1;
+  }
+  const forward = key === (rtl ? "ArrowLeft" : "ArrowRight");
+  const backward = key === (rtl ? "ArrowRight" : "ArrowLeft");
+  if (!forward && !backward) {
+    return null;
+  }
+  return ((from + (forward ? 1 : -1)) % count + count) % count;
+}
+function isElement5(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+var Toolbars = class {
+  root;
+  listener;
+  constructor(root2) {
+    this.root = root2;
+    this.listener = (event) => this.keydown(event);
+    root2.addEventListener("keydown", this.listener, true);
+  }
+  /** Removes the listener, as the session closes. */
+  close() {
+    this.root.removeEventListener("keydown", this.listener, true);
+  }
+  keydown(event) {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.defaultPrevented) {
+      return;
+    }
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || !isElement5(event.target)) {
+      return;
+    }
+    const target = event.target;
+    const bar = target.closest(TOOLBAR);
+    if (bar === null || target.closest(KEEPS_ARROWS) !== null) {
+      return;
+    }
+    const controls = [...bar.querySelectorAll(FOCUSABLE2)].filter(
+      (control2) => control2.closest(TOOLBAR) === bar && control2.closest("[popover]") === null && control2.closest(KEEPS_ARROWS) === null && control2.closest("[hidden]") === null
+    );
+    const current = target.closest(FOCUSABLE2);
+    const index = current === null ? -1 : controls.indexOf(current);
+    if (index < 0) {
+      return;
+    }
+    const view = bar.ownerDocument.defaultView;
+    const rtl = view?.getComputedStyle(bar).direction === "rtl";
+    const next = toolbarTarget(controls.length, index, event.key, rtl);
+    if (next === null) {
+      return;
+    }
+    event.preventDefault();
+    const control = controls[next];
+    if (control !== void 0 && control !== current) {
+      control.focus();
+    }
+  }
+};
+
 // src/tooltips.ts
 var TARGET = "[data-spar-help]";
 var DEFAULT_DELAY = 500;
@@ -1589,11 +1677,19 @@ var realTimers = {
   set: (callback, milliseconds) => setTimeout(callback, milliseconds),
   clear: (handle) => clearTimeout(handle)
 };
+<<<<<<< HEAD
 function isElement7(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function targetOf(target) {
   return isElement7(target) ? target.closest(TARGET) : null;
+=======
+function isElement6(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+function targetOf(target) {
+  return isElement6(target) ? target.closest(TARGET) : null;
+>>>>>>> 4cc1ea7 (Add .toolbar, ToolbarItem and arrow keys in a toolbar)
 }
 function parseToken(text, unit) {
   const match = /^\s*(-?\d*\.?\d+)\s*(ms|s|px)?\s*$/.exec(text);
@@ -1670,7 +1766,11 @@ var Tooltips = class {
       return;
     }
     const to = event.relatedTarget;
+<<<<<<< HEAD
     const stays = isElement7(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
+=======
+    const stays = isElement6(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
+>>>>>>> 4cc1ea7 (Add .toolbar, ToolbarItem and arrow keys in a toolbar)
     if (!stays && targetOf(event.target) === this.target) {
       this.leave();
     }
@@ -1801,7 +1901,11 @@ var Tooltips = class {
     tip.addEventListener("pointerover", () => this.cancelHide());
     tip.addEventListener("pointerout", (event) => {
       const to = event.relatedTarget;
+<<<<<<< HEAD
       const stays = isElement7(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
+=======
+      const stays = isElement6(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
+>>>>>>> 4cc1ea7 (Add .toolbar, ToolbarItem and arrow keys in a toolbar)
       if (!stays) {
         this.leave();
       }
@@ -2782,8 +2886,12 @@ var METHODS = /* @__PURE__ */ new Set([
   "showPopover",
   "hidePopover"
 ]);
+<<<<<<< HEAD
 var SLIDER_PROPS = /* @__PURE__ */ new Set(["type", "min", "max", "step", ".value"]);
 var FOCUSABLE2 = "button, input, textarea, select, a[href], [tabindex]";
+=======
+var FOCUSABLE3 = "button, input, textarea, select, a[href], [tabindex]";
+>>>>>>> 4cc1ea7 (Add .toolbar, ToolbarItem and arrow keys in a toolbar)
 var DIALOG_METHODS = /* @__PURE__ */ new Set(["showModal", "close"]);
 var POPOVER_METHODS = /* @__PURE__ */ new Set(["showPopover", "hidePopover"]);
 var ROOT_METHODS = /* @__PURE__ */ new Set(["pushHistory", "replaceHistory"]);
@@ -2872,6 +2980,8 @@ var Session = class {
   contextMenus;
   /** The arrow keys of the radio groups in this session's root. */
   radioGroups;
+  /** The arrow keys of the toolbars in this session's root. */
+  toolbars;
   /** The shared tooltip that shows `.help`. */
   tooltips;
   /** Opens, places and dismisses the popovers in this session's root. */
@@ -2906,12 +3016,13 @@ var Session = class {
     this.textEditors = new TextEditors(root2);
     this.contextMenus = new ContextMenus(root2, this.menus);
     this.radioGroups = new RadioGroups(root2);
+    this.toolbars = new Toolbars(root2);
     this.tooltips = new Tooltips(root2);
     this.popovers = new Popovers(root2);
     this.clippedText = new ClippedText(this.document);
     this.clickListener = (event) => {
       const target = event.target;
-      this.lastClicked = target?.closest?.(FOCUSABLE2) ?? target;
+      this.lastClicked = target?.closest?.(FOCUSABLE3) ?? target;
     };
     this.document.addEventListener("click", this.clickListener, true);
   }
@@ -2950,6 +3061,7 @@ var Session = class {
     this.textEditors.close();
     this.contextMenus.close();
     this.radioGroups.close();
+    this.toolbars.close();
     this.tooltips.close();
     this.popovers.close();
     this.clippedText.close();

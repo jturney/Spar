@@ -11,6 +11,9 @@ func elementRendering(
     platform: RendererPlatform = .apple, controlStyles: ControlStyles = ControlStyles(),
     warn: @escaping @MainActor (String) -> Void = { _ in }
 ) -> ElementRendering? {
+    if let toolbar = toolbarRendering(for: view, extraClasses: extraClasses) {
+        return toolbar
+    }
     if let menu = menuRendering(
         for: view, extraClasses: extraClasses, isDisabled: isDisabled, platform: platform)
     {
@@ -615,6 +618,9 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
         return ModifierEffect(
             classes: ["spar-section"],
             attributes: section.title.map { ["aria-label": .string($0)] } ?? [:])
+    }
+    if modifier is ToolbarFrameModifier {
+        return ModifierEffect(classes: ["spar-toolbar-frame"])
     }
     if let foreground = modifier as? ForegroundStyleModifier {
         return ModifierEffect(classes: ["spar-foreground-\(foreground.style.name.rawValue)"])

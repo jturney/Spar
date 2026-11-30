@@ -181,6 +181,13 @@
   min-height: 0;
 }
 
+/* In a parent of a fixed height the split gives up height to it, so each column scrolls on its
+   own and a toolbar at the top of one stays in view; in a parent as tall as its content nothing
+   shrinks. */
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-measured, .spar-scroll-content) > .spar-split {
+  flex-shrink: 1;
+}
+
 .spar-split > .spar-split-sidebar {
   flex: none;
   width: var(--spar-sidebar-width);

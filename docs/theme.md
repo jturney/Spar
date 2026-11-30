@@ -17,7 +17,7 @@ Zero, unitless numbers and percentages are allowed.
 | Elevation | `--spar-shadow-1`, `--spar-shadow-2`, and `--spar-shadow-3` for dialogs |
 | Controls | control height (`--spar-control-height-small`, `-regular`, `-large`) and padding, field width, switch, checkbox and radio size, the chevron size, the menu's maximum height, the slider track height and thumb size, `--spar-search-width` (a toolbar's search field), the progress thickness, circle size and cycle, focus ring width and offset, `--spar-table-row-height`, `--spar-devtools-width`, and `--spar-chart-line-width`, `--spar-chart-point-radius`, `--spar-chart-proportion-thickness` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
 | Icons | `--spar-icon-size-caption`, `-body`, `-headline`, `-title` and `-large-title`, which the text style classes copy into `--spar-icon-size`, and `--spar-icon-stroke`, the line weight in pixels, the same at every size |
-| Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-sheet-width` and `--spar-alert-width`; `--spar-popover-offset`, the gap between a floating element and what it points at, `--spar-popover-max-width` and `--spar-popover-arrow-size`, a popover's widest and its arrow's side, and `--spar-tooltip-max-width` |
+| Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-toolbar-height`, a toolbar's least height; `--spar-sheet-width` and `--spar-alert-width`; `--spar-popover-offset`, the gap between a floating element and what it points at, `--spar-popover-max-width` and `--spar-popover-arrow-size`, a popover's widest and its arrow's side, and `--spar-tooltip-max-width` |
 | Motion | `--spar-duration-fast` and `--spar-easing-standard`, and the spring of `Animation.default`, `--spar-motion-spring-duration` and `--spar-motion-spring-bounce` (`docs/motion.md`); `--spar-tooltip-delay`, how long a tooltip waits (the renderer reads it); durations are 0 when the OS asks for reduced motion |
 
 ## Color schemes
@@ -121,6 +121,10 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
 - **Popover:** the content in a column on the elevated color with the divider border, the large radius, the second shadow and `--spar-space-4` of padding, at most `--spar-popover-max-width` wide and `--spar-popover-offset` from its anchor.
   The arrow is a square of `--spar-popover-arrow-size`, turned 45 degrees, with the popover's background and the divider border on its two outer edges.
   The text is checked against the elevated color like a sheet's.
+- **Toolbar:** a row of at least `--spar-toolbar-height`, with `--spar-space-3` of padding along its sides, `--spar-space-2` between items, the background color and a `--spar-border-width` divider line below it.
+  It is `position: sticky` at the top of its column and above the content (`z-index: 1`); a menu from it is in the top layer, above that.
+  In a sidebar column it takes the surface color, and on the desktop page it is clear, so the window's vibrancy shows.
+  Its buttons are borderless, and an icon-only one is a `Label` with `.iconOnly`.
 - **Layout overlay:** pink outlines and highlight, decorative, and a label whose text and background are a contrast pair; pink so it can't be mistaken for the app's own colors.
 - **Sheets and alerts:** the elevated color, the large radius and the third shadow, over the page dimmed by `--spar-color-backdrop`, which is decorative like the divider.
   The elevated color is white in light mode and lifted from the background in dark mode, and text, field borders and the focus ring are checked against it.
@@ -142,6 +146,8 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
 `Renderer/browser/sliders.spec.ts` renders `sliders.bin`, sliders in light and dark in Chromium and WebKit, with keyboard focus on one, checks the fill, the heights, keyboard stepping and the order of editing events, and drags a real slider with and without answers from a page that plays a slow Swift.
 
 `Renderer/browser/inputs.spec.ts` renders `inputs.bin`, toggle styles, control sizes, steppers and progress views, in light and dark in Chromium and WebKit, with keyboard focus on a checkbox and a stepper button, and a reduced-motion run that checks the bar's stripe and the ring's arc.
+
+`Renderer/browser/toolbars.spec.ts` renders `toolbar.bin`, a bar with an item in each placement, and `toolbar-split.bin`, a bar over each column of a split view, in light and dark in Chromium and WebKit, also scrolled and with keyboard focus on a button; and checks that the bar stays below a column's title-bar padding while it scrolls, that the focus ring clears the bar's edge, the arrow, Home, End and Tab keys, right-to-left text, a text field's keys, and a menu from the bar.
 
 `Renderer/browser/radios.spec.ts` renders `radios.bin`, segmented pickers and a radio group, checked, empty, with an unavailable option, disabled and in small and large sizes, in light and dark in Chromium and WebKit, with keyboard focus on a segment and on a radio; and checks the arrow, Home, End and Tab keys, right-to-left text, and the geometry.
 

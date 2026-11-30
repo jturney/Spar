@@ -62,6 +62,7 @@ Its menus are `Menu`s in a `role="menubar"` element, which the renderer opens an
 
 When the key window has a navigation stack, a Go menu offers Back (Command-[) and Forward (Command-]), enabled as its history allows.
 The window's title is its top screen's `.navigationTitle`, or the window group's title.
+A `.toolbar` is part of the page, below the title bar and the in-page menu bar where there is one, on every host; the column that holds it pads for the title bar, and the bar sticks below that padding.
 
 ## Sheets and alerts
 

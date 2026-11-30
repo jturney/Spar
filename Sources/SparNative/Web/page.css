@@ -26,7 +26,8 @@ html:has(.spar-split) body,
   padding-top: 0;
 }
 
-.spar-split > .spar-split-sidebar {
+.spar-split > .spar-split-sidebar,
+.spar-split > .spar-split-sidebar .spar-toolbar {
   background-color: transparent;
 }
 

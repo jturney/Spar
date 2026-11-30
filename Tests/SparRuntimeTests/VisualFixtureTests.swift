@@ -851,6 +851,91 @@ private struct ScrollToFixture: View {
     }
 }
 
+/// A toolbar with an item in each placement: icon-only buttons with tooltips, a title, and a menu.
+private struct ToolbarFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("The view below the bar.")
+            Text("Items keep the order they are written in.").font(.caption)
+        }
+        .padding()
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                } label: {
+                    Label("Back", icon: .arrowLeft).labelStyle(.iconOnly)
+                }
+                .help("Back")
+            }
+            ToolbarItem(placement: .principal) {
+                Text("Notes").font(.headline)
+            }
+            ToolbarItem(placement: .secondaryAction) {
+                Button {
+                } label: {
+                    Label("Filter", icon: .filter).labelStyle(.iconOnly)
+                }
+                .help("Filter")
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                Menu {
+                    Button("Rename") {}
+                    Button("Share") {}
+                } label: {
+                    Label("More", icon: .ellipsis).labelStyle(.iconOnly)
+                }
+                Button {
+                } label: {
+                    Label("New note", icon: .plus).labelStyle(.iconOnly)
+                }
+                .help("New note")
+            }
+        }
+        .frame(width: 560, height: 200, alignment: .topLeading)
+    }
+}
+
+/// A split view whose columns each have a toolbar over a long, scrolling list. The page gives it
+/// its size, 720 by 360.
+private struct ToolbarSplitFixture: View {
+    var body: some View {
+        NavigationSplitView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(1...40, id: \.self) { row in Text("Folder \(row)") }
+            }
+            .padding()
+            .toolbar {
+                ToolbarItem(placement: .navigation) { Text("Folders").font(.headline) }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                    } label: {
+                        Label("New folder", icon: .plus).labelStyle(.iconOnly)
+                    }
+                    .help("New folder")
+                }
+            }
+        } detail: {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(1...60, id: \.self) { row in Text("Note \(row)") }
+            }
+            .padding()
+            .toolbar {
+                ToolbarItem(placement: .principal) { Text("Notes").font(.headline) }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                    } label: {
+                        Label("New note", icon: .plus).labelStyle(.iconOnly)
+                    }
+                    .help("New note")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    TextField("Search", text: .constant(""))
+                }
+            }
+        }
+    }
+}
+
 /// Keeps `Tests/VisualFixtures/` in step with the runtime. The browser tests apply the frames
 /// with the built stylesheet and compare screenshots.
 ///
@@ -881,6 +966,8 @@ private struct ScrollToFixture: View {
         case "popover-trailing": PopoverFixture(edge: .trailing)
         case "popover-clamped": PopoverFixture(edge: .bottom, atRightEdge: true)
         case "radios": RadiosFixture()
+        case "toolbar": ToolbarFixture()
+        case "toolbar-split": ToolbarSplitFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
         case "scroll", "scroll-grown": ScrollFixture()
@@ -900,6 +987,7 @@ private struct ScrollToFixture: View {
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
         "scroll-to", "scroll-to-call", "images", "pickers", "radios", "contextmenu",
         "popover-bottom", "popover-top", "popover-leading", "popover-trailing", "popover-clamped",
+        "toolbar", "toolbar-split",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }

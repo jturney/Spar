@@ -16,6 +16,7 @@ import { TextEditors } from "./texteditors.ts";
 import { Popovers } from "./popovers.ts";
 import { ContextMenus } from "./contextmenus.ts";
 import { RadioGroups } from "./radiogroups.ts";
+import { Toolbars } from "./toolbars.ts";
 import { Tooltips } from "./tooltips.ts";
 import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
 import { Motion } from "./motion.ts";
@@ -210,6 +211,8 @@ export class Session {
   private readonly contextMenus: ContextMenus;
   /** The arrow keys of the radio groups in this session's root. */
   private readonly radioGroups: RadioGroups;
+  /** The arrow keys of the toolbars in this session's root. */
+  private readonly toolbars: Toolbars;
   /** The shared tooltip that shows `.help`. */
   private readonly tooltips: Tooltips;
   /** Opens, places and dismisses the popovers in this session's root. */
@@ -254,6 +257,7 @@ export class Session {
     this.textEditors = new TextEditors(root);
     this.contextMenus = new ContextMenus(root, this.menus);
     this.radioGroups = new RadioGroups(root);
+    this.toolbars = new Toolbars(root);
     this.tooltips = new Tooltips(root);
     this.popovers = new Popovers(root);
     this.clippedText = new ClippedText(this.document);
@@ -303,6 +307,7 @@ export class Session {
     this.textEditors.close();
     this.contextMenus.close();
     this.radioGroups.close();
+    this.toolbars.close();
     this.tooltips.close();
     this.popovers.close();
     this.clippedText.close();

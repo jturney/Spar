@@ -132,6 +132,7 @@
   --spar-devtools-width: 380px;
   --spar-alert-width: 360px;
   --spar-menubar-height: 28px;
+  --spar-toolbar-height: 44px;
   --spar-menu-item-height: 28px;
   --spar-menu-min-width: 200px;
   /* A menu taller than this scrolls; the renderer lowers it to fit the window. */

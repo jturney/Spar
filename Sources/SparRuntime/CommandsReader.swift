@@ -157,7 +157,7 @@ private func collectMenuItems(
 
 /// The text a label shows, for a menu item's title.
 @MainActor
-private func plainText(of view: any View) -> String {
+package func plainText(of view: any View) -> String {
     if let text = view as? Text {
         return text.content
     }
