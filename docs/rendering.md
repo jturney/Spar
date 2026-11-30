@@ -14,6 +14,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `Spacer` | `div` | `spar-spacer` | `--spar-min-length` when a minimum is given; the CSS applies it along the parent stack's axis | none |
 | `ScrollView` | `div`, holding the content element | `spar-scroll spar-scroll-<x, y or both>` | `tabindex="0"`, so the keyboard can scroll it in every engine | none |
 | a `ScrollView`'s content | `div`, holding the content | `spar-scroll-content` | none | none |
+| `ScrollViewReader` | none: its content, built from a `ScrollViewProxy` | none | none | none |
 | `Button` | `button`, holding its label | `spar-button` | `type="button"` | `click` runs the action |
 | `Toggle` | `button` with one text node | `spar-toggle`; `spar-toggle-checkbox` too under `.toggleStyle(.checkbox)` | `type="button"`, `role="switch"`, or `role="checkbox"` under `.toggleStyle(.checkbox)`, `aria-checked` | `click` flips the binding |
 | `Slider`, without labels | `input` | `spar-slider` | `type="range"`, `min`, `max`, `step` (`any` for a continuous slider; an integer slider steps by 1), `aria-label` the title; its value is set with `setInputValue` | `input` writes the binding, at most once a frame; `spar-editing` (`begin` or `end`) calls `onEditingChanged` |
@@ -153,6 +154,10 @@ The runtime keeps a graph of mounted views and reconciles each new value against
 - `ForEach` children are matched by id. Removed ids are unmounted, new ids mounted, and only children outside the longest run already in order are moved, one `insert` per top-level element. If two elements share an id, the first is shown and the runtime warns.
 - `.id(_:)` gives the view it modifies an explicit identity, with no element of its own.
   While its value stays equal the view updates in place; when it changes to an unequal value (a different type counts as unequal) the content is unmounted and mounted again where it stood, with fresh `@State` and new elements.
+- `ScrollViewProxy.scrollTo(_:anchor:)` looks for its id below the `ScrollViewReader` the proxy came from, in document order, among `ForEach` ids and `.id(_:)` values.
+  The target's first element gets `call scrollIntoView` with `start`, `center`, `end` or `nearest` (the anchors `.top`, `.center`, `.bottom` and `.nearest`).
+  The call is sent at the end of the frame that follows the request, after every insert, so a target mounted in that frame exists.
+  An id that matches nothing reports a warning once and does nothing.
 - A composite view whose type is `Equatable` and whose value is unchanged is not re-evaluated.
 
 ## State and dependencies

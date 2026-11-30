@@ -18,6 +18,7 @@ import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
 import { Motion } from "./motion.ts";
 import { LayoutOverlay } from "./overlay.ts";
 import { type PluginRegistry, pluginTag } from "./registry.ts";
+import { SCROLL_ALIGNMENTS, type ScrollAlignment, type ScrollBox, scrollWithinNearest } from "./scroll.ts";
 
 /** The id of the root mount point, the container element the renderer is given. */
 export const ROOT_NODE = 1;
@@ -648,7 +649,8 @@ export class Session {
             element.blur();
             return;
           case "scrollIntoView":
-            element.scrollIntoView(...(args as [boolean?]));
+            scrollWithinNearest(
+              element as unknown as ScrollBox, (args[0] as ScrollAlignment | undefined) ?? "nearest");
             return;
           case "select":
             element.select();
@@ -974,6 +976,16 @@ class Stage {
         }
         if (!METHODS.has(method)) {
           throw new ProtocolError("unknownMethod", offset, `unknown method ${JSON.stringify(method)}`);
+        }
+        if (method === "scrollIntoView") {
+          const [alignment] = op.args;
+          if (
+            op.args.length > 1 ||
+            (alignment !== undefined &&
+              (alignment.type !== "string" || !SCROLL_ALIGNMENTS.has(this.string(alignment.sid, offset))))
+          ) {
+            throw new ProtocolError("invalidValue", offset, `${method} takes start, center, end or nearest`);
+          }
         }
         if (method === "select" && !TEXT_INPUT_KINDS.has(node.kind)) {
           throw new ProtocolError("wrongNodeType", offset, `select on ${node.kind}`);

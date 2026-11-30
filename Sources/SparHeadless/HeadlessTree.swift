@@ -78,6 +78,9 @@ public enum HeadlessError: Error, Hashable, Sendable {
     case wrongNodeType(NodeID, op: Int)
     /// An insert or remove broke the tree's rules.
     case invalidInsert(NodeID, op: Int)
+    /// A call's arguments were not what its method takes, as `scrollIntoView` with an
+    /// alignment other than `start`, `center`, `end` or `nearest`.
+    case invalidCallArguments(NodeID, op: Int)
 }
 
 /// An in-memory stand-in for the renderer's DOM, for tests.
@@ -105,6 +108,9 @@ public struct HeadlessTree: Sendable {
     /// The JSON text of each event an extension instance's root sent with `emitEvent`, oldest
     /// first.
     public private(set) var emittedEvents: [String] = []
+    /// Each `call scrollIntoView`, oldest first: the element and the alignment it was given
+    /// (`nil` when none was).
+    public private(set) var scrollRequests: [(node: NodeID, alignment: String?)] = []
     /// The open modal dialogs, oldest first, each with the element that had the focus before it
     /// opened, which gets it back when the dialog closes.
     public private(set) var openDialogs: [(dialog: NodeID, returnFocus: NodeID?)] = []
@@ -231,6 +237,18 @@ public struct HeadlessTree: Sendable {
                 } else {
                     close(node)
                 }
+            } else if name == "scrollIntoView" {
+                guard args.count <= 1 else { throw .invalidCallArguments(node, op: index) }
+                var alignment: String?
+                if case .string(let id)? = args.first {
+                    alignment = try string(id, index)
+                } else if !args.isEmpty {
+                    throw .invalidCallArguments(node, op: index)
+                }
+                if let alignment, !["start", "center", "end", "nearest"].contains(alignment) {
+                    throw .invalidCallArguments(node, op: index)
+                }
+                scrollRequests.append((node, alignment))
             } else if name == "focus" {
                 focused = node
             } else if name == "blur", focused == node {

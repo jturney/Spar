@@ -196,6 +196,10 @@ For those listeners only:
 
 **`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; `showModal` or `close` on a `dialog`, and only there; `pushHistory` or `replaceHistory` on an app's root, node 1, and only there; or `emitEvent` on an extension instance's root, and only there.
 Arguments are passed as plain JS values.
+`scrollIntoView` takes no argument or one string, `start`, `center`, `end` or `nearest` (v4), which places the element along the block axis; the inline axis is always `nearest`.
+It scrolls only the nearest ancestor that scrolls (overflow `auto` or `scroll` with content beyond its size) and never the page or any scroller further out, so a scroll inside a sheet cannot move the page behind it.
+With no such ancestor it does nothing.
+Any other argument is an `invalidValue` error.
 
 **Dialogs.** `showModal` opens a dialog in the page's top layer and makes the rest of the page inert; on a dialog that is already open it does nothing.
 It records the dialog's opener: the focused element, or, when nothing has the focus (WebKit doesn't focus a button that is clicked), the focusable element around the last click.
@@ -455,7 +459,7 @@ v2 stays open through phase 2, collecting that phase's additions, and is frozen 
 **v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`), and the file calls on an app's root.
 It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.
 
-**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), and search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above).
+**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), and the alignment string of `scrollIntoView` (see "`call`").
 A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; one that lacks the search field behavior would send every keystroke, never send `spar-submit`, and leave the clear button to do nothing; a v4 renderer says it has them by speaking v4.
 It only adds to v3, so a v4 renderer reads v2 and v3 frames too, and says `"protocol":[2,4]` in its `hello`: an extension built for v2 or v3 still runs in a v4 app, and a v4 runtime accepts any `hello` whose range includes 4.
 Frames are written as v4 and the ops and values are unchanged; a renderer that speaks only v3 refuses them by their version byte.

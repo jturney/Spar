@@ -4166,6 +4166,62 @@ function pluginTag(kind) {
   return `spar-${kind.replace("/", "-")}`;
 }
 
+// src/scroll.ts
+var SCROLL_ALIGNMENTS = /* @__PURE__ */ new Set(["start", "center", "end", "nearest"]);
+var SCROLLING = /* @__PURE__ */ new Set(["auto", "scroll"]);
+function nearestScroller(element) {
+  const view = element.ownerDocument?.defaultView;
+  if (!view || typeof view.getComputedStyle !== "function") {
+    return null;
+  }
+  for (let at = element.parentNode; at !== null; at = at.parentNode) {
+    if (typeof at.getBoundingClientRect !== "function") {
+      continue;
+    }
+    if (at === element.ownerDocument?.documentElement || at === element.ownerDocument?.body) {
+      break;
+    }
+    const style = view.getComputedStyle(at);
+    const vertical = SCROLLING.has(style.overflowY) && at.scrollHeight > at.clientHeight;
+    const horizontal = SCROLLING.has(style.overflowX) && at.scrollWidth > at.clientWidth;
+    if (vertical || horizontal) {
+      return at;
+    }
+  }
+  return null;
+}
+function scrollDelta(start2, end, viewStart, viewEnd, alignment) {
+  switch (alignment) {
+    case "start":
+      return start2 - viewStart;
+    case "end":
+      return end - viewEnd;
+    case "center":
+      return (start2 + end) / 2 - (viewStart + viewEnd) / 2;
+    case "nearest": {
+      if (start2 >= viewStart && end <= viewEnd) {
+        return 0;
+      }
+      if (end - start2 > viewEnd - viewStart) {
+        return start2 >= viewStart && start2 < viewEnd ? 0 : start2 - viewStart;
+      }
+      return start2 < viewStart ? start2 - viewStart : end - viewEnd;
+    }
+  }
+}
+function scrollWithinNearest(element, alignment) {
+  const scroller = nearestScroller(element);
+  if (scroller === null) {
+    return;
+  }
+  const box = element.getBoundingClientRect();
+  const frame = scroller.getBoundingClientRect();
+  const top = frame.top + scroller.clientTop;
+  const left = frame.left + scroller.clientLeft;
+  scroller.scrollTop += scrollDelta(box.top, box.bottom, top, top + scroller.clientHeight, alignment);
+  scroller.scrollLeft += scrollDelta(box.left, box.right, left, left + scroller.clientWidth, "nearest");
+}
+
 // src/apply.ts
 var ROOT_NODE = 1;
 var SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -4674,7 +4730,10 @@ var Session = class {
             element.blur();
             return;
           case "scrollIntoView":
-            element.scrollIntoView(...args);
+            scrollWithinNearest(
+              element,
+              args[0] ?? "nearest"
+            );
             return;
           case "select":
             element.select();
@@ -4975,6 +5034,12 @@ var Stage = class {
         }
         if (!METHODS.has(method)) {
           throw new ProtocolError("unknownMethod", offset, `unknown method ${JSON.stringify(method)}`);
+        }
+        if (method === "scrollIntoView") {
+          const [alignment] = op.args;
+          if (op.args.length > 1 || alignment !== void 0 && (alignment.type !== "string" || !SCROLL_ALIGNMENTS.has(this.string(alignment.sid, offset)))) {
+            throw new ProtocolError("invalidValue", offset, `${method} takes start, center, end or nearest`);
+          }
         }
         if (method === "select" && !TEXT_INPUT_KINDS.has(node.kind)) {
           throw new ProtocolError("wrongNodeType", offset, `select on ${node.kind}`);

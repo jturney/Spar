@@ -66,6 +66,8 @@ final class ViewGraph: DependencyReader {
         case modifierContent
         /// `.id(_:)`, with the identity as last rendered.
         case identified(AnyHashable)
+        /// A `ScrollViewReader`, which has no element of its own.
+        case scrollReader
         /// `.onAppear`, `.onDisappear` or `.task`; the node keeps the modifier and its task.
         case lifecycle
         /// `.focusedSceneValue`: publishes to the window's focused values while mounted.
@@ -170,6 +172,7 @@ final class ViewGraph: DependencyReader {
         case conditionalModifier(content: any View, modifier: any ViewModifier, isActive: Bool)
         case modifierContent
         case identified(content: any View, identity: AnyHashable)
+        case scrollReader(content: any View)
         case animationModifier(content: any View, animation: Animation?, value: Any)
         case transitionModifier(content: any View, transition: String)
         case empty
@@ -259,6 +262,11 @@ final class ViewGraph: DependencyReader {
     /// `focus` and `blur` calls, sent at the end of the frame, once every element they name is
     /// in the page.
     private var focusCalls: [(host: NodeID, method: String)] = []
+    /// `scrollTo` requests from a `ScrollViewProxy`, resolved when the frame is flushed so a
+    /// target mounted in the same pass exists.
+    private var pendingScrolls: [(reader: NodeRef, id: AnyHashable, anchor: ScrollAnchor)] = []
+    /// The ids `scrollTo` already reported as not found.
+    private var warnedScrollIDs: Set<AnyHashable> = []
     /// The plugins the app registered, whose elements the graph may render.
     var plugins = PluginRegistry()
     /// Plugin kinds already warned about, so each is reported once.
@@ -665,6 +673,15 @@ final class ViewGraph: DependencyReader {
             }
             return .forEach(uniqued(items))
         }
+        if let reader = view as? any ScrollViewReaderProtocol {
+            let owner = ref(to: index)
+            let proxy = ScrollViewProxy { [weak self] id, anchor in
+                guard let self, let owner else { return }
+                self.pendingScrolls.append((owner, id, anchor))
+                self.requestPass()
+            }
+            return .scrollReader(content: reader.readerContent(proxy: proxy))
+        }
         if let modified = view as? any ModifiedContentProtocol {
             let content = modified.contentView
             var modifier = modified.viewModifier
@@ -864,6 +881,10 @@ final class ViewGraph: DependencyReader {
             nodes[index.raw]?.children = [child]
         case .identified(let content, let identity):
             set(index, kind: .identified(identity))
+            let child = mount(content, parent: index, in: context, before: before)
+            nodes[index.raw]?.children = [child]
+        case .scrollReader(let content):
+            set(index, kind: .scrollReader)
             let child = mount(content, parent: index, in: context, before: before)
             nodes[index.raw]?.children = [child]
         case .animationModifier(let content, _, let value):
@@ -1125,6 +1146,8 @@ final class ViewGraph: DependencyReader {
                 // A new identity is a new view: its state and elements start over.
                 replace(child, with: content, in: context)
             }
+        case .scrollReader(let content):
+            updateSingleChild(of: index, with: content, in: context)
         case .animationModifier(let content, let animation, let value):
             var changed = false
             if case .animation(let old) = node.kind {
@@ -1430,6 +1453,53 @@ final class ViewGraph: DependencyReader {
             builder.call(call.host, method: call.method)
         }
         focusCalls = []
+        flushScrolls()
+    }
+
+    /// Sends the frame's `scrollTo` requests, after the focus calls so an explicit scroll has
+    /// the last word.
+    private func flushScrolls() {
+        // A change that is waiting for its pass may still mount the target; the frame that
+        // runs it flushes again.
+        guard !hasPendingUpdates else { return }
+        let requests = pendingScrolls
+        pendingScrolls = []
+        for request in requests {
+            guard let reader = resolve(request.reader) else { continue }
+            guard let target = scrollTarget(request.id, under: reader) else {
+                if warnedScrollIDs.insert(request.id).inserted {
+                    warn("scrollTo found no view with id \(request.id) below its ScrollViewReader")
+                }
+                continue
+            }
+            guard let host = firstHost(of: target) else {
+                warn("scrollTo: the view with id \(request.id) has no element to scroll to")
+                continue
+            }
+            builder.call(host, method: "scrollIntoView", args: [.string(request.anchor.alignment)])
+        }
+    }
+
+    /// The first node below `index`, in document order, that a `scrollTo` id names: a `ForEach`
+    /// child with that id or a view given it with `.id(_:)`.
+    private func scrollTarget(_ id: AnyHashable, under index: NodeIndex) -> NodeIndex? {
+        guard let node = nodes[index.raw] else { return nil }
+        switch node.kind {
+        case .identified(let identity) where identity == id:
+            return index
+        case .forEach(let ids):
+            if let position = ids.firstIndex(of: id), position < node.children.count {
+                return node.children[position]
+            }
+        default:
+            break
+        }
+        for child in node.children {
+            if let found = scrollTarget(id, under: child) {
+                return found
+            }
+        }
+        return nil
     }
 
     /// Lists the active shortcuts on the root, and listens for keys there while there are any.

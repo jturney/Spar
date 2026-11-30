@@ -160,6 +160,21 @@ extension FixtureCase {
                         ]),
                 ]),
             .valid(
+                "op-call-scroll-into-view",
+                "scrollIntoView with no argument, then with each of its alignments.",
+                [
+                    .defineString(s(1), "div"), .create(n(2), kind: s(1)),
+                    .insert(parent: .root, child: n(2), before: .null),
+                    .defineString(s(2), "scrollIntoView"), .defineString(s(3), "start"),
+                    .defineString(s(4), "center"), .defineString(s(5), "end"),
+                    .defineString(s(6), "nearest"),
+                    .call(n(2), method: s(2), args: []),
+                    .call(n(2), method: s(2), args: [.string(s(3))]),
+                    .call(n(2), method: s(2), args: [.string(s(4))]),
+                    .call(n(2), method: s(2), args: [.string(s(5))]),
+                    .call(n(2), method: s(2), args: [.string(s(6))]),
+                ]),
+            .valid(
                 "op-set-input-value", "setInputValue carries a value and a sequence number.",
                 [
                     .defineString(s(1), "input"), .create(n(2), kind: s(1)),

@@ -1,0 +1,18 @@
+{
+  "description": "scrollIntoView with no argument, then with each of its alignments.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "div" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "insert", "parent": 1, "child": 2, "before": 0 },
+    { "op": "defineString", "sid": 2, "value": "scrollIntoView" },
+    { "op": "defineString", "sid": 3, "value": "start" },
+    { "op": "defineString", "sid": 4, "value": "center" },
+    { "op": "defineString", "sid": 5, "value": "end" },
+    { "op": "defineString", "sid": 6, "value": "nearest" },
+    { "op": "call", "node": 2, "method": 2, "args": [] },
+    { "op": "call", "node": 2, "method": 2, "args": [{ "type": "string", "sid": 3 }] },
+    { "op": "call", "node": 2, "method": 2, "args": [{ "type": "string", "sid": 4 }] },
+    { "op": "call", "node": 2, "method": 2, "args": [{ "type": "string", "sid": 5 }] },
+    { "op": "call", "node": 2, "method": 2, "args": [{ "type": "string", "sid": 6 }] }
+  ]
+}

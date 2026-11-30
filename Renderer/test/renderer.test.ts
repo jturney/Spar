@@ -195,9 +195,11 @@ describe("applying ops", () => {
     for (const method of ["focus", "blur", "select"]) {
       b.push({ op: "call", node: 5, method: b.sid(method), args: [] });
     }
-    b.push({ op: "call", node: 5, method: b.sid("scrollIntoView"), args: [{ type: "bool", value: false }] });
+    // With no scrolling ancestor, a scroll call changes nothing and the page is never scrolled.
+    b.push({ op: "call", node: 5, method: b.sid("scrollIntoView"), args: [] });
+    b.push({ op: "call", node: 5, method: b.sid("scrollIntoView"), args: [b.str("center")] });
     assert.deepEqual(context.renderer.receive(b.frame()), []);
-    assert.deepEqual(context.node(5).calls, ["focus", "blur", "select", "scrollIntoView(false)"]);
+    assert.deepEqual(context.node(5).calls, ["focus", "blur", "select"]);
   });
 
   test("a property assignment that throws is reported and skipped; the rest applies", () => {
@@ -303,6 +305,9 @@ describe("rejected ops leave everything unchanged", () => {
     ["forbiddenProp", "an obfuscated javascript: href", (b) => b.prop(2, "xlink:href", b.str(" \tJaVa\nScRiPt:alert(1)"))],
     ["forbiddenProp", "a javascript: src property", (b) => b.prop(2, ".src", b.str("javascript:alert(1)"))],
     ["unknownMethod", "a method off the allowlist", (b) => b.push({ op: "call", node: 2, method: b.sid("click"), args: [] })],
+    ["invalidValue", "scrollIntoView with an unknown alignment", (b) => b.push({ op: "call", node: 2, method: b.sid("scrollIntoView"), args: [b.str("middle")] })],
+    ["invalidValue", "scrollIntoView with a bool", (b) => b.push({ op: "call", node: 2, method: b.sid("scrollIntoView"), args: [{ type: "bool", value: true }] })],
+    ["invalidValue", "scrollIntoView with two arguments", (b) => b.push({ op: "call", node: 2, method: b.sid("scrollIntoView"), args: [b.str("start"), b.str("end")] })],
     ["invalidValue", "a bool style", (b) => b.push({ op: "setStyle", node: 2, key: b.sid("color"), value: { type: "bool", value: true } })],
     ["invalidValue", "an invalid attribute name", (b) => b.prop(2, "a b", { type: "null" })],
     ["invalidValue", "an empty event name", (b) => b.listen(2, "", 1)],

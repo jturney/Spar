@@ -604,6 +604,30 @@ private struct GridFixture: View {
     }
 }
 
+/// A scroll view in the middle of a page that is taller than the window, with a reader whose
+/// proxy the test keeps, to scroll to a row.
+private struct ScrollToFixture: View {
+    let keepProxy: @MainActor (ScrollViewProxy) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            let _ = keepProxy(proxy)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Above the scroll view").frame(height: 600)
+                ScrollView {
+                    ForEach(1...40, id: \.self) { row in
+                        Text("Item \(row)")
+                    }
+                    Text("Last item").id("last")
+                }
+                .frame(width: 300, height: 200)
+                Text("Below the scroll view").frame(height: 600)
+            }
+            .padding()
+        }
+    }
+}
+
 /// Keeps `Tests/VisualFixtures/` in step with the runtime. The browser tests apply the frames
 /// with the built stylesheet and compare screenshots.
 ///
@@ -642,15 +666,28 @@ private struct GridFixture: View {
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
+        "scroll-to", "scroll-to-call",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }
         var frames: [PatchFrame] = []
+        let scheduler = ManualFrameScheduler()
         let runtime = Runtime(
-            scheduler: ManualFrameScheduler(), sink: { frames.append($0) },
+            scheduler: scheduler, sink: { frames.append($0) },
             onWarning: { Issue.record("warning: \($0)") })
-        runtime.mount(makeView())
+        var proxy: ScrollViewProxy?
+        if name.hasPrefix("scroll-to") {
+            runtime.mount(ScrollToFixture { proxy = $0 })
+        } else {
+            runtime.mount(makeView())
+        }
         var bytes = try #require(frames.first).encoded()
+        if name == "scroll-to-call" {
+            // The frame a scrollTo to the 25th row sends, after the mount frame.
+            try #require(proxy).scrollTo(25, anchor: .top)
+            scheduler.runPendingFrames()
+            bytes = try #require(frames.dropFirst().first).encoded()
+        }
         if name == "scroll-grown" {
             // The frame that adds rows to a scroll view already on the page.
             runtime.update(ScrollFixture(rows: 40))

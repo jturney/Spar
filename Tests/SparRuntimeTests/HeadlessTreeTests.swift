@@ -23,6 +23,36 @@ import Testing
         #expect(tree.nodes[NodeID(3)] == nil, "descendants are forgotten")
     }
 
+    @Test func scrollIntoViewTakesAnOptionalAlignment() throws {
+        let tree = try applying([
+            .create(NodeID(2), kind: StringID(1)),
+            .insert(parent: .root, child: NodeID(2), before: .null),
+            .defineString(StringID(2), "scrollIntoView"),
+            .defineString(StringID(3), "center"),
+            .call(NodeID(2), method: StringID(2), args: []),
+            .call(NodeID(2), method: StringID(2), args: [.string(StringID(3))]),
+        ])
+        #expect(tree.scrollRequests.map(\.alignment) == [nil, "center"])
+    }
+
+    @Test(arguments: [
+        [PatchValue.string(StringID(3))],
+        [.bool(true)],
+        [.string(StringID(4)), .string(StringID(4))],
+    ])
+    func scrollIntoViewRejectsOtherArguments(args: [PatchValue]) {
+        #expect(throws: HeadlessError.invalidCallArguments(NodeID(2), op: 6)) {
+            try applying([
+                .create(NodeID(2), kind: StringID(1)),
+                .insert(parent: .root, child: NodeID(2), before: .null),
+                .defineString(StringID(2), "scrollIntoView"),
+                .defineString(StringID(3), "middle"),
+                .defineString(StringID(4), "start"),
+                .call(NodeID(2), method: StringID(2), args: args),
+            ])
+        }
+    }
+
     @Test(arguments: [
         (
             [PatchOp.insert(parent: .root, child: NodeID(9), before: .null)],

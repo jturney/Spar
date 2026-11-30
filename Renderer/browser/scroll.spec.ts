@@ -262,3 +262,37 @@ test.describe("scroll offset", () => {
     expect(result.after).toBe(250);
   });
 });
+
+test.describe("scrollTo", () => {
+  test.use({ colorScheme: "light", viewport: { width: 400, height: 500 } });
+
+  test("scrolls the scroll view to the row and leaves the page where it was", async ({ page }) => {
+    await open(page, ["scroll-to"], { width: "auto", height: "auto" });
+    const before = await page.evaluate(() => {
+      window.scrollTo(0, 500);
+      const scroll = document.querySelector(".spar-scroll-y") as HTMLElement;
+      return { page: window.scrollY, scroller: scroll.scrollTop, scrollable: scroll.scrollHeight - scroll.clientHeight };
+    });
+    expect(before.page).toBe(500);
+    expect(before.scroller).toBe(0);
+    expect(before.scrollable).toBeGreaterThan(300);
+
+    // The frame a scrollTo to row 25 with the top anchor sends.
+    expect(await applyMore(page, "scroll-to-call")).toEqual([]);
+    await page.evaluate(frames);
+
+    const after = await page.evaluate(() => {
+      const scroll = document.querySelector(".spar-scroll-y") as HTMLElement;
+      const item = [...scroll.querySelectorAll(".spar-text")].find((text) => text.textContent === "Item 25")!;
+      const box = scroll.getBoundingClientRect();
+      return {
+        page: window.scrollY,
+        scroller: scroll.scrollTop,
+        offsetFromTop: item.getBoundingClientRect().top - (box.top + scroll.clientTop),
+      };
+    });
+    expect(after.scroller).toBeGreaterThan(100);
+    expect(after.page).toBe(500);
+    expect(Math.abs(after.offsetFromTop)).toBeLessThanOrEqual(1);
+  });
+});

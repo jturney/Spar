@@ -65,6 +65,8 @@ Its content is laid out like the root: a column with the default spacing, at the
 - The box clips, which would cut the focus ring of a control that sits at its edge.
   It has padding of the ring's extent (`--spar-focus-ring-width` plus `--spar-focus-ring-offset`, 4 px) and an equal negative margin, so its place in the layout is unchanged and the ring stays inside.
   The cost is that content scrolled past an edge shows in that 4 px band, and a border or background on the view itself is drawn 4 px outside its layout box: put them on a container around it.
+- `ScrollViewReader` adds no element and does not affect layout.
+  `ScrollViewProxy.scrollTo` moves only the nearest scrolling ancestor of its target, never the page (`docs/protocol.md`, "call").
 - A scroll offset is kept while the content changes, because the element stays.
   It is also kept while a navigation stack hides the screen the view is on (`display: none`): Chromium and WebKit restore the offset when the screen is shown again, which `Renderer/browser/scroll.spec.ts` checks.
 
