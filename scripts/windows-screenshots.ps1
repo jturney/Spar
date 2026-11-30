@@ -67,6 +67,17 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $Personalize = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 $original = (Get-ItemProperty -Path $Personalize -Name AppsUseLightTheme -ErrorAction SilentlyContinue).AppsUseLightTheme
 
+# Removes a run's log and state folder. WebView2's helper processes can outlive the app for a
+# moment and hold the profile, so a leftover temporary folder is reported rather than failing.
+function Remove-Scratch([string[]]$Paths) {
+    foreach ($path in $Paths) {
+        for ($try = 0; $try -lt 5 -and (Test-Path $path); $try++) {
+            try { Remove-Item $path -Recurse -Force -ErrorAction Stop } catch { Start-Sleep -Milliseconds 500 }
+        }
+        if (Test-Path $path) { Write-Host "left behind: $path" }
+    }
+}
+
 function Shoot([string]$App, [string]$Scheme) {
     Set-ItemProperty -Path $Personalize -Name AppsUseLightTheme -Value ($(if ($Scheme -eq 'dark') { 0 } else { 1 })) -Type DWord
     $log = New-TemporaryFile
@@ -102,8 +113,9 @@ function Shoot([string]$App, [string]$Scheme) {
     $path = Join-Path (Resolve-Path $Out) "$App-$Scheme.png"
     [SparWindowShot]::Save($process.MainWindowHandle, $path)
     Stop-Process -Id $process.Id -Force
+    $process.WaitForExit(10000) | Out-Null
     Get-Content $log | Where-Object { $_ -notmatch '\[Spar\] (ready|trace)' } | Write-Host
-    Remove-Item $log, $state -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Scratch $log, $state
     Write-Host $path
 }
 

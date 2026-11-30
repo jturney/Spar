@@ -83,6 +83,14 @@ if ($Extension) {
 }
 if ((Get-Content $log -Raw) -match '\[Spar\] (error|warning)') { Report 'reported problems:' }
 Stop-Process -Id $process.Id -Force
-Remove-Item $log, $state -Recurse -Force -ErrorAction SilentlyContinue
+$process.WaitForExit(10000) | Out-Null
+# WebView2's helper processes can outlive the app for a moment and hold the profile, so a
+# leftover temporary folder is reported rather than failing the check.
+foreach ($path in $log, $state) {
+    for ($try = 0; $try -lt 5 -and (Test-Path $path); $try++) {
+        try { Remove-Item $path -Recurse -Force -ErrorAction Stop } catch { Start-Sleep -Milliseconds 500 }
+    }
+    if (Test-Path $path) { Write-Host "left behind: $path" }
+}
 $running = if ($Extension) { ", ran its $Extension extension," } else { '' }
 Write-Host "check: $Product opened its window with its icon$running and ran with no problems reported"
