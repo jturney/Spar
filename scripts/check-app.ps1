@@ -63,9 +63,9 @@ function Report([string]$Problem) {
     exit 1
 }
 
-# Up to 90 seconds: a fresh WebView2 profile starts cold on a busy runner.
+# Up to three minutes: a fresh WebView2 profile starts cold on a busy runner.
 $ready = $false
-for ($i = 0; $i -lt 900 -and -not $ready; $i++) {
+for ($i = 0; $i -lt 1800 -and -not $ready; $i++) {
     Start-Sleep -Milliseconds 100
     if ($process.HasExited) { Report "quit with exit code $($process.ExitCode) before it was ready" }
     $ready = (Get-Content $log -Raw -ErrorAction SilentlyContinue) -match '\[Spar\] ready'

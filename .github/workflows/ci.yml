@@ -308,7 +308,7 @@ jobs:
   package-windows:
     name: Package (Windows)
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -318,29 +318,33 @@ jobs:
       - uses: ./.github/actions/setup-windows
         timeout-minutes: 15
 
-      - name: Package Workspace and Atlas, with its Stamps extension
-        timeout-minutes: 30
+      # Each app has its own step, so a slow release build on a busy runner shows which app it was
+      # and doesn't spend the others' time. A script's exit code is only checked at a step's end.
+      - name: Package Workspace
+        timeout-minutes: 25
         run: |
           Add-Content $env:GITHUB_STEP_SUMMARY "| App | Executable | Folder | Zip |`n| --- | ---: | ---: | ---: |"
-          # A script's exit code is only checked after the step's last line, so check each.
           ./scripts/package-windows.ps1 Workspace -Name 'Field Stations' -Glyph E753
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./scripts/package-windows.ps1 Atlas -Glyph E774 -Extension 'Stamps=stamps:card'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # Counter carries an Assets folder, so this checks that packaging brings an app's images.
-          ./scripts/package-windows.ps1 Counter
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Package Atlas, with its Stamps extension
+        timeout-minutes: 30
+        run: ./scripts/package-windows.ps1 Atlas -Glyph E774 -Extension 'Stamps=stamps:card'
+
+      # Counter carries an Assets folder, so this checks that packaging brings an app's images.
+      - name: Package Counter
+        timeout-minutes: 15
+        run: ./scripts/package-windows.ps1 Counter
 
       - name: Workspace runs from its folder
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: ./scripts/check-app.ps1 Workspace
 
       - name: Atlas runs from its folder and runs its signed extension
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: ./scripts/check-app.ps1 Atlas -StartLink '[{"city":{"_0":"Kyoto"}}]' -Extension stamps
 
       - name: Counter runs from its folder with its images
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: ./scripts/check-app.ps1 Counter
 
       - uses: actions/upload-artifact@v7

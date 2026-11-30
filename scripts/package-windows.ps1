@@ -236,11 +236,11 @@ $swiftOptions = @('-c', 'release', '-Xcxx', '-D_ALLOW_COMPILER_AND_STL_VERSION_M
 function Swift-Build([string]$Target) {
     # Windows PowerShell turns a native command's standard error into errors, which would stop.
     $ErrorActionPreference = 'Continue'
-    $output = swift build @swiftOptions --product $Target 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        $output | Write-Host
-        Fail "swift build --product $Target failed"
-    }
+    # The build's lines are shown as they come, timed, so a slow build shows where it is.
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    swift build @swiftOptions --product $Target 2>&1 | ForEach-Object { Write-Host "$([int]$clock.Elapsed.TotalSeconds)s $_" }
+    if ($LASTEXITCODE -ne 0) { Fail "swift build --product $Target failed" }
+    Write-Host "package: built $Target in $([int]$clock.Elapsed.TotalSeconds)s"
 }
 Write-Host "package: building $Product in release"
 Swift-Build $Product
