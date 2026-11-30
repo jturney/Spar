@@ -10,14 +10,17 @@ public protocol NumberFieldValue: NumericTextConvertible, Sendable {
 }
 
 extension Int: NumberFieldValue {
+    /// Whether the type holds whole numbers only.
     public static var isWhole: Bool { true }
 }
 
 extension Int64: NumberFieldValue {
+    /// Whether the type holds whole numbers only.
     public static var isWhole: Bool { true }
 }
 
 extension Decimal: NumberFieldValue {
+    /// Whether the type holds whole numbers only.
     public static var isWhole: Bool { false }
 }
 

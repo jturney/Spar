@@ -385,7 +385,8 @@
         @Test func aContextMenuAreaOpensItsMenuAndKeepsTheWebViewsMenuAway() async throws {
             let host = DesktopHost { ContextMenus() }
             host.load()
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Last none')")
+            try await waitFor(
+                host, "document.getElementById('app').innerText.includes('Last none')")
             #expect(try await rightClick(host, "[data-spar-contextmenu] .spar-text"))
             try await waitFor(
                 host,
@@ -403,7 +404,8 @@
         @Test func plainContentKeepsTheWebViewsMenuOnlyInADebugBuild() async throws {
             let host = DesktopHost { ContextMenus() }
             host.load()
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Last none')")
+            try await waitFor(
+                host, "document.getElementById('app').innerText.includes('Last none')")
             let plain =
                 "[...document.querySelectorAll('.spar-text')].find((t) => t.textContent === 'Plain')"
             func prevented() async throws -> Bool {
@@ -428,7 +430,8 @@
         @Test func editableTextKeepsTheNativeEditingMenuInsideAContextMenuArea() async throws {
             let host = DesktopHost { ContextMenus() }
             host.load()
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Last none')")
+            try await waitFor(
+                host, "document.getElementById('app').innerText.includes('Last none')")
             _ = try await run(host, "document.documentElement.removeAttribute('data-spar-debug');")
             #expect(try await rightClick(host, "input") == false)
         }
