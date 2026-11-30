@@ -229,7 +229,9 @@ struct Sidebar: View {
             .padding([.top, .horizontal])
             List(workspace.visibleStations, selection: selection) { station in
                 Text(station.name + (station.isOnline ? "" : " (offline)"))
+                    .transition(.slide.combined(with: .opacity))
             }
+            .animation(.snappy, value: workspace.search)
             if workspace.visibleStations.isEmpty {
                 Text("No station matches “\(workspace.search)”.").font(.caption)
                     .padding(.horizontal)

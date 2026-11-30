@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SparCore
 import SparHeadless
 import SparProtocol
@@ -504,6 +505,25 @@ private struct WindowedListFixture: View {
         }
         .listRowHeight(32)
         .frame(width: 300, height: 320)
+    }
+}
+
+/// What the animated list fixture shows, changed from outside.
+@MainActor
+@Observable
+private final class MotionRows {
+    var items = Array(listFolders.prefix(3))
+}
+
+/// A list whose rows slide and fade, over a model that changes in an animation.
+private struct ListMotionFixture: View {
+    let rows: MotionRows
+
+    var body: some View {
+        List(rows.items) { item in
+            Text(item.title).transition(.slide.combined(with: .opacity))
+        }
+        .frame(width: 240)
     }
 }
 
@@ -1147,6 +1167,34 @@ private struct SplitPlainFixture: View {
         try host.flushUpdates()
         let end = try #require(host.frames.last).encoded()
         for (name, bytes) in [("lists-windowed", mount), ("lists-windowed-end", end)] {
+            let file = Self.directory.appendingPathComponent("\(name).bin")
+            if ProcessInfo.processInfo.environment["SPAR_REGENERATE_FIXTURES"] == "1" {
+                try Data(bytes).write(to: file)
+            }
+            #expect(try [UInt8](Data(contentsOf: file)) == bytes, "\(name).bin is stale")
+        }
+    }
+
+    /// A list's rows animating: the frame that removes the second row, the one that frees it once
+    /// the page reports it left, and the one that inserts a row at the top.
+    @Test func listMotionFixturesMatchTheRuntime() async throws {
+        let rows = MotionRows()
+        let host = HeadlessHost()
+        try host.mount(ListMotionFixture(rows: rows))
+        let mount = try #require(host.frames.first).encoded()
+        withAnimation { rows.items.removeAll { $0.id == 2 } }
+        try await host.settle()
+        let leave = try #require(host.frames.last).encoded()
+        try host.finishLeaving()
+        let freed = try #require(host.frames.last).encoded()
+        withAnimation { rows.items.insert(ListRowItem(id: 9, title: "Notes", icon: .edit), at: 0) }
+        try await host.settle()
+        let insert = try #require(host.frames.last).encoded()
+        let named = [
+            ("lists-motion", mount), ("lists-motion-leave", leave), ("lists-motion-freed", freed),
+            ("lists-motion-insert", insert),
+        ]
+        for (name, bytes) in named {
             let file = Self.directory.appendingPathComponent("\(name).bin")
             if ProcessInfo.processInfo.environment["SPAR_REGENERATE_FIXTURES"] == "1" {
                 try Data(bytes).write(to: file)

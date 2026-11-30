@@ -373,6 +373,23 @@ package struct ListPart: View {
     package var body: Never { primitiveBody(of: Self.self) }
 }
 
+extension ListPart {
+    /// A row around `content`. A `.transition` outermost on the content moves to the row's
+    /// element, since the row, not its content, enters and leaves with the data.
+    @MainActor
+    package static func row(_ row: ListRow, content: any View) -> ListPart {
+        var row = row
+        var content = content
+        while let modified = content as? any ModifiedContentProtocol,
+            let transition = modified.viewModifier as? TransitionModifier
+        {
+            row.transition = transition.transition.attributeValue
+            content = modified.contentView
+        }
+        return ListPart(.row(row), content: content)
+    }
+}
+
 /// What the list's own element says.
 package struct ListRoot {
     /// Whether rows can be selected, which makes the list a listbox rather than a list.
@@ -409,6 +426,9 @@ package struct ListRow {
     package var selected: Bool?
     /// Asks for the row to be selected, in a mode; `nil` when the list has no selection.
     package var onSelect: (@MainActor (String) -> Void)?
+    /// The `data-spar-transition` of the row's enter and exit, from a `.transition` on the row's
+    /// view, which lands on the row's element so the whole row plays it.
+    package var transition: String?
     /// The row's 1-based place among all the rows, and how many there are, when the list
     /// renders only some of them.
     package var position: (index: Int, of: Int)?
@@ -517,7 +537,7 @@ private struct ListContentRows: View {
                     .section(title: section.sectionTitle),
                     content: ListSectionRows(section: section))
             } else {
-                ListPart(.row(ListRow(selected: nil, onSelect: nil)), content: entry.view)
+                ListPart.row(ListRow(selected: nil, onSelect: nil), content: entry.view)
             }
         }
     }
@@ -532,7 +552,7 @@ private struct ListSectionRows: View {
             ListPart(.sectionHeader, content: section.sectionHeader)
         }
         ForEach(listEntries(of: section.sectionContent, path: []), id: \.id) { entry in
-            ListPart(.row(ListRow(selected: nil, onSelect: nil)), content: entry.view)
+            ListPart.row(ListRow(selected: nil, onSelect: nil), content: entry.view)
         }
         if !(section.sectionFooter is EmptyView) {
             ListPart(.sectionFooter, content: section.sectionFooter)
@@ -593,7 +613,7 @@ private struct ListDataRange: View {
         let each = ForEach(Array(rows).map { IndexedListRow(index: $0, id: data.id($0)) }, id: \.id)
         {
             entry in
-            ListPart(.row(row(at: entry.index)), content: data.row(entry.index))
+            ListPart.row(row(at: entry.index), content: data.row(entry.index))
         }
         // A window onto the rows: a jump can replace every row in it at once.
         if isWindowed {

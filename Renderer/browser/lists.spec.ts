@@ -318,3 +318,72 @@ test.describe("windowing", () => {
     await expect(page.getByRole("listbox")).toHaveScreenshot("lists-windowed-focus-light.png");
   });
 });
+
+test.describe("motion", () => {
+  test.use({ colorScheme: "light", viewport: { width: 300, height: 300 } });
+
+  // A leaving row is hidden from assistive technology, so rows are found by class.
+  const row = (page: Page, title: string) => page.locator(".spar-list-row").filter({ hasText: title });
+  const opacity = (page: Page, title: string) =>
+    row(page, title).evaluate((element) => Number(getComputedStyle(element).opacity));
+
+  async function pauseAt(page: Page, fraction: number): Promise<void> {
+    await page.evaluate((fraction) => {
+      for (const animation of document.getAnimations()) {
+        animation.pause();
+        animation.currentTime = Number(animation.effect?.getComputedTiming().duration ?? 0) * fraction;
+      }
+    }, fraction);
+  }
+
+  async function finishAll(page: Page): Promise<void> {
+    await page.evaluate(async () => {
+      for (const animation of document.getAnimations()) {
+        animation.finish();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  test("the transition is on the row element, which leaves in place and is then reported left", async ({ page }) => {
+    const sent = await open(page, "lists-motion");
+    await expect(page.getByRole("listitem")).toHaveCount(3);
+    await expect(row(page, "Drafts")).toHaveAttribute("data-spar-transition", /.+/);
+    await receive(page, "lists-motion-leave");
+    // The row is out of flow, inert and hidden, where it was, and fading out.
+    const leaving = row(page, "Drafts");
+    await expect(leaving).toHaveCount(1);
+    expect(await leaving.evaluate((element) => getComputedStyle(element).position)).toBe("absolute");
+    expect(await leaving.evaluate((element) => element.hasAttribute("inert"))).toBe(true);
+    await pauseAt(page, 0.5);
+    const fading = await opacity(page, "Drafts");
+    expect(fading).toBeGreaterThan(0);
+    expect(fading).toBeLessThan(1);
+    // The slide moves the row sideways as well as fading it.
+    expect(await leaving.evaluate((element) => getComputedStyle(element).transform)).not.toBe("none");
+    expect(sent.map((text) => JSON.parse(text) as { t: string }).filter((message) => message.t === "left")).toEqual([]);
+    await finishAll(page);
+    await expect
+      .poll(() => sent.map((text) => JSON.parse(text) as { t: string }).filter((message) => message.t === "left").length)
+      .toBe(1);
+    await receive(page, "lists-motion-freed");
+    await expect(page.getByRole("listitem")).toHaveCount(2);
+    await expect(row(page, "Drafts")).toHaveCount(0);
+  });
+
+  test("an inserted row plays the transition in, while the rows below make room", async ({ page }) => {
+    await open(page, "lists-motion");
+    await receive(page, "lists-motion-leave");
+    await finishAll(page);
+    await receive(page, "lists-motion-freed");
+    await receive(page, "lists-motion-insert");
+    await expect(row(page, "Notes")).toHaveCount(1);
+    await pauseAt(page, 0.5);
+    const entering = await opacity(page, "Notes");
+    expect(entering).toBeGreaterThan(0);
+    expect(entering).toBeLessThan(1);
+    await finishAll(page);
+    expect(await opacity(page, "Notes")).toBe(1);
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+  });
+});

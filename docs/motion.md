@@ -53,6 +53,8 @@ Without `.transition`, a view fades.
 - `.opacity`, `.scale` (from 85%, fading), `.move(edge:)` (by its own size), `.slide` (in from the leading edge, out to the trailing), and `.identity` (no effect of its own, though its neighbours still move).
 - `.combined(with:)` plays two together; `.asymmetric(insertion:removal:)` enters with one and leaves with another.
 - The transition is an attribute of the first element down, `data-spar-transition` (see `docs/protocol.md`).
+- A row of a `List` is its own element around the view the app gives it, so a `.transition` outermost on the row's view is put on the row's element (`option` or `listitem`), and the whole row plays it as a `ForEach` row in a stack does; one under other modifiers stays on the view inside the row.
+  A windowed list renders only the rows in view, so a row that enters or leaves the window as the list scrolls does not animate, and a row outside the window that is inserted or removed has nothing on the page to animate.
 
 ## Leaving and coming back
 

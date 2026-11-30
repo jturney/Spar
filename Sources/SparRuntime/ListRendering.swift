@@ -89,6 +89,9 @@ func listRendering(
                 )
             }
         }
+        if let transition = row.transition, !transition.isEmpty {
+            attributes["data-spar-transition"] = .string(transition)
+        }
         if let position = row.position {
             attributes["aria-posinset"] = .int(Int64(position.index))
             attributes["aria-setsize"] = .int(Int64(position.of))

@@ -53,6 +53,16 @@ private struct SectionedList: View {
     }
 }
 
+private struct AnimatedList: View {
+    let picked: Picked
+
+    var body: some View {
+        List(picked.stations, selection: Bindable(picked).one) {
+            Text($0.name).transition(.opacity)
+        }
+    }
+}
+
 @MainActor
 @Suite struct ListTests {
     private func attribute(_ node: HeadlessNode?, _ name: String) -> String? {
@@ -461,5 +471,54 @@ private struct SectionedList: View {
         let views = HeadlessHost()
         try views.mount(List { Text("a") }.listRowHeight(30))
         #expect(views.warnings.count == 1)
+    }
+
+    // MARK: Motion
+
+    @Test func aTransitionOnARowsViewLandsOnTheRowElement() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            List(allStations, selection: .constant(nil)) {
+                Text($0.name).transition(.slide.combined(with: .opacity))
+            })
+        let transitions = rows(host).map { attribute($0, "data-spar-transition") }
+        #expect(transitions == Array(repeating: transitions[0], count: 5))
+        #expect(transitions[0]?.isEmpty == false)
+        let inner = host.findAll { $0.kind == "span" }
+        #expect(inner.allSatisfy { attribute($0, "data-spar-transition") == nil })
+        let views = HeadlessHost()
+        try views.mount(
+            List {
+                Text("a").transition(.opacity)
+                Section("S") { Text("b").transition(.opacity) }
+            })
+        #expect(rows(views).allSatisfy { attribute($0, "data-spar-transition") != nil })
+    }
+
+    @Test func aRowWithNoTransitionHasNoneAndAnInactiveOneNeither() throws {
+        let host = HeadlessHost()
+        try host.mount(List(allStations) { Text($0.name) })
+        #expect(rows(host).allSatisfy { attribute($0, "data-spar-transition") == nil })
+    }
+
+    @Test func aRowRemovedInAnAnimatedChangeLeavesAsAnElementThenIsRemoved() async throws {
+        let picked = Picked()
+        let host = HeadlessHost()
+        try host.mount(AnimatedList(picked: picked))
+        let removed = try #require(rows(host).first { host.text(of: $0) == "Charlie" })
+        withAnimation { picked.stations.removeAll { $0.id == 3 } }
+        try await host.settle()
+        // The row element stays, leaving, until the page reports it left.
+        #expect(host.lastOps.contains { $0.hasPrefix("leave") })
+        #expect(host.tree.nodes[removed.id]?.isLeaving == true)
+        try host.finishLeaving()
+        #expect(host.tree.nodes[removed.id] == nil)
+        #expect(rows(host).count == 4)
+        // An animated insertion mounts the row with its transition.
+        withAnimation { picked.stations.insert(Station(id: 9, name: "Zulu"), at: 0) }
+        try await host.settle()
+        let added = try #require(rows(host).first { host.text(of: $0) == "Zulu" })
+        #expect(attribute(added, "data-spar-transition")?.isEmpty == false)
+        #expect(host.lastOps.contains { $0.contains("animate") })
     }
 }
