@@ -576,8 +576,9 @@ var Chart = class extends SparElement {
     });
     const [gap, margin, line] = ["--spar-space-2", "--spar-space-3", "--spar-line-height-caption"].map((name) => this.token(name));
     const edge = Math.ceil(this.token("--spar-chart-line-width") / 2 + this.token("--spar-chart-point-radius"));
-    const plot = { left: showsY ? Math.ceil(labelWidth) + margin : edge, top: showsY ? gap : edge, width: 0, height: 0 };
-    plot.width = Math.max(1, width - plot.left - (showsX ? margin : edge));
+    const [firstHalf, lastHalf] = showsX ? this.xLabelOverhang(spec, labels) : [0, 0];
+    const plot = { left: Math.max(showsY ? Math.ceil(labelWidth) + margin : edge, firstHalf), top: showsY ? gap : edge, width: 0, height: 0 };
+    plot.width = Math.max(1, width - plot.left - (showsX ? Math.max(margin, lastHalf) : edge));
     const x = xScale(spec, plot);
     const rules = this.layOutRules(spec, plot, x, width, line);
     plot.top += rules.rows * line;
@@ -774,22 +775,30 @@ var Chart = class extends SparElement {
     }
     return { group, placed: labels.map((label) => ({ x: label.center, row: label.row })), rows };
   }
+  /**
+   * How far the first and last x labels reach past the ends of the plot, which are centered on
+   * their ticks: half of each, for a numeric or date axis. A category's label is in its band.
+   */
+  xLabelOverhang(spec, labels) {
+    const { positions, unit } = xTicks(spec);
+    if (spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar") || positions.length === 0) {
+      return [0, 0];
+    }
+    const label = xFormatter(spec, this.locale, unit);
+    const [first, last] = [positions[0], positions[positions.length - 1]].map((position) => {
+      const text = svg(this.ownerDocument, "text", { class: "spar-chart-tick" });
+      text.textContent = label(position);
+      labels.append(text);
+      const width = text.getComputedTextLength?.() ?? 0;
+      text.remove();
+      return Math.ceil(width / 2);
+    });
+    return [first, last];
+  }
   drawXAxis(spec, plot, x, line, gap) {
     const document = this.ownerDocument;
     const group = svg(document, "g", { class: "spar-chart-ticks" });
-    let positions;
-    let unit = "day";
-    if (spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar")) {
-      positions = xValues(spec);
-    } else if (spec.x.kind === "date") {
-      const values = xValues(spec).map(Number);
-      const dates = dateTicks(Math.min(...values), Math.max(...values));
-      positions = dates.ticks;
-      unit = dates.unit;
-    } else {
-      const values = xValues(spec).map(Number);
-      positions = niceTicks(Math.min(...values), Math.max(...values)).filter((tick) => tick >= Math.min(...values) && tick <= Math.max(...values));
-    }
+    const { positions, unit } = xTicks(spec);
     const label = xFormatter(spec, this.locale, unit);
     const texts = positions.map((position) => {
       const text = svg(document, "text", { class: "spar-chart-tick", x: x.center(position), y: plot.top + plot.height + gap, "text-anchor": "middle", "dominant-baseline": "hanging" });
@@ -910,6 +919,18 @@ var Chart = class extends SparElement {
   }
 };
 customElements.define("spar-charts-chart", Chart);
+function xTicks(spec) {
+  if (spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar")) {
+    return { positions: xValues(spec), unit: "day" };
+  }
+  const values = xValues(spec).map(Number);
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  if (spec.x.kind === "date") {
+    const dates = dateTicks(low, high);
+    return { positions: dates.ticks, unit: dates.unit };
+  }
+  return { positions: niceTicks(low, high).filter((tick) => tick >= low && tick <= high), unit: "day" };
+}
 function isSparkline(spec) {
   return spec.x.hidden === true && spec.y.hidden === true;
 }

@@ -133,6 +133,7 @@ The page draws it as SVG, and redraws it whenever its size changes or a font fin
 - The y axis has ticks at round values, steps of 1, 2 or 5 times a power of 10; bars and areas always include zero, so their size means what it shows, and ranges cover both their ends.
 - Categories have equal bands; numbers and dates are placed by value, with date ticks at the starts of days, months or years in the user's time zone.
 - X labels that would overlap are thinned out, and the left margin fits the widest y label.
+  On a number or date axis the first and last labels are centered on their ticks, so the plot leaves room for half of each past its ends and no label is cut off at the chart's edge.
 - Moving the pointer over the plot shows the nearest x position's values in every series, as the table's columns read them: both ends of a range, by their labels.
   When the plot has the focus, the arrow keys, Home and End step through the x positions and show the same, which is also announced; Escape hides it.
 

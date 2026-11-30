@@ -678,3 +678,35 @@ test("a chart's table columns come in the order it names, in the table, the tool
   // A name that is no column's heading is warned about once, and ignored.
   expect(problems).toEqual([`[Spar] warning: a chart's tableColumns names "Missing", which is no column's heading; ignoring it`]);
 });
+
+test("no x label of a numeric or date axis is clipped at the chart's edges", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  await browserPage.evaluate(() => document.getElementById("gallery")?.remove());
+  const years = (hidden: boolean) => ({
+    ...worth(),
+    x: { label: "Year", kind: "number" },
+    ...(hidden ? { y: { label: "Worth", hidden: true } } : {}),
+    marks: [2026, 2027, 2028, 2029].map((year, index) => ({ type: "line", series: 0, x: year, y: String(1_000_000 + index * 62_549.8) })),
+  });
+  const day = 86_400_000;
+  const dated = {
+    ...worth(),
+    x: { label: "Day", kind: "date" },
+    marks: [0, 1, 2, 3, 4].map((index) => ({ type: "line", series: 0, x: new Date(2026, 5, 1 + index * 7).getTime() + day * 0, y: String(1_000_000 + index * 62_549.8) })),
+  };
+  await addChart(browserPage, "years", years(false));
+  await addChart(browserPage, "years-no-y", years(true));
+  await addChart(browserPage, "days", dated);
+  for (const id of ["years", "years-no-y", "days"]) {
+    const outside = await browserPage.locator(`#${id}`).evaluate((chart) => {
+      const box = chart.getBoundingClientRect();
+      return [...chart.querySelectorAll(".spar-chart-ticks text")].flatMap((text) => {
+        const each = text.getBoundingClientRect();
+        // Sub-pixel tolerance for rounding in the text's box.
+        return each.left < box.left - 0.5 || each.right > box.right + 0.5 ? [`${text.textContent} ${each.left.toFixed(1)}..${each.right.toFixed(1)} of ${box.left.toFixed(1)}..${box.right.toFixed(1)}`] : [];
+      });
+    });
+    expect(outside, id).toEqual([]);
+  }
+  expect(problems).toEqual([]);
+});
