@@ -28,8 +28,8 @@ export interface ChartMark {
   series?: number;
   /** A category's name, a number as text, or a date in milliseconds since 1970. */
   x: string | number;
-  /** The value, as exact decimal text: money never becomes a binary float until it's drawn. */
-  y: string;
+  /** The value, as exact decimal text: money never becomes a binary float until it's drawn. A rule has none. */
+  y?: string;
   /** A range's start, as exact decimal text: an area with one is a band from `y0` to `y`. */
   y0?: string;
   /** What the value is, when it isn't the chart's `y.label`. */
