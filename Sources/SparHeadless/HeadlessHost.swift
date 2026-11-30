@@ -281,6 +281,23 @@ public final class HeadlessHost {
         return true
     }
 
+    /// The topmost open popover, if any.
+    public var topPopover: HeadlessNode? {
+        tree.openPopovers.last.flatMap { tree.nodes[$0.popover] }
+    }
+
+    /// Light-dismisses the topmost open popover as the page does, on a click outside it or
+    /// Escape: the page closes it, gives the focus back, and sends the popover's `spar-dismiss`.
+    ///
+    /// - Returns: Whether a popover was open.
+    @discardableResult
+    public func dismissPopover() throws(HeadlessError) -> Bool {
+        guard let popover = topPopover else { return false }
+        tree.hidePopover(popover.id)
+        try send(EventPayload(kind: "spar-dismiss"), to: popover)
+        return true
+    }
+
     /// Sends an event to a node, bubbling up to the nearest ancestor that listens for it, as
     /// DOM events do; clicking a button's label clicks the button.
     public func send(_ event: EventPayload, to node: HeadlessNode?) throws(HeadlessError) {

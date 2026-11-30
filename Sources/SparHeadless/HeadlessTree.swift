@@ -114,6 +114,9 @@ public struct HeadlessTree: Sendable {
     /// The open modal dialogs, oldest first, each with the element that had the focus before it
     /// opened, which gets it back when the dialog closes.
     public private(set) var openDialogs: [(dialog: NodeID, returnFocus: NodeID?)] = []
+    /// The open popovers, oldest first, each with the element that had the focus before it
+    /// opened. Unlike a dialog's, a popover's page closes it, on a click outside or Escape.
+    public private(set) var openPopovers: [(popover: NodeID, returnFocus: NodeID?)] = []
     /// The element last clicked. As in the renderer, a dialog returns the focus to it when
     /// nothing had the focus, since WebKit doesn't focus a button that is clicked.
     var lastClicked: NodeID?
@@ -249,6 +252,16 @@ public struct HeadlessTree: Sendable {
                     throw .invalidCallArguments(node, op: index)
                 }
                 scrollRequests.append((node, alignment))
+            } else if name == "showPopover" || name == "hidePopover" {
+                let popover = nodes[node]?.attributes["popover"]
+                guard popover != nil, popover != .bool(false) else {
+                    throw .wrongNodeType(node, op: index)
+                }
+                if name == "showPopover" {
+                    showPopover(node)
+                } else {
+                    hidePopover(node)
+                }
             } else if name == "focus" {
                 focused = node
             } else if name == "blur", focused == node {
@@ -364,6 +377,31 @@ public struct HeadlessTree: Sendable {
         focused = returnFocus.flatMap { nodes[$0] == nil ? nil : $0 }
     }
 
+    /// Opens a popover as `showPopover` does: the focus moves to its first control, or else to
+    /// the popover. A popover that is already open stays as it is.
+    private mutating func showPopover(_ popover: NodeID) {
+        guard !openPopovers.contains(where: { $0.popover == popover }) else { return }
+        openPopovers.append((popover, focused ?? lastClicked))
+        let controls = descendants(of: popover).filter {
+            ["button", "input", "textarea"].contains(nodes[$0]?.kind)
+        }
+        focused = controls.first ?? popover
+    }
+
+    /// Closes a popover as `hidePopover` does, returning the focus to where it was before it
+    /// opened unless it had gone elsewhere. A popover that is closed stays closed.
+    mutating func hidePopover(_ popover: NodeID) {
+        guard let position = openPopovers.firstIndex(where: { $0.popover == popover }) else {
+            return
+        }
+        let returnFocus = openPopovers.remove(at: position).returnFocus
+        let inside = [popover] + descendants(of: popover)
+        let lost = focused.map { inside.contains($0) } ?? true
+        if lost {
+            focused = returnFocus.flatMap { nodes[$0] == nil ? nil : $0 }
+        }
+    }
+
     /// A node's descendants, in document order.
     private func descendants(of id: NodeID) -> [NodeID] {
         (nodes[id]?.children ?? []).flatMap { [$0] + descendants(of: $0) }
@@ -376,6 +414,7 @@ public struct HeadlessTree: Sendable {
             focused = nil
         }
         openDialogs.removeAll { $0.dialog == id }
+        openPopovers.removeAll { $0.popover == id }
         for child in node.children {
             forget(child)
         }

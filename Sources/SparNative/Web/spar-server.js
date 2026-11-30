@@ -141,6 +141,31 @@ function placeFixed(element, anchor, view) {
   element.style.left = `${left}px`;
   element.style.top = `${top}px`;
 }
+var OPPOSITE = { top: "bottom", bottom: "top", left: "right", right: "left" };
+function placeBeside(anchor, size, view, preferred, options) {
+  const { gap, margin, arrowInset } = options;
+  const room = {
+    top: anchor.top - gap - margin,
+    bottom: view.height - anchor.bottom - gap - margin,
+    left: anchor.left - gap - margin,
+    right: view.width - anchor.right - gap - margin
+  };
+  const need = (side2) => side2 === "top" || side2 === "bottom" ? size.height : size.width;
+  const opposite = OPPOSITE[preferred];
+  const flips = room[preferred] < need(preferred) && (room[opposite] >= need(opposite) || room[opposite] > room[preferred]);
+  const side = flips ? opposite : preferred;
+  const clamp = (value, low, high) => Math.max(low, Math.min(value, Math.max(low, high)));
+  if (side === "top" || side === "bottom") {
+    const center2 = (anchor.left + anchor.right) / 2;
+    const left2 = clamp(center2 - size.width / 2, margin, view.width - size.width - margin);
+    const top2 = side === "bottom" ? anchor.bottom + gap : anchor.top - gap - size.height;
+    return { left: left2, top: Math.max(0, top2), side, arrow: clamp(center2 - left2, arrowInset, size.width - arrowInset) };
+  }
+  const center = (anchor.top + anchor.bottom) / 2;
+  const top = clamp(center - size.height / 2, margin, view.height - size.height - margin);
+  const left = side === "right" ? anchor.right + gap : anchor.left - gap - size.width;
+  return { left: Math.max(0, left), top, side, arrow: clamp(center - top, arrowInset, size.height - arrowInset) };
+}
 
 // src/menus.ts
 var MENU_BUTTON = 'button[aria-haspopup="menu"]';
@@ -1082,14 +1107,251 @@ var TextEditors = class {
   }
 };
 
-// src/contextmenus.ts
-var EDITABLE = 'textarea, input:not([type="button"], [type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="submit"], [type="reset"], [type="image"]), [contenteditable]:not([contenteditable="false"])';
+// src/popovers.ts
+var DEFAULT_GAP = 8;
+var DEFAULT_ARROW = 8;
+var EDGE_MARGIN2 = 8;
 var SWALLOW_MILLISECONDS = 500;
+var FOCUSABLE = '[autofocus], button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"]), [contenteditable]:not([contenteditable="false"])';
 function isElement4(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
+var Popovers = class {
+  root;
+  document;
+  now;
+  open = /* @__PURE__ */ new Map();
+  armed = null;
+  listeners = [];
+  /** @param now The clock, for the swallow window; a parameter so tests can move it. */
+  constructor(root2, now = () => Date.now()) {
+    this.root = root2;
+    this.document = root2.ownerDocument;
+    this.now = now;
+    this.listen(root2, "toggle", (event) => this.toggled(event), true);
+    this.listen(root2, "click", (event) => this.clicked(event), true);
+    this.listen(this.document, "pointerdown", (event) => this.pressed(event), true);
+    this.listen(this.document, "pointerup", () => this.released(), true);
+    this.listen(this.document, "pointercancel", () => this.armed = null, true);
+    this.listen(this.document, "scroll", (event) => this.scrolled(event), true);
+    const view = this.document.defaultView;
+    if (view !== null && view !== void 0) {
+      this.listen(view, "resize", () => this.placeAll(), false);
+    }
+  }
+  /** Closes every popover and removes every listener, as the session closes. */
+  close() {
+    for (const entry of [...this.open.values()]) {
+      this.finish(entry);
+      this.hideElement(entry.popover);
+    }
+    this.open.clear();
+    for (const [target, type, listener, capture] of this.listeners) {
+      target.removeEventListener(type, listener, capture);
+    }
+    this.listeners.length = 0;
+    this.armed = null;
+  }
+  listen(target, type, listener, capture) {
+    target.addEventListener(type, listener, capture);
+    this.listeners.push([target, type, listener, capture]);
+  }
+  // MARK: Calls from Swift
+  /**
+   * Opens a popover, places it, and moves the focus into it. `opener` is what had the focus, or
+   * was clicked, which gets it back when the popover closes. A popover that is open stays as it
+   * is.
+   */
+  show(popover, opener) {
+    if (!popover.isConnected || this.open.has(popover)) {
+      return;
+    }
+    const previous = popover.previousElementSibling;
+    const anchor = isElement4(previous) ? previous : null;
+    try {
+      popover.showPopover?.();
+    } catch {
+      return;
+    }
+    const entry = { popover, anchor, opener, observer: null };
+    this.open.set(popover, entry);
+    if (anchor !== null && !this.isRendered(anchor)) {
+      this.dismiss(entry);
+      return;
+    }
+    this.place(entry);
+    this.watch(entry);
+    const first = popover.querySelector(FOCUSABLE) ?? popover;
+    first.focus({ preventScroll: true });
+  }
+  /** Closes a popover Swift is done with, and gives the focus back. It does not send `spar-dismiss`. */
+  hide(popover) {
+    const entry = this.open.get(popover);
+    if (entry === void 0) {
+      return;
+    }
+    this.finish(entry);
+    this.hideElement(popover);
+    this.restoreFocus(entry);
+  }
+  // MARK: Closing
+  /** The page closed the popover: a click outside it, Escape, or another popover opening. */
+  toggled(event) {
+    const entry = this.open.get(event.target);
+    if (entry !== void 0 && event.newState === "closed") {
+      this.finish(entry);
+      this.restoreFocus(entry);
+      this.send(entry.popover);
+    }
+  }
+  /** Closes a popover whose anchor is gone, and tells Swift, as for any dismissal. */
+  dismiss(entry) {
+    this.finish(entry);
+    this.hideElement(entry.popover);
+    this.restoreFocus(entry);
+    this.send(entry.popover);
+  }
+  /** Forgets an open popover, so its own closing is not taken for a dismissal. */
+  finish(entry) {
+    this.open.delete(entry.popover);
+    entry.observer?.disconnect();
+    entry.observer = null;
+  }
+  hideElement(popover) {
+    try {
+      if (popover.matches(":popover-open")) {
+        popover.hidePopover?.();
+      }
+    } catch {
+    }
+  }
+  /** Gives the focus to the opener, unless it moved somewhere else. */
+  restoreFocus(entry) {
+    const active = this.document.activeElement;
+    const lost = active === null || active === this.document.body || entry.popover.contains(active);
+    const opener = entry.opener;
+    if (lost && opener !== null && opener.isConnected && typeof opener.focus === "function") {
+      opener.focus();
+    }
+  }
+  send(popover) {
+    const View = this.document.defaultView;
+    const Custom = View?.CustomEvent ?? CustomEvent;
+    popover.dispatchEvent(new Custom("spar-dismiss"));
+  }
+  // MARK: The click on the anchor
+  /**
+   * A press on the anchor of an open popover light-dismisses it when released, and the click
+   * that follows would reach a button that opens the popover. That click is swallowed.
+   */
+  pressed(event) {
+    this.armed = null;
+    const target = event.target;
+    if (!isElement4(target)) {
+      return;
+    }
+    for (const entry of this.open.values()) {
+      if (entry.anchor?.contains(target) === true && !entry.popover.contains(target)) {
+        this.armed = { anchor: entry.anchor, until: Number.POSITIVE_INFINITY };
+        return;
+      }
+    }
+  }
+  released() {
+    if (this.armed !== null) {
+      this.armed.until = this.now() + SWALLOW_MILLISECONDS;
+    }
+  }
+  clicked(event) {
+    const armed = this.armed;
+    this.armed = null;
+    if (armed !== null && isElement4(event.target) && armed.anchor.contains(event.target) && this.now() <= armed.until) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+  // MARK: Placement
+  isRendered(element) {
+    return element.getClientRects().length > 0;
+  }
+  /** A length custom property of the popover, in pixels. */
+  token(popover, name, fallback) {
+    const view = this.document.defaultView;
+    const text = view?.getComputedStyle?.(popover).getPropertyValue(name) ?? "";
+    const value = /^\s*(-?\d*\.?\d+)(px)?\s*$/.exec(text);
+    return value === null ? fallback : Number(value[1]);
+  }
+  /** The side an edge names, as the screen has it: leading and trailing follow the text direction. */
+  sideOf(popover, anchor) {
+    const edge = popover.getAttribute("data-spar-edge");
+    if (edge === "top" || edge === "bottom" || edge === "left" || edge === "right") {
+      return edge;
+    }
+    if (edge === "leading" || edge === "trailing") {
+      const rtl = this.document.defaultView?.getComputedStyle?.(anchor).direction === "rtl";
+      return edge === "leading" !== rtl ? "left" : "right";
+    }
+    return "bottom";
+  }
+  placeAll() {
+    for (const entry of [...this.open.values()]) {
+      this.place(entry);
+    }
+  }
+  place(entry) {
+    const { popover, anchor } = entry;
+    if (anchor === null) {
+      return;
+    }
+    if (!this.isRendered(anchor)) {
+      this.dismiss(entry);
+      return;
+    }
+    const view = this.document.defaultView;
+    const size = { width: view?.innerWidth ?? 0, height: view?.innerHeight ?? 0 };
+    const arrow = this.token(popover, "--spar-popover-arrow-size", DEFAULT_ARROW);
+    const gap = this.token(popover, "--spar-popover-offset", DEFAULT_GAP);
+    const box = popover.getBoundingClientRect();
+    const anchorRect = anchor.getBoundingClientRect();
+    const placement = placeBeside(anchorRect, { width: box.width, height: box.height }, size, this.sideOf(popover, anchor), {
+      gap,
+      margin: EDGE_MARGIN2,
+      arrowInset: 2 * arrow
+    });
+    popover.style.left = `${placement.left}px`;
+    popover.style.top = `${placement.top}px`;
+    popover.setAttribute("data-spar-side", placement.side);
+    popover.style.setProperty("--spar-popover-arrow-offset", `${placement.arrow}px`);
+  }
+  /** Follows the size of the popover and of its anchor. */
+  watch(entry) {
+    const View = this.document.defaultView;
+    if (View?.ResizeObserver === void 0 || entry.anchor === null) {
+      return;
+    }
+    const observer = new View.ResizeObserver(() => this.place(entry));
+    observer.observe(entry.popover);
+    observer.observe(entry.anchor);
+    entry.observer = observer;
+  }
+  scrolled(event) {
+    const target = event.target;
+    for (const entry of [...this.open.values()]) {
+      if (target === this.document || isElement4(target) && entry.anchor !== null && target.contains(entry.anchor)) {
+        this.place(entry);
+      }
+    }
+  }
+};
+
+// src/contextmenus.ts
+var EDITABLE = 'textarea, input:not([type="button"], [type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="submit"], [type="reset"], [type="image"]), [contenteditable]:not([contenteditable="false"])';
+var SWALLOW_MILLISECONDS2 = 500;
+function isElement5(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
 function isEditableText(target) {
-  return isElement4(target) && target.closest(EDITABLE) !== null;
+  return isElement5(target) && target.closest(EDITABLE) !== null;
 }
 function menuOf2(anchor) {
   const last = anchor.lastElementChild;
@@ -1163,7 +1425,7 @@ var ContextMenus = class {
     }
   }
   inRoot(target) {
-    return isElement4(target) && this.root.contains(target);
+    return isElement5(target) && this.root.contains(target);
   }
   contextMenu(event) {
     const target = event.target;
@@ -1225,7 +1487,7 @@ var ContextMenus = class {
     if (event.repeat) {
       return;
     }
-    this.swallowUntil = this.now() + SWALLOW_MILLISECONDS;
+    this.swallowUntil = this.now() + SWALLOW_MILLISECONDS2;
     const rect = active.getBoundingClientRect();
     this.menus.openAt(
       active,
@@ -1269,7 +1531,7 @@ function radioTarget(available, from, key, rtl) {
   }
   return null;
 }
-function isElement5(target) {
+function isElement6(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 var RadioGroups = class {
@@ -1285,7 +1547,7 @@ var RadioGroups = class {
     this.root.removeEventListener("keydown", this.listener, true);
   }
   keydown(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !isElement5(event.target)) {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !isElement6(event.target)) {
       return;
     }
     const current = event.target.closest(RADIO);
@@ -1327,11 +1589,11 @@ var realTimers = {
   set: (callback, milliseconds) => setTimeout(callback, milliseconds),
   clear: (handle) => clearTimeout(handle)
 };
-function isElement6(target) {
+function isElement7(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function targetOf(target) {
-  return isElement6(target) ? target.closest(TARGET) : null;
+  return isElement7(target) ? target.closest(TARGET) : null;
 }
 function parseToken(text, unit) {
   const match = /^\s*(-?\d*\.?\d+)\s*(ms|s|px)?\s*$/.exec(text);
@@ -1408,7 +1670,7 @@ var Tooltips = class {
       return;
     }
     const to = event.relatedTarget;
-    const stays = isElement6(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
+    const stays = isElement7(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
     if (!stays && targetOf(event.target) === this.target) {
       this.leave();
     }
@@ -1539,7 +1801,7 @@ var Tooltips = class {
     tip.addEventListener("pointerover", () => this.cancelHide());
     tip.addEventListener("pointerout", (event) => {
       const to = event.relatedTarget;
-      const stays = isElement6(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
+      const stays = isElement7(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
       if (!stays) {
         this.leave();
       }
@@ -2516,11 +2778,14 @@ var METHODS = /* @__PURE__ */ new Set([
   "pushHistory",
   "replaceHistory",
   "showModal",
-  "close"
+  "close",
+  "showPopover",
+  "hidePopover"
 ]);
 var SLIDER_PROPS = /* @__PURE__ */ new Set(["type", "min", "max", "step", ".value"]);
-var FOCUSABLE = "button, input, textarea, select, a[href], [tabindex]";
+var FOCUSABLE2 = "button, input, textarea, select, a[href], [tabindex]";
 var DIALOG_METHODS = /* @__PURE__ */ new Set(["showModal", "close"]);
+var POPOVER_METHODS = /* @__PURE__ */ new Set(["showPopover", "hidePopover"]);
 var ROOT_METHODS = /* @__PURE__ */ new Set(["pushHistory", "replaceHistory"]);
 var FILE_METHODS = new Set(Object.keys(FILE_CALLS));
 var EMIT_METHOD = "emitEvent";
@@ -2609,6 +2874,8 @@ var Session = class {
   radioGroups;
   /** The shared tooltip that shows `.help`. */
   tooltips;
+  /** Opens, places and dismisses the popovers in this session's root. */
+  popovers;
   /** Titles the texts a line limit cut with their full text. */
   clippedText;
   /** The files the app opens and saves through the page, made when it first asks. */
@@ -2640,10 +2907,11 @@ var Session = class {
     this.contextMenus = new ContextMenus(root2, this.menus);
     this.radioGroups = new RadioGroups(root2);
     this.tooltips = new Tooltips(root2);
+    this.popovers = new Popovers(root2);
     this.clippedText = new ClippedText(this.document);
     this.clickListener = (event) => {
       const target = event.target;
-      this.lastClicked = target?.closest?.(FOCUSABLE) ?? target;
+      this.lastClicked = target?.closest?.(FOCUSABLE2) ?? target;
     };
     this.document.addEventListener("click", this.clickListener, true);
   }
@@ -2683,6 +2951,7 @@ var Session = class {
     this.contextMenus.close();
     this.radioGroups.close();
     this.tooltips.close();
+    this.popovers.close();
     this.clippedText.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
@@ -3046,6 +3315,15 @@ var Session = class {
             }
             return;
           }
+          case "showPopover": {
+            const active = this.document.activeElement;
+            const opener = active !== null && active !== this.document.body ? active : this.lastClicked;
+            this.popovers.show(element, opener);
+            return;
+          }
+          case "hidePopover":
+            this.popovers.hide(element);
+            return;
           case EMIT_METHOD:
             this.embedding?.emit(args[0]);
             return;
@@ -3203,6 +3481,8 @@ var Stage = class {
   created = /* @__PURE__ */ new Map();
   parents = /* @__PURE__ */ new Map();
   removed = /* @__PURE__ */ new Set();
+  /** Whether each node the frame has set `popover` on has it afterwards. */
+  popoverSet = /* @__PURE__ */ new Map();
   constructor(session) {
     this.session = session;
   }
@@ -3242,6 +3522,10 @@ var Stage = class {
           throw new ProtocolError("invalidValue", offset, "a property value cannot be bytes");
         }
         this.checkProp(this.string(op.key, offset), this.value(op.value, offset), offset);
+        if (this.string(op.key, offset) === "popover") {
+          const value = this.value(op.value, offset);
+          this.popoverSet.set(op.node, value !== null && value !== false);
+        }
         return;
       case "setStyle": {
         this.element(op.node, offset);
@@ -3330,6 +3614,9 @@ var Stage = class {
         if (DIALOG_METHODS.has(method) && node.kind !== "dialog") {
           throw new ProtocolError("wrongNodeType", offset, `${method} on ${node.kind}`);
         }
+        if (POPOVER_METHODS.has(method) && !this.hasPopover(op.node)) {
+          throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}, which has no popover attribute`);
+        }
         if (ROOT_METHODS.has(method) !== (op.node === ROOT_NODE)) {
           throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
         }
@@ -3407,6 +3694,15 @@ var Stage = class {
       throw new ProtocolError("unknownNode", offset, `node ${id} does not exist`);
     }
     return shape;
+  }
+  /** Whether a node has the `popover` attribute as the frame leaves it. */
+  hasPopover(id) {
+    const staged = this.popoverSet.get(id);
+    if (staged !== void 0) {
+      return staged;
+    }
+    const dom = this.session.nodes.get(id)?.dom;
+    return dom?.getAttribute("popover") != null;
   }
   element(id, offset) {
     const shape = this.node(id, offset);

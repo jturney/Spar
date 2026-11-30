@@ -1,0 +1,14 @@
+{
+  "description": "call showPopover and hidePopover on an element with the popover attribute.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "div" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "defineString", "sid": 2, "value": "popover" },
+    { "op": "defineString", "sid": 3, "value": "auto" },
+    { "op": "setProp", "node": 2, "key": 2, "value": { "type": "string", "sid": 3 } },
+    { "op": "defineString", "sid": 4, "value": "showPopover" },
+    { "op": "call", "node": 2, "method": 4, "args": [] },
+    { "op": "defineString", "sid": 5, "value": "hidePopover" },
+    { "op": "call", "node": 2, "method": 5, "args": [] }
+  ]
+}

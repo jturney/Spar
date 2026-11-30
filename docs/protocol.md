@@ -51,7 +51,7 @@ payload     sequence of ops, applied in order
 | `0x09` | remove | node | Remove and forget a node and its subtree |
 | `0x0A` | listen | node, event (sid), handler | Forward this DOM event to Swift with this handler id |
 | `0x0B` | unlisten | node, event (sid) | Stop forwarding |
-| `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select`; on a `dialog`, `showModal` and `close`; on the root, `pushHistory` and `replaceHistory` |
+| `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select`; on a `dialog`, `showModal` and `close`; on an element with a `popover` attribute, `showPopover` and `hidePopover`; on the root, `pushHistory` and `replaceHistory` |
 | `0x0D` | setInputValue | node, value (sid), seq | Set a text input's value only if `seq` is newer than the last user edit the renderer reported |
 | `0x0E` | animate | scope, duration, bounce | Animate the ops that follow, within `scope`'s subtree, with a spring; scope 0 ends animation |
 | `0x0F` | leave | node | Start an element leaving: it plays its exit and stays until Swift removes it |
@@ -194,7 +194,7 @@ For those listeners only:
 - The renderer forwards only the combinations in that list, read when the key is pressed, and calls `preventDefault` for each one it forwards, so the browser's own action for it (such as Save for Command-S) doesn't run.
 - While focus is in a text field (`input`, `textarea`, or editable content), the renderer forwards nothing the field needs: no key without Command, Control or Option, and none of the editing combinations (Command or Control with A, C, V, X, Z or Y).
 
-**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; `showModal` or `close` on a `dialog`, and only there; `pushHistory` or `replaceHistory` on an app's root, node 1, and only there; or `emitEvent` on an extension instance's root, and only there.
+**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; `showModal` or `close` on a `dialog`, and only there; `showPopover` or `hidePopover` on an element that has the `popover` attribute, and only there (`wrongNodeType` otherwise, as the attribute stands once the frame's earlier ops are applied); `pushHistory` or `replaceHistory` on an app's root, node 1, and only there; or `emitEvent` on an extension instance's root, and only there.
 Arguments are passed as plain JS values.
 `scrollIntoView` takes no argument or one string, `start`, `center`, `end` or `nearest` (v4), which places the element along the block axis; the inline axis is always `nearest`.
 It scrolls only the nearest ancestor that scrolls (overflow `auto` or `scroll` with content beyond its size) and never the page or any scroller further out, so a scroll inside a sheet cannot move the page behind it.
@@ -266,6 +266,34 @@ The renderer opens the menu itself and Swift hears only the choices, as `click` 
 
 **Tooltips.** The renderer shows `.help` itself: Swift sends the text as a `data-spar-help` attribute on the modified view's element, and hears nothing back.
 Swift also sets the same text as `aria-description` on that element, unless an accessibility hint on it gives one, so assistive technology has the text without a hover.
+
+**Popovers.** The renderer opens, places and dismisses popovers itself; Swift sends a popover's element, asks for it to open, and hears only that the page closed it.
+A popover is not modal: the rest of the page stays live and its shortcuts keep working.
+
+- A popover is an element with the `popover` attribute (`auto`), `role="dialog"` (no `aria-modal`) and `tabindex="-1"`, right after the element it points at, its anchor.
+  Swift wraps the anchor and the popover in `div.spar-popover-anchor` (`display: contents`), and mounts the popover only while it is presented.
+  Its `data-spar-edge` is `top`, `bottom`, `leading` or `trailing`, the side of the anchor it prefers; leading and trailing follow the text direction of the anchor.
+  An arrow is a `div.spar-popover-arrow` with `aria-hidden`, the popover's first child.
+- Swift sends `call showPopover` at the end of the frame that mounted the popover, after every insert and before any focus call, as it does `showModal`.
+  `showPopover` on a popover that is open does nothing.
+  The renderer records the opener (the focused element or, when nothing has the focus, the focusable element around the last click), shows the popover, places it, and moves the focus to its first focusable element (an `autofocus` one first) or else the popover itself.
+- It sits on the preferred side of the anchor, `--spar-popover-offset` away, centered on it along the other axis; where it would leave the window and the opposite side has more room, it takes that side; it is then moved back inside the window, `8px` from its edges.
+  The side taken is `data-spar-side` (`top`, `bottom`, `left` or `right`), and `--spar-popover-arrow-offset` is how far along the popover's edge the arrow points, at the center of the anchor.
+  Both are the renderer's, so Swift never sets them.
+  It places again when the window resizes, when anything that holds the anchor scrolls, and when the popover's or the anchor's size changes.
+- A click outside the popover or Escape closes it, as for any `auto` popover, and so does another `auto` popover opening that is not its ancestor.
+  A menu inside a popover is its descendant, so it does not close it.
+  When the page closes a popover, the renderer sends a `spar-dismiss` event on it, which Swift hears with an ordinary `listen` and answers by setting the binding to `false`, which unmounts the element.
+  The event is sent once and carries no value.
+  A close that Swift asked for (`hidePopover`, or the element going) sends none.
+- `hidePopover` on a popover that is closed does nothing.
+  Swift sends it before it removes an open popover, so the focus can go back.
+- Focus goes back to the opener when the popover closes, unless the focus has moved to something else, which is the rule for dialogs.
+- Light dismiss runs when the pointer is released, and the click that follows on the anchor would reach a button that opens the popover.
+  The renderer therefore notes a press on the anchor of an open popover and swallows that one click (capture phase on the root, `preventDefault` and `stopPropagation`), until the next press or `500ms` after the release.
+  A press on anything else, or inside the popover, swallows nothing.
+- A popover whose anchor is not rendered (an ancestor has `display: none`, as a hidden navigation screen does), when it opens or later, is closed and dismissed as above.
+- A popover with no anchor (no element before it) opens, but is not placed.
 
 - One element, `div.spar-tooltip[popover=manual][role=tooltip][aria-hidden=true]`, is made on first use and shared by every element with the attribute.
   It is hidden from assistive technology because the text is already the target's description.
@@ -396,7 +424,7 @@ It assigns the value only when it differs from the current one, so the cursor do
 | `duplicateNode` | `create` or `createText` uses an id used before, or 0 or 1 |
 | `unknownString` | A sid that hasn't been defined |
 | `stringOutOfOrder` | `defineString` with a sid that isn't the next one |
-| `wrongNodeType` | An op on the wrong kind of node: `setText` on an element, an element op (including `leave`, and `animate`'s scope) on a text node, inserting into a text node, `select` or `setInputValue` on something other than `input` or `textarea` |
+| `wrongNodeType` | An op on the wrong kind of node: `setText` on an element, an element op (including `leave`, and `animate`'s scope) on a text node, inserting into a text node, `select` or `setInputValue` on something other than `input` or `textarea`, `showPopover` or `hidePopover` on an element with no `popover` attribute |
 | `invalidInsert` | Inserting, removing or leaving the root, a cycle, or a `before` that isn't another child of `parent` |
 | `forbiddenKind` | A forbidden kind, or one that matches no kind pattern |
 | `forbiddenProp` | A forbidden attribute or property, or a script URL |
@@ -497,7 +525,7 @@ v2 stays open through phase 2, collecting that phase's additions, and is frozen 
 **v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`), and the file calls on an app's root.
 It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.
 
-**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), the alignment string of `scrollIntoView` (see "`call`"), menus that hold a choice (`menuitemradio`, opening at the checked item, and a scrolling height), context menus (`data-spar-contextmenu`, above), and radio groups (arrow keys that move the focus and click).
+**v4** adds renderer behavior in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), the alignment string of `scrollIntoView` (see "`call`"), menus that hold a choice (`menuitemradio`, opening at the checked item, and a scrolling height), context menus (`data-spar-contextmenu`, above), radio groups (arrow keys that move the focus and click), and popovers (above), which also add two `call` methods, `showPopover` and `hidePopover`, legal only on an element with a `popover` attribute.
 A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; one that lacks the search field behavior would send every keystroke, never send `spar-submit`, and leave the clear button to do nothing; a v4 renderer says it has them by speaking v4.
 It only adds to v3, so a v4 renderer reads v2 and v3 frames too, and says `"protocol":[2,4]` in its `hello`: an extension built for v2 or v3 still runs in a v4 app, and a v4 runtime accepts any `hello` whose range includes 4.
 Frames are written as v4 and the ops and values are unchanged; a renderer that speaks only v3 refuses them by their version byte.

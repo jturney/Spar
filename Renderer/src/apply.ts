@@ -13,6 +13,7 @@ import { HeldReports } from "./held-reports.ts";
 import { SearchFields } from "./searchfields.ts";
 import { Sliders } from "./sliders.ts";
 import { TextEditors } from "./texteditors.ts";
+import { Popovers } from "./popovers.ts";
 import { ContextMenus } from "./contextmenus.ts";
 import { RadioGroups } from "./radiogroups.ts";
 import { Tooltips } from "./tooltips.ts";
@@ -36,6 +37,7 @@ const FORBIDDEN_PROPERTIES = new Set(["innerhtml", "outerhtml", "srcdoc"]);
 const URL_NAMES = new Set(["href", "xlink:href", "src", "action", "formaction"]);
 const METHODS = new Set([
   "focus", "blur", "scrollIntoView", "select", "pushHistory", "replaceHistory", "showModal", "close",
+  "showPopover", "hidePopover",
 ]);
 /** The controls that take the focus, for finding the one a click was on. */
 /** The properties that change where a range input's thumb is, and so how much of its track is filled. */
@@ -43,6 +45,8 @@ const SLIDER_PROPS = new Set(["type", "min", "max", "step", ".value"]);
 const FOCUSABLE = "button, input, textarea, select, a[href], [tabindex]";
 /** Methods only a `dialog` takes. */
 const DIALOG_METHODS = new Set(["showModal", "close"]);
+/** Methods only an element with a `popover` attribute takes. */
+const POPOVER_METHODS = new Set(["showPopover", "hidePopover"]);
 /** Methods only an app's root takes: they act on the page's history, not on an element. */
 const ROOT_METHODS = new Set(["pushHistory", "replaceHistory"]);
 /** The file calls, which only an app's root takes too (`files.ts`). */
@@ -208,6 +212,8 @@ export class Session {
   private readonly radioGroups: RadioGroups;
   /** The shared tooltip that shows `.help`. */
   private readonly tooltips: Tooltips;
+  /** Opens, places and dismisses the popovers in this session's root. */
+  private readonly popovers: Popovers;
   /** Titles the texts a line limit cut with their full text. */
   private readonly clippedText: ClippedText;
   /** The files the app opens and saves through the page, made when it first asks. */
@@ -249,6 +255,7 @@ export class Session {
     this.contextMenus = new ContextMenus(root, this.menus);
     this.radioGroups = new RadioGroups(root);
     this.tooltips = new Tooltips(root);
+    this.popovers = new Popovers(root);
     this.clippedText = new ClippedText(this.document);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
     // return the focus; the clicked element stands in.
@@ -297,6 +304,7 @@ export class Session {
     this.contextMenus.close();
     this.radioGroups.close();
     this.tooltips.close();
+    this.popovers.close();
     this.clippedText.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
@@ -692,6 +700,15 @@ export class Session {
             }
             return;
           }
+          case "showPopover": {
+            const active = this.document.activeElement;
+            const opener = active !== null && active !== this.document.body ? active : this.lastClicked;
+            this.popovers.show(element, opener);
+            return;
+          }
+          case "hidePopover":
+            this.popovers.hide(element);
+            return;
           case EMIT_METHOD:
             this.embedding?.emit(args[0] as string);
             return;
@@ -868,6 +885,8 @@ class Stage {
   private readonly created = new Map<number, NodeShape>();
   private readonly parents = new Map<number, number>();
   private readonly removed = new Set<number>();
+  /** Whether each node the frame has set `popover` on has it afterwards. */
+  private readonly popoverSet = new Map<number, boolean>();
 
   constructor(session: Session) {
     this.session = session;
@@ -909,6 +928,10 @@ class Stage {
           throw new ProtocolError("invalidValue", offset, "a property value cannot be bytes");
         }
         this.checkProp(this.string(op.key, offset), this.value(op.value, offset), offset);
+        if (this.string(op.key, offset) === "popover") {
+          const value = this.value(op.value, offset);
+          this.popoverSet.set(op.node, value !== null && value !== false);
+        }
         return;
       case "setStyle": {
         this.element(op.node, offset);
@@ -1003,6 +1026,9 @@ class Stage {
         if (DIALOG_METHODS.has(method) && node.kind !== "dialog") {
           throw new ProtocolError("wrongNodeType", offset, `${method} on ${node.kind}`);
         }
+        if (POPOVER_METHODS.has(method) && !this.hasPopover(op.node)) {
+          throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}, which has no popover attribute`);
+        }
         if (ROOT_METHODS.has(method) !== (op.node === ROOT_NODE)) {
           throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
         }
@@ -1088,6 +1114,16 @@ class Stage {
       throw new ProtocolError("unknownNode", offset, `node ${id} does not exist`);
     }
     return shape;
+  }
+
+  /** Whether a node has the `popover` attribute as the frame leaves it. */
+  private hasPopover(id: number): boolean {
+    const staged = this.popoverSet.get(id);
+    if (staged !== undefined) {
+      return staged;
+    }
+    const dom = this.session.nodes.get(id)?.dom as Element | undefined;
+    return dom?.getAttribute("popover") != null;
   }
 
   private element(id: number, offset: number): NodeShape {

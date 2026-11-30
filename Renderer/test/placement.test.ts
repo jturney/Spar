@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { fitHeight, placeAt, placeFixed, pointRect, type Rect } from "../src/placement.ts";
+import { fitHeight, placeAt, placeBeside, placeFixed, pointRect, type Rect } from "../src/placement.ts";
 
 const view = { width: 800, height: 600 };
 const rect = (left: number, top: number, right: number, bottom: number): Rect => ({ left, top, right, bottom });
@@ -72,5 +72,67 @@ describe("fitHeight", () => {
 
   test("is never negative", () => {
     assert.equal(fitHeight(rect(0, 2, 60, 598), 50, view, 8), 0);
+  });
+});
+
+describe("placeBeside", () => {
+  const options = { gap: 8, margin: 8, arrowInset: 12 };
+  const size = { width: 200, height: 100 };
+  // A 60 by 30 anchor in the middle of the window, centered at (400, 300).
+  const middle = rect(370, 285, 430, 315);
+
+  test("goes on the preferred side, centered on the anchor, with the arrow at its center", () => {
+    assert.deepEqual(placeBeside(middle, size, view, "bottom", options), { left: 300, top: 323, side: "bottom", arrow: 100 });
+    assert.deepEqual(placeBeside(middle, size, view, "top", options), { left: 300, top: 177, side: "top", arrow: 100 });
+    assert.deepEqual(placeBeside(middle, size, view, "right", options), { left: 438, top: 250, side: "right", arrow: 50 });
+    assert.deepEqual(placeBeside(middle, size, view, "left", options), { left: 162, top: 250, side: "left", arrow: 50 });
+  });
+
+  test("flips to the opposite side when the preferred one has no room and the opposite does", () => {
+    assert.equal(placeBeside(rect(370, 500, 430, 530), size, view, "bottom", options).side, "top");
+    assert.equal(placeBeside(rect(370, 500, 430, 530), size, view, "bottom", options).top, 392);
+    assert.equal(placeBeside(rect(370, 10, 430, 40), size, view, "top", options).side, "bottom");
+    assert.equal(placeBeside(rect(700, 285, 760, 315), size, view, "right", options).side, "left");
+    assert.equal(placeBeside(rect(20, 285, 80, 315), size, view, "left", options).side, "right");
+  });
+
+  test("does not flip when the preferred side fits exactly", () => {
+    // Room below: 600 - 484 - 8 - 8 = 100, exactly the height.
+    assert.equal(placeBeside(rect(370, 454, 430, 484), size, view, "bottom", options).side, "bottom");
+    assert.equal(placeBeside(rect(370, 455, 430, 485), size, view, "bottom", options).side, "top");
+  });
+
+  test("stays on the preferred side when the opposite has no more room", () => {
+    const tall = { width: 200, height: 580 };
+    assert.equal(placeBeside(rect(370, 200, 430, 230), tall, view, "bottom", options).side, "bottom");
+    assert.equal(placeBeside(rect(370, 380, 430, 410), tall, view, "bottom", options).side, "top");
+  });
+
+  test("clamps along the cross axis and points the arrow at the anchor", () => {
+    const nearLeft = placeBeside(rect(0, 285, 40, 315), size, view, "bottom", options);
+    assert.equal(nearLeft.left, 8);
+    assert.equal(nearLeft.arrow, 12, "the arrow keeps off the corner");
+    const nearRight = placeBeside(rect(740, 285, 800, 315), size, view, "bottom", options);
+    assert.equal(nearRight.left, 592);
+    assert.equal(nearRight.arrow, 178);
+    const between = placeBeside(rect(20, 285, 80, 315), size, view, "bottom", options);
+    assert.equal(between.left, 8);
+    assert.equal(between.arrow, 42);
+    const nearTop = placeBeside(rect(300, 0, 340, 30), size, view, "right", options);
+    assert.equal(nearTop.top, 8);
+    assert.equal(nearTop.arrow, 12);
+    const nearBottom = placeBeside(rect(300, 580, 340, 600), size, view, "right", options);
+    assert.equal(nearBottom.top, 492);
+    assert.equal(nearBottom.arrow, 88);
+  });
+
+  test("an element wider than the window starts at the margin", () => {
+    const result = placeBeside(middle, { width: 900, height: 100 }, view, "bottom", options);
+    assert.equal(result.left, 8);
+  });
+
+  test("never goes above or left of the window", () => {
+    assert.equal(placeBeside(rect(0, 400, 40, 430), { width: 200, height: 700 }, view, "top", options).top, 0);
+    assert.equal(placeBeside(rect(500, 100, 510, 130), { width: 700, height: 100 }, view, "left", options).left, 0);
   });
 });

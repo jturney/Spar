@@ -175,6 +175,16 @@ extension FixtureCase {
                     .call(n(2), method: s(2), args: [.string(s(6))]),
                 ]),
             .valid(
+                "op-call-popover",
+                "call showPopover and hidePopover on an element with the popover attribute.",
+                [
+                    .defineString(s(1), "div"), .create(n(2), kind: s(1)),
+                    .defineString(s(2), "popover"), .defineString(s(3), "auto"),
+                    .setProp(n(2), key: s(2), value: .string(s(3))),
+                    .defineString(s(4), "showPopover"), .call(n(2), method: s(4), args: []),
+                    .defineString(s(5), "hidePopover"), .call(n(2), method: s(5), args: []),
+                ]),
+            .valid(
                 "op-set-input-value", "setInputValue carries a value and a sequence number.",
                 [
                     .defineString(s(1), "input"), .create(n(2), kind: s(1)),

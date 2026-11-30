@@ -27,6 +27,8 @@ struct ElementDescription: Equatable {
     /// A digest of the secret the binding holds, so the runtime can tell text the user typed
     /// from text the app set. A digest, not the text, so no copy of the secret is kept here.
     var secretDigest: Int?
+    /// Whether this is a popover's element, which the page opens with `showPopover`.
+    var isPopover: Bool { attributes["popover"] != nil && classes.contains("spar-popover") }
 }
 
 /// What a handler does with an event.

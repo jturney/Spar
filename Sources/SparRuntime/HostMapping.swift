@@ -242,6 +242,36 @@ private func baseRendering(
             ],
             layout: .fixed([.horizontal, .vertical]))
     }
+    if let anchor = view as? any PopoverAnchorProtocol {
+        // `display: contents`, so the content takes the view's place in its stack.
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div", classes: ["spar-popover-anchor"] + extraClasses),
+            content: anchor.anchorParts,
+            layout: .wrapper(forces: [], blocks: []))
+    }
+    if let popover = view as? any PopoverElementProtocol {
+        let dismiss = popover.dismissAction
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div", classes: ["spar-popover"] + extraClasses,
+                attributes: [
+                    "popover": .string("auto"),
+                    "role": .string("dialog"),
+                    "tabindex": .string("-1"),
+                    "data-spar-edge": .string(popover.popoverSide),
+                ]),
+            actions: ["spar-dismiss": { _ in dismiss() }],
+            content: popover.popoverContent,
+            layout: .fixed([]))
+    }
+    if view is PopoverArrow {
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div", classes: ["spar-popover-arrow"] + extraClasses,
+                attributes: ["aria-hidden": .string("true")]),
+            layout: .fixed([]))
+    }
     if let dialog = view as? any PresentationDialogProtocol {
         let cancel = dialog.cancelAction
         var attributes: [String: PatchBatchBuilder.Value] = [:]

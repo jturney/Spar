@@ -137,6 +137,8 @@
   /* A menu taller than this scrolls; the renderer lowers it to fit the window. */
   --spar-menu-max-height: 320px;
   --spar-popover-offset: 8px;
+  --spar-popover-max-width: 360px;
+  --spar-popover-arrow-size: 8px;
   --spar-tooltip-max-width: 280px;
   --spar-switch-width: 36px;
   --spar-switch-height: 20px;

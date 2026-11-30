@@ -283,6 +283,11 @@ final class ViewGraph: DependencyReader {
     private var openingDialogs: [NodeID] = []
     /// The open dialogs, oldest first; the last is the topmost.
     private var openDialogs: [NodeIndex] = []
+    /// Popovers mounted this frame, to open with `showPopover` before any focus call, since
+    /// opening a popover moves the focus into it.
+    private var openingPopovers: [NodeID] = []
+    /// The mounted popovers, each open in the page's top layer until the user dismisses it.
+    private var openPopovers: [NodeIndex] = []
 
     /// The number of the current update pass: each pass, and each new root, starts another.
     private(set) var pass = 0
@@ -812,6 +817,9 @@ final class ViewGraph: DependencyReader {
                 let inner = innerContext(context, host: host, rendering: rendering)
                 let child = mount(content, parent: index, in: inner, before: .null)
                 nodes[index.raw]?.children = [child]
+                if rendering.description.classes.contains("spar-popover-anchor") {
+                    warnIfPopoverHasSeveralAnchors(child)
+                }
             }
             // The classes go last, once the children are known, so a new element's
             // flexibility is in its first class list.
@@ -832,6 +840,9 @@ final class ViewGraph: DependencyReader {
                 openingDialogs.append(host)
                 openDialogs.append(index)
                 shortcutsChanged = true
+            } else if rendering.description.isPopover {
+                openingPopovers.append(host)
+                openPopovers.append(index)
             }
             if rendering.description.wantsFocus {
                 focusCalls.append((host, "focus"))
@@ -1450,6 +1461,10 @@ final class ViewGraph: DependencyReader {
             builder.call(dialog, method: "showModal")
         }
         openingDialogs = []
+        for popover in openingPopovers where hostIndex[popover] != nil {
+            builder.call(popover, method: "showPopover")
+        }
+        openingPopovers = []
         for call in focusCalls where hostIndex[call.host] != nil {
             builder.call(call.host, method: call.method)
         }
@@ -1976,6 +1991,12 @@ final class ViewGraph: DependencyReader {
                     builder.call(element.host, method: "close")
                 }
             }
+            // The same for a popover, which also gives the focus back when it hides.
+            for popover in openPopovers.reversed() where isInside(popover, index) {
+                if case .element(let element)? = nodes[popover.raw]?.kind {
+                    builder.call(element.host, method: "hidePopover")
+                }
+            }
             let removed = hosts(of: index)
             for host in removed {
                 builder.remove(host)
@@ -2006,6 +2027,9 @@ final class ViewGraph: DependencyReader {
             if element.description.kind == "dialog" {
                 openDialogs.removeAll { $0 == index }
                 shortcutsChanged = true
+            }
+            if element.description.isPopover {
+                openPopovers.removeAll { $0 == index }
             }
             if element.shortcut != nil {
                 shortcutsChanged = true
@@ -2175,8 +2199,9 @@ final class ViewGraph: DependencyReader {
     private func startLeaving(_ index: NodeIndex, slot: Slot?) -> Bool {
         let elements = hosts(of: index)
         guard !elements.isEmpty, let ref = ref(to: index),
-            // A dialog in the page's top layer closes at once.
-            !openDialogs.contains(where: { isInside($0, index) })
+            // A dialog or popover in the page's top layer closes at once.
+            !openDialogs.contains(where: { isInside($0, index) }),
+            !openPopovers.contains(where: { isInside($0, index) })
         else { return false }
         for host in elements {
             builder.leave(host)
@@ -2266,6 +2291,21 @@ final class ViewGraph: DependencyReader {
         }
         for orphan in orphans {
             release(orphan.node)
+        }
+    }
+
+    /// Warns, once, that a popover's content renders several elements: the popover points at the
+    /// last of them, which is rarely the one meant.
+    private func warnIfPopoverHasSeveralAnchors(_ parts: NodeIndex) {
+        let anchors = hosts(of: parts).filter { host in
+            guard let index = hostIndex[host], case .element(let element)? = nodes[index.raw]?.kind
+            else { return false }
+            return !element.description.isPopover
+        }
+        let message =
+            "popover needs content that renders one element to point at; it points at the last of \(anchors.count). Wrap the content in a stack"
+        if anchors.count > 1, warnedRenderings.insert(message).inserted {
+            warn(message)
         }
     }
 

@@ -173,6 +173,31 @@ private struct ContextMenuFixture: View {
     }
 }
 
+/// A button with its popover open on the given side. The page is 600 wide and 300 tall, with the
+/// button in the middle, or at the right edge to show the popover held inside the window.
+private struct PopoverFixture: View {
+    let edge: Edge
+    var atRightEdge = false
+
+    var body: some View {
+        Button("Filters") {}
+            .popover(isPresented: .constant(true), edge: edge) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Filters").font(.headline)
+                    Toggle("Only unread", isOn: .constant(true))
+                    Text("Narrow the list to what changed.").font(.caption)
+                }
+                .frame(width: 220, alignment: .leading)
+            }
+            .frame(
+                maxWidth: .infinity, maxHeight: .infinity,
+                alignment: atRightEdge ? .trailing : .center
+            )
+            .padding()
+            .frame(width: 600, height: 300)
+    }
+}
+
 /// Pickers in the menu style: closed, empty, disabled, in each control size, and with a long list.
 private struct PickersFixture: View {
     var body: some View {
@@ -850,6 +875,11 @@ private struct ScrollToFixture: View {
         case "searchfields": SearchFieldsFixture()
         case "pickers": PickersFixture()
         case "contextmenu": ContextMenuFixture()
+        case "popover-bottom": PopoverFixture(edge: .bottom)
+        case "popover-top": PopoverFixture(edge: .top)
+        case "popover-leading": PopoverFixture(edge: .leading)
+        case "popover-trailing": PopoverFixture(edge: .trailing)
+        case "popover-clamped": PopoverFixture(edge: .bottom, atRightEdge: true)
         case "radios": RadiosFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
@@ -869,6 +899,7 @@ private struct ScrollToFixture: View {
         "securefields", "searchfields", "labels", "text", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
         "scroll-to", "scroll-to-call", "images", "pickers", "radios", "contextmenu",
+        "popover-bottom", "popover-top", "popover-leading", "popover-trailing", "popover-clamped",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }

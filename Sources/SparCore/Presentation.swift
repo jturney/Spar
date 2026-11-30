@@ -152,7 +152,7 @@ private struct DismissDisabler<Content: View>: View {
 extension Binding {
     /// Whether an optional value is there; setting it to `false` clears the value.
     @MainActor
-    fileprivate func isPresent<Wrapped>() -> Binding<Bool> where Value == Wrapped? {
+    package func isPresent<Wrapped>() -> Binding<Bool> where Value == Wrapped? {
         let item = self
         return Binding<Bool>(
             get: { item.wrappedValue != nil },
