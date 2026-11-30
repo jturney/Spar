@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 import { FrameBuilder } from "../test/encode.ts";
+import { fixture, openRenderer } from "./harness.ts";
 
 /**
  * Context menus in real engines: the renderer opens a view's menu at the pointer, or at the
@@ -283,16 +284,41 @@ test("the menu shows above a modal dialog that holds its anchor", async ({ page:
   expect(await browserPage.evaluate(() => (document.getElementById("modal") as HTMLDialogElement).open)).toBe(true);
 });
 
+/**
+ * The menu over real Spar content, from `Tests/VisualFixtures/contextmenu.bin`: a card with a
+ * context menu, plain text and a text field. The right click lands in the card's right half, so
+ * the menu covers only blank space and the plain text and the field stay in view.
+ */
 for (const scheme of ["light", "dark"] as const) {
-  test(`an open context menu in the ${scheme} theme`, async ({ page: browserPage }) => {
-    await browserPage.emulateMedia({ colorScheme: scheme });
-    await browserPage.setViewportSize({ width: 360, height: 220 });
-    await withContextMenu(browserPage);
-    await browserPage.locator("#area").click({ button: "right", position: { x: 30, y: 60 } });
-    await expect(menu(browserPage)).toBeVisible();
-    await browserPage.keyboard.press("ArrowDown");
-    await browserPage.keyboard.press("End");
-    await browserPage.mouse.move(340, 200);
-    await expect(browserPage).toHaveScreenshot(`contextmenu-${scheme}.png`, { animations: "disabled" });
+  test.describe(`context menu, ${scheme}`, () => {
+    test.use({ colorScheme: scheme, viewport: { width: 420, height: 400 } });
+
+    test.beforeEach(async ({ page }) => {
+      await openRenderer(page);
+      const errors = await page.evaluate((bytes) => {
+        const root = document.getElementById("root") as HTMLElement;
+        const Renderer = (window as unknown as {
+          SparRenderer: new (options: object) => { receive(frame: Uint8Array): unknown[] };
+        }).SparRenderer;
+        return new Renderer({ root, send: () => {} }).receive(new Uint8Array(bytes));
+      }, [...fixture("VisualFixtures/contextmenu.bin")]);
+      expect(errors).toEqual([]);
+      await page.evaluate(() => document.fonts.ready);
+      await page.mouse.click(250, 58, { button: "right" });
+      await expect(page.getByRole("menu")).toBeVisible();
+      await page.mouse.move(410, 390);
+    });
+
+    // As a right click leaves it: the menu holds the focus and no item is highlighted.
+    test("opened by a right click, nothing highlighted", async ({ page }) => {
+      await expect(page).toHaveScreenshot(`contextmenu-${scheme}.png`);
+    });
+
+    // After End, to show the destructive item as the focused one: its own fill, not the accent.
+    test("the destructive item highlighted from the keyboard", async ({ page }) => {
+      await page.keyboard.press("End");
+      await expect(page.getByRole("menuitem", { name: "Delete" })).toBeFocused();
+      await expect(page).toHaveScreenshot(`contextmenu-destructive-${scheme}.png`);
+    });
   });
 }

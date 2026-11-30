@@ -142,6 +142,37 @@ private enum FixturePlan: String, CaseIterable, Hashable {
     var title: String { rawValue.capitalized }
 }
 
+/// A card with a context menu, plain text without one, and a text field, which keeps the
+/// system's editing menu. The plain content sits well below the card, out of the menu's way.
+private struct ContextMenuFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Label("Quarterly report", icon: .edit).font(.headline)
+                Spacer()
+                Text("Draft").font(.caption)
+            }
+            .padding()
+            .frame(width: 388)
+            .border(.divider)
+            .cornerRadius(.medium)
+            .contextMenu {
+                Button("Rename") {}
+                Button("Duplicate") {}
+                Button("Archive") {}.disabled(true)
+                Divider()
+                Button("Delete", role: .destructive) {}
+            }
+            Text("Plain text has no context menu of its own.")
+                .font(.caption)
+                .padding(.top, 140)
+            TextField("Name", text: .constant("Ada Lovelace"))
+        }
+        .padding()
+        .frame(width: 420)
+    }
+}
+
 /// Pickers in the menu style: closed, empty, disabled, in each control size, and with a long list.
 private struct PickersFixture: View {
     var body: some View {
@@ -818,6 +849,7 @@ private struct ScrollToFixture: View {
         case "securefields": SecureFieldsFixture()
         case "searchfields": SearchFieldsFixture()
         case "pickers": PickersFixture()
+        case "contextmenu": ContextMenuFixture()
         case "radios": RadiosFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
@@ -836,7 +868,7 @@ private struct ScrollToFixture: View {
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
-        "scroll-to", "scroll-to-call", "images", "pickers", "radios",
+        "scroll-to", "scroll-to-call", "images", "pickers", "radios", "contextmenu",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }
