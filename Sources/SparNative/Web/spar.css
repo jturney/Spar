@@ -461,11 +461,13 @@
   --spar-line-shrink: 1;
   --spar-line-min-width: 0;
   --spar-line-max-width: 100%;
+  --spar-line-pad: 1lh;
 }
 .spar-line-limit-one {
   --spar-line-display: block;
   --spar-line-wrap: nowrap;
   --spar-line-clamp: none;
+  --spar-line-pad: 0lh;
 }
 .spar-line-unlimited {
   --spar-line-display: inline;
@@ -475,6 +477,7 @@
   --spar-line-shrink: 0;
   --spar-line-min-width: auto;
   --spar-line-max-width: none;
+  --spar-line-pad: 0lh;
 }
 :is(.spar-line-limited, .spar-line-unlimited) .spar-text,
 .spar-text:is(.spar-line-limited, .spar-line-unlimited) {
@@ -484,6 +487,8 @@
   text-overflow: ellipsis;
   -webkit-line-clamp: var(--spar-line-clamp);
   -webkit-box-orient: vertical;
+  padding-inline-end: var(--spar-line-pad);
+  margin-inline-end: calc(-1 * var(--spar-line-pad));
 }
 .spar-line-measuring {
   --spar-line-display: block;

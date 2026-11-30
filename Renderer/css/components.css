@@ -120,12 +120,14 @@
   --spar-line-shrink: 1;
   --spar-line-min-width: 0;
   --spar-line-max-width: 100%;
+  --spar-line-pad: 1lh;
 }
 
 .spar-line-limit-one {
   --spar-line-display: block;
   --spar-line-wrap: nowrap;
   --spar-line-clamp: none;
+  --spar-line-pad: 0lh;
 }
 
 .spar-line-unlimited {
@@ -136,6 +138,7 @@
   --spar-line-shrink: 0;
   --spar-line-min-width: auto;
   --spar-line-max-width: none;
+  --spar-line-pad: 0lh;
 }
 
 :is(.spar-line-limited, .spar-line-unlimited) .spar-text,
@@ -146,6 +149,11 @@
   text-overflow: ellipsis;
   -webkit-line-clamp: var(--spar-line-clamp);
   -webkit-box-orient: vertical;
+  /* Chromium puts the ellipsis after the cut line's text, past the edge when the line is aligned
+     to the end or the middle, where overflow would clip it. Room for it at the end, taken back
+     by an equal negative margin, leaves the layout alone and lets the ellipsis show. */
+  padding-inline-end: var(--spar-line-pad);
+  margin-inline-end: calc(-1 * var(--spar-line-pad));
 }
 
 /* Measuring a Text as if it had no limit, to tell whether the limit cut it. */

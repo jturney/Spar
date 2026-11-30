@@ -125,4 +125,65 @@ test.describe("multiline alignment", () => {
     expect(await align("Centered, two lines")).toBe("center");
     expect(await align("Trailing, three lines")).toMatch(/^(end|right)$/);
   });
+
+  test("a cut text ends in an ellipsis whatever its alignment", async ({ page }) => {
+    // Chromium draws the ellipsis after the cut line's text, so a line aligned to the end or the
+    // middle needs room for it. The ellipsis is dots on the baseline, where the end of a word
+    // reaches the height of the line, so read the pixels at the end of the last line.
+    const cases: [string, number][] = [
+      ["Two lines", 2],
+      ["Three lines", 3],
+      ["Centered, two lines", 2],
+      ["Trailing, three lines", 3],
+    ];
+    for (const [heading, lines] of cases) {
+      const box = (await textAfter(page, heading).boundingBox())!;
+      const margin = 24;
+      const width = Math.min(box.width + margin, 400 - box.x);
+      const png = await page.screenshot({ clip: { x: box.x, y: box.y, width, height: box.height } });
+      const result = await page.evaluate(
+        async ({ data, lines }) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${data}`;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const context = canvas.getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          const top = Math.round(image.height - image.height / lines);
+          const rows = image.height - top;
+          const pixels = context.getImageData(0, top, image.width, rows).data;
+          const inked = (x: number, y: number) => {
+            const at = (y * image.width + x) * 4;
+            return (pixels[at]! + pixels[at + 1]! + pixels[at + 2]!) / 3 < 128;
+          };
+          const scale = image.width / (image.width / (window.devicePixelRatio || 1));
+          let right = -1;
+          for (let x = image.width - 1; x >= 0 && right < 0; x--) {
+            for (let y = 0; y < rows; y++) {
+              if (inked(x, y)) {
+                right = x;
+                break;
+              }
+            }
+          }
+          // The highest inked row among the last few columns of ink.
+          let highest = rows;
+          for (let x = Math.max(0, right - Math.round(3 * scale)); x <= right; x++) {
+            for (let y = 0; y < rows; y++) {
+              if (inked(x, y)) {
+                highest = Math.min(highest, y);
+                break;
+              }
+            }
+          }
+          return { rows, highest, right };
+        },
+        { data: png.toString("base64"), lines },
+      );
+      expect(result.right, heading).toBeGreaterThan(0);
+      expect(result.highest / result.rows, `${heading}: the last line ends in dots`).toBeGreaterThan(0.5);
+    }
+  });
 });
