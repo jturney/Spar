@@ -71,7 +71,7 @@ test("Workspace on a server: what the user does while the connection is down hap
   await line.cut();
   await expect(reconnecting(page)).toBeVisible();
   // The click waits in the page while the connection is down.
-  await page.getByRole("button", { name: "Basalt Gap", exact: true }).click();
+  await page.getByRole("option", { name: "Basalt Gap", exact: true }).click();
   line.restore();
 
   await expect(page.getByText("1440 hourly readings")).toBeVisible(backAgain);
@@ -87,7 +87,7 @@ test("Workspace on a server: frames the page missed when the connection dropped 
   const problems = await openExample(page, "Workspace", "Choose a station");
   // The click reaches the server, but the screen it opens doesn't reach the page.
   line.holdingFrames = true;
-  await page.getByRole("button", { name: "Basalt Gap", exact: true }).click();
+  await page.getByRole("option", { name: "Basalt Gap", exact: true }).click();
   await expect(page.getByText("1440 hourly readings")).toBeHidden();
   await line.cut();
   line.restore();
