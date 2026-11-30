@@ -194,7 +194,7 @@
         }
 
         private func text(_ host: DesktopHost) async throws -> String {
-            try await run(host, "return document.getElementById('app').innerText;") as? String
+            try await run(host, "return document.getElementById('app').textContent;") as? String
                 ?? ""
         }
 
@@ -224,7 +224,7 @@
             let host = DesktopHost { Choosing() }
             host.load()
             try await waitFor(
-                host, "document.getElementById('app').innerText.includes('Sorted by name')")
+                host, "document.getElementById('app').textContent.includes('Sorted by name')")
             _ = try await run(host, "document.querySelector('.spar-picker-button').click();")
             try await waitFor(host, "document.querySelector('.spar-menu').matches(':popover-open')")
             // The menu opens with the focus on the checked item.
@@ -237,7 +237,7 @@
                 "[...document.querySelectorAll('[role=menuitemradio]')].find((item) => item.textContent === 'Size').click();"
             )
             try await waitFor(
-                host, "document.getElementById('app').innerText.includes('Sorted by size')")
+                host, "document.getElementById('app').textContent.includes('Sorted by size')")
             try await waitFor(
                 host,
                 "document.querySelector('.spar-picker-button').getAttribute('aria-label') === 'Sort by: Size'"
@@ -250,7 +250,8 @@
             var received: [(session: String, message: String)] = []
             host.onInstanceMessage = { session, message in received.append((session, message)) }
             host.load()
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('Count: 0')")
 
             // Two sessions post tagged messages and hold their own fetches, as the page does.
             _ = try await run(
@@ -280,7 +281,8 @@
 
             // The app's own session is untouched.
             _ = try await run(host, "document.querySelector('button').click();")
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 1')")
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('Count: 1')")
 
             // Ending a session answers its open fetch, and every later one, with no frames.
             _ = try await run(
@@ -312,7 +314,8 @@
         @Test func aMessageForASessionThatHasntSaidHelloIsReported() async throws {
             let host = DesktopHost { Counter() }
             host.load()
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('Count: 0')")
             _ = try await run(
                 host,
                 "webkit.messageHandlers.spar.postMessage({ session: 'x1', message: '{\"t\":\"hello\"}' });"
@@ -335,7 +338,8 @@
                 }
             }
             host.load()
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Settings')")
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('Settings')")
             // The sprite is in the page, outside the root, and the icon's `use` finds its symbol.
             let drawn = try await run(
                 host,
@@ -402,7 +406,7 @@
             let host = DesktopHost { ContextMenus() }
             host.load()
             try await waitFor(
-                host, "document.getElementById('app').innerText.includes('Last none')")
+                host, "document.getElementById('app').textContent.includes('Last none')")
             #expect(try await rightClick(host, "[data-spar-contextmenu] .spar-text"))
             try await waitFor(
                 host,
@@ -413,7 +417,7 @@
                 "[...document.querySelectorAll('[role=menuitem]')].find((item) => item.textContent === 'Rename').click();"
             )
             try await waitFor(
-                host, "document.getElementById('app').innerText.includes('Last rename')")
+                host, "document.getElementById('app').textContent.includes('Last rename')")
             #expect(!host.reports.contains { $0.level == .error })
         }
 
@@ -421,7 +425,7 @@
             let host = DesktopHost { ContextMenus() }
             host.load()
             try await waitFor(
-                host, "document.getElementById('app').innerText.includes('Last none')")
+                host, "document.getElementById('app').textContent.includes('Last none')")
             let plain =
                 "[...document.querySelectorAll('.spar-text')].find((t) => t.textContent === 'Plain')"
             func prevented() async throws -> Bool {
@@ -447,7 +451,7 @@
             let host = DesktopHost { ContextMenus() }
             host.load()
             try await waitFor(
-                host, "document.getElementById('app').innerText.includes('Last none')")
+                host, "document.getElementById('app').textContent.includes('Last none')")
             _ = try await run(host, "document.documentElement.removeAttribute('data-spar-debug');")
             #expect(try await rightClick(host, "input") == false)
         }
@@ -455,7 +459,8 @@
         @Test func thePageKnowsTheSystemsLocale() async throws {
             let host = DesktopHost { Counter() }
             host.load()
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('Count: 0')")
             let locale = try await run(
                 host, "return document.documentElement.getAttribute('data-spar-locale');")
             #expect(locale as? String == Locale.current.identifier(.bcp47))
@@ -473,7 +478,8 @@
                 const bar = document.querySelector('[role=toolbar]');
                 return bar === null ? -1 : Math.round(bar.getBoundingClientRect().top);
                 """)
-            #expect((top as? NSNumber)?.intValue == 28, "the bar's top is \(String(describing: top))")
+            #expect(
+                (top as? NSNumber)?.intValue == 28, "the bar's top is \(String(describing: top))")
             _ = try await run(
                 host,
                 """
@@ -488,9 +494,11 @@
         @Test func anAppMountsAndAnswersClicks() async throws {
             let host = DesktopHost { Counter() }
             host.load()
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('Count: 0')")
             _ = try await run(host, "document.querySelector('button').click();")
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 1')")
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('Count: 1')")
             #expect(host.reports.filter { $0.level != .debug }.map(\.message) == [])
         }
 
@@ -669,7 +677,8 @@
         @Test func shortcutsAndFocusWorkInTheDesktopPage() async throws {
             let host = DesktopHost { Keyboard() }
             host.load()
-            try await waitFor(host, "document.getElementById('app').innerText.includes('marks 0')")
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('marks 0')")
             let prevented =
                 try await run(
                     host,
@@ -679,7 +688,8 @@
                     return event.defaultPrevented;
                     """) as? Bool
             #expect(prevented == true, "the page's default for Command-K is taken")
-            try await waitFor(host, "document.getElementById('app').innerText.includes('marks 1')")
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('marks 1')")
 
             _ = try await run(
                 host,
@@ -691,7 +701,8 @@
         @Test func navigationOutsideTheAppIsBlocked() async throws {
             let host = DesktopHost { Counter() }
             host.load()
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('Count: 0')")
             _ = try await run(host, "location.href = 'https://example.com/';")
             _ = try await run(host, "window.open('https://example.com/other');")
             let deadline = Date().addingTimeInterval(5)
@@ -708,7 +719,8 @@
         @Test func thePageRunsUnderTheContentSecurityPolicy() async throws {
             let host = DesktopHost { Counter() }
             host.load()
-            try await waitFor(host, "document.getElementById('app').innerText.includes('Count: 0')")
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('Count: 0')")
             let outcomes =
                 try await run(
                     host,

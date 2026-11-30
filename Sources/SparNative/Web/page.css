@@ -6,16 +6,23 @@ body {
   background-color: var(--spar-color-bg);
 }
 
-/* The window's title bar overlaps the page; the host sets how much. */
+/* The window's title bar overlaps the page; the host sets how much. The area it covers is a
+   border of the element that scrolls, not padding in it: padding scrolls with the content, so
+   content would pass under the title bar and its buttons. A border stays put, and the element's
+   background still paints under it. The app element scrolls, not the document. */
 #app {
   box-sizing: border-box;
   height: 100%;
-  padding-top: var(--spar-safe-area-top, 0);
+  overflow: auto;
+  /* An in-page menu bar's own padding clears the same area; the border does it here. */
+  padding-top: 0;
+  border-top: var(--spar-safe-area-top, 0) solid transparent;
 }
 
 /* With a split view, the window's vibrancy shows through the sidebar: the page, the root and the
    sidebar are clear, the detail keeps its color, and the columns clear the title bar themselves,
-   so the sidebar runs up behind the window's buttons. */
+   with a border, so the sidebar runs up behind the window's buttons and nothing scrolls under
+   them. */
 html:has(.spar-split),
 html:has(.spar-split) body,
 #app:has(.spar-split) {
@@ -23,7 +30,7 @@ html:has(.spar-split) body,
 }
 
 #app:has(.spar-split) {
-  padding-top: 0;
+  border-top-width: 0;
 }
 
 .spar-split > .spar-split-sidebar {
@@ -38,7 +45,21 @@ html:has(.spar-split) body,
 
 .spar-split > .spar-split-sidebar,
 .spar-split > .spar-split-detail {
-  padding-top: var(--spar-safe-area-top, 0);
+  border-top: var(--spar-safe-area-top, 0) solid transparent;
+}
+
+/* A border on the side would meet that border at a slanted corner, so the divider between the
+   columns is the detail's shadow, which runs the full height, behind the window's buttons too. */
+.spar-split > .spar-split-sidebar {
+  border-inline-end: 0;
+}
+
+.spar-split > .spar-split-detail {
+  box-shadow: -1px 0 0 var(--spar-color-divider);
+}
+
+.spar-split > .spar-split-detail:dir(rtl) {
+  box-shadow: 1px 0 0 var(--spar-color-divider);
 }
 
 /* Sheets and alerts come down from just below the title bar, where macOS puts sheets. */

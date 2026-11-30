@@ -936,6 +936,28 @@ private struct ToolbarSplitFixture: View {
     }
 }
 
+/// A split view with no toolbar: a long sidebar, and a detail that is a navigation stack whose
+/// top screen is long, over a hidden root screen. The page gives it its size, 720 by 360.
+private struct SplitPlainFixture: View {
+    var body: some View {
+        NavigationSplitView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(1...40, id: \.self) { row in Text("Folder \(row)") }
+            }
+            .padding()
+        } detail: {
+            NavigationStack(path: .constant([ScrollRoute.detail])) {
+                Text("Root screen")
+            } destination: { _ in
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(1...60, id: \.self) { row in Text("Entry \(row)") }
+                }
+                .padding()
+            }
+        }
+    }
+}
+
 /// Keeps `Tests/VisualFixtures/` in step with the runtime. The browser tests apply the frames
 /// with the built stylesheet and compare screenshots.
 ///
@@ -968,6 +990,7 @@ private struct ToolbarSplitFixture: View {
         case "radios": RadiosFixture()
         case "toolbar": ToolbarFixture()
         case "toolbar-split": ToolbarSplitFixture()
+        case "split-plain": SplitPlainFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
         case "scroll", "scroll-grown": ScrollFixture()
@@ -987,7 +1010,7 @@ private struct ToolbarSplitFixture: View {
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
         "scroll-to", "scroll-to-call", "images", "pickers", "radios", "contextmenu",
         "popover-bottom", "popover-top", "popover-leading", "popover-trailing", "popover-clamped",
-        "toolbar", "toolbar-split",
+        "toolbar", "toolbar-split", "split-plain",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }

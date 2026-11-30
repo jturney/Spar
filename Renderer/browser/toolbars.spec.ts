@@ -16,20 +16,28 @@ const SAFE_AREA = 40;
 
 async function open(
   page: Page,
-  name: "toolbar" | "toolbar-split",
+  name: "toolbar" | "toolbar-split" | "split-plain" | "text",
   size: { width: number; height: number },
-  options: { desktop?: boolean } = {},
+  options: { desktop?: boolean; safeArea?: number } = {},
 ): Promise<void> {
   await openRenderer(page);
   if (options.desktop === true) {
     await page.addStyleTag({ content: pageCSS });
     await page.evaluate((area) => {
       document.documentElement.style.setProperty("--spar-safe-area-top", `${area}px`);
-      document.body.style.backgroundColor = "var(--spar-color-bg)";
-    }, SAFE_AREA);
+    }, options.safeArea ?? SAFE_AREA);
   }
   const errors = await applyFrame(page, fixture(`VisualFixtures/${name}.bin`), size);
   expect(errors).toEqual([]);
+  if (options.desktop === true) {
+    // The desktop page's app element is the renderer's root.
+    await page.evaluate(() => {
+      const root = document.getElementById("root") as HTMLElement;
+      root.id = "app";
+      root.style.removeProperty("height");
+      root.style.removeProperty("width");
+    });
+  }
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.fonts.check("14px 'Inter Variable'"))).toBe(true);
 }
@@ -44,6 +52,55 @@ const frames = (page: Page) =>
   page.evaluate(
     () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
   );
+
+/**
+ * Content never shows in the strip the window's title bar covers, in any column or with none, with
+ * or without a toolbar: the strip is a border of what scrolls, so a point in it hits that element
+ * itself, never what has scrolled under it.
+ */
+test.describe("the safe-area strip", () => {
+  test.use({ viewport: { width: 720, height: 360 } });
+
+  const cases = [
+    { name: "toolbar-split", scrollers: [".spar-split-sidebar", ".spar-split-detail"] },
+    { name: "split-plain", scrollers: [".spar-split-sidebar", ".spar-split-detail"] },
+    { name: "text", scrollers: ["#app"] },
+  ] as const;
+
+  for (const { name, scrollers } of cases) {
+    for (const area of [SAFE_AREA, 0]) {
+      test(`${name}: nothing scrolls into a ${area}px strip`, async ({ page }) => {
+        await open(page, name, { width: 720, height: 360 }, { desktop: true, safeArea: area });
+        for (const selector of scrollers) {
+          const scroller = page.locator(selector).first();
+          const max = await scroller.evaluate((element) => {
+            element.scrollTop = element.scrollHeight;
+            return element.scrollTop;
+          });
+          expect(max).toBeGreaterThan(100);
+          await frames(page);
+          const strip = await scroller.evaluate((element, height) => {
+            const rect = element.getBoundingClientRect();
+            const hits: string[] = [];
+            for (const x of [0.1, 0.5, 0.9]) {
+              for (const y of [0.1, 0.5, 0.9]) {
+                const at = document.elementFromPoint(rect.left + rect.width * x, rect.top + height * y);
+                if (at !== element) {
+                  hits.push(`${at?.tagName}.${at?.className}`);
+                }
+              }
+            }
+            return { height, hits, border: parseFloat(getComputedStyle(element).borderTopWidth) };
+          }, area);
+          expect(strip.border).toBe(area);
+          if (area > 0) {
+            expect(strip.hits, `${selector} shows content in the strip`).toEqual([]);
+          }
+        }
+      });
+    }
+  }
+});
 
 test.describe("sticky in a padded column", () => {
   test.use({ viewport: { width: 720, height: 360 } });
@@ -147,7 +204,7 @@ for (const scheme of ["light", "dark"] as const) {
         element.scrollTop = 300;
       });
       await frames(page);
-      await expect(page.locator("#root")).toHaveScreenshot(`toolbar-sidebar-desktop-${scheme}.png`);
+      await expect(page.locator("#app")).toHaveScreenshot(`toolbar-sidebar-desktop-${scheme}.png`);
     });
 
     test("keyboard focus on a toolbar button", async ({ page }) => {

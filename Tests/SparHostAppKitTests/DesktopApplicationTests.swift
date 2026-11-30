@@ -281,7 +281,7 @@
             let inset =
                 try await run(
                     main.host,
-                    "return getComputedStyle(document.getElementById('app')).paddingTop;")
+                    "return getComputedStyle(document.getElementById('app')).borderTopWidth;")
                 as? String
             #expect(inset == "\(Int(titleBar))px")
         }
@@ -362,7 +362,7 @@
                     """
                     const read = (element) => {
                       const style = getComputedStyle(element);
-                      return style.backgroundColor + "|" + style.paddingTop;
+                      return style.backgroundColor + "|" + style.borderTopWidth;
                     };
                     return [
                       read(document.documentElement), read(document.body),
