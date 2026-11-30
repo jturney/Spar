@@ -123,26 +123,42 @@ async function watchDefaults(browserPage: Page): Promise<void> {
   });
 }
 
+/**
+ * A point of the area, relative to it, that is the area itself rather than its row or field. The
+ * controls' widths follow the platform's fonts (on Linux the field wraps below the button), and a
+ * right click on editable text rightly keeps the system's menu, so a fixed point isn't safe.
+ */
+async function emptySpot(browserPage: Page): Promise<{ x: number; y: number }> {
+  return browserPage.evaluate(() => {
+    const area = document.getElementById("area")!;
+    const box = area.getBoundingClientRect();
+    for (let y = Math.floor(box.height) - 4; y >= 4; y -= 4) {
+      for (let x = Math.floor(box.width) - 4; x >= 4; x -= 4) {
+        if (document.elementFromPoint(box.left + x, box.top + y) === area) {
+          return { x, y };
+        }
+      }
+    }
+    throw new Error("the area has no empty spot");
+  });
+}
+
 const prevented = (browserPage: Page) =>
   browserPage.evaluate(() => (window as unknown as { prevented: boolean[] }).prevented);
 
 test("a right click opens the menu at the pointer, prevents the native one, and focuses the menu", async ({
   page: browserPage,
-  browserName,
 }) => {
-  test.fixme(
-    browserName === "webkit" && process.platform === "linux" && !process.env["SPAR_RUN_KNOWN_OPEN"],
-    "Linux WebKit delivers the right click's contextmenu, but the menu doesn't end up open there; under investigation",
-  );
   await withContextMenu(browserPage);
   await watchDefaults(browserPage);
   await expect(menu(browserPage)).toBeHidden();
-  await browserPage.locator("#area").click({ button: "right", position: { x: 120, y: 30 } });
+  const spot = await emptySpot(browserPage);
+  await browserPage.locator("#area").click({ button: "right", position: spot });
   await expect(menu(browserPage)).toBeVisible();
   const area = await browserPage.locator("#area").boundingBox();
   const box = await menu(browserPage).boundingBox();
-  expect(Math.round(box?.x ?? 0)).toBe(Math.round((area?.x ?? 0) + 120));
-  expect(Math.round(box?.y ?? 0)).toBe(Math.round((area?.y ?? 0) + 30));
+  expect(Math.round(box?.x ?? 0)).toBe(Math.round((area?.x ?? 0) + spot.x));
+  expect(Math.round(box?.y ?? 0)).toBe(Math.round((area?.y ?? 0) + spot.y));
   expect(await prevented(browserPage)).toEqual([true]);
   // The menu holds the focus, with no item highlighted, so Down chooses the first.
   expect(await browserPage.evaluate(() => document.activeElement?.getAttribute("role"))).toBe("menu");
@@ -188,14 +204,10 @@ test("near the right and bottom edges the menu flips and stays inside the window
   expect(Math.round((box?.y ?? 0) + (box?.height ?? 0))).toBe(290);
 });
 
-test("a menu taller than the room scrolls under the shared maximum height", async ({ page: browserPage, browserName }) => {
-  test.fixme(
-    browserName === "webkit" && process.platform === "linux" && !process.env["SPAR_RUN_KNOWN_OPEN"],
-    "Linux WebKit delivers the right click's contextmenu, but the menu doesn't end up open there; under investigation",
-  );
+test("a menu taller than the room scrolls under the shared maximum height", async ({ page: browserPage }) => {
   await browserPage.setViewportSize({ width: 400, height: 120 });
   await withContextMenu(browserPage);
-  await browserPage.mouse.click(40, 40, { button: "right" });
+  await browserPage.locator("#area").click({ button: "right", position: await emptySpot(browserPage) });
   await expect(menu(browserPage)).toBeVisible();
   const box = await menu(browserPage).boundingBox();
   expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(120);
@@ -236,14 +248,10 @@ test("Escape closes the menu and returns the focus to what had it", async ({ pag
   expect(await heard(browserPage)).toEqual([]);
 });
 
-test("choosing an item sends its click, closes the menu and returns the focus", async ({ page: browserPage, browserName }) => {
-  test.fixme(
-    browserName === "webkit" && process.platform === "linux" && !process.env["SPAR_RUN_KNOWN_OPEN"],
-    "Linux WebKit delivers the right click's contextmenu, but the menu doesn't end up open there; under investigation",
-  );
+test("choosing an item sends its click, closes the menu and returns the focus", async ({ page: browserPage }) => {
   await withContextMenu(browserPage);
   await browserPage.locator("#row").focus();
-  await browserPage.locator("#area").click({ button: "right", position: { x: 120, y: 30 } });
+  await browserPage.locator("#area").click({ button: "right", position: await emptySpot(browserPage) });
   await expect(menu(browserPage)).toBeVisible();
   // A disabled item does nothing and the menu stays open.
   await browserPage.getByRole("menuitem", { name: "Archive" }).click({ force: true });
