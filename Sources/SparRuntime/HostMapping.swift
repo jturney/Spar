@@ -344,32 +344,207 @@ private func validated(
     return constraint
 }
 
-/// The classes a built-in modifier adds to the elements below it, or `nil` if it is not one the
-/// runtime knows.
+/// What a built-in modifier adds to the elements below it.
+///
+/// Classes, styles and attributes are all applied to the first elements below the modifier and
+/// used up there, like the classes alone were before.
+struct ModifierEffect: Equatable {
+    var classes: [String] = []
+    var styles: [String: PatchBatchBuilder.Value] = [:]
+    var attributes: [String: PatchBatchBuilder.Value] = [:]
+    /// Problems with the modifier itself, which the graph reports once each.
+    var warnings: [String] = []
+
+    var isEmpty: Bool { classes.isEmpty && styles.isEmpty && attributes.isEmpty }
+}
+
+/// The effect of a built-in modifier, or `nil` if it is not one the runtime knows.
 @MainActor
-func classes(for modifier: any ViewModifier) -> [String]? {
+func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     if let screen = modifier as? NavigationScreenModifier {
-        return screen.isHidden ? ["spar-screen-hidden"] : []
+        return ModifierEffect(classes: screen.isHidden ? ["spar-screen-hidden"] : [])
     }
     if modifier is KeyboardShortcutModifier {
         // Shortcuts in the page come with keyboard handling; menus read them directly.
-        return []
+        return ModifierEffect()
     }
     if let style = modifier as? ButtonStyleModifier {
         // Sets custom properties the buttons inside inherit, so the nearest style wins.
-        return style.style.name.isEmpty ? [] : ["spar-button-style-\(style.style.name)"]
+        return ModifierEffect(
+            classes: style.style.name.isEmpty ? [] : ["spar-button-style-\(style.style.name)"])
     }
     if let font = modifier as? FontModifier {
         let style = kebabCase(font.font.style.rawValue)
-        return ["spar-font-\(style)"] + (font.font.monospacedDigits ? ["spar-tabular-nums"] : [])
+        return ModifierEffect(
+            classes: ["spar-font-\(style)"]
+                + (font.font.monospacedDigits ? ["spar-tabular-nums"] : []))
     }
     if modifier is GroupBoxSurfaceModifier {
-        return ["spar-groupbox"]
+        return ModifierEffect(classes: ["spar-groupbox"])
     }
     if let foreground = modifier as? ForegroundStyleModifier {
-        return ["spar-foreground-\(foreground.style.name.rawValue)"]
+        return ModifierEffect(classes: ["spar-foreground-\(foreground.style.name.rawValue)"])
+    }
+    if let opacity = modifier as? OpacityModifier {
+        return opacityEffect(opacity.value)
+    }
+    if let radius = modifier as? CornerRadiusModifier {
+        return ModifierEffect(classes: ["spar-radius-\(radius.radius.name.rawValue)"])
+    }
+    if let clip = modifier as? ClipShapeModifier {
+        return ModifierEffect(classes: [clipClass(clip.shape)])
+    }
+    if let border = modifier as? BorderModifier {
+        return ModifierEffect(classes: ["spar-border-\(border.style.name.rawValue)"])
+    }
+    if let tint = modifier as? TintModifier {
+        return ModifierEffect(classes: ["spar-tint-\(tint.style.name.rawValue)"])
+    }
+    if let label = modifier as? AccessibilityLabelModifier {
+        return ModifierEffect(attributes: ["aria-label": .string(label.label)])
+    }
+    if let hint = modifier as? AccessibilityHintModifier {
+        return ModifierEffect(attributes: ["aria-description": .string(hint.hint)])
+    }
+    if let value = modifier as? AccessibilityValueModifier {
+        return ModifierEffect(attributes: ["aria-valuetext": .string(value.value)])
+    }
+    if let hidden = modifier as? AccessibilityHiddenModifier {
+        return ModifierEffect(attributes: hidden.isHidden ? ["aria-hidden": .string("true")] : [:])
     }
     return nil
+}
+
+private func clipClass(_ shape: ClipShape) -> String {
+    switch shape.name {
+    case .rect(let radius): radius == .none ? "spar-clip" : "spar-radius-\(radius.rawValue)"
+    case .circle: "spar-clip-circle"
+    case .capsule: "spar-radius-full"
+    }
+}
+
+private func opacityEffect(_ requested: Double) -> ModifierEffect {
+    var effect = ModifierEffect()
+    guard requested.isFinite else {
+        effect.warnings.append("opacity \(requested) is not a number; ignoring it")
+        return effect
+    }
+    let value = min(max(requested, 0), 1)
+    if value != requested {
+        effect.warnings.append("opacity \(requested) is outside 0 to 1; using \(value)")
+    }
+    effect.styles["opacity"] = .string(cssNumber(value))
+    return effect
+}
+
+/// A number without a trailing `.0` for whole numbers.
+func cssNumber(_ value: Double) -> String {
+    value.rounded() == value ? "\(Int64(value))" : "\(value)"
+}
+
+/// The style names a built-in modifier may send. A style carries a value, which a class cannot,
+/// so the names are kept to a short list and the values to unitless numbers and design tokens:
+/// the tokens-only rule that the stylesheets obey also holds for what the runtime sends.
+let modifierStyleNames: Set<String> = ["opacity"]
+
+/// Whether a built-in modifier may send `value` for the style `name`: the name is on the list
+/// and the value is a unitless number or a `var(--spar-...)` token.
+func isAllowedModifierStyle(name: String, value: PatchBatchBuilder.Value) -> Bool {
+    guard modifierStyleNames.contains(name), case .string(let text) = value else { return false }
+    if Double(text) != nil { return true }
+    return text.hasPrefix("var(--spar-") && text.hasSuffix(")") && !text.dropFirst(4).contains("(")
+}
+
+/// The attributes a built-in modifier may send.
+let modifierAttributeNames: Set<String> = [
+    "aria-label", "aria-description", "aria-valuetext", "aria-hidden",
+]
+
+/// The roles on which `aria-valuetext` is meaningful.
+private let valueRoles: Set<String> = ["slider", "progressbar", "meter", "spinbutton", "scrollbar"]
+
+/// Whether an element takes keyboard focus on its own.
+private func isFocusable(_ description: ElementDescription) -> Bool {
+    switch description.kind {
+    case "button", "input", "textarea", "select", "a": return true
+    default: break
+    }
+    if description.classes.contains("spar-scroll") { return true }
+    if case .string(let index)? = description.attributes["tabindex"], let value = Int(index) {
+        return value >= 0
+    }
+    return false
+}
+
+/// The role the label modifier adds to an element, for taking it off again.
+func addedLabelRole(for description: ElementDescription) -> String? {
+    labelRole(for: description)
+}
+
+/// The role `aria-label` needs on an element that has none that takes a name.
+private func labelRole(for description: ElementDescription) -> String? {
+    switch description.kind {
+    case "span" where description.classes.contains("spar-text"): return "img"
+    case "svg", "img": return "img"
+    case "div":
+        return description.classes.contains("spar-scroll") ? "region" : "group"
+    default: return nil
+    }
+}
+
+/// The rendering with the styles and attributes the modifiers above it set.
+///
+/// An explicit modifier wins over what the primitive sets itself. Problems are returned for the
+/// graph to report.
+func applyingModifierEffects(
+    to rendering: ElementRendering, styles: [String: PatchBatchBuilder.Value],
+    attributes: [String: PatchBatchBuilder.Value]
+) -> (rendering: ElementRendering, warnings: [String]) {
+    guard !styles.isEmpty || !attributes.isEmpty else { return (rendering, []) }
+    var rendering = rendering
+    var warnings: [String] = []
+    for (name, value) in styles.sorted(by: { $0.key < $1.key }) {
+        if isAllowedModifierStyle(name: name, value: value) {
+            rendering.description.styles[name] = value
+        } else {
+            warnings.append("a modifier sent the style \(name), which is not allowed; ignoring it")
+        }
+    }
+    for (name, value) in attributes.sorted(by: { $0.key < $1.key }) {
+        switch name {
+        case "aria-valuetext":
+            let role: String?
+            if case .string(let text)? = rendering.description.attributes["role"] {
+                role = text
+            } else {
+                role = nil
+            }
+            let isFocusableSeparator =
+                role == "separator" && isFocusable(rendering.description)
+            guard let role, valueRoles.contains(role) || isFocusableSeparator else {
+                warnings.append(
+                    "accessibilityValue applies to a slider, progress bar, meter or stepper; ignoring it on a \(rendering.description.kind)"
+                )
+                continue
+            }
+        case "aria-hidden":
+            if isFocusable(rendering.description) {
+                warnings.append(
+                    "accessibilityHidden on a \(rendering.description.kind) that takes focus hides it from assistive technology but not from the keyboard"
+                )
+            }
+        case "aria-label":
+            if rendering.description.attributes["role"] == nil,
+                let role = labelRole(for: rendering.description)
+            {
+                rendering.description.attributes["role"] = .string(role)
+            }
+        default:
+            break
+        }
+        rendering.description.attributes[name] = value
+    }
+    return (rendering, warnings)
 }
 
 /// The modifiers a shortcut means on a platform. `.command` is the platform's primary modifier:

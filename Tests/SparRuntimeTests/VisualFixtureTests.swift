@@ -40,6 +40,67 @@ private struct Gallery: View {
     }
 }
 
+/// The small visual modifiers, each on its own row: opacity, radius and clip, borders, tints and
+/// the accent and destructive text colors.
+private struct ModifiersFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Opacity").font(.headline)
+            HStack(spacing: 8) {
+                Button("100%") {}
+                Button("60%") {}.opacity(0.6)
+                Button("30%") {}.opacity(0.3)
+                Text("Dimmed").opacity(0.5)
+            }
+            Text("Corner radius and clip").font(.headline)
+            HStack(spacing: 12) {
+                Text("Small").padding().border(.field).cornerRadius(.small)
+                Text("Medium").padding().border(.field).cornerRadius(.medium)
+                Text("Large").padding().border(.field).cornerRadius(.large)
+            }
+            HStack(spacing: 12) {
+                Text("Circle").frame(width: 72, height: 72).border(.field).clipShape(.circle)
+                Text("Capsule").padding().border(.field).clipShape(.capsule)
+                Button("Clipped") {}.cornerRadius(.large)
+            }
+            Text("Borders").font(.headline)
+            HStack(spacing: 12) {
+                Text("Divider").padding().border()
+                Text("Field").padding().border(.field)
+                Text("Accent").padding().border(.accent)
+                Text("Destructive").padding().border(.destructive)
+            }
+            Button("Bordered button") {}.buttonStyle(.bordered).border(.accent).cornerRadius(
+                .medium)
+            Text("Tint").font(.headline)
+            HStack(spacing: 12) {
+                Button("Default") {}
+                Button("Destructive") {}.tint(.destructive)
+                HStack { Button("Back to accent") {}.tint(.accent) }.tint(.destructive)
+            }
+            HStack(spacing: 12) {
+                Toggle("Tinted", isOn: .constant(true)).tint(.destructive)
+                Toggle("Plain", isOn: .constant(true))
+            }
+            Text("Foreground").font(.headline)
+            HStack(spacing: 12) {
+                Text("Accent").foregroundStyle(.accent)
+                Text("Destructive").foregroundStyle(.destructive)
+                Text("Primary").foregroundStyle(.primary)
+                Text("Secondary").foregroundStyle(.secondary)
+            }
+            Text("Accessibility").font(.headline)
+            HStack(spacing: 12) {
+                Button("Run") {}.accessibilityHint("Starts the nightly run")
+                Text("★★★★☆").accessibilityLabel("Four out of five stars")
+                Text("Decoration").accessibilityHidden()
+            }
+        }
+        .padding()
+        .frame(width: 520)
+    }
+}
+
 /// A sheet over a page, with a field, a toggle and its buttons.
 private struct SheetFixture: View {
     var body: some View {
@@ -92,11 +153,12 @@ private struct AlertFixture: View {
         switch name {
         case "sheet": SheetFixture()
         case "alert": AlertFixture()
+        case "modifiers": ModifiersFixture()
         default: Gallery()
         }
     }
 
-    @Test(arguments: ["gallery", "sheet", "alert"])
+    @Test(arguments: ["gallery", "sheet", "alert", "modifiers"])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }
         var frames: [PatchFrame] = []

@@ -10,7 +10,7 @@ Zero, unitless numbers and percentages are allowed.
 
 | Group | Tokens |
 | --- | --- |
-| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`, `text-destructive` for error messages, and `text-positive` and `text-negative` for signed changes), accent and destructive and their states, `selection` for selected rows, `chart-1` to `chart-6` for charts' series, `border-field`, `focus-ring`, the switch, `shadow`, `backdrop`, and the layout overlay's `overlay-outline`, `overlay-highlight`, `overlay-label` and `overlay-label-text` |
+| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`, `text-destructive` for error messages, `text-accent` for accent-colored text, and `text-positive` and `text-negative` for signed changes), accent and destructive and their states, `selection` for selected rows, `chart-1` to `chart-6` for charts' series, `border-field`, `focus-ring`, the switch, `shadow`, `backdrop`, and the layout overlay's `overlay-outline`, `overlay-highlight`, `overlay-label` and `overlay-label-text` |
 | Type | `--spar-font-family` (Inter), weights, and a size, line height and letter spacing for each style |
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
@@ -53,8 +53,10 @@ Inter is the decided face, as the Handoff's visual defaults record.
 | `.secondary` | `text-secondary` | Subtitles, captions and other secondary information |
 | `.positive` | `text-positive` | A change for the better, such as "↑ $504 since last month" |
 | `.negative` | `text-negative` | A change for the worse |
+| `.accent` | `text-accent` | Text that acts or points somewhere; the accent color itself is not a text color |
+| `.destructive` | `text-destructive` | A warning or an error |
 
-Each meets 4.5:1 on the background, the surface and elevated surfaces, in both schemes.
+Each meets 4.5:1 on the background, the surface and elevated surfaces, in both schemes; `text-accent` is also checked on `selection`.
 Pair a positive or negative color with an arrow or a sign, so the color never carries the meaning alone.
 A style reaches captions inside it too, which are otherwise secondary.
 
@@ -71,9 +73,17 @@ A style reaches captions inside it too, which are otherwise secondary.
 - **Layout overlay:** pink outlines and highlight, decorative, and a label whose text and background are a contrast pair; pink so it can't be mistaken for the app's own colors.
 - **Sheets and alerts:** the elevated color, the large radius and the third shadow, over the page dimmed by `--spar-color-backdrop`, which is decorative like the divider.
   The elevated color is white in light mode and lifted from the background in dark mode, and text, field borders and the focus ring are checked against it.
+- **Corner radius, clip and border:** `.cornerRadius` and `.clipShape` take the small, medium and large radii and the full radius; `.border` draws a `--spar-border-width` inset outline in the divider, field, accent or destructive color.
+  The accent and destructive borders are checked at 3:1 on the background and the surfaces.
+- **Tint:** `.tint(.destructive)` sets `--spar-color-accent`, its hover and pressed states, `--spar-color-text-on-accent` and `--spar-color-switch-on` to the destructive tokens, so every pair it produces is already checked.
+  The focus ring is not remapped.
+  `.tint(.accent)` restores the theme's accent from `--spar-tint-base-*`, which hold the root's values under other names, since a custom property cannot refer to itself.
+  A button style set on an element above the tint has already resolved its colors, so put `.tint` on the button, or on the same element as the style.
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
 
 ## Screenshots
+
+`Renderer/browser/modifiers.spec.ts` renders `modifiers.bin`, the small visual modifiers and the accessibility modifiers, in light and dark, with keyboard focus on a bordered button, and checks their geometry, paint and accessible names.
 
 `Renderer/browser/theme.spec.ts` renders `Tests/VisualFixtures/gallery.bin`, every primitive in its usual states, in Chromium and WebKit, in light and dark, at rest and with keyboard focus on each kind of control.
 It also renders `sheet.bin` and `alert.bin`, a sheet and an alert over a page, shooting the whole viewport, since dialogs sit in the top layer.

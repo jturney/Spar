@@ -83,6 +83,10 @@ final class ViewGraph: DependencyReader {
         var hostParent: NodeID
         /// Classes from built-in modifiers, for the next elements down.
         var classes: [String] = []
+        /// Styles from built-in modifiers, for the next elements down.
+        var styles: [String: PatchBatchBuilder.Value] = [:]
+        /// Attributes from built-in modifiers, for the next elements down.
+        var attributes: [String: PatchBatchBuilder.Value] = [:]
         /// Whether a ``DisabledModifier`` above turned controls off.
         var isDisabled = false
         /// The focus binding for the first focusable control down.
@@ -93,6 +97,21 @@ final class ViewGraph: DependencyReader {
         var modifierContents: [ModifierContent] = []
         /// The `data-spar-transition` for the next element down, from `.transition`.
         var transition: String?
+
+        /// Passes a built-in modifier's effect down. Where two modifiers set the same style or
+        /// attribute, the one further out wins; for a tint, the one closer to the content.
+        mutating func add(_ effect: ModifierEffect, includingAttributes: Bool = true) {
+            // A tint closer to the content wins over one further out, whatever the order of the
+            // two classes in the stylesheet.
+            if effect.classes.contains(where: { $0.hasPrefix("spar-tint-") }) {
+                classes.removeAll { $0.hasPrefix("spar-tint-") }
+            }
+            classes += effect.classes
+            styles.merge(effect.styles) { outer, _ in outer }
+            if includingAttributes {
+                attributes.merge(effect.attributes) { outer, _ in outer }
+            }
+        }
     }
 
     struct Node {
@@ -115,6 +134,9 @@ final class ViewGraph: DependencyReader {
         /// For a lifecycle node: the modifier as last rendered, and its running task.
         var lifecycle: LifecycleModifier?
         var runningTask: Task<Void, Never>?
+        /// For a built-in modifier that sets attributes: whether its content renders more than
+        /// one element, so the attributes are left off.
+        var attributesRejected = false
     }
 
     /// How the runtime classifies one view value.
@@ -126,7 +148,7 @@ final class ViewGraph: DependencyReader {
         case optional((any View)?)
         case forEach([(id: AnyHashable, view: any View)])
         case builtinModifier(
-            content: any View, classes: [String], disables: Bool = false,
+            content: any View, effect: ModifierEffect, disables: Bool = false,
             focus: Binding<Bool>? = nil, shortcut: KeyboardShortcut? = nil)
         case environmentModifier(content: any View, writer: (any EnvironmentWriting)?)
         case lifecycle(content: any View, modifier: LifecycleModifier)
@@ -561,6 +583,16 @@ final class ViewGraph: DependencyReader {
 
     // MARK: Classification
 
+    /// An element's shape, with the styles and attributes from the modifiers above it.
+    private func elementShape(_ rendering: ElementRendering, in context: Context) -> Shape {
+        let applied = applyingModifierEffects(
+            to: rendering, styles: context.styles, attributes: context.attributes)
+        for warning in applied.warnings where warnedRenderings.insert(warning).inserted {
+            warn(warning)
+        }
+        return .element(withTransition(applied.rendering, context.transition))
+    }
+
     private func shape(of view: any View, in context: Context, at index: NodeIndex) -> Shape {
         let classes = context.classes
         // First: a dynamic cast unwraps an optional, so `Text?.some(text) as? Text` succeeds,
@@ -575,9 +607,8 @@ final class ViewGraph: DependencyReader {
                 }
                 return .empty
             }
-            return .element(
-                withTransition(
-                    pluginRendering(for: element, extraClasses: classes), context.transition))
+            return elementShape(
+                pluginRendering(for: element, extraClasses: classes), in: context)
         }
         if let rendering = elementRendering(
             for: view, extraClasses: classes, isDisabled: context.isDisabled,
@@ -586,7 +617,7 @@ final class ViewGraph: DependencyReader {
             for warning in rendering.warnings where warnedRenderings.insert(warning).inserted {
                 warn(warning)
             }
-            return .element(withTransition(rendering, context.transition))
+            return elementShape(rendering, in: context)
         }
         if let tuple = view as? any TupleViewProtocol {
             return .tuple(tuple.childViews)
@@ -635,26 +666,33 @@ final class ViewGraph: DependencyReader {
                 for: modifier, isActive: isActive, content: content, extraClasses: classes,
                 warn: warn)
             {
-                return .element(withTransition(rendering, context.transition))
+                return elementShape(rendering, in: context)
             }
             if let focused = modifier as? FocusedModifier {
                 return .builtinModifier(
-                    content: content, classes: [], focus: isActive ? focused.isFocused : nil)
+                    content: content, effect: ModifierEffect(),
+                    focus: isActive ? focused.isFocused : nil)
             }
             if let keyboard = modifier as? KeyboardShortcutModifier {
                 return .builtinModifier(
-                    content: content, classes: [], shortcut: isActive ? keyboard.shortcut : nil)
+                    content: content, effect: ModifierEffect(),
+                    shortcut: isActive ? keyboard.shortcut : nil)
             }
             if let disabled = modifier as? DisabledModifier {
                 return .builtinModifier(
-                    content: content, classes: [], disables: isActive && disabled.isDisabled)
+                    content: content, effect: ModifierEffect(),
+                    disables: isActive && disabled.isDisabled)
             }
             if modifier is any BuiltinModifier {
-                guard let added = SparRuntime.classes(for: modifier) else {
+                guard let added = SparRuntime.effect(for: modifier) else {
                     warn("built-in modifier \(type(of: modifier)) has no rendering; ignoring it")
-                    return .builtinModifier(content: content, classes: [])
+                    return .builtinModifier(content: content, effect: ModifierEffect())
                 }
-                return .builtinModifier(content: content, classes: isActive ? added : [])
+                for warning in added.warnings where warnedRenderings.insert(warning).inserted {
+                    warn(warning)
+                }
+                return .builtinModifier(
+                    content: content, effect: isActive ? added : ModifierEffect())
             }
             if isConditional {
                 return .conditionalModifier(
@@ -763,15 +801,18 @@ final class ViewGraph: DependencyReader {
             set(index, kind: .forEach(ids: items.map(\.id)))
             let children = items.map { mount($0.view, parent: index, in: context, before: before) }
             nodes[index.raw]?.children = children
-        case .builtinModifier(let content, let classes, let disables, let focus, let shortcut):
+        case .builtinModifier(let content, let effect, let disables, let focus, let shortcut):
             set(index, kind: .modifier)
             var inner = context
-            inner.classes += classes
+            inner.add(effect)
             inner.isDisabled = inner.isDisabled || disables
             inner.focus = focus ?? inner.focus
             inner.shortcut = shortcut ?? inner.shortcut
             let child = mount(content, parent: index, in: inner, before: before)
             nodes[index.raw]?.children = [child]
+            if !effect.attributes.isEmpty, hosts(of: index).count > 1 {
+                rejectAttributes(of: effect, at: index)
+            }
         case .environmentModifier(let content, let writer):
             set(index, kind: .environment(writer))
             let child = mount(content, parent: index, in: context, before: before)
@@ -918,7 +959,8 @@ final class ViewGraph: DependencyReader {
         }
         let reasons = isDirty ? renderReasons.removeValue(forKey: ref) ?? [] : [.parent]
         if case .composite = node.kind, !isDirty, context.modifierContents.isEmpty,
-            node.context.classes == context.classes,
+            node.context.classes == context.classes, node.context.styles == context.styles,
+            node.context.attributes == context.attributes,
             node.context.isDisabled == context.isDisabled, context.focus == nil,
             node.context.shortcut == context.shortcut, valuesEqual(node.view, view)
         {
@@ -974,13 +1016,25 @@ final class ViewGraph: DependencyReader {
             updateSingleChild(of: index, with: wrapped, in: context)
         case .forEach(let items):
             updateForEach(index, with: items, in: context)
-        case .builtinModifier(let content, let classes, let disables, let focus, let shortcut):
+        case .builtinModifier(let content, let effect, let disables, let focus, let shortcut):
             var inner = context
-            inner.classes += classes
+            let rejected = node.attributesRejected
+            inner.add(effect, includingAttributes: !rejected)
             inner.isDisabled = inner.isDisabled || disables
             inner.focus = focus ?? inner.focus
             inner.shortcut = shortcut ?? inner.shortcut
             updateSingleChild(of: index, with: content, in: inner)
+            if !effect.attributes.isEmpty {
+                let shared = hosts(of: index).count > 1
+                if shared && !rejected {
+                    rejectAttributes(of: effect, at: index)
+                } else if !shared && rejected {
+                    // The content is down to one element again, which can take them.
+                    nodes[index.raw]?.attributesRejected = false
+                    inner.add(effect)
+                    updateSingleChild(of: index, with: content, in: inner)
+                }
+            }
             if let old = (node.view as? any ModifiedContentProtocol)?.viewModifier
                 as? NavigationScreenModifier,
                 let new = (view as? any ModifiedContentProtocol)?.viewModifier
@@ -1237,6 +1291,8 @@ final class ViewGraph: DependencyReader {
         var inner = context
         inner.hostParent = host
         inner.classes = []
+        inner.styles = [:]
+        inner.attributes = [:]
         inner.transition = nil
         if rendering.takesFocus {
             inner.focus = nil
@@ -1938,6 +1994,35 @@ final class ViewGraph: DependencyReader {
         }
         for orphan in orphans {
             release(orphan.node)
+        }
+    }
+
+    /// Takes a modifier's attributes off its content, which renders more than one element: an
+    /// attribute such as a label on several siblings would be wrong.
+    private func rejectAttributes(of effect: ModifierEffect, at index: NodeIndex) {
+        let names = effect.attributes.keys.sorted()
+        let message =
+            "\(names.joined(separator: ", ")) needs content that renders one element; ignoring it. Wrap the content in a stack"
+        if warnedRenderings.insert(message).inserted {
+            warn(message)
+        }
+        nodes[index.raw]?.attributesRejected = true
+        for host in hosts(of: index) {
+            guard let elementIndex = hostIndex[host],
+                case .element(var element)? = nodes[elementIndex.raw]?.kind
+            else { continue }
+            var removed = names
+            if effect.attributes["aria-label"] != nil,
+                case .string(let role)? = element.description.attributes["role"],
+                role == addedLabelRole(for: element.description)
+            {
+                removed.append("role")
+            }
+            for name in removed where element.description.attributes[name] != nil {
+                element.description.attributes[name] = nil
+                builder.setProp(host, key: name, value: .null)
+            }
+            set(elementIndex, kind: .element(element))
         }
     }
 

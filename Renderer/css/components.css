@@ -71,6 +71,16 @@
   color: var(--spar-foreground);
 }
 
+.spar-foreground-accent {
+  --spar-foreground: var(--spar-color-text-accent);
+  color: var(--spar-foreground);
+}
+
+.spar-foreground-destructive {
+  --spar-foreground: var(--spar-color-text-destructive);
+  color: var(--spar-foreground);
+}
+
 /* A group box: its label and content on a surface of their own. */
 .spar-groupbox {
   box-sizing: border-box;
@@ -1107,4 +1117,79 @@ spar-devtools-inspector {
 
 .spar-connection-status[hidden] {
   display: none;
+}
+
+/* Corner radius and clip shapes: the box is rounded and what is inside is clipped to it. `clip`
+   is declared after `hidden`, which older engines use when they don't know it. These come after
+   the primitives' own radii, so a modifier wins over a control's default. */
+:is(.spar-radius-none, .spar-radius-sm, .spar-radius-md, .spar-radius-lg, .spar-radius-full, .spar-clip, .spar-clip-circle) {
+  overflow: hidden;
+  overflow: clip;
+}
+
+.spar-radius-none {
+  border-radius: 0;
+}
+
+.spar-radius-sm {
+  border-radius: var(--spar-radius-sm);
+}
+
+.spar-radius-md {
+  border-radius: var(--spar-radius-md);
+}
+
+.spar-radius-lg {
+  border-radius: var(--spar-radius-lg);
+}
+
+.spar-radius-full {
+  border-radius: var(--spar-radius-full);
+}
+
+/* An ellipse: a circle in a square box. */
+.spar-clip-circle {
+  border-radius: 50%;
+}
+
+/* A border is an inset outline, so it never changes the element's size. A control's focus ring,
+   which has more specificity, takes its place while it has focus. */
+:is(.spar-border-divider, .spar-border-field, .spar-border-accent, .spar-border-destructive) {
+  outline-width: var(--spar-border-width);
+  outline-style: solid;
+  outline-offset: calc(-1 * var(--spar-border-width));
+}
+
+.spar-border-divider {
+  outline-color: var(--spar-color-divider);
+}
+
+.spar-border-field {
+  outline-color: var(--spar-color-border-field);
+}
+
+.spar-border-accent {
+  outline-color: var(--spar-color-accent);
+}
+
+.spar-border-destructive {
+  outline-color: var(--spar-color-destructive);
+}
+
+/* Tint: the accent family for everything inside. Each class sets exactly these properties; the
+   focus ring is not among them, so it keeps its own contrast. */
+.spar-tint-destructive {
+  --spar-color-accent: var(--spar-color-destructive);
+  --spar-color-accent-hover: var(--spar-color-destructive-hover);
+  --spar-color-accent-pressed: var(--spar-color-destructive-pressed);
+  --spar-color-text-on-accent: var(--spar-color-text-on-destructive);
+  --spar-color-switch-on: var(--spar-color-destructive);
+}
+
+.spar-tint-accent {
+  --spar-color-accent: var(--spar-tint-base-accent);
+  --spar-color-accent-hover: var(--spar-tint-base-accent-hover);
+  --spar-color-accent-pressed: var(--spar-tint-base-accent-pressed);
+  --spar-color-text-on-accent: var(--spar-tint-base-text-on-accent);
+  --spar-color-switch-on: var(--spar-tint-base-switch-on);
 }

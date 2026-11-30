@@ -33,6 +33,7 @@
   --spar-color-accent-pressed: #1e40af;
   --spar-color-text-on-accent: #ffffff;
   --spar-color-text-destructive: #b91c1c;
+  --spar-color-text-accent: #1d4ed8;
   /* Signed changes: for the better, and for the worse. */
   --spar-color-text-positive: #047857;
   --spar-color-text-negative: #b91c1c;
@@ -95,6 +96,15 @@
   --spar-radius-full: 9999px;
   --spar-border-width: 1px;
 
+  /* The theme's own accent family at the root, which `.tint(.accent)` restores inside a
+     destructive tint. A custom property that names itself is invalid, so the original values
+     are kept under other names. */
+  --spar-tint-base-accent: var(--spar-color-accent);
+  --spar-tint-base-accent-hover: var(--spar-color-accent-hover);
+  --spar-tint-base-accent-pressed: var(--spar-color-accent-pressed);
+  --spar-tint-base-text-on-accent: var(--spar-color-text-on-accent);
+  --spar-tint-base-switch-on: var(--spar-color-switch-on);
+
   /* Elevation. */
   --spar-shadow-1: 0 1px 2px var(--spar-color-shadow);
   --spar-shadow-2: 0 2px 8px var(--spar-color-shadow);
@@ -149,6 +159,7 @@
     --spar-color-accent-pressed: #1e40af;
     --spar-color-text-on-accent: #ffffff;
     --spar-color-text-destructive: #f87171;
+    --spar-color-text-accent: #7aa9ff;
     --spar-color-text-positive: #34d399;
     --spar-color-text-negative: #f87171;
     --spar-color-destructive: #dc2626;

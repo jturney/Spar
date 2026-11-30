@@ -148,6 +148,10 @@ const textPairs: [string, string][] = [
   ["text-negative", "surface"],
   ["text-negative", "elevated"],
   ["text", "selection"],
+  ["text-accent", "bg"],
+  ["text-accent", "surface"],
+  ["text-accent", "elevated"],
+  ["text-accent", "selection"],
   ["overlay-label-text", "overlay-label"],
 ];
 
@@ -171,6 +175,13 @@ const outlinePairs: [string, string][] = [
   ["switch-on", "bg"],
   ["switch-thumb", "switch-off"],
   ["switch-thumb", "switch-on"],
+  // `.border(.accent)`, `.border(.destructive)` and a tinted switch, on the backgrounds they sit on.
+  ["accent", "bg"],
+  ["accent", "surface"],
+  ["accent", "elevated"],
+  ["destructive", "bg"],
+  ["destructive", "surface"],
+  ["destructive", "elevated"],
 ];
 
 /** Colors that are neither text nor an outline, so have no pair. */
@@ -204,5 +215,42 @@ describe("every color pair has enough contrast", () => {
   test("the contrast formula matches WCAG's own examples", () => {
     assert.equal(contrast("#000000", "#ffffff").toFixed(2), "21.00");
     assert.equal(contrast("#777777", "#ffffff").toFixed(2), "4.48");
+  });
+});
+
+describe("tint", () => {
+  /** The properties `.tint` remaps for the subtree: the accent family and the switch. */
+  const tinted = [
+    "--spar-color-accent",
+    "--spar-color-accent-hover",
+    "--spar-color-accent-pressed",
+    "--spar-color-text-on-accent",
+    "--spar-color-switch-on",
+  ];
+
+  for (const name of ["accent", "destructive"]) {
+    test(`.spar-tint-${name} sets exactly the accent family`, () => {
+      const css = withoutComments(read("components.css"));
+      const rule = new RegExp(`\\.spar-tint-${name}\\s*\\{([^}]*)\\}`).exec(css);
+      assert.ok(rule, `a rule for .spar-tint-${name}`);
+      const set = [...(rule[1] ?? "").matchAll(/(--?[\w-]+)\s*:/g)].map((match) => match[1] ?? "");
+      assert.deepEqual(set.sort(), [...tinted].sort());
+    });
+  }
+
+  test("a tint's text color is paired with the background it sits on", () => {
+    const css = read(tokensFile);
+    for (const scheme of ["light", "dark"] as const) {
+      const colors = colorTokens(css, scheme);
+      assert.ok(contrast(colors.get("text-on-destructive") ?? "", colors.get("destructive") ?? "") >= 4.5);
+      assert.ok(contrast(colors.get("switch-thumb") ?? "", colors.get("destructive") ?? "") >= 3);
+    }
+  });
+
+  test("the accent tint restores the root's values, which are kept under other names", () => {
+    const css = withoutComments(read(tokensFile));
+    for (const name of ["accent", "accent-hover", "accent-pressed", "text-on-accent", "switch-on"]) {
+      assert.match(css, new RegExp(`--spar-tint-base-${name}:\\s*var\\(--spar-color-${name}\\)`));
+    }
   });
 });

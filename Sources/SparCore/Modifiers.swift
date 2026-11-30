@@ -84,7 +84,8 @@ extension View {
     }
 
     /// Sets the color of text in this view from the design system: secondary for subtitles and
-    /// captions, or positive and negative for signed changes.
+    /// captions, positive and negative for signed changes, accent for text that acts, or
+    /// destructive for a warning.
     ///
     /// ```swift
     /// Text("↑ $504 since last month")
@@ -106,7 +107,7 @@ extension View {
 /// Styles name design tokens rather than colors, so they follow the theme and its color scheme.
 public struct ForegroundStyle: Hashable, Sendable {
     package enum Name: String, Sendable {
-        case primary, secondary, positive, negative
+        case primary, secondary, positive, negative, accent, destructive
     }
 
     package let name: Name
@@ -123,6 +124,10 @@ public struct ForegroundStyle: Hashable, Sendable {
     public static let positive = ForegroundStyle(.positive)
     /// The color for a change for the worse, such as a fall in savings.
     public static let negative = ForegroundStyle(.negative)
+    /// The color for text that acts or points somewhere, such as a link-like label.
+    public static let accent = ForegroundStyle(.accent)
+    /// The color for text that warns of a destructive action or reports an error.
+    public static let destructive = ForegroundStyle(.destructive)
 }
 
 /// Sets the color of text in the modified view. Apply it with ``View/foregroundStyle(_:)``.

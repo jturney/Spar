@@ -1,0 +1,384 @@
+import SparCore
+import SparHeadless
+import SparProtocol
+import Testing
+
+@testable import SparRuntime
+
+/// Several views that add no element of their own, so a modifier on it meets all of them.
+private struct Fragment<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View { content }
+}
+
+@MainActor
+@Suite struct ModifierEffectTests {
+    // MARK: Styles
+
+    @Test func opacityIsAStyleOnTheFirstElement() throws {
+        let host = HeadlessHost()
+        try host.mount(Text("Dim").opacity(0.4))
+        let element = try #require(host.find(text: "Dim"))
+        #expect(element.styles["opacity"]?.description == "0.4")
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func aWholeOpacityHasNoTrailingZero() throws {
+        let host = HeadlessHost()
+        try host.mount(Text("Full").opacity(1))
+        #expect(host.find(text: "Full")?.styles["opacity"]?.description == "1")
+    }
+
+    @Test func opacityOutsideTheRangeIsClampedWithAWarning() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Text("High").opacity(1.5)
+                Text("Low").opacity(-2)
+            })
+        #expect(host.find(text: "High")?.styles["opacity"]?.description == "1")
+        #expect(host.find(text: "Low")?.styles["opacity"]?.description == "0")
+        #expect(host.warnings.count == 2)
+        #expect(host.warnings.allSatisfy { $0.contains("opacity") })
+    }
+
+    @Test func aNotANumberOpacityIsIgnoredWithAWarning() throws {
+        let host = HeadlessHost()
+        try host.mount(Text("Nan").opacity(.nan))
+        #expect(host.find(text: "Nan")?.styles["opacity"] == nil)
+        #expect(host.warnings.count == 1)
+    }
+
+    @Test func changingOpacitySendsOnlySetStyle() throws {
+        let host = HeadlessHost()
+        try host.mount(Text("a").opacity(0.5))
+        try host.update(Text("a").opacity(0.25))
+        #expect(host.lastOps == ["setStyle 2 \"opacity\"=\"0.25\""])
+    }
+
+    @Test func aStyleIsUsedUpByTheFirstElement() throws {
+        let host = HeadlessHost()
+        try host.mount(VStack { Text("Inner") }.opacity(0.5))
+        #expect(host.find(text: "Inner")?.styles["opacity"] == nil)
+        #expect(host.find(kind: "div")?.styles["opacity"]?.description == "0.5")
+    }
+
+    @Test func aStyleGoesOnEachTopLevelElementOfAFragment() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Fragment {
+                    Text("a")
+                    Text("b")
+                }.opacity(0.5)
+            })
+        #expect(host.find(text: "a")?.styles["opacity"]?.description == "0.5")
+        #expect(host.find(text: "b")?.styles["opacity"]?.description == "0.5")
+    }
+
+    @Test func theModifierStyleListIsPinned() {
+        #expect(modifierStyleNames == ["opacity"])
+        #expect(isAllowedModifierStyle(name: "opacity", value: .string("0.4")))
+        #expect(
+            isAllowedModifierStyle(
+                name: "opacity", value: .string("var(--spar-chart-area-opacity)")))
+        // Not on the list, not a token or a unitless number, or not a string at all.
+        #expect(!isAllowedModifierStyle(name: "color", value: .string("1")))
+        #expect(!isAllowedModifierStyle(name: "opacity", value: .string("40%")))
+        #expect(!isAllowedModifierStyle(name: "opacity", value: .string("red")))
+        #expect(!isAllowedModifierStyle(name: "opacity", value: .string("var(--other)")))
+        #expect(!isAllowedModifierStyle(name: "opacity", value: .string("var(--spar-a) 3px")))
+        #expect(!isAllowedModifierStyle(name: "opacity", value: .float(0.4)))
+    }
+
+    @Test func aStyleOffTheListIsNotSent() {
+        let rendering = ElementRendering(description: ElementDescription(kind: "div"))
+        let applied = applyingModifierEffects(
+            to: rendering, styles: ["width": .string("10px"), "opacity": .string("0.5")],
+            attributes: [:])
+        #expect(applied.rendering.description.styles == ["opacity": .string("0.5")])
+        #expect(applied.warnings.count == 1)
+    }
+
+    // MARK: Classes
+
+    @Test func cornerRadiusClipShapeBorderAndTintAreClasses() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Text("r").cornerRadius(.medium)
+                Text("s").clipShape(.rect(cornerRadius: .large))
+                Text("q").clipShape(.rect())
+                Text("c").clipShape(.circle)
+                Text("p").clipShape(.capsule)
+                Text("n").cornerRadius(.none)
+                Text("b").border()
+                Text("f").border(.field)
+                Text("a").border(.accent)
+                Text("d").border(.destructive)
+                Text("t").tint(.destructive)
+                Text("u").tint(.accent)
+            })
+        let expected = [
+            "r": "spar-radius-md", "s": "spar-radius-lg", "q": "spar-clip", "c": "spar-clip-circle",
+            "p": "spar-radius-full", "n": "spar-radius-none", "b": "spar-border-divider",
+            "f": "spar-border-field", "a": "spar-border-accent", "d": "spar-border-destructive",
+            "t": "spar-tint-destructive", "u": "spar-tint-accent",
+        ]
+        for (text, name) in expected {
+            let element = try #require(host.find(text: text))
+            #expect(element.classes == ["spar-text", name], "\(text)")
+        }
+    }
+
+    @Test func aTintCloserToTheContentWins() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Text("a").tint(.accent).tint(.destructive)
+                Text("d").tint(.destructive).tint(.accent)
+            })
+        #expect(host.find(text: "a")?.classes == ["spar-text", "spar-tint-accent"])
+        #expect(host.find(text: "d")?.classes == ["spar-text", "spar-tint-destructive"])
+    }
+
+    @Test func foregroundStylesAccentAndDestructive() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Text("a").foregroundStyle(.accent)
+                Text("d").foregroundStyle(.destructive)
+            })
+        #expect(host.find(text: "a")?.classes.contains("spar-foreground-accent") == true)
+        #expect(host.find(text: "d")?.classes.contains("spar-foreground-destructive") == true)
+    }
+
+    @Test func aBorderLeavesAnElementTheSameSize() throws {
+        // The border is an outline, so nothing in what is sent is a padding, border or size.
+        let host = HeadlessHost()
+        try host.mount(Text("b").border(.field))
+        let element = try #require(host.find(text: "b"))
+        #expect(element.styles.isEmpty)
+    }
+
+    // MARK: Attributes
+
+    @Test func accessibilityAttributesAreProps() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Button("Go") {}.accessibilityHint("Starts the run")
+                Text("x").accessibilityHidden()
+                Text("y").accessibilityHidden(false)
+            })
+        let button = try #require(host.find(kind: "button"))
+        #expect(button.attributes["aria-description"]?.description == "Starts the run")
+        #expect(host.find(text: "x")?.attributes["aria-hidden"]?.description == "true")
+        #expect(host.find(text: "y")?.attributes["aria-hidden"] == nil)
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func aLabelOnTextAddsTheImageRole() throws {
+        let host = HeadlessHost()
+        try host.mount(Text("★★★").accessibilityLabel("Three stars"))
+        let element = try #require(host.find(text: "★★★"))
+        #expect(element.attributes["aria-label"]?.description == "Three stars")
+        #expect(element.attributes["role"]?.description == "img")
+    }
+
+    @Test func aLabelOnAStackAddsTheGroupRole() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Text("a"); Text("b")
+            }.accessibilityLabel("Pair"))
+        let stack = try #require(host.find(kind: "div"))
+        #expect(stack.attributes["aria-label"]?.description == "Pair")
+        #expect(stack.attributes["role"]?.description == "group")
+    }
+
+    @Test func aLabelOnAPaddedViewLabelsThePaddingElement() throws {
+        let host = HeadlessHost()
+        try host.mount(Text("a").padding().accessibilityLabel("Padded"))
+        let wrapper = try #require(host.find(kind: "div"))
+        #expect(wrapper.attributes["aria-label"]?.description == "Padded")
+        #expect(wrapper.attributes["role"]?.description == "group")
+        #expect(host.find(text: "a")?.attributes["aria-label"] == nil)
+    }
+
+    @Test func aLabelOnAControlAddsNoRoleAndReplacesItsOwnName() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Button("Go") {}.accessibilityLabel("Start")
+                TextField("Name", text: .constant("")).accessibilityLabel("Full name")
+                Toggle("On", isOn: .constant(true)).accessibilityLabel("Power")
+            })
+        let button = try #require(host.find(kind: "button"))
+        #expect(button.attributes["aria-label"]?.description == "Start")
+        #expect(button.attributes["role"] == nil)
+        let field = try #require(host.find(kind: "input"))
+        #expect(field.attributes["aria-label"]?.description == "Full name")
+        #expect(field.attributes["role"] == nil)
+        let toggle = try #require(host.find(role: "switch"))
+        #expect(toggle.attributes["aria-label"]?.description == "Power")
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func aLabelKeepsARoleTheElementHas() throws {
+        let host = HeadlessHost()
+        try host.mount(VStack { Divider().accessibilityLabel("Break") })
+        let line = try #require(host.find(role: "separator"))
+        #expect(line.attributes["role"]?.description == "separator")
+        #expect(line.attributes["aria-label"]?.description == "Break")
+    }
+
+    @Test func aLabelOnSeveralElementsIsIgnoredWithAWarning() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Fragment {
+                    Text("a")
+                    Text("b")
+                }.accessibilityLabel("Both")
+            })
+        #expect(host.find(text: "a")?.attributes["aria-label"] == nil)
+        #expect(host.find(text: "a")?.attributes["role"] == nil)
+        #expect(host.find(text: "b")?.attributes["aria-label"] == nil)
+        #expect(host.warnings.count == 1)
+        #expect(host.warnings.first?.contains("one element") == true)
+    }
+
+    @Test func contentThatGrowsToSeveralElementsLosesTheLabel() throws {
+        struct Rows: View {
+            var count: Int
+            var body: some View {
+                VStack {
+                    Fragment {
+                        ForEach(0..<count, id: \.self) { Text("row \($0)") }
+                    }.accessibilityLabel("Rows")
+                }
+            }
+        }
+        let host = HeadlessHost()
+        try host.mount(Rows(count: 1))
+        #expect(host.find(text: "row 0")?.attributes["aria-label"]?.description == "Rows")
+        try host.update(Rows(count: 2))
+        #expect(host.find(text: "row 0")?.attributes["aria-label"] == nil)
+        #expect(host.find(text: "row 0")?.attributes["role"] == nil)
+        #expect(host.warnings.count == 1)
+        // Back to one element: the label returns.
+        try host.update(Rows(count: 1))
+        #expect(host.find(text: "row 0")?.attributes["aria-label"]?.description == "Rows")
+        #expect(host.find(text: "row 0")?.attributes["role"]?.description == "img")
+    }
+
+    @Test func aValueOnAnElementWithoutARangeRoleIsIgnoredWithAWarning() throws {
+        let host = HeadlessHost()
+        try host.mount(Text("3 of 10").accessibilityValue("Three"))
+        #expect(host.find(text: "3 of 10")?.attributes["aria-valuetext"] == nil)
+        #expect(host.warnings.count == 1)
+        #expect(host.warnings.first?.contains("accessibilityValue") == true)
+    }
+
+    @Test func aValueOnARangeRoleIsSent() {
+        let rendering = ElementRendering(
+            description: ElementDescription(
+                kind: "div", attributes: ["role": .string("progressbar")]))
+        let applied = applyingModifierEffects(
+            to: rendering, styles: [:], attributes: ["aria-valuetext": .string("Halfway")])
+        #expect(applied.rendering.description.attributes["aria-valuetext"] == .string("Halfway"))
+        #expect(applied.warnings.isEmpty)
+        for role in ["slider", "meter", "spinbutton"] {
+            var other = rendering
+            other.description.attributes["role"] = .string(role)
+            let result = applyingModifierEffects(
+                to: other, styles: [:], attributes: ["aria-valuetext": .string("x")])
+            #expect(result.warnings.isEmpty, "\(role)")
+        }
+    }
+
+    @Test func aValueOnASeparatorNeedsFocus() {
+        var rendering = ElementRendering(
+            description: ElementDescription(
+                kind: "div", attributes: ["role": .string("separator")]))
+        let plain = applyingModifierEffects(
+            to: rendering, styles: [:], attributes: ["aria-valuetext": .string("x")])
+        #expect(plain.warnings.count == 1)
+        rendering.description.attributes["tabindex"] = .string("0")
+        let focusable = applyingModifierEffects(
+            to: rendering, styles: [:], attributes: ["aria-valuetext": .string("x")])
+        #expect(focusable.warnings.isEmpty)
+    }
+
+    @Test func hidingAFocusableElementWarnsButStillHidesIt() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Button("Go") {}.accessibilityHidden()
+                Toggle("On", isOn: .constant(true)).accessibilityHidden()
+                TextField("Name", text: .constant("")).accessibilityHidden()
+                Text("fine").accessibilityHidden()
+            })
+        #expect(host.find(kind: "button")?.attributes["aria-hidden"]?.description == "true")
+        // One warning per kind of element: a button and a toggle are both a `button`.
+        #expect(host.warnings.count == 2)
+        #expect(host.warnings.allSatisfy { $0.contains("accessibilityHidden") })
+    }
+
+    @Test func aScrollRegionIsFocusable() {
+        let rendering = ElementRendering(
+            description: ElementDescription(kind: "div", classes: ["spar-scroll"]))
+        let applied = applyingModifierEffects(
+            to: rendering, styles: [:], attributes: ["aria-hidden": .string("true")])
+        #expect(applied.warnings.count == 1)
+        let labelled = applyingModifierEffects(
+            to: rendering, styles: [:], attributes: ["aria-label": .string("Notes")])
+        #expect(labelled.rendering.description.attributes["role"] == .string("region"))
+    }
+
+    @Test func iconsAndImagesTakeTheImageRole() {
+        for kind in ["svg", "img"] {
+            let rendering = ElementRendering(description: ElementDescription(kind: kind))
+            let applied = applyingModifierEffects(
+                to: rendering, styles: [:], attributes: ["aria-label": .string("Warning")])
+            #expect(applied.rendering.description.attributes["role"] == .string("img"), "\(kind)")
+        }
+    }
+
+    @Test func theNearestModifierThatIsFurtherOutWins() throws {
+        let host = HeadlessHost()
+        try host.mount(Text("x").accessibilityLabel("inner").accessibilityLabel("outer"))
+        #expect(host.find(text: "x")?.attributes["aria-label"]?.description == "outer")
+    }
+
+    @Test func aModifierLabelWinsOverTheControlsOwn() throws {
+        let host = HeadlessHost()
+        try host.mount(TextField("Name", text: .constant("")).accessibilityLabel("Other"))
+        let field = try #require(host.find(kind: "input"))
+        #expect(field.attributes["aria-label"]?.description == "Other")
+        #expect(field.attributes["placeholder"]?.description == "Name")
+    }
+
+    @Test func changingALabelSendsOnlySetProp() throws {
+        let host = HeadlessHost()
+        try host.mount(Button("Go") {}.accessibilityLabel("one"))
+        try host.update(Button("Go") {}.accessibilityLabel("two"))
+        #expect(host.lastOps == ["setProp 2 \"aria-label\"=\"two\""])
+    }
+
+    @Test func turningALabelOffRemovesIt() throws {
+        struct Toggled: View {
+            var on: Bool
+            var body: some View {
+                Text("t").modifier(AccessibilityLabelModifier(label: "L"), when: on)
+            }
+        }
+        let host = HeadlessHost()
+        try host.mount(Toggled(on: true))
+        #expect(host.find(text: "t")?.attributes["aria-label"]?.description == "L")
+        try host.update(Toggled(on: false))
+        #expect(host.find(text: "t")?.attributes["aria-label"] == nil)
+    }
+}

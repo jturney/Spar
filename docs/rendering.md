@@ -25,7 +25,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | a `Menu`'s `Divider` | `div` | `spar-menu-separator` | `role="separator"` | none |
 | `TextField` | `input` | `spar-textfield` | `type="text"`, and the prompt as both `placeholder` and `aria-label`, so the field keeps its accessible name once text is typed; the value is sent with `setInputValue` | `input` writes the binding |
 | `.padding` | `div`, holding the content | `spar-padding` | `padding-block-start`, `padding-inline-end`, `padding-block-end`, `padding-inline-start` for the chosen edges, as a length or `var(--spar-space-4)` | none |
-| `.foregroundStyle` | none: a class on the content's elements | `spar-foreground-<primary, secondary, positive or negative>` | none | none |
+| `.foregroundStyle` | none: a class on the content's elements | `spar-foreground-<primary, secondary, positive, negative, accent or destructive>` | none | none |
 | `.frame` | `div`, holding the content | `spar-frame spar-frame-<alignment>`, plus `spar-capped-h` or `spar-capped-v` for a finite maximum | `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height` as given; an infinite maximum sends none | none |
 
 The frame alignment classes are `top-leading`, `top`, `top-trailing`, `leading`, `center`, `trailing`, `bottom-leading`, `bottom` and `bottom-trailing`.
@@ -48,12 +48,32 @@ Their elements are the elements of their descendants, inserted into the nearest 
 
 ## Modifiers
 
-A built-in modifier adds classes to the first elements below it, through any fragments, and CSS inheritance carries the style further down.
+A built-in modifier adds classes, styles and attributes to the first elements below it, through any fragments, and CSS inheritance carries the look further down.
+They are used up by the first element, as classes always were, and diffed with the same description diff, so a change sends only `setClass`, `setStyle` or `setProp`.
+No op is new: this is runtime-internal.
 
 | Modifier | Classes |
 | --- | --- |
 | `.font(.largeTitle)` and the other styles | `spar-font-large-title`, `spar-font-title`, `spar-font-headline`, `spar-font-body`, `spar-font-caption` |
 | `.monospacedDigit()` on a font | adds `spar-tabular-nums` |
+| `.cornerRadius(_:)` | `spar-radius-<none, sm, md, lg>`; rounds the box and clips what is inside |
+| `.clipShape(_:)` | `spar-radius-<sm, md, lg>` for a rounded `rect`, `spar-clip` for a square one, `spar-radius-full` for a capsule, `spar-clip-circle` for a circle |
+| `.border(_:)` | `spar-border-<divider, field, accent, destructive>`: an inset outline of `--spar-border-width`, so the size never changes; a control's focus ring replaces it while focused |
+| `.tint(_:)` | `spar-tint-<accent, destructive>`, which remap the accent family for the subtree; of two tints on one element the one closer to the content wins |
+
+| Modifier | Style or attribute |
+| --- | --- |
+| `.opacity(_:)` | style `opacity`, clamped to 0 to 1 with a warning outside it; not animated, and the view stays in the accessibility tree and focus order |
+| `.accessibilityLabel(_:)` | `aria-label`, and a `role` when the element has none that takes a name: `img` for text, `svg` and `img`; `group` for a container; `region` for a scroll region. Buttons, fields and dialogs get none |
+| `.accessibilityHint(_:)` | `aria-description` |
+| `.accessibilityValue(_:)` | `aria-valuetext`, only on `slider`, `progressbar`, `meter` and `spinbutton` (and a focusable `separator`); elsewhere a warning and nothing sent |
+| `.accessibilityHidden(_:)` | `aria-hidden="true"`; a warning on an element that takes focus. `false` sends nothing |
+
+A built-in modifier may send only the style names on a fixed list (`modifierStyleNames` in `Sources/SparRuntime/HostMapping.swift`, pinned by a test), with a unitless number or a `var(--spar-...)` value, so the tokens-only rule also holds for what the runtime sends.
+Where two modifiers set the same style or attribute, the one further out wins.
+An explicit accessibility modifier wins over the name a control sets itself.
+An attribute modifier on content that renders more than one element warns and is ignored; wrap the content in a stack.
+If the content later changes to one element the attributes apply, and back to several they are removed.
 
 A custom `ViewModifier` is rendered like a composite view; its `content` renders the modified view in place.
 

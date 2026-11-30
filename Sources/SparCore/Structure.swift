@@ -110,6 +110,15 @@ extension DisabledModifier: BuiltinModifier {}
 extension KeyboardShortcutModifier: BuiltinModifier {}
 extension FocusedModifier: BuiltinModifier {}
 extension NavigationScreenModifier: BuiltinModifier {}
+extension OpacityModifier: BuiltinModifier {}
+extension CornerRadiusModifier: BuiltinModifier {}
+extension ClipShapeModifier: BuiltinModifier {}
+extension BorderModifier: BuiltinModifier {}
+extension TintModifier: BuiltinModifier {}
+extension AccessibilityLabelModifier: BuiltinModifier {}
+extension AccessibilityHintModifier: BuiltinModifier {}
+extension AccessibilityValueModifier: BuiltinModifier {}
+extension AccessibilityHiddenModifier: BuiltinModifier {}
 
 /// A modifier that is applied only while it is active.
 @MainActor
