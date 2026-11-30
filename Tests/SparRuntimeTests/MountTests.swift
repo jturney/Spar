@@ -141,7 +141,7 @@ import Testing
                 GroupBox("Accounts") {
                     Text("Checking")
                     Divider()
-                    Text("Savings")
+                    Text("Reserve")
                 }
                 GroupBox { Text("Unlabelled") }
             })
@@ -151,7 +151,7 @@ import Testing
         #expect(box.classes.contains("spar-vstack"))
         #expect(box.classes.contains("spar-align-leading"))
         let children = box.children.compactMap { host.tree.nodes[$0] }
-        #expect(children.map { host.text(of: $0) } == ["Accounts", "Checking", "", "Savings"])
+        #expect(children.map { host.text(of: $0) } == ["Accounts", "Checking", "", "Reserve"])
         #expect(children.first?.classes.contains("spar-font-headline") == true)
         #expect(children[2].classes.contains("spar-divider"))
         // Without a label, the content is all there is.

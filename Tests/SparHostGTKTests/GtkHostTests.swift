@@ -40,7 +40,7 @@
                 }
                 Button("Add item") { items.append("Item \(items.count + 1)") }
                 ForEach(items, id: \.self) { Text($0) }
-                CurrencyField("Monthly savings", value: $amount, currency: "USD")
+                CurrencyField("Monthly budget", value: $amount, currency: "USD")
                 Button("Edit name…") { editing = true }
             }
             .sheet(isPresented: $editing) {

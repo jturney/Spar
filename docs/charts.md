@@ -34,7 +34,7 @@ The API is a subset of Swift Charts'.
       LineMark(x: .value("Year", year.number), y: .value("Median", year.median))
   }
   ```
-- `RuleMark(x:)` draws a line across the plot at an x value, a category, a number or a date, marking an event there, and `.annotation(position: .top) { Text("Home sold") }` labels it; the label is text alone, since it's drawn in the chart.
+- `RuleMark(x:)` draws a line across the plot at an x value, a category, a number or a date, marking an event there, and `.annotation(position: .top) { Text("Office moved") }` labels it; the label is text alone, since it's drawn in the chart.
   Rules are drawn over the other marks in the axis color, each with its label above the plot beside it, after the rule or before it where the chart ends first.
   Each label takes the first row where it overlaps no other label and no other rule's line runs through it, since a line runs down from its own label; crowded events step down in rows, which come out of the chart's height.
   The x axis reaches every rule, rules don't change the y axis, and they're in no series and no legend:
@@ -45,7 +45,7 @@ The API is a subset of Swift Charts'.
           LineMark(x: .value("Year", year.number), y: .value("Balance", year.balance))
       }
       RuleMark(x: .value("Event", 2042))
-          .annotation(position: .top) { Text("Home sold") }
+          .annotation(position: .top) { Text("Office moved") }
   }
   ```
 - `.foregroundStyle(by:)` splits the marks into series: each has a color, a dash for its line, and an entry in the legend.
@@ -125,7 +125,7 @@ The renderer ignores a `fractionDigits` that isn't a whole number from 0 to 10, 
 `"tableColumns": ["10th percentile", "Median"]` names the table's first columns, by heading, as `.chartTableColumns` does; a spec without it has the columns in the order their marks appear, and the renderer ignores a name that matches no heading, with a console warning.
 `"hidden": true` in `x` or `y` hides that axis, and `"legend": false` the legend.
 A mark whose value has a label other than the y axis's carries it as `"label"`, and a range carries its start as `"y0"`, with its label as `"label0"`: `{ "type": "area", "series": 0, "x": 2030, "y": "180", "y0": "120", "label0": "Low" }`.
-A rule is `{ "type": "rule", "x": 2042, "label": "Event", "text": "Home sold" }`, with no series and no value: `label` names its x value and heads its table column, and `text` is its annotation.
+A rule is `{ "type": "rule", "x": 2042, "label": "Event", "text": "Office moved" }`, with no series and no value: `label` names its x value and heads its table column, and `text` is its annotation.
 `"bars": "grouped"` stands a category's bars side by side rather than stacking them, and `"orientation": "horizontal"` draws the bars sideways, with `x` still the categories and `y` the values.
 
 The page draws it as SVG, and redraws it whenever its size changes or a font finishes loading, so resizing never waits on Swift:

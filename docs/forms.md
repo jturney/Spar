@@ -20,7 +20,7 @@ struct BudgetApp: App {
 Form(isValid: $canSave, showsAllMessages: triedToSave) {
     CurrencyField("Monthly budget", value: $budget, currency: "USD")
         .validate { $0 == nil ? "Enter a budget" : nil }
-    PercentField("Savings rate", value: $rate)
+    PercentField("Growth rate", value: $rate)
         .validate { ($0 ?? 0) > 1 ? "At most 100%" : nil }
     DateField("Start date", value: $start)
     NumberField("Copies", value: $copies, in: 1...50).step(1)

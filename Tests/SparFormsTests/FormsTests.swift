@@ -25,7 +25,7 @@ private struct BudgetForm: View {
         Form(isValid: $budget.isValid, showsAllMessages: budget.showsAllMessages) {
             CurrencyField("Monthly budget", value: $budget.amount, currency: "USD")
                 .validate { $0 == nil ? "Enter a budget" : nil }
-            PercentField("Savings rate", value: $budget.rate)
+            PercentField("Growth rate", value: $budget.rate)
                 .validate { ($0 ?? 0) > 1 ? "At most 100%" : nil }
             DateField("Start date", value: $budget.start)
         }

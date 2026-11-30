@@ -44,7 +44,7 @@
             /// before it ends. A page that closes on purpose, as closing its tab does, ends its
             /// session at once.
             public var reconnectWindow: Duration
-            /// The origins, such as `https://advisors.example`, whose pages may open sessions,
+            /// The origins, such as `https://app.example`, whose pages may open sessions,
             /// besides the server's own. A browser names its page's origin when it opens the
             /// WebSocket; a request that names none isn't from a browser, and is admitted only
             /// by ``authenticate``.

@@ -120,9 +120,9 @@ public struct ForegroundStyle: Hashable, Sendable {
     public static let primary = ForegroundStyle(.primary)
     /// The color for subtitles, captions and other secondary information.
     public static let secondary = ForegroundStyle(.secondary)
-    /// The color for a change for the better, such as a rise in savings.
+    /// The color for a change for the better, such as a rise in revenue.
     public static let positive = ForegroundStyle(.positive)
-    /// The color for a change for the worse, such as a fall in savings.
+    /// The color for a change for the worse, such as a fall in revenue.
     public static let negative = ForegroundStyle(.negative)
     /// The color for text that acts or points somewhere, such as a link-like label.
     public static let accent = ForegroundStyle(.accent)

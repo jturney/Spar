@@ -91,7 +91,7 @@ SparServer.run(
     WorkspaceApp.self,
     configuration: .init(
         port: 8080,
-        allowedOrigins: ["https://advisors.example"],
+        allowedOrigins: ["https://app.example"],
         authenticate: { request in
             guard let cookie = request.cookies["session"] else { return nil }
             return await accounts.user(signedInWith: cookie)
@@ -215,7 +215,7 @@ Run it under a service manager that restarts it, behind a reverse proxy that ter
 With Caddy, which gets and renews the certificate itself:
 
 ```
-advisors.example {
+app.example {
     reverse_proxy 127.0.0.1:8080
 }
 ```

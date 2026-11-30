@@ -103,10 +103,10 @@
         }
 
         @Test func thePolicyAllowsOnlyTheServerItselfAndItsWebSocket() {
-            let policy = PageAssets.contentSecurityPolicy(host: "advisors.example:8443")
+            let policy = PageAssets.contentSecurityPolicy(host: "app.example:8443")
             #expect(
                 policy.contains(
-                    "connect-src 'self' ws://advisors.example:8443 wss://advisors.example:8443;"))
+                    "connect-src 'self' ws://app.example:8443 wss://app.example:8443;"))
             #expect(policy.contains("default-src 'none'"))
             #expect(policy.contains("frame-ancestors 'none'"))
             // A Host header that isn't a plain host name can't add to the policy.

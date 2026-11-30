@@ -170,10 +170,10 @@ describe("chart geometry", () => {
       y: { label: "Balance" },
       series: [""],
       marks: [
-        { type: "rule", x: 2030, label: "Event", text: "Alex retires" },
+        { type: "rule", x: 2030, label: "Event", text: "Alpha launch" },
         { type: "line", series: 0, x: 2026, y: "100" },
         { type: "line", series: 0, x: 2040, y: "160" },
-        { type: "rule", x: 2050, label: "Event", text: "Home sold" },
+        { type: "rule", x: 2050, label: "Event", text: "Office moved" },
         { type: "rule", x: 2050, label: "Event", text: "Moved" },
       ],
     };
@@ -188,9 +188,9 @@ describe("chart geometry", () => {
     );
     assert.deepEqual(tableRows(events), [
       { x: 2026, values: ["100", null] },
-      { x: 2030, values: [null, "Alex retires"] },
+      { x: 2030, values: [null, "Alpha launch"] },
       { x: 2040, values: ["160", null] },
-      { x: 2050, values: [null, "Home sold; Moved"] },
+      { x: 2050, values: [null, "Office moved; Moved"] },
     ]);
   });
 

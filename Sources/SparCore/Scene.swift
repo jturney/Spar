@@ -169,7 +169,7 @@ extension Scene {
     /// The size, in points, that this scene's windows open at, the first time.
     ///
     /// ```swift
-    /// WindowGroup("Households") { HouseholdsView() }
+    /// WindowGroup("Projects") { ProjectsView() }
     ///     .defaultSize(width: 1280, height: 800)
     /// ```
     ///

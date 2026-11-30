@@ -818,7 +818,7 @@ test("Ledger: text too long for its column ends in an ellipsis, and hovering sho
   const cell = page.locator("spar-datagrid-body spar-datagrid-row").first().locator("spar-datagrid-cell").nth(1);
   const text = cell.locator(".spar-text");
   // A name longer than the payee column, as an app's data can have.
-  const long = "Marcus and Elena Brar Household Trust";
+  const long = "Northern Lights Community Garden Collective";
   await text.evaluate((element, value) => (element.textContent = value), long);
   const shown = await text.evaluate((element) => ({
     clipped: element.scrollWidth > element.clientWidth,

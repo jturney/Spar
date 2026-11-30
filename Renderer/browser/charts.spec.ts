@@ -69,14 +69,14 @@ const specs = {
     format: { style: "currency", currency: "USD" },
     x: { label: "Month", kind: "date" },
     y: { label: "Balance" },
-    series: ["Checking", "Savings"],
+    series: ["Checking", "Reserve"],
     marks: [0, 1, 2, 3, 4, 5].flatMap((month) => [
       { type: "line", series: 0, x: new Date(2026, month, 1).getTime(), y: String(2000 + month * 300) },
       { type: "line", series: 1, x: new Date(2026, month, 1).getTime(), y: String(5000 + month * 150) },
     ]),
   },
   area: {
-    title: "Savings rate",
+    title: "Growth rate",
     format: { style: "percent" },
     x: { label: "Year", kind: "number" },
     y: { label: "Rate" },
@@ -97,16 +97,16 @@ const specs = {
     ]),
   },
   events: {
-    title: "Savings and events",
+    title: "Reserve and events",
     format: { style: "currency", currency: "USD" },
     x: { label: "Year", kind: "number" },
     y: { label: "Balance" },
     series: [""],
     marks: [
       ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((step) => ({ type: "line", series: 0, x: 2026 + step * 2, y: String(100 + step * 15 - (step > 8 ? 60 : 0)) })),
-      { type: "rule", x: 2028, label: "Event", text: "Alex retires" },
-      { type: "rule", x: 2030, label: "Event", text: "Sam retires" },
-      { type: "rule", x: 2042, label: "Event", text: "Home sold" },
+      { type: "rule", x: 2028, label: "Event", text: "Alpha launch" },
+      { type: "rule", x: 2030, label: "Event", text: "Beta launch" },
+      { type: "rule", x: 2042, label: "Event", text: "Office moved" },
     ],
   },
 };
@@ -262,7 +262,7 @@ test("a proportion bar is as thick as its token, whatever its legend wraps to, a
     const card = document.createElement("div");
     card.style.cssText = "width: 288px; display: flex; flex-direction: column; gap: 16px";
     document.body.append(card);
-    const charts = [["Groceries and household", "Rent and utilities", "Travel abroad", "Savings"], ["Spent", "Left"]].map((names) => {
+    const charts = [["Supplies and equipment", "Rent and utilities", "Travel abroad", "Reserve"], ["Spent", "Left"]].map((names) => {
       const chart = document.createElement("spar-charts-chart");
       // As the runtime leaves a proportion bar: no height of its own.
       chart.style.height = "auto";
@@ -350,11 +350,11 @@ test("rules mark events over a line, their labels above the plot in rows that do
   // Over the marks.
   expect(drawn.groups.indexOf("spar-chart-rules")).toBeGreaterThan(drawn.groups.indexOf("spar-chart-marks"));
   expect(drawn.rules).toHaveLength(3);
-  const [alex, sam, home] = ["Alex retires", "Sam retires", "Home sold"].map((text) => drawn.labels.find((label) => label.text === text)!);
-  // The first two retirements are too close for one row, so the second steps down; the sale fits in the first.
-  expect(sam!.top).toBeGreaterThan(alex!.top);
-  expect(home!.top).toBe(alex!.top);
-  expect(sam!.left).toBeGreaterThanOrEqual(alex!.left);
+  const [first, second, third] = ["Alpha launch", "Beta launch", "Office moved"].map((text) => drawn.labels.find((label) => label.text === text)!);
+  // The first two launches are too close for one row, so the second steps down; the move fits in the first.
+  expect(second!.top).toBeGreaterThan(first!.top);
+  expect(third!.top).toBe(first!.top);
+  expect(second!.left).toBeGreaterThanOrEqual(first!.left);
   // Every label is above the plot's top gridline.
   for (const label of drawn.labels) {
     expect(label.bottom).toBeLessThanOrEqual(drawn.gridTop);
@@ -364,12 +364,12 @@ test("rules mark events over a line, their labels above the plot in rows that do
   for (let step = 0; step < 9; step += 1) {
     await browserPage.keyboard.press("ArrowRight");
   }
-  await expect(browserPage.locator("#events [aria-live]")).toHaveText("2042: Balance $220.00, Event Home sold");
-  expect(await browserPage.getByRole("table", { name: "Savings and events" }).locator("tr").evaluateAll((rows) => rows.slice(0, 4).map((row) => row.textContent))).toEqual([
+  await expect(browserPage.locator("#events [aria-live]")).toHaveText("2042: Balance $220.00, Event Office moved");
+  expect(await browserPage.getByRole("table", { name: "Reserve and events" }).locator("tr").evaluateAll((rows) => rows.slice(0, 4).map((row) => row.textContent))).toEqual([
     "YearBalanceEvent",
     "2026$100.00",
-    "2028$115.00Alex retires",
-    "2030$130.00Sam retires",
+    "2028$115.00Alpha launch",
+    "2030$130.00Beta launch",
   ]);
   expect(problems).toEqual([]);
 });
@@ -379,12 +379,12 @@ test("no rule's line crosses another rule's label, however many crowd together",
   const crossings = await browserPage.evaluate(() => {
     const years = Array.from({ length: 34 }, (_, index) => String(2026 + index));
     const events: [string, string][] = [
-      ["2028", "Alex retires; Jordan retires"],
-      ["2029", "Jordan's pension starts"],
-      ["2030", "Alex claims Social Security; Replace the car: $40,000"],
-      ["2031", "Jordan claims Social Security"],
-      ["2034", "Mortgage paid off"],
-      ["2042", "Home sold; Travel ends"],
+      ["2028", "Alpha launch; Beta ends"],
+      ["2029", "Night support starts"],
+      ["2030", "Alpha audit done; Replace the server: $40,000"],
+      ["2031", "Beta audit done"],
+      ["2034", "Loan fully paid off"],
+      ["2042", "Office moved; Travel ends"],
     ];
     const chart = document.createElement("spar-charts-chart");
     chart.style.cssText = "display: flex; width: 640px; height: 320px";
@@ -580,7 +580,7 @@ test("each chart's data is a table, which Show data shows", async ({ page: brows
   await expect(browserPage.locator("#bars").getByRole("button", { name: "Hide data" })).toHaveAttribute("aria-expanded", "true");
   expect((await table.boundingBox())!.width).toBeGreaterThan(100);
   // A single unnamed series is labeled by its value's name, and percents and years read as such.
-  expect(await browserPage.getByRole("table", { name: "Savings rate" }).locator("tr").nth(1).textContent()).toBe("20225%");
+  expect(await browserPage.getByRole("table", { name: "Growth rate" }).locator("tr").nth(1).textContent()).toBe("20225%");
   expect(problems).toEqual([]);
 });
 

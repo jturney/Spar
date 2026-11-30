@@ -19,11 +19,11 @@
         }
 
         @Test func aBrowserPageIsAdmittedFromTheServersOwnOriginOrAnAllowedOne() {
-            let registry = registry(allowedOrigins: ["https://advisors.example"])
+            let registry = registry(allowedOrigins: ["https://app.example"])
             #expect(registry.admits(origin: "https://spar.example", host: "spar.example"))
             #expect(registry.admits(origin: "http://127.0.0.1:8080", host: "127.0.0.1:8080"))
             #expect(registry.admits(origin: "HTTPS://Spar.Example", host: "spar.example"))
-            #expect(registry.admits(origin: "https://advisors.example", host: "spar.example"))
+            #expect(registry.admits(origin: "https://app.example", host: "spar.example"))
             #expect(!registry.admits(origin: "https://evil.example", host: "spar.example"))
             #expect(!registry.admits(origin: "http://127.0.0.1:9999", host: "127.0.0.1:8080"))
             #expect(

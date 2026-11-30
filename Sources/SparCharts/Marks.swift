@@ -146,7 +146,7 @@ public struct BarMark {
 ///
 /// ```swift
 /// RuleMark(x: .value("Event", 2042))
-///     .annotation(position: .top) { Text("Home sold") }
+///     .annotation(position: .top) { Text("Office moved") }
 /// ```
 ///
 /// It's drawn over the chart's other marks in the secondary text color, with its label above

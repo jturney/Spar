@@ -129,11 +129,11 @@ private let months = [
                         y: .value("Balance", 10 * day))
                 }
                 AreaMark(x: .value("Day", start), y: .value("Balance", 2.5))
-                    .foregroundStyle(by: .value("Kind", "Savings"))
+                    .foregroundStyle(by: .value("Kind", "Reserve"))
             }
             .chartValueFormat(.percent))
         #expect(fields["x"] == .object(["label": .string("Day"), "kind": .string("date")]))
-        #expect(fields["series"] == .array([.string(""), .string("Savings")]))
+        #expect(fields["series"] == .array([.string(""), .string("Reserve")]))
         #expect(fields["format"] == .object(["style": .string("percent")]))
         guard case .array(let marks)? = fields["marks"] else {
             Issue.record("no marks")
@@ -184,7 +184,7 @@ private let months = [
         let fields = try spec(
             of: Chart {
                 RuleMark(x: .value("Event", 2042))
-                    .annotation(position: .top) { Text("Home sold") }
+                    .annotation(position: .top) { Text("Office moved") }
                 LineMark(x: .value("Year", 2040), y: .value("Balance", 150))
                     .foregroundStyle(by: .value("Fund", "Stocks"))
                 RuleMark(x: .value("Event", 2028))
@@ -200,7 +200,7 @@ private let months = [
             marks.first
                 == .object([
                     "type": .string("rule"), "x": .number(2042), "label": .string("Event"),
-                    "text": .string("Home sold"),
+                    "text": .string("Office moved"),
                 ]))
         #expect(
             marks.last
