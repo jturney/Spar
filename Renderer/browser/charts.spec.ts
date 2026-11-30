@@ -292,10 +292,16 @@ test("a band lies under its line, spans its ends rather than zero, and reads bot
   // The axis starts near the lowest end, not at zero.
   const ticks = await browserPage.locator("#band .spar-chart-ticks text").allTextContents();
   expect(ticks).not.toContain("$0");
-  // The line runs inside the band.
-  const [bandBox, lineBox] = [(await band.boundingBox())!, (await browserPage.locator("#band .spar-chart-line").boundingBox())!];
-  expect(lineBox.y).toBeGreaterThan(bandBox.y);
-  expect(lineBox.y + lineBox.height).toBeLessThan(bandBox.y + bandBox.height);
+  // The line runs inside the band. Both are measured in one step: a font that finishes loading
+  // redraws the chart, replacing its paths, between two separate measurements.
+  const [bandBox, lineBox] = await browserPage.locator("#band .spar-chart-marks").evaluate((marks) =>
+    [".spar-chart-band", ".spar-chart-line"].map((selector) => {
+      const box = marks.querySelector(selector)!.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom };
+    }),
+  );
+  expect(lineBox!.top).toBeGreaterThan(bandBox!.top);
+  expect(lineBox!.bottom).toBeLessThan(bandBox!.bottom);
 
   await browserPage.locator("#band .spar-chart-plot").focus();
   await browserPage.keyboard.press("End");
