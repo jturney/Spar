@@ -236,18 +236,31 @@ private struct SecureFieldsFixture: View {
 /// Search fields: empty, with text, debounced, disabled, in a toolbar's width, as a sidebar's and
 /// at the top of a split view's sidebar.
 private struct SearchFieldsFixture: View {
+    @MainActor static func field(
+        _ placement: SearchFieldPlacement, text: String, prompt: String
+    ) -> SearchField {
+        var field = SearchField(prompt, text: .constant(text))
+        field.placement = placement
+        return field
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SearchField(text: .constant(""))
             SearchField("Search files", text: .constant("quarterly"), debounce: .milliseconds(250))
             SearchField("Locked", text: .constant("frozen")).disabled(true)
-            Text("Toolbar width").searchable(text: .constant(""), placement: .toolbar)
-            Text("Sidebar placement").searchable(
-                text: .constant("notes"), placement: .sidebar, prompt: "Filter")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Toolbar width").font(.caption)
+                Self.field(.toolbar, text: "", prompt: "Search")
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Sidebar placement").font(.caption)
+                Self.field(.sidebar, text: "notes", prompt: "Filter")
+            }
             NavigationSplitView {
                 Text("Items").searchable(text: .constant("")).padding(8)
             } detail: {
-                Text("Detail")
+                Text("Detail").padding(8)
             }
             .frame(height: 120)
         }
