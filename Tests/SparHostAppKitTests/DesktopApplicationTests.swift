@@ -221,7 +221,7 @@
             _ = try await run(
                 host,
                 """
-                [...document.querySelectorAll('button')].find((b) => b.innerText === '\(title)').click();
+                [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '\(title)').click();
                 """)
         }
 
@@ -322,7 +322,7 @@
             try await waitFor(main.host, shows("Edit"))
             try await click(main.host, "Edit")
             try await waitFor(main.host, "document.querySelector('dialog:modal')")
-            try await waitFor(main.host, "document.activeElement?.innerText === 'Inside'")
+            try await waitFor(main.host, "document.activeElement?.textContent.trim() === 'Inside'")
             let titleBar = Int(main.window.frame.height - main.window.contentLayoutRect.height)
             let top =
                 try await run(
@@ -338,7 +338,7 @@
                   new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
                 """)
             try await waitFor(main.host, "document.querySelector('dialog') === null")
-            try await waitFor(main.host, "document.activeElement?.innerText === 'Edit'")
+            try await waitFor(main.host, "document.activeElement?.textContent.trim() === 'Edit'")
         }
 
         @Test func aSplitViewsSidebarShowsTheWindowsVibrancy() async throws {
@@ -713,7 +713,7 @@
             for _ in 0..<400 where !shown {
                 shown =
                     try await window.host.webView.callAsyncJavaScript(
-                        "return [...document.querySelectorAll('button')].some((b) => b.innerText === 'Open 4');",
+                        "return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Open 4');",
                         arguments: [:], in: nil, contentWorld: .page) as? Bool == true
                 if !shown {
                     try await Task.sleep(for: .milliseconds(10))
@@ -721,7 +721,7 @@
             }
             #expect(shown, "the page shows the link")
             _ = try await window.host.webView.callAsyncJavaScript(
-                "[...document.querySelectorAll('button')].find((b) => b.innerText === 'Open 4').click();",
+                "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Open 4').click();",
                 arguments: [:], in: nil, contentWorld: .page)
             try await waitUntil({ goItem(app, "Back")?.isEnabled == true }, "Back to be enabled")
             try await waitUntil({ window.window.title == "Detail 4" }, "the pushed screen's title")

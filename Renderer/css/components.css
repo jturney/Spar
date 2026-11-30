@@ -80,12 +80,11 @@
   transform: scaleX(-1);
 }
 
-/* The sprite holds the symbols and draws nothing. */
+/* The sprite holds the symbols and draws nothing. It is not rendered at all: a `use` still finds
+   its symbols, and a rendered svg after the page's text makes some WebKit versions end every
+   block's innerText with a line break. */
 .spar-icon-sprite {
-  position: absolute;
-  width: 0;
-  height: 0;
-  overflow: hidden;
+  display: none;
 }
 
 /* A label: its icon, then its title, one gap apart. */

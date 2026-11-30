@@ -335,7 +335,7 @@
 
             _ = try await run(
                 host,
-                "[...document.querySelectorAll('button')].find((b) => b.innerText === 'Find').click();"
+                "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Find').click();"
             )
             try await waitFor(host, "document.activeElement === document.querySelector('input')")
         }
