@@ -1,0 +1,17 @@
+{
+  "description": "Flexible children of a row share it equally, whatever their content, but none is narrower than its fixed content.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 400, "height": 40 },
+    { "element": "spar-hstack", "x": 0, "y": 0, "width": 400, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 200, "height": 20 },
+    { "element": "spar-frame", "x": 80, "y": 0, "width": 40, "height": 20 },
+    { "element": "spar-frame", "x": 200, "y": 0, "width": 200, "height": 20 },
+    { "element": "spar-frame", "x": 240, "y": 0, "width": 120, "height": 20 },
+    { "element": "spar-hstack", "x": 0, "y": 20, "width": 400, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 20, "width": 300, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 20, "width": 300, "height": 20 },
+    { "element": "spar-frame", "x": 300, "y": 20, "width": 100, "height": 20 },
+    { "element": "spar-frame", "x": 330, "y": 20, "width": 40, "height": 20 }
+  ]
+}

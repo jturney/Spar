@@ -255,6 +255,10 @@
 .spar-hstack > .spar-fill-v {
   align-self: stretch;
 }
+.spar-hstack > .spar-fill-h {
+  flex-basis: 0;
+  min-width: min-content;
+}
 :is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured) > .spar-capped-h {
   align-self: auto;
   width: 100%;

@@ -34,9 +34,11 @@ When a change makes an element gain or lose flexibility, the runtime updates tha
 - Across the line, the stack's alignment places each child: `leading`, `center` or `trailing` for a `VStack`, and `top`, `center` or `bottom` for an `HStack`.
   A child that is flexible across the line fills it instead.
 - A stack that isn't flexible along its line is exactly as long as its children and spacing.
-- When a flexible stack is longer than that, the leftover space is shared equally among its children that are flexible along the line, on top of each child's own size.
-  A stack that has leftover space and no flexible child to give it to centers its children.
-- Children never shrink. Children that don't fit overflow the stack.
+- When a flexible `VStack` is longer than that, the leftover space is shared equally among its children that are flexible along the line, on top of each child's own height.
+- In a flexible `HStack`, the space its other children and spacing leave is shared equally among its children that are flexible along the line, whatever their content, as in SwiftUI.
+  A flexible child is never narrower than its content's narrowest width: its fixed-width content, or its longest word, so text in it wraps to its share rather than widening it to the text's width on one line.
+- A stack that has leftover space and no flexible child to give it to centers its children.
+- Otherwise children never shrink. Children that don't fit overflow the stack.
 
 ## Divider
 
@@ -94,7 +96,7 @@ To center content, give it `.frame(maxWidth: .infinity, maxHeight: .infinity)`.
 
 ## Not yet specified
 
-Text wrapping and truncation, and stack priorities beyond equal sharing, come with the text styles.
+Text truncation, wrapping in a child that isn't flexible, and stack priorities beyond equal sharing, come with the text styles.
 
 ## Tests
 

@@ -133,6 +133,13 @@
   align-self: stretch;
 }
 
+/* A flexible child of a row starts from nothing rather than its one-line width, so text in it
+   wraps to its share of the row; it's never narrower than its longest word or fixed content. */
+.spar-hstack > .spar-fill-h {
+  flex-basis: 0;
+  min-width: min-content;
+}
+
 /* A frame with a finite maximum fills up to it, then the parent's alignment places it. */
 :is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured) > .spar-capped-h {
   align-self: auto;

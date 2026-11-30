@@ -1,0 +1,10 @@
+{
+  "description": "Text in a flexible column beside a fixed one wraps to the space left, rather than widening the column to its one-line width.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-hstack", "x": 0, "y": 0, "width": 400, "height": 60 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 100, "height": 40 },
+    { "element": "spar-frame", "x": 116, "y": 0, "width": 284, "height": 60 },
+    { "element": "spar-frame", "x": 116, "y": 0, "width": 284, "height": 60 }
+  ]
+}

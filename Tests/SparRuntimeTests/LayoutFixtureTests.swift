@@ -263,6 +263,55 @@ extension LayoutCase {
                 Rect("spar-measured", 0, 28, 200, 72),
                 Rect("spar-frame", 0, 28, 600, 500),
             ]),
+        LayoutCase(
+            name: "flexible-children-share-a-row-equally",
+            description:
+                "Flexible children of a row share it equally, whatever their content, but none is narrower than its fixed content.",
+            view: {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        box(40, 20).frame(maxWidth: .infinity)
+                        box(120, 20).frame(maxWidth: .infinity)
+                    }
+                    HStack(spacing: 0) {
+                        box(300, 20).frame(maxWidth: .infinity)
+                        box(40, 20).frame(maxWidth: .infinity)
+                    }
+                }
+            },
+            rects: [
+                Rect("spar-vstack", 0, 0, 400, 40),
+                Rect("spar-hstack", 0, 0, 400, 20),
+                Rect("spar-frame", 0, 0, 200, 20),
+                Rect("spar-frame", 80, 0, 40, 20),
+                Rect("spar-frame", 200, 0, 200, 20),
+                Rect("spar-frame", 240, 0, 120, 20),
+                Rect("spar-hstack", 0, 20, 400, 20),
+                Rect("spar-frame", 0, 20, 300, 20),
+                Rect("spar-frame", 0, 20, 300, 20),
+                Rect("spar-frame", 300, 20, 100, 20),
+                Rect("spar-frame", 330, 20, 40, 20),
+            ]),
+        LayoutCase(
+            name: "text-wraps-in-a-flexible-column",
+            description:
+                "Text in a flexible column beside a fixed one wraps to the space left, rather than widening the column to its one-line width.",
+            view: {
+                HStack(alignment: .top, spacing: 16) {
+                    box(100, 40)
+                    Text(
+                        "A sentence long enough that on one line it would be far wider than the column beside the fixed one, so it has to wrap."
+                    )
+                    .frame(height: 60)
+                    .frame(maxWidth: .infinity)
+                }
+            },
+            rects: [
+                Rect("spar-hstack", 0, 0, 400, 60),
+                Rect("spar-frame", 0, 0, 100, 40),
+                Rect("spar-frame", 116, 0, 284, 60),
+                Rect("spar-frame", 116, 0, 284, 60),
+            ]),
     ]
 }
 
