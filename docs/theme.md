@@ -92,6 +92,8 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
 - **Progress:** a bar whose track is the control color with a field-colored border, so the remaining length meets 3:1 on the background, filled with the switch-on color; or a ring of the same colors.
   Both use `--spar-progress-thickness` and the ring `--spar-progress-circle-size`; the indeterminate cycle is `--spar-progress-cycle`.
 - **Text field:** a bordered field, 32 px tall and at least 200 px wide, with a placeholder color that meets AA.
+- **Text editor:** the text field as tall as its text between the fewest and most lines (three to eight unless `.lineLimit` says otherwise), then scrolling; the line height is `--spar-line-height-body` and the vertical padding `--spar-space-2`.
+  Where the engine has `field-sizing: content` the stylesheet sizes it; elsewhere the renderer sets its height from the text (see "Text editors" in `docs/protocol.md`).
 - **Disabled controls:** secondary text on the control color; a disabled switch's track takes the control color too.
 - **Divider:** `--spar-color-divider`, a decorative color with no contrast pair.
 - **DisclosureGroup:** a quiet label row the width of what's beside it, with a chevron drawn in the text color that points along the line while collapsed and turns down while expanded, over `--spar-duration-fast`, so at once with reduced motion; the hover color behind it, and the focus ring.

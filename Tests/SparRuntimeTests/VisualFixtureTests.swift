@@ -203,6 +203,22 @@ private struct SlidersFixture: View {
     }
 }
 
+/// Text editors: empty, with a few lines, past the most lines, with a custom range, disabled.
+private struct TextEditorsFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            TextEditor("Empty notes", text: .constant(""))
+            TextEditor("Notes", text: .constant("First line\nSecond line\nThird line\nFourth line"))
+            TextEditor(
+                "Long", text: .constant((1...12).map { "Line \($0)" }.joined(separator: "\n")))
+            TextEditor("Short", text: .constant("One line")).lineLimit(1...2)
+            TextEditor("Locked", text: .constant("Read only")).disabled(true)
+        }
+        .padding()
+        .frame(width: 420, alignment: .leading)
+    }
+}
+
 /// Icons and labels beside text of each style, and in buttons.
 private struct LabelsFixture: View {
     var body: some View {
@@ -403,6 +419,7 @@ private struct ScrollNavigationFixture: View {
         case "toggles": TogglesFixture()
         case "inputs": InputsFixture()
         case "sliders": SlidersFixture()
+        case "texteditors": TextEditorsFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
         case "scroll", "scroll-grown": ScrollFixture()
@@ -413,7 +430,7 @@ private struct ScrollNavigationFixture: View {
     }
 
     @Test(arguments: [
-        "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "labels", "text", "scroll",
+        "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors", "labels", "text", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {

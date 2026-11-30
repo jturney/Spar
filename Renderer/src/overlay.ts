@@ -17,6 +17,7 @@ const NAMES: Record<string, string> = {
   "spar-button": "Button",
   "spar-toggle": "Toggle",
   "spar-textfield": "TextField",
+  "spar-texteditor": "TextEditor",
   "spar-spacer": "Spacer",
   "spar-divider": "Divider",
   "spar-padding": "padding",

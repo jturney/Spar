@@ -2774,6 +2774,86 @@ var Sliders = class {
   }
 };
 
+// src/texteditors.ts
+var EDITOR = "spar-texteditor";
+function supportsFieldSizing(document2) {
+  const css = document2.defaultView?.CSS;
+  return typeof css?.supports === "function" && css.supports("field-sizing", "content");
+}
+var TextEditors = class {
+  root;
+  native;
+  observer;
+  /** The width each observed editor had when it was last sized. */
+  widths = /* @__PURE__ */ new WeakMap();
+  listener = (event) => {
+    const target = event.target;
+    if (this.isEditor(target)) {
+      this.resize(target);
+    }
+  };
+  /**
+   * @param native Whether the engine sizes the editors itself; by default, whether it says it
+   *   supports `field-sizing: content`.
+   */
+  constructor(root, native) {
+    this.root = root;
+    this.native = native ?? supportsFieldSizing(root.ownerDocument);
+    if (!this.native) {
+      root.addEventListener("input", this.listener, true);
+    }
+  }
+  close() {
+    this.root.removeEventListener("input", this.listener, true);
+    this.observer?.disconnect();
+    this.observer = void 0;
+  }
+  /** Whether the module is the one sizing the editors. */
+  get sizesEditors() {
+    return !this.native;
+  }
+  isEditor(element) {
+    return element?.localName === "textarea" && element.classList.contains(EDITOR);
+  }
+  /**
+   * Sizes an editor after Swift set its value, and watches its width from now on. Anything
+   * that is not a textarea is ignored.
+   */
+  sync(element) {
+    if (this.native || element.localName !== "textarea") {
+      return;
+    }
+    if (this.observer === void 0) {
+      const Observer = this.root.ownerDocument.defaultView?.ResizeObserver;
+      if (Observer !== void 0) {
+        this.observer = new Observer((entries) => this.widthsChanged(entries));
+      }
+    }
+    this.observer?.observe(element);
+    if (this.isEditor(element)) {
+      this.resize(element);
+    }
+  }
+  widthsChanged(entries) {
+    for (const entry of entries) {
+      const target = entry.target;
+      const width = entry.target.clientWidth;
+      if (this.isEditor(target) && this.widths.get(target) !== width) {
+        this.resize(target);
+      }
+    }
+  }
+  /** Makes the editor as tall as its text; the stylesheet's limits clamp the result. */
+  resize(editor) {
+    const scroll = editor.scrollTop;
+    editor.style.height = "auto";
+    const borders = editor.offsetHeight - editor.clientHeight;
+    editor.style.height = `${editor.scrollHeight + borders}px`;
+    editor.scrollTop = scroll;
+    this.widths.set(editor, editor.clientWidth);
+  }
+};
+
 // src/tooltips.ts
 var TARGET = "[data-spar-help]";
 var DEFAULT_DELAY = 500;
@@ -3733,6 +3813,7 @@ var NAMES = {
   "spar-button": "Button",
   "spar-toggle": "Toggle",
   "spar-textfield": "TextField",
+  "spar-texteditor": "TextEditor",
   "spar-spacer": "Spacer",
   "spar-divider": "Divider",
   "spar-padding": "padding",
@@ -3996,6 +4077,8 @@ var Session = class {
   menus;
   /** Coalesces the reports of range inputs and tells Swift where an edit begins and ends. */
   sliders;
+  /** Grows a text editor with its text where the engine does not do it in CSS. */
+  textEditors;
   /** The shared tooltip that shows `.help`. */
   tooltips;
   /** Titles the texts a line limit cut with their full text. */
@@ -4014,6 +4097,7 @@ var Session = class {
     this.motion = new Motion({ send }, root);
     this.menus = new Menus(root, embedding === void 0);
     this.sliders = new Sliders(root);
+    this.textEditors = new TextEditors(root);
     this.tooltips = new Tooltips(root);
     this.clippedText = new ClippedText(this.document);
     this.clickListener = (event) => {
@@ -4053,6 +4137,7 @@ var Session = class {
     this.motion.close();
     this.menus.close();
     this.sliders.close();
+    this.textEditors.close();
     this.tooltips.close();
     this.clippedText.close();
     this.resizeObserver?.disconnect();
@@ -4440,6 +4525,7 @@ var Session = class {
           input.value = value;
         }
         this.sliders.sync(input);
+        this.textEditors.sync(input);
         return;
       }
       case "animate": {

@@ -23,7 +23,7 @@ func elementRendering(
     else { return nil }
     let focusable =
         view is any ButtonProtocol || view is Toggle || view is TextField
-        || isSliderControl(view)
+        || view is TextEditor || isSliderControl(view)
     if focusable, let focus {
         rendering.takesFocus = true
         rendering.description.wantsFocus = focus.wrappedValue
@@ -287,6 +287,10 @@ private func baseRendering(
                 }
             ],
             layout: .fixed(.horizontal))
+    }
+    if let editor = view as? TextEditor {
+        return textEditorRendering(
+            editor, extraClasses: extraClasses, disabledAttribute: disabledAttribute)
     }
     return nil
 }

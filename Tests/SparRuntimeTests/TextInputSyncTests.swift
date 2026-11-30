@@ -12,6 +12,15 @@ private struct Shouting: View {
     }
 }
 
+/// The same for a multiline editor.
+private struct ShoutingEditor: View {
+    @State private var text = ""
+
+    var body: some View {
+        TextEditor("Notes", text: Binding(get: { text }, set: { text = $0.uppercased() }))
+    }
+}
+
 /// A slider whose binding rounds to tenths, so Swift answers most reports with a value that
 /// differs from the page's, as `Shouting` does for text.
 private struct Tenths: View {
@@ -93,6 +102,28 @@ private struct Tenths: View {
             #expect(try value(host).lowercased() == typed, "seed \(seed)")
         }
         #expect(try value(host) == text.uppercased(), "Swift's answer to the last edit applies")
+    }
+
+    // MARK: Text editors
+
+    /// A multiline editor follows the same rule as a single-line field.
+    @Test func aLateAnswerToAnOlderEditorEditNeverOverwritesNewerInput() throws {
+        let host = HeadlessHost(delivery: .manual)
+        try host.mount(ShoutingEditor())
+        try host.deliverFrames()
+        let editor = try #require(host.find(kind: "textarea"))
+        let id = editor.id.rawValue
+
+        try host.type("a\n", into: editor)
+        try host.deliverEvents()
+        try host.type("a\nb", into: editor)
+        try host.deliverFrames()
+        #expect(host.lastOps == ["setInputValue \(id) \"A\n\" seq 1"], "Swift did answer late")
+        #expect(try #require(host.find(kind: "textarea")).inputValue == "a\nb")
+
+        try host.deliverEvents()
+        try host.deliverFrames()
+        #expect(try #require(host.find(kind: "textarea")).inputValue == "A\nB")
     }
 
     // MARK: Sliders

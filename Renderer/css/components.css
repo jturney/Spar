@@ -888,6 +888,32 @@
   outline-offset: calc(-1 * var(--spar-border-width));
 }
 
+/* Text editor: a text field of several lines. It grows with its text between the fewest and the
+   most lines the runtime sends, then scrolls. Where the engine has field-sizing the CSS does it
+   all; elsewhere the renderer sets the height from the text, and the limits below clamp it. */
+.spar-texteditor {
+  --spar-editor-padding: var(--spar-space-2);
+  display: block;
+  min-height: calc(
+    var(--spar-editor-min-lines, 3) * var(--spar-line-height-body) + 2 * var(--spar-editor-padding) +
+      2 * var(--spar-border-width)
+  );
+  max-height: calc(
+    var(--spar-editor-max-lines, 8) * var(--spar-line-height-body) + 2 * var(--spar-editor-padding) +
+      2 * var(--spar-border-width)
+  );
+  padding: var(--spar-editor-padding) var(--spar-control-padding);
+  overflow-y: auto;
+  line-height: var(--spar-line-height-body);
+  resize: none;
+}
+
+@supports (field-sizing: content) {
+  .spar-texteditor {
+    field-sizing: content;
+  }
+}
+
 /* Forms plugin fields: a label above the input, and the field's message below it. */
 spar-forms-number,
 spar-forms-date {

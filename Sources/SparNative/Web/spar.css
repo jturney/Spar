@@ -1082,6 +1082,21 @@
   border-color: var(--spar-color-focus-ring);
   outline-offset: calc(-1 * var(--spar-border-width));
 }
+.spar-texteditor {
+  --spar-editor-padding: var(--spar-space-2);
+  display: block;
+  min-height: calc(var(--spar-editor-min-lines, 3) * var(--spar-line-height-body) + 2 * var(--spar-editor-padding) + 2 * var(--spar-border-width));
+  max-height: calc(var(--spar-editor-max-lines, 8) * var(--spar-line-height-body) + 2 * var(--spar-editor-padding) + 2 * var(--spar-border-width));
+  padding: var(--spar-editor-padding) var(--spar-control-padding);
+  overflow-y: auto;
+  line-height: var(--spar-line-height-body);
+  resize: none;
+}
+@supports (field-sizing: content) {
+  .spar-texteditor {
+    field-sizing: content;
+  }
+}
 spar-forms-number,
 spar-forms-date {
   display: flex;

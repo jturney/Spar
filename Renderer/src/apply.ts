@@ -10,6 +10,7 @@ import { type Op, ProtocolError, type Value } from "./protocol.ts";
 import { ClippedText } from "./clipped-text.ts";
 import { Menus } from "./menus.ts";
 import { Sliders } from "./sliders.ts";
+import { TextEditors } from "./texteditors.ts";
 import { Tooltips } from "./tooltips.ts";
 import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
 import { Motion } from "./motion.ts";
@@ -188,6 +189,8 @@ export class Session {
   private readonly menus: Menus;
   /** Coalesces the reports of range inputs and tells Swift where an edit begins and ends. */
   private readonly sliders: Sliders;
+  /** Grows a text editor with its text where the engine does not do it in CSS. */
+  private readonly textEditors: TextEditors;
   /** The shared tooltip that shows `.help`. */
   private readonly tooltips: Tooltips;
   /** Titles the texts a line limit cut with their full text. */
@@ -214,6 +217,7 @@ export class Session {
     this.motion = new Motion({ send }, root);
     this.menus = new Menus(root, embedding === undefined);
     this.sliders = new Sliders(root);
+    this.textEditors = new TextEditors(root);
     this.tooltips = new Tooltips(root);
     this.clippedText = new ClippedText(this.document);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
@@ -258,6 +262,7 @@ export class Session {
     this.motion.close();
     this.menus.close();
     this.sliders.close();
+    this.textEditors.close();
     this.tooltips.close();
     this.clippedText.close();
     this.resizeObserver?.disconnect();
@@ -680,6 +685,7 @@ export class Session {
           input.value = value;
         }
         this.sliders.sync(input);
+        this.textEditors.sync(input);
         return;
       }
       case "animate": {

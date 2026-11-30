@@ -253,6 +253,11 @@ Swift also sets the same text as `aria-description` on that element, unless an a
   Swift never sets it, so a late frame cannot pull the filled part of the track from the thumb.
 - A slider that leaves the page during a drag sends no `end`.
 
+**Text editors.** A `textarea` with the class `spar-texteditor` grows with its text between a minimum and a maximum height that its CSS takes from `--spar-editor-min-lines` and `--spar-editor-max-lines`, then scrolls.
+Where `CSS.supports("field-sizing", "content")` is true, the stylesheet does it and the renderer does nothing.
+Otherwise the renderer sets the element's height from its `scrollHeight` after each `input`, after each `setInputValue` for it, and when its width changes, and the minimum and maximum clamp the result.
+This is renderer behavior with no wire change: a renderer without it shows an editor of its minimum height that scrolls.
+
 **History.** `pushHistory(url, index)` and `replaceHistory(url, index)` take a string and an integer (`invalidValue` otherwise).
 They call `history.pushState` and `history.replaceState` with the URL and the state `{ spar: index }`.
 A `popstate` listener on the root is attached to the window, and forwards the state's index in `value`, so Swift restores its own record of that entry rather than reading the URL.
