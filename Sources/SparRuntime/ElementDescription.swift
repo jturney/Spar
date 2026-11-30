@@ -17,6 +17,10 @@ struct ElementDescription: Equatable {
     /// Whether a ``FocusState`` wants this control focused. Not sent as such: the runtime calls
     /// `focus` or `blur` when it changes.
     var wantsFocus = false
+    /// Whether the control's value is Swift's to correct after every edit, so the element is
+    /// rendered again after one: the binding may hold a different value from the one the page
+    /// reported, which no state change would otherwise say.
+    var correctsEdits = false
 }
 
 /// What a handler does with an event.
@@ -79,6 +83,19 @@ struct ElementRendering {
     var shortcut: KeyboardShortcut?
     /// Problems the element's view has, which the graph reports once each.
     var warnings: [String] = []
+    /// Where the attributes of built-in modifiers above this element go.
+    var attributeTarget = AttributeTarget.element
+}
+
+/// Where the attributes a built-in modifier sets, such as a label or a spoken value, land when
+/// the first element below it is a wrapper around the control they describe.
+enum AttributeTarget {
+    /// On the element itself.
+    case element
+    /// On the element's content instead: the next element down that takes them.
+    case content
+    /// Nowhere: the element only decorates the control.
+    case none
 }
 
 /// The rendering with the `data-spar-transition` a `.transition` above it sets, if any.

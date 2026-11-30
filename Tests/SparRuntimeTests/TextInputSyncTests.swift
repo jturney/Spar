@@ -12,6 +12,18 @@ private struct Shouting: View {
     }
 }
 
+/// A slider whose binding rounds to tenths, so Swift answers most reports with a value that
+/// differs from the page's, as `Shouting` does for text.
+private struct Tenths: View {
+    @State private var value = 0.0
+
+    var body: some View {
+        Slider(
+            "Level", value: Binding(get: { value }, set: { value = ($0 * 10).rounded() / 10 }),
+            in: 0...1)
+    }
+}
+
 @MainActor
 @Suite struct TextInputSyncTests {
     private func field(_ host: HeadlessHost) throws -> HeadlessNode {
@@ -81,5 +93,61 @@ private struct Shouting: View {
             #expect(try value(host).lowercased() == typed, "seed \(seed)")
         }
         #expect(try value(host) == text.uppercased(), "Swift's answer to the last edit applies")
+    }
+
+    // MARK: Sliders
+
+    /// The same rule holds for a slider's reports: an answer to an older one never moves the
+    /// thumb back from where the user has taken it.
+    @Test func aLateAnswerToAnOlderSliderReportNeverMovesTheThumbBack() throws {
+        let host = HeadlessHost(delivery: .manual)
+        try host.mount(Tenths())
+        try host.deliverFrames()
+        let slider = try field(host)
+        let id = slider.id.rawValue
+
+        try host.type("0.34", into: slider)
+        try host.deliverEvents()
+        try host.type("0.52", into: slider)
+        try host.deliverFrames()
+        #expect(host.lastOps == ["setInputValue \(id) \"0.3\" seq 1"], "Swift did answer late")
+        #expect(try value(host) == "0.52", "the newer position survives")
+
+        try host.deliverEvents()
+        try host.deliverFrames()
+        #expect(host.lastOps == ["setInputValue \(id) \"0.5\" seq 2"])
+        #expect(try value(host) == "0.5")
+    }
+
+    /// Random interleavings of dragging and of the two directions of delivery: the thumb is
+    /// always where the user last put it, or where Swift's answer to that report puts it.
+    @Test(arguments: 0..<100)
+    func noScheduleMovesASliderBackFromTheUsersPosition(_ seed: Int) throws {
+        var random = SplitMix64(seed: UInt64(seed))
+        let host = HeadlessHost(delivery: .manual)
+        try host.mount(Tenths())
+        try host.deliverFrames()
+        func text(_ value: Double) -> String {
+            value.rounded() == value ? String(Int(value)) : String(value)
+        }
+        var latest = 0.0
+        var reports = 0
+        while reports < 40 || host.hasEventsInFlight || host.hasFramesInFlight {
+            switch random.next() % 3 {
+            case 0 where reports < 40:
+                reports += 1
+                latest = Double(random.next() % 1001) / 1000
+                try host.type(text(latest), into: field(host))
+            case 1:
+                try host.deliverEvents()
+            default:
+                try host.deliverFrames()
+            }
+            let shown = try value(host)
+            #expect(
+                shown == text(latest) || shown == text((latest * 10).rounded() / 10),
+                "seed \(seed): \(shown) is neither \(latest) nor its rounding")
+        }
+        #expect(try value(host) == text((latest * 10).rounded() / 10))
     }
 }

@@ -15,7 +15,7 @@ Zero, unitless numbers and percentages are allowed.
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
 | Elevation | `--spar-shadow-1`, `--spar-shadow-2`, and `--spar-shadow-3` for dialogs |
-| Controls | control height (`--spar-control-height-small`, `-regular`, `-large`) and padding, field width, switch and checkbox size, the progress thickness, circle size and cycle, focus ring width and offset, `--spar-table-row-height`, `--spar-devtools-width`, and `--spar-chart-line-width`, `--spar-chart-point-radius`, `--spar-chart-proportion-thickness` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
+| Controls | control height (`--spar-control-height-small`, `-regular`, `-large`) and padding, field width, switch and checkbox size, the slider track height and thumb size, the progress thickness, circle size and cycle, focus ring width and offset, `--spar-table-row-height`, `--spar-devtools-width`, and `--spar-chart-line-width`, `--spar-chart-point-radius`, `--spar-chart-proportion-thickness` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
 | Icons | `--spar-icon-size-caption`, `-body`, `-headline`, `-title` and `-large-title`, which the text style classes copy into `--spar-icon-size`, and `--spar-icon-stroke`, the line weight in pixels, the same at every size |
 | Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-sheet-width` and `--spar-alert-width`; `--spar-popover-offset`, the gap between a floating element and what it points at, and `--spar-tooltip-max-width` |
 | Motion | `--spar-duration-fast` and `--spar-easing-standard`, and the spring of `Animation.default`, `--spar-motion-spring-duration` and `--spar-motion-spring-bounce` (`docs/motion.md`); `--spar-tooltip-delay`, how long a tooltip waits (the renderer reads it); durations are 0 when the OS asks for reduced motion |
@@ -84,6 +84,10 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
   The focus ring is on the box, and a disabled checkbox keeps the control color with a secondary-text check mark.
 - **Control size:** `.controlSize(.small)` and `.large` set the control height to 24 px and 40 px and the padding to the small and large steps; small also uses the caption size.
   Switch and checkbox sizes, and progress sizes, do not follow it.
+- **Slider:** a 4 px track in the switch-off color, filled up to the middle of the thumb with the switch-on color, and a 16 px thumb in the field color with a field border and the first shadow; the ring is on the thumb.
+  The filled part comes from `--spar-slider-fill`, which the renderer keeps in step with the value; nothing about it is animated.
+  `--spar-slider-track-height` and `--spar-slider-thumb-size` are the tokens, and the track and thumb do not follow the control size, only the element's height does.
+  A disabled slider takes the control color for both parts of the track and the thumb.
 - **Stepper:** a joined pair of buttons, square at the control height, on the control color with a field-border divider; a button at its bound takes secondary text and no hover.
 - **Progress:** a bar whose track is the control color with a field-colored border, so the remaining length meets 3:1 on the background, filled with the switch-on color; or a ring of the same colors.
   Both use `--spar-progress-thickness` and the ring `--spar-progress-circle-size`; the indeterminate cycle is `--spar-progress-cycle`.
@@ -111,6 +115,8 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
 
 ## Screenshots
+
+`Renderer/browser/sliders.spec.ts` renders `sliders.bin`, sliders in light and dark in Chromium and WebKit, with keyboard focus on one, checks the fill, the heights, keyboard stepping and the order of editing events, and drags a real slider with and without answers from a page that plays a slow Swift.
 
 `Renderer/browser/inputs.spec.ts` renders `inputs.bin`, toggle styles, control sizes, steppers and progress views, in light and dark in Chromium and WebKit, with keyboard focus on a checkbox and a stepper button, and a reduced-motion run that checks the bar's stripe and the ring's arc.
 

@@ -225,7 +225,9 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 - navigation and new windows outside the app are blocked;
 - the page runs under the policy: `eval`, network requests and path escapes fail.
 
-Removing the renderer's `seq` rule fails the typing test every time, so this is where the rule is guarded against real latency.
+- a slider dragged over real IPC, with the host delaying each answer, is never pulled from where the user held it, and `onEditingChanged` hears one begin and one end.
+
+Removing the renderer's `seq` rule fails the typing test every time, and removing the rule that drops `setInputValue` while a slider report is held fails the slider test, so this is where the rules are guarded against real latency.
 
 `Tests/SparHostGTKTests` drives WebKitGTK in GTK windows under a virtual display in CI, each suite in a step of its own with a time limit, and a GLib critical fails the test:
 

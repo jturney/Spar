@@ -90,6 +90,8 @@ Some kinds carry more fields:
 | `popstate` | `value`: the index Swift gave the history entry now shown, as a string, or empty for an entry Swift didn't make. |
 | any other | `value` when the event is a `CustomEvent` whose `detail` is a string, such as an extension slot's events and a plugin element's own; otherwise none |
 
+For an `input[type=range]` (a slider), `input` reports are coalesced, and the renderer dispatches `spar-editing` events; see "Sliders" under Renderer semantics.
+
 `hello` also carries `location`: the page's location fragment when it loaded (`#/...`), or empty, so Swift can start on a deep link.
 
 ### Extension instance sessions
@@ -233,6 +235,23 @@ Swift also sets the same text as `aria-description` on that element, unless an a
   It hides 150ms after the pointer leaves both the element and the tooltip, at once when the element loses focus, on a press, on any scroll, and on Escape.
   Escape hides it only when it shows, and then ends there: the key goes no further and the focus does not move, so a dialog under it stays open.
 - A change to the attribute while the tooltip shows changes its text; removing the attribute or the element hides it.
+
+**Sliders.** The renderer looks after every `input` element whose `type` is `range`: the page owns the thumb, and the renderer decides what Swift hears of it.
+
+- Coalescing: an `input` event on a range input is not reported at once.
+  The element's latest value is held and one `input` report goes out per animation frame, and not more often than every 16 ms for an element, so a 240 Hz display sends at most about 63 a second.
+  The report is built when it is sent, so it carries the element's value and `seq` of that moment.
+  `seq` still counts reports, so a coalesced stream stays consistent.
+  A page that gets no frames (a window nobody can see) sends a held report after 100 ms at most.
+- Flushing: a held report is sent at once before a `change` event is handled, before an editing end, when the element loses focus, and when the page becomes hidden.
+- `setInputValue` for a node with a held report is dropped, whatever its `seq`: the answer to the last report carries a `seq` equal to the count, and would overwrite the user's newer position.
+- Editing: the renderer dispatches `CustomEvent("spar-editing", { detail })` on the range input, with `detail` `begin` or `end`, which a `spar-editing` listener forwards like any other custom event, as `value`.
+  Begin comes on a primary-button `pointerdown`, on the first `keydown` of ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Home, End, PageUp or PageDown with no Alt, Ctrl or Meta, or, failing both, before the first report of a change that neither started (an assistive technology's).
+  End comes after the held report is flushed, once for each begin: for a pointer session on `pointerup`, `pointercancel`, `lostpointercapture`, `change` or loss of focus; for a key session on `keyup` or loss of focus, so holding a key down stays one session; for any other on `change` or loss of focus.
+  A press and release with no movement fires no `change`, which is why the pointer ends the session.
+- Fill: the renderer sets `--spar-slider-fill` on the element, a number from 0 to 100 for the value's place between its `min` and `max`, on every `input` and after any `setInputValue`, or `min`, `max`, `step`, `type` or value property set on it.
+  Swift never sets it, so a late frame cannot pull the filled part of the track from the thumb.
+- A slider that leaves the page during a drag sends no `end`.
 
 **History.** `pushHistory(url, index)` and `replaceHistory(url, index)` take a string and an integer (`invalidValue` otherwise).
 They call `history.pushState` and `history.replaceState` with the URL and the state `{ spar: index }`.
@@ -414,6 +433,7 @@ v2 stays open through phase 2, collecting that phase's additions, and is frozen 
 **v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`), and the file calls on an app's root.
 It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.
 
-**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above).
+**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), and sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above).
+A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; a v4 renderer says it has it by speaking v4.
 It only adds to v3, so a v4 renderer reads v2 and v3 frames too, and says `"protocol":[2,4]` in its `hello`: an extension built for v2 or v3 still runs in a v4 app, and a v4 runtime accepts any `hello` whose range includes 4.
 Frames are written as v4 and the ops and values are unchanged; a renderer that speaks only v3 refuses them by their version byte.

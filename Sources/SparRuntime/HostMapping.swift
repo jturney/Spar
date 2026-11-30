@@ -8,7 +8,8 @@ import SparProtocol
 func elementRendering(
     for view: any View, extraClasses: [String], isDisabled: Bool = false,
     focus: Binding<Bool>? = nil, shortcut: KeyboardShortcut? = nil,
-    platform: RendererPlatform = .apple, controlStyles: ControlStyles = ControlStyles()
+    platform: RendererPlatform = .apple, controlStyles: ControlStyles = ControlStyles(),
+    warn: @escaping @MainActor (String) -> Void = { _ in }
 ) -> ElementRendering? {
     if let menu = menuRendering(
         for: view, extraClasses: extraClasses, isDisabled: isDisabled, platform: platform)
@@ -18,9 +19,11 @@ func elementRendering(
     guard
         var rendering = baseRendering(
             for: view, extraClasses: extraClasses, isDisabled: isDisabled,
-            controlStyles: controlStyles)
+            controlStyles: controlStyles, warn: warn)
     else { return nil }
-    let focusable = view is any ButtonProtocol || view is Toggle || view is TextField
+    let focusable =
+        view is any ButtonProtocol || view is Toggle || view is TextField
+        || isSliderControl(view)
     if focusable, let focus {
         rendering.takesFocus = true
         rendering.description.wantsFocus = focus.wrappedValue
@@ -37,7 +40,8 @@ func elementRendering(
 @MainActor
 private func baseRendering(
     for view: any View, extraClasses: [String], isDisabled: Bool,
-    controlStyles: ControlStyles = ControlStyles()
+    controlStyles: ControlStyles = ControlStyles(),
+    warn: @escaping @MainActor (String) -> Void = { _ in }
 ) -> ElementRendering? {
     let disabledAttribute: [String: PatchBatchBuilder.Value] =
         isDisabled ? ["disabled": .bool(true)] : [:]
@@ -254,6 +258,14 @@ private func baseRendering(
     }
     if let part = view as? ProgressPart {
         return progressPartRendering(part)
+    }
+    if let slider = view as? any SliderProtocol {
+        return sliderRendering(
+            slider, extraClasses: extraClasses, disabledAttribute: disabledAttribute, warn: warn)
+    }
+    if let part = view as? SliderPart {
+        return sliderPartRendering(
+            part, disabledAttribute: disabledAttribute, warn: warn)
     }
     if let field = view as? TextField {
         let text = field.text
@@ -610,6 +622,15 @@ private func isFocusable(_ description: ElementDescription) -> Bool {
     return false
 }
 
+/// The role an element has with no `role` attribute, for the elements whose role a value
+/// modifier needs to know.
+private func implicitRole(of description: ElementDescription) -> String? {
+    if description.kind == "input", case .string("range")? = description.attributes["type"] {
+        return "slider"
+    }
+    return nil
+}
+
 /// The role the label modifier adds to an element, for taking it off again.
 func addedLabelRole(for description: ElementDescription) -> String? {
     labelRole(for: description)
@@ -651,7 +672,7 @@ func applyingModifierEffects(
             if case .string(let text)? = rendering.description.attributes["role"] {
                 role = text
             } else {
-                role = nil
+                role = implicitRole(of: rendering.description)
             }
             let isFocusableSeparator =
                 role == "separator" && isFocusable(rendering.description)

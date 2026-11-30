@@ -19,6 +19,8 @@ export class FakeEvent {
 }
 
 export class FakeNode {
+  /** 1 for an element and 3 for text, as in the DOM. */
+  readonly nodeType: number = 1;
   parentNode: FakeElement | null = null;
   readonly ownerDocument: FakeDocument;
   private readonly listeners = new Map<string, Set<Listener>>();
@@ -64,6 +66,7 @@ export class FakeNode {
 }
 
 export class FakeText extends FakeNode {
+  override readonly nodeType = 3;
   data: string;
   constructor(ownerDocument: FakeDocument, data: string) {
     super(ownerDocument);
@@ -287,6 +290,27 @@ export class FakeWindow {
   position = 0;
   readonly location = { hash: "", origin: "https://spar.test" };
   private readonly listeners = new Map<string, Set<Listener>>();
+  /** Frame callbacks that wait for a test to run them. */
+  readonly frames = new Map<number, () => void>();
+  private nextFrame = 1;
+
+  requestAnimationFrame(callback: () => void): number {
+    this.frames.set(this.nextFrame, callback);
+    return this.nextFrame++;
+  }
+
+  cancelAnimationFrame(handle: number): void {
+    this.frames.delete(handle);
+  }
+
+  /** Runs the callbacks asked for so far, as one frame does. */
+  runFrame(): void {
+    const callbacks = [...this.frames.values()];
+    this.frames.clear();
+    for (const callback of callbacks) {
+      callback();
+    }
+  }
 
   readonly history = {
     pushState: (state: unknown, _title: string, url: string) => {
@@ -337,6 +361,7 @@ export class FakeDocument {
   readonly defaultView = new FakeWindow();
   readonly baseURI = "https://spar.test/app/";
   title = "";
+  visibilityState = "visible";
   readonly body = null;
   activeElement: FakeElement | null = null;
   private readonly listeners = new Map<string, Set<Listener>>();

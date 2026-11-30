@@ -76,6 +76,46 @@
             #expect(send(4, at: start + .seconds(60)) == [true, true, true, false])
         }
 
+        /// A slider's renderer reports an element at most once every 16 ms (`MIN_REPORT_INTERVAL`
+        /// in `Renderer/src/sliders.ts`), so a drag sends about 63 messages a second however
+        /// fast the display or the pointer is. Without that, a 240 Hz display alone would send
+        /// more than the default rate allows.
+        @Test func aCoalescedSliderDragStaysUnderTheDefaultRate() {
+            let limits = SparServer.Limits()
+            let start = NIODeadline.uptimeNanoseconds(1_000_000_000)
+            /// The messages of drags of `seconds`, with `sliders` of them at once, each a begin,
+            /// a report every `interval` and an end; whether every one was allowed.
+            func allowed(
+                seconds: Int, sliders: Int, interval: Duration
+            ) -> Bool {
+                var rate = MessageRate(
+                    perSecond: limits.messagesPerSecond, burst: limits.messageBurst)
+                var times: [Duration] = []
+                for _ in 0..<sliders {
+                    times.append(.zero)
+                    var time = interval
+                    while time < .seconds(seconds) {
+                        times.append(time)
+                        time += interval
+                    }
+                    times.append(.seconds(seconds))
+                }
+                return times.sorted().allSatisfy { time in
+                    let parts = time.components
+                    let nanoseconds =
+                        parts.seconds * 1_000_000_000 + parts.attoseconds / 1_000_000_000
+                    return rate.take(at: start + .nanoseconds(nanoseconds))
+                }
+            }
+            // The floor: one report every 16 ms for half a minute, and three sliders at once.
+            #expect(allowed(seconds: 30, sliders: 1, interval: .milliseconds(16)))
+            #expect(allowed(seconds: 30, sliders: 3, interval: .milliseconds(16)))
+            // Reports at the rate of a 240 Hz display, which the floor prevents, would not be.
+            #expect(!allowed(seconds: 30, sliders: 1, interval: .nanoseconds(4_166_667)))
+            // And the headroom is real: the floor's rate is under a third of the limit.
+            #expect(Double(limits.messagesPerSecond) > 3 * (1000.0 / 16.0))
+        }
+
         @Test func anExtensionsFolderIsAbsolute() {
             let relative = ServerExtensions(
                 folder: URL(fileURLWithPath: "../extensions", isDirectory: true), publicKey: "")

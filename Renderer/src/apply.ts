@@ -9,6 +9,7 @@ import { eventMessage, type InputState } from "./events.ts";
 import { type Op, ProtocolError, type Value } from "./protocol.ts";
 import { ClippedText } from "./clipped-text.ts";
 import { Menus } from "./menus.ts";
+import { Sliders } from "./sliders.ts";
 import { Tooltips } from "./tooltips.ts";
 import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
 import { Motion } from "./motion.ts";
@@ -31,6 +32,8 @@ const METHODS = new Set([
   "focus", "blur", "scrollIntoView", "select", "pushHistory", "replaceHistory", "showModal", "close",
 ]);
 /** The controls that take the focus, for finding the one a click was on. */
+/** The properties that change where a range input's thumb is, and so how much of its track is filled. */
+const SLIDER_PROPS = new Set(["type", "min", "max", "step", ".value"]);
 const FOCUSABLE = "button, input, textarea, select, a[href], [tabindex]";
 /** Methods only a `dialog` takes. */
 const DIALOG_METHODS = new Set(["showModal", "close"]);
@@ -183,6 +186,8 @@ export class Session {
   private readonly motion: Motion;
   /** The menus in this session's root, which the renderer opens and moves through itself. */
   private readonly menus: Menus;
+  /** Coalesces the reports of range inputs and tells Swift where an edit begins and ends. */
+  private readonly sliders: Sliders;
   /** The shared tooltip that shows `.help`. */
   private readonly tooltips: Tooltips;
   /** Titles the texts a line limit cut with their full text. */
@@ -208,6 +213,7 @@ export class Session {
     this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
     this.motion = new Motion({ send }, root);
     this.menus = new Menus(root, embedding === undefined);
+    this.sliders = new Sliders(root);
     this.tooltips = new Tooltips(root);
     this.clippedText = new ClippedText(this.document);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
@@ -251,6 +257,7 @@ export class Session {
     this.document.removeEventListener("click", this.clickListener, true);
     this.motion.close();
     this.menus.close();
+    this.sliders.close();
     this.tooltips.close();
     this.clippedText.close();
     this.resizeObserver?.disconnect();
@@ -566,7 +573,16 @@ export class Session {
           node.listeners.set(kind, { handler, listener, target });
           return;
         }
-        const listener = (event: Event) => this.send(eventMessage(handler, kind, event, element, node));
+        const listener = (event: Event) => {
+          const message = () => this.send(eventMessage(handler, kind, event, element, node));
+          if (kind === "input" && this.sliders.isRange(element)) {
+            // A slider's reports are held and sent once a frame; the message is built when it
+            // goes, from the element's value then.
+            this.sliders.report(element, message);
+          } else {
+            message();
+          }
+        };
         node.dom.addEventListener(kind, listener);
         node.listeners.set(kind, { handler, listener, target: node.dom });
         return;
@@ -654,11 +670,16 @@ export class Session {
         const node = this.node(op.node);
         const input = node.dom as HTMLInputElement;
         const value = this.string(op.value);
+        // A slider with a report held has a newer position than any answer can know of.
+        if (this.sliders.holds(input)) {
+          return;
+        }
         // Apply only if Swift has seen the latest user edit; assign only on change, so the
         // cursor stays put when the value already matches.
         if (op.seq >= node.reportedSeq && input.value !== value) {
           input.value = value;
         }
+        this.sliders.sync(input);
         return;
       }
       case "animate": {
@@ -706,6 +727,9 @@ export class Session {
         const reason = error instanceof Error ? error.message : String(error);
         return new ProtocolError("invalidValue", offset, `assigning property ${name} failed (${reason})`);
       }
+      if (SLIDER_PROPS.has(key)) {
+        this.sliders.sync(element);
+      }
       return;
     }
     if (element === this.nodes.get(ROOT_NODE)?.dom) {
@@ -715,6 +739,9 @@ export class Session {
       element.removeAttribute(key);
     } else {
       element.setAttribute(key, value === true ? "" : String(value));
+    }
+    if (SLIDER_PROPS.has(key)) {
+      this.sliders.sync(element);
     }
     // The rest is for an app's root, which owns the page.
     if (element !== this.nodes.get(ROOT_NODE)?.dom || this.isEmbedded) {

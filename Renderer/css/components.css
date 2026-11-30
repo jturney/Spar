@@ -611,6 +611,126 @@
   cursor: default;
 }
 
+/* Slider: a range input, drawn here. The renderer keeps --spar-slider-fill, a number from 0 to 100,
+   in step with the thumb, so the filled part of the track never lags behind it, and the fill ends
+   under the middle of the thumb. There is no transition on either, so none to turn off under
+   reduced motion. */
+.spar-slider {
+  --spar-slider-fill-end: calc(
+    var(--spar-slider-thumb-size) / 2 + (100% - var(--spar-slider-thumb-size)) * var(--spar-slider-fill, 0) / 100
+  );
+  --spar-slider-on: var(--spar-color-switch-on);
+  --spar-slider-off: var(--spar-color-switch-off);
+  appearance: none;
+  box-sizing: border-box;
+  min-width: var(--spar-field-min-width);
+  min-height: var(--spar-control-height);
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.spar-slider::-webkit-slider-runnable-track {
+  box-sizing: border-box;
+  height: var(--spar-slider-track-height);
+  border-radius: var(--spar-radius-full);
+  background: linear-gradient(
+    to right,
+    var(--spar-slider-on) var(--spar-slider-fill-end),
+    var(--spar-slider-off) var(--spar-slider-fill-end)
+  );
+}
+
+.spar-slider:dir(rtl)::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to left,
+    var(--spar-slider-on) var(--spar-slider-fill-end),
+    var(--spar-slider-off) var(--spar-slider-fill-end)
+  );
+}
+
+.spar-slider::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: var(--spar-slider-thumb-size);
+  height: var(--spar-slider-thumb-size);
+  margin-top: calc((var(--spar-slider-track-height) - var(--spar-slider-thumb-size)) / 2);
+  border: var(--spar-border-width) solid var(--spar-color-border-field);
+  border-radius: var(--spar-radius-full);
+  background-color: var(--spar-color-field);
+  box-shadow: var(--spar-shadow-1);
+}
+
+.spar-slider::-moz-range-track {
+  box-sizing: border-box;
+  height: var(--spar-slider-track-height);
+  border-radius: var(--spar-radius-full);
+  background-color: var(--spar-slider-off);
+}
+
+.spar-slider::-moz-range-progress {
+  height: var(--spar-slider-track-height);
+  border-radius: var(--spar-radius-full);
+  background-color: var(--spar-slider-on);
+}
+
+.spar-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--spar-slider-thumb-size);
+  height: var(--spar-slider-thumb-size);
+  border: var(--spar-border-width) solid var(--spar-color-border-field);
+  border-radius: var(--spar-radius-full);
+  background-color: var(--spar-color-field);
+  box-shadow: var(--spar-shadow-1);
+}
+
+/* The ring is on the thumb, the part that has the focus. */
+.spar-slider:focus-visible {
+  outline: none;
+}
+
+.spar-slider:focus-visible::-webkit-slider-thumb {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-offset);
+}
+
+.spar-slider:focus-visible::-moz-range-thumb {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-offset);
+}
+
+.spar-slider:disabled {
+  --spar-slider-on: var(--spar-color-control);
+  --spar-slider-off: var(--spar-color-control);
+}
+
+.spar-slider:disabled::-webkit-slider-thumb {
+  background-color: var(--spar-color-control);
+}
+
+.spar-slider:disabled::-moz-range-thumb {
+  background-color: var(--spar-color-control);
+}
+
+/* A slider with a label at one or both ends. */
+.spar-slider-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spar-space-3);
+  box-sizing: border-box;
+  min-height: var(--spar-control-height);
+}
+
+.spar-slider-row > .spar-slider {
+  flex: 1 1 0;
+}
+
+.spar-slider-min,
+.spar-slider-max {
+  flex: none;
+}
+
 /* Progress: a bar or a ring, drawn from the value the runtime sends as --spar-progress, a
    percentage without its unit. */
 .spar-progress {

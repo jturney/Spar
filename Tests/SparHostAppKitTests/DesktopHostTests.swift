@@ -29,6 +29,23 @@
         }
     }
 
+    /// A slider whose binding rounds to tenths, so Swift answers most reports with a value that
+    /// differs from the page's, and that tells how a drag began and ended.
+    private struct Tenths: View {
+        @State private var value = 0.0
+        @State private var editing: [String] = []
+
+        var body: some View {
+            VStack {
+                Slider(
+                    "Level",
+                    value: Binding(get: { value }, set: { value = ($0 * 10).rounded() / 10 }),
+                    in: 0...1, onEditingChanged: { editing.append($0 ? "begin" : "end") })
+                Text("level \(value) editing \(editing.joined(separator: ","))")
+            }
+        }
+    }
+
     private struct Keyboard: View {
         @State private var marks = 0
         @FocusState private var searching: Bool
@@ -316,6 +333,49 @@
             #expect(state?.first as? String == expected)
             #expect(
                 state?.dropFirst().compactMap { $0 as? Int } == [expected.count, expected.count])
+        }
+
+        @Test func aSliderDragOverRealIPCNeverLosesItsPlace() async throws {
+            let host = DesktopHost { Tenths() }
+            // Each answer to the renderer's fetch for frames waits, so Swift's answers to earlier
+            // reports arrive while the user is still dragging.
+            host.frameDelay = .milliseconds(8)
+            host.load()
+            try await waitFor(host, "document.querySelector('input[type=range]') !== null")
+            // Moves the thumb every 3 ms, as the DOM would: the value changes, then `input`.
+            let backwards =
+                try await run(
+                    host,
+                    """
+                    const slider = document.querySelector('input[type=range]');
+                    const backwards = [];
+                    const yieldToEvents = () => new Promise((resolve) => {
+                      const channel = new MessageChannel();
+                      channel.port1.onmessage = resolve;
+                      channel.port2.postMessage(0);
+                    });
+                    slider.focus();
+                    slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+                    for (let step = 1; step <= 100; step++) {
+                      // Whatever Swift answered meanwhile, the thumb is where the user left it.
+                      if (step > 1 && slider.value !== String((step - 1) / 100)) {
+                        backwards.push(slider.value);
+                      }
+                      slider.value = String(step / 100);
+                      slider.dispatchEvent(new Event('input', { bubbles: true }));
+                      const next = performance.now() + 3;
+                      while (performance.now() < next) await yieldToEvents();
+                    }
+                    document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+                    return backwards;
+                    """) as? [String]
+            #expect(backwards == [], "an answer pulled the thumb from where the user held it")
+            try await waitFor(
+                host,
+                "document.getElementById('app').innerText.includes('level 1.0 editing begin,end')")
+            let value = try await run(
+                host, "return document.querySelector('input[type=range]').value;")
+            #expect(value as? String == "1")
         }
 
         @Test func shortcutsAndFocusWorkInTheDesktopPage() async throws {

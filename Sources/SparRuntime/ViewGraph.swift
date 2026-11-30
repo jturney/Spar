@@ -362,6 +362,11 @@ final class ViewGraph: DependencyReader {
             nodes[target.node.raw] = node
         }
         action(event)
+        if event.kind == "input", element.description.correctsEdits,
+            let ref = ref(to: target.node)
+        {
+            invalidate(ref)
+        }
     }
 
     /// Re-renders every dirty node, parents first. Nodes invalidated by a body during the pass
@@ -593,7 +598,8 @@ final class ViewGraph: DependencyReader {
     /// An element's shape, with the styles and attributes from the modifiers above it.
     private func elementShape(_ rendering: ElementRendering, in context: Context) -> Shape {
         let applied = applyingModifierEffects(
-            to: rendering, styles: context.styles, attributes: context.attributes)
+            to: rendering, styles: context.styles,
+            attributes: rendering.attributeTarget == .element ? context.attributes : [:])
         for warning in applied.warnings where warnedRenderings.insert(warning).inserted {
             warn(warning)
         }
@@ -620,7 +626,11 @@ final class ViewGraph: DependencyReader {
         if let rendering = elementRendering(
             for: view, extraClasses: classes, isDisabled: context.isDisabled,
             focus: context.focus, shortcut: context.shortcut, platform: platform,
-            controlStyles: context.controlStyles)
+            controlStyles: context.controlStyles,
+            warn: { [weak self] message in
+                guard let self, warnedRenderings.insert(message).inserted else { return }
+                warn(message)
+            })
         {
             for warning in rendering.warnings where warnedRenderings.insert(warning).inserted {
                 warn(warning)
@@ -1301,7 +1311,7 @@ final class ViewGraph: DependencyReader {
         inner.hostParent = host
         inner.classes = []
         inner.styles = [:]
-        inner.attributes = [:]
+        inner.attributes = rendering.attributeTarget == .content ? context.attributes : [:]
         inner.transition = nil
         if rendering.takesFocus {
             inner.focus = nil

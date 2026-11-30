@@ -174,6 +174,35 @@ private struct InputsFixture: View {
     }
 }
 
+/// Sliders at both ends and in the middle, continuous and stepped, with and without labels,
+/// disabled and at each control size.
+private struct SlidersFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Slider").font(.headline)
+            Slider("Empty", value: .constant(0), in: 0...100)
+            Slider("Volume", value: .constant(40), in: 0...100)
+            Slider("Full", value: .constant(100), in: 0...100)
+            Slider("Level", value: .constant(0.25), in: 0...1)
+            Slider("Price", value: .constant(Decimal(string: "12.5")!), in: 0...50, step: 0.5)
+            Text("Labels at the ends").font(.headline)
+            Slider(
+                "Brightness", value: .constant(60), in: 0...100,
+                minimumValueLabel: { Text("Dim") }, maximumValueLabel: { Text("Bright") })
+            Slider(
+                "Spoken", value: .constant(3), in: 1...5,
+                minimumValueLabel: { Text("1") }, maximumValueLabel: { Text("5") }
+            ).accessibilityValue("three of five")
+            Text("Disabled and sizes").font(.headline)
+            Slider("Disabled", value: .constant(40), in: 0...100).disabled(true)
+            Slider("Small", value: .constant(40), in: 0...100).controlSize(.small)
+            Slider("Large", value: .constant(40), in: 0...100).controlSize(.large)
+        }
+        .padding()
+        .frame(width: 520, alignment: .leading)
+    }
+}
+
 /// Icons and labels beside text of each style, and in buttons.
 private struct LabelsFixture: View {
     var body: some View {
@@ -373,6 +402,7 @@ private struct ScrollNavigationFixture: View {
         case "modifiers": ModifiersFixture()
         case "toggles": TogglesFixture()
         case "inputs": InputsFixture()
+        case "sliders": SlidersFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
         case "scroll", "scroll-grown": ScrollFixture()
@@ -383,7 +413,7 @@ private struct ScrollNavigationFixture: View {
     }
 
     @Test(arguments: [
-        "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "labels", "text", "scroll",
+        "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "labels", "text", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {

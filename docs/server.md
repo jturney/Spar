@@ -114,7 +114,7 @@ A client turned away gets a reason, which the page shows in place of "Reconnecti
 | Limit | Default | Past it |
 | --- | --- | --- |
 | `messageSize` | 1 MiB | The connection closes. |
-| `messagesPerSecond`, `messageBurst` | 200 a second, bursts of 400 | The session ends: a page that fast isn't a person. |
+| `messagesPerSecond`, `messageBurst` | 200 a second, bursts of 400 | The session ends: a page that fast isn't a person. A dragged slider reports at most once per 16 ms, about 63 a second, however fast the display (`Tests/SparServerTests/AdmissionTests.swift` checks this against the limiter). |
 | `sessionsPerUser` | 10 | Another session is refused. It doesn't apply without an authentication hook, where every client is anonymous. |
 | `sessions` | 500 | Another session is refused. |
 | `idleTime` | 30 minutes without a message from the page | The session ends, and the page starts a new one. |

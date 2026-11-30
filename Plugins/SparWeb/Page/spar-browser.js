@@ -2531,6 +2531,249 @@ var Menus = class {
   }
 };
 
+// src/sliders.ts
+var MIN_REPORT_INTERVAL = 16;
+var FRAME_BACKSTOP = 100;
+var MOVING_KEYS = /* @__PURE__ */ new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+function isElement2(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+function pageClock(document2) {
+  const view = document2.defaultView;
+  const now = () => typeof performance === "object" ? performance.now() : Date.now();
+  if (view !== null && typeof view.requestAnimationFrame === "function") {
+    const waiting = /* @__PURE__ */ new Map();
+    let next = 1;
+    return {
+      now,
+      requestFrame: (callback) => {
+        const handle = next++;
+        const run = () => {
+          const entry = waiting.get(handle);
+          if (entry === void 0) {
+            return;
+          }
+          waiting.delete(handle);
+          view.cancelAnimationFrame(entry.frame);
+          clearTimeout(entry.timer);
+          callback();
+        };
+        waiting.set(handle, {
+          frame: view.requestAnimationFrame(run),
+          timer: setTimeout(run, FRAME_BACKSTOP)
+        });
+        return handle;
+      },
+      cancelFrame: (handle) => {
+        const entry = waiting.get(handle);
+        if (entry !== void 0) {
+          waiting.delete(handle);
+          view.cancelAnimationFrame(entry.frame);
+          clearTimeout(entry.timer);
+        }
+      }
+    };
+  }
+  return {
+    now,
+    requestFrame: (callback) => setTimeout(callback, MIN_REPORT_INTERVAL),
+    cancelFrame: (handle) => clearTimeout(handle)
+  };
+}
+var Sliders = class {
+  root;
+  document;
+  clock;
+  /** The range inputs with a report held, and what sends it. */
+  pending = /* @__PURE__ */ new Map();
+  /** When each element's last report went out. */
+  lastReport = /* @__PURE__ */ new WeakMap();
+  /** The editing sessions that are open, and what began each. */
+  sessions = /* @__PURE__ */ new Map();
+  frame;
+  listeners = [];
+  constructor(root, clock) {
+    this.root = root;
+    this.document = root.ownerDocument;
+    this.clock = clock ?? pageClock(this.document);
+    this.listen(root, "pointerdown", (event) => this.pointerdown(event));
+    this.listen(root, "keydown", (event) => this.keydown(event));
+    this.listen(root, "keyup", (event) => this.keyup(event));
+    this.listen(root, "change", (event) => this.changed(event));
+    this.listen(root, "blur", (event) => this.blurred(event));
+    this.listen(root, "lostpointercapture", (event) => this.lostCapture(event));
+    this.listen(this.document, "pointerup", () => this.endPointerSessions());
+    this.listen(this.document, "pointercancel", () => this.endPointerSessions());
+    this.listen(this.document, "visibilitychange", () => this.hidden());
+  }
+  /** Removes every listener and drops held reports, as the session closes. */
+  close() {
+    for (const [target, type, listener] of this.listeners) {
+      target.removeEventListener(type, listener, true);
+    }
+    this.listeners.length = 0;
+    if (this.frame !== void 0) {
+      this.clock.cancelFrame(this.frame);
+      this.frame = void 0;
+    }
+    this.pending.clear();
+    this.sessions.clear();
+  }
+  listen(target, type, listener) {
+    target.addEventListener(type, listener, true);
+    this.listeners.push([target, type, listener]);
+  }
+  /** Whether an element is a range input, which this module looks after. */
+  isRange(element) {
+    return isElement2(element) && element.localName === "input" && element.getAttribute("type") === "range";
+  }
+  /** Whether a report is held for the element, so Swift's answers to it are dropped. */
+  holds(element) {
+    return this.pending.has(element);
+  }
+  /**
+   * Notes an `input` event on a range input: the fill follows at once, and `send`, which
+   * reports the element's value as it is when called, is held for the next frame.
+   */
+  report(element, send) {
+    this.sync(element);
+    if (!this.sessions.has(element)) {
+      this.begin(element, "other");
+    }
+    this.pending.set(element, send);
+    this.schedule();
+  }
+  /** Brings the element's fill in step with its value, bounds and step. */
+  sync(element) {
+    if (!this.isRange(element)) {
+      return;
+    }
+    const number = (text, fallback) => {
+      const value2 = text === null || text === "" ? Number.NaN : Number(text);
+      return Number.isFinite(value2) ? value2 : fallback;
+    };
+    const minimum = number(element.getAttribute("min"), 0);
+    const maximum = number(element.getAttribute("max"), 100);
+    const value = number(element.value, minimum);
+    const fraction = maximum > minimum ? Math.min(1, Math.max(0, (value - minimum) / (maximum - minimum))) : 0;
+    element.style.setProperty("--spar-slider-fill", String(Math.round(fraction * 1e5) / 1e3));
+  }
+  // MARK: Reports
+  schedule() {
+    if (this.frame === void 0 && this.pending.size > 0) {
+      this.frame = this.clock.requestFrame(() => this.frameArrived());
+    }
+  }
+  frameArrived() {
+    this.frame = void 0;
+    const now = this.clock.now();
+    for (const [element, send] of [...this.pending]) {
+      if (!this.isLive(element)) {
+        this.pending.delete(element);
+      } else if (now - (this.lastReport.get(element) ?? Number.NEGATIVE_INFINITY) >= MIN_REPORT_INTERVAL) {
+        this.pending.delete(element);
+        this.lastReport.set(element, now);
+        send();
+      }
+    }
+    this.schedule();
+  }
+  /** Sends the held report for an element now. */
+  flush(element) {
+    const send = this.pending.get(element);
+    if (send === void 0) {
+      return;
+    }
+    this.pending.delete(element);
+    this.lastReport.set(element, this.clock.now());
+    if (this.isLive(element)) {
+      send();
+    }
+  }
+  flushAll() {
+    for (const element of [...this.pending.keys()]) {
+      this.flush(element);
+    }
+  }
+  /** Whether an element is still in the page. A fake element has no way to say, so it is. */
+  isLive(element) {
+    return element.isConnected !== false;
+  }
+  hidden() {
+    if (this.document.visibilityState === "hidden") {
+      this.flushAll();
+    }
+  }
+  // MARK: Editing
+  begin(element, source) {
+    this.sessions.set(element, source);
+    this.announce(element, "begin");
+  }
+  /** Ends the element's editing session, after the held report goes out. */
+  end(element) {
+    if (!this.sessions.has(element)) {
+      return;
+    }
+    this.flush(element);
+    this.sessions.delete(element);
+    this.announce(element, "end");
+  }
+  announce(element, detail) {
+    element.dispatchEvent(new CustomEvent("spar-editing", { detail }));
+  }
+  target(event) {
+    const target = event.target;
+    return this.isRange(target) && this.root.contains(target) ? target : null;
+  }
+  pointerdown(event) {
+    const element = this.target(event);
+    if (element !== null && (event.button ?? 0) === 0 && !this.sessions.has(element)) {
+      this.begin(element, "pointer");
+    }
+  }
+  keydown(event) {
+    const element = this.target(event);
+    if (element !== null && MOVING_KEYS.has(event.key) && !event.altKey && !event.ctrlKey && !event.metaKey && !this.sessions.has(element)) {
+      this.begin(element, "key");
+    }
+  }
+  keyup(event) {
+    const element = this.target(event);
+    if (element !== null && this.sessions.get(element) === "key") {
+      this.end(element);
+    }
+  }
+  changed(event) {
+    const element = this.target(event);
+    if (element === null) {
+      return;
+    }
+    this.flush(element);
+    if (this.sessions.get(element) !== "key") {
+      this.end(element);
+    }
+  }
+  blurred(event) {
+    const element = this.target(event);
+    if (element !== null) {
+      this.end(element);
+    }
+  }
+  lostCapture(event) {
+    const element = this.target(event);
+    if (element !== null && this.sessions.get(element) === "pointer") {
+      this.end(element);
+    }
+  }
+  endPointerSessions() {
+    for (const [element, source] of [...this.sessions]) {
+      if (source === "pointer") {
+        this.end(element);
+      }
+    }
+  }
+};
+
 // src/tooltips.ts
 var TARGET = "[data-spar-help]";
 var DEFAULT_DELAY = 500;
@@ -2542,11 +2785,11 @@ var realTimers = {
   set: (callback, milliseconds) => setTimeout(callback, milliseconds),
   clear: (handle) => clearTimeout(handle)
 };
-function isElement2(target) {
+function isElement3(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function targetOf(target) {
-  return isElement2(target) ? target.closest(TARGET) : null;
+  return isElement3(target) ? target.closest(TARGET) : null;
 }
 function parseToken(text, unit) {
   const match = /^\s*(-?\d*\.?\d+)\s*(ms|s|px)?\s*$/.exec(text);
@@ -2623,7 +2866,7 @@ var Tooltips = class {
       return;
     }
     const to = event.relatedTarget;
-    const stays = isElement2(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
+    const stays = isElement3(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
     if (!stays && targetOf(event.target) === this.target) {
       this.leave();
     }
@@ -2754,7 +2997,7 @@ var Tooltips = class {
     tip.addEventListener("pointerover", () => this.cancelHide());
     tip.addEventListener("pointerout", (event) => {
       const to = event.relatedTarget;
-      const stays = isElement2(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
+      const stays = isElement3(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
       if (!stays) {
         this.leave();
       }
@@ -3676,6 +3919,7 @@ var METHODS = /* @__PURE__ */ new Set([
   "showModal",
   "close"
 ]);
+var SLIDER_PROPS = /* @__PURE__ */ new Set(["type", "min", "max", "step", ".value"]);
 var FOCUSABLE = "button, input, textarea, select, a[href], [tabindex]";
 var DIALOG_METHODS = /* @__PURE__ */ new Set(["showModal", "close"]);
 var ROOT_METHODS = /* @__PURE__ */ new Set(["pushHistory", "replaceHistory"]);
@@ -3750,6 +3994,8 @@ var Session = class {
   motion;
   /** The menus in this session's root, which the renderer opens and moves through itself. */
   menus;
+  /** Coalesces the reports of range inputs and tells Swift where an edit begins and ends. */
+  sliders;
   /** The shared tooltip that shows `.help`. */
   tooltips;
   /** Titles the texts a line limit cut with their full text. */
@@ -3767,6 +4013,7 @@ var Session = class {
     this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
     this.motion = new Motion({ send }, root);
     this.menus = new Menus(root, embedding === void 0);
+    this.sliders = new Sliders(root);
     this.tooltips = new Tooltips(root);
     this.clippedText = new ClippedText(this.document);
     this.clickListener = (event) => {
@@ -3805,6 +4052,7 @@ var Session = class {
     this.document.removeEventListener("click", this.clickListener, true);
     this.motion.close();
     this.menus.close();
+    this.sliders.close();
     this.tooltips.close();
     this.clippedText.close();
     this.resizeObserver?.disconnect();
@@ -4092,7 +4340,14 @@ var Session = class {
           node.listeners.set(kind, { handler, listener: listener2, target });
           return;
         }
-        const listener = (event) => this.send(eventMessage(handler, kind, event, element, node));
+        const listener = (event) => {
+          const message = () => this.send(eventMessage(handler, kind, event, element, node));
+          if (kind === "input" && this.sliders.isRange(element)) {
+            this.sliders.report(element, message);
+          } else {
+            message();
+          }
+        };
         node.dom.addEventListener(kind, listener);
         node.listeners.set(kind, { handler, listener, target: node.dom });
         return;
@@ -4178,9 +4433,13 @@ var Session = class {
         const node = this.node(op.node);
         const input = node.dom;
         const value = this.string(op.value);
+        if (this.sliders.holds(input)) {
+          return;
+        }
         if (op.seq >= node.reportedSeq && input.value !== value) {
           input.value = value;
         }
+        this.sliders.sync(input);
         return;
       }
       case "animate": {
@@ -4225,6 +4484,9 @@ var Session = class {
         const reason = error instanceof Error ? error.message : String(error);
         return new ProtocolError("invalidValue", offset, `assigning property ${name} failed (${reason})`);
       }
+      if (SLIDER_PROPS.has(key)) {
+        this.sliders.sync(element);
+      }
       return;
     }
     if (element === this.nodes.get(ROOT_NODE)?.dom) {
@@ -4234,6 +4496,9 @@ var Session = class {
       element.removeAttribute(key);
     } else {
       element.setAttribute(key, value === true ? "" : String(value));
+    }
+    if (SLIDER_PROPS.has(key)) {
+      this.sliders.sync(element);
     }
     if (element !== this.nodes.get(ROOT_NODE)?.dom || this.isEmbedded) {
       return;
