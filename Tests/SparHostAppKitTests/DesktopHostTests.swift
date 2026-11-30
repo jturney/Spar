@@ -46,6 +46,27 @@
         }
     }
 
+    /// A debounced search field whose binding uppercases what's typed, so Swift answers every
+    /// report with a value that differs from the page's, and that counts how often it is written.
+    private struct DebouncedShouting: View {
+        @State private var text = ""
+        @State private var writes = 0
+
+        var body: some View {
+            VStack {
+                SearchField(
+                    "Find",
+                    text: Binding(
+                        get: { text },
+                        set: {
+                            text = $0.uppercased()
+                            writes += 1
+                        }), debounce: .milliseconds(80))
+                Text("writes \(writes)")
+            }
+        }
+    }
+
     private struct Keyboard: View {
         @State private var marks = 0
         @FocusState private var searching: Bool
@@ -333,6 +354,81 @@
             #expect(state?.first as? String == expected)
             #expect(
                 state?.dropFirst().compactMap { $0 as? Int } == [expected.count, expected.count])
+        }
+
+        @Test func fastTypingIntoADebouncedSearchFieldOverRealIPCLosesNothingAndSendsFew()
+            async throws
+        {
+            let host = DesktopHost { DebouncedShouting() }
+            // Each answer to the renderer's fetch for frames waits, so Swift's echoes arrive
+            // while the user is still typing.
+            host.frameDelay = .milliseconds(8)
+            host.load()
+            try await waitFor(host, "document.querySelector('input[type=search]') !== null")
+            let typed = String(repeating: "spar keeps every keystroke ", count: 3).prefix(80)
+            // Types a character about every 4 ms, as the DOM would: the value changes, then
+            // `input`, with the caret at the end.
+            let problems =
+                try await run(
+                    host,
+                    """
+                    const field = document.querySelector('input[type=search]');
+                    const problems = [];
+                    let typed = '';
+                    const yieldToEvents = () => new Promise((resolve) => {
+                      const channel = new MessageChannel();
+                      channel.port1.onmessage = resolve;
+                      channel.port2.postMessage(0);
+                    });
+                    field.focus();
+                    for (const character of \(String(reflecting: String(typed)))) {
+                      // Whatever Swift sent meanwhile, the field holds all that was typed, and
+                      // the caret is still at its end.
+                      if (field.value.toLowerCase() !== typed) {
+                        problems.push('value ' + field.value);
+                      }
+                      if (field.selectionStart !== field.value.length || field.selectionEnd !== field.value.length) {
+                        problems.push('caret ' + field.selectionStart + ' of ' + field.value.length);
+                      }
+                      typed += character;
+                      field.value += character;
+                      field.setSelectionRange(field.value.length, field.value.length);
+                      field.dispatchEvent(new InputEvent('input', { bubbles: true, data: character }));
+                      const next = performance.now() + 4;
+                      while (performance.now() < next) await yieldToEvents();
+                    }
+                    return problems;
+                    """) as? [String]
+            #expect(problems == [], "typing was overwritten or the caret moved")
+            let expected = typed.uppercased()
+            try await waitFor(
+                host, "document.querySelector('input[type=search]').value === '\(expected)'")
+            // The last report is answered, so the writes stop counting up.
+            try await waitFor(
+                host,
+                """
+                [...document.querySelectorAll('#app *')].some(
+                  (element) => /^writes [1-9]/.test(element.textContent.trim()))
+                """)
+            try await Task.sleep(for: .milliseconds(400))
+            let state =
+                try await run(
+                    host,
+                    """
+                    const field = document.querySelector('input[type=search]');
+                    const label = [...document.querySelectorAll('#app *')]
+                      .map((element) => element.textContent.trim())
+                      .find((text) => /^writes \\d+$/.test(text));
+                    return [field.value, field.selectionStart, field.selectionEnd, label];
+                    """) as? [Any]
+            #expect(state?[0] as? String == expected)
+            #expect(state?[1] as? Int == expected.count)
+            #expect(state?[2] as? Int == expected.count)
+            let writes = (state?[3] as? String).flatMap { Int($0.dropFirst("writes ".count)) } ?? -1
+            #expect(
+                writes >= 1 && writes <= 8,
+                "\(writes) reports for \(typed.count) keystrokes; the debounce should send far fewer"
+            )
         }
 
         @Test func aSliderDragOverRealIPCNeverLosesItsPlace() async throws {
