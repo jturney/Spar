@@ -138,6 +138,9 @@
   --spar-switch-height: 20px;
   --spar-switch-thumb-radius: 8px;
   --spar-checkbox-size: 16px;
+  --spar-progress-thickness: 6px;
+  --spar-progress-circle-size: 24px;
+  --spar-progress-cycle: 1.2s;
   --spar-focus-ring-width: 2px;
   --spar-focus-ring-offset: 2px;
 

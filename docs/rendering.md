@@ -14,6 +14,9 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `Spacer` | `div` | `spar-spacer` | `--spar-min-length` when a minimum is given; the CSS applies it along the parent stack's axis | none |
 | `Button` | `button`, holding its label | `spar-button` | `type="button"` | `click` runs the action |
 | `Toggle` | `button` with one text node | `spar-toggle`; `spar-toggle-checkbox` too under `.toggleStyle(.checkbox)` | `type="button"`, `role="switch"`, or `role="checkbox"` under `.toggleStyle(.checkbox)`, `aria-checked` | `click` flips the binding |
+| `Stepper` | `div`, holding a title `span` and two buttons | `spar-stepper`, `spar-stepper-title`, `spar-stepper-button` | the `div` has `role="group"` and `aria-label` set to the title; the buttons have `type="button"`, `aria-label` "Decrease <title>" and "Increase <title>" and the text U+2212 (a minus sign) and "+"; a button at its bound has `aria-disabled="true"` (never `disabled`, which would drop its focus) | `click` on each button steps the binding, and does nothing at a bound |
+| `ProgressView`, linear | `div` with an optional title `span` and a `div.spar-progress-track` holding a `div.spar-progress-fill` | `spar-progress spar-progress-linear`, plus `spar-progress-indeterminate` without a value | `role="progressbar"`, `aria-label` the title, `aria-valuemin`, `aria-valuemax`, `aria-valuenow` only with a value; style `--spar-progress`, the percentage as a bare number | none |
+| `ProgressView`, circular | `div` holding an `svg` (`viewBox="0 0 24 24"`, `aria-hidden`) with two `svg:circle` children, a track and a fill with `pathLength="100"`, and an optional title `span` | `spar-progress spar-progress-circular`, plus `spar-progress-indeterminate` without a value | as the linear one: the `div` carries the `progressbar` role, so the title can sit beside the ring | none |
 | `Divider` | `div` | `spar-divider` | `role="separator"`; it spans the stack it's in | none |
 | `DisclosureGroup` | the `div` of a leading `VStack` holding its label row, then its content while expanded | `spar-vstack spar-align-leading` | none | none |
 | a `DisclosureGroup`'s label row | `button`, holding the label | `spar-disclosure-button` | `type="button"`, `aria-expanded` | `click` expands or collapses it |
@@ -71,9 +74,12 @@ No op is new: this is runtime-internal.
 | `.accessibilityHidden(_:)` | `aria-hidden="true"`; a warning on an element that takes focus. `false` sends nothing |
 
 Some built-in modifiers change what a control is rather than how it looks, so a class cannot carry them.
-`.toggleStyle(_:)` passes its style down the graph's context, like `.disabled`, and the nearest one wins.
-`Toggle` reads it when it renders, and a change re-renders it; a `Toggle` inside a `Menu` is always a menu item.
-
+`.toggleStyle(_:)` and `.progressViewStyle(_:)` pass their style down the graph's context, like `.disabled`, and the nearest one wins.
+`Toggle` and `ProgressView` read it when they render, and a change re-renders them; a `Toggle` inside a `Menu` is always a menu item.
+A `ProgressView`'s `automatic` style is circular without a value and linear with one.
+A progress value outside `0...total` is clamped with a warning, and a total that is not positive makes the view indeterminate with a warning.
+Its fill changes with `--spar-duration-fast` and so not at all under reduced motion.
+Under `prefers-reduced-motion: reduce`, an indeterminate bar is a full stripe pattern and an indeterminate ring keeps its static 270 degree arc, so neither reads as a value.
 
 A built-in modifier may send only the style names on a fixed list (`modifierStyleNames` in `Sources/SparRuntime/HostMapping.swift`, pinned by a test), with a unitless number or a `var(--spar-...)` value, so the tokens-only rule also holds for what the runtime sends.
 Where two modifiers set the same style or attribute, the one further out wins.

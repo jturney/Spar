@@ -15,7 +15,7 @@ Zero, unitless numbers and percentages are allowed.
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
 | Elevation | `--spar-shadow-1`, `--spar-shadow-2`, and `--spar-shadow-3` for dialogs |
-| Controls | control height (`--spar-control-height-small`, `-regular`, `-large`) and padding, field width, switch and checkbox size, focus ring width and offset, `--spar-table-row-height`, `--spar-devtools-width`, and `--spar-chart-line-width`, `--spar-chart-point-radius`, `--spar-chart-proportion-thickness` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
+| Controls | control height (`--spar-control-height-small`, `-regular`, `-large`) and padding, field width, switch and checkbox size, the progress thickness, circle size and cycle, focus ring width and offset, `--spar-table-row-height`, `--spar-devtools-width`, and `--spar-chart-line-width`, `--spar-chart-point-radius`, `--spar-chart-proportion-thickness` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
 | Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-sheet-width` and `--spar-alert-width` |
 | Motion | `--spar-duration-fast` and `--spar-easing-standard`, and the spring of `Animation.default`, `--spar-motion-spring-duration` and `--spar-motion-spring-bounce` (`docs/motion.md`); durations are 0 when the OS asks for reduced motion |
 
@@ -69,6 +69,9 @@ A style reaches captions inside it too, which are otherwise secondary.
   The focus ring is on the box, and a disabled checkbox keeps the control color with a secondary-text check mark.
 - **Control size:** `.controlSize(.small)` and `.large` set the control height to 24 px and 40 px and the padding to the small and large steps; small also uses the caption size.
   Switch and checkbox sizes, and progress sizes, do not follow it.
+- **Stepper:** a joined pair of buttons, square at the control height, on the control color with a field-border divider; a button at its bound takes secondary text and no hover.
+- **Progress:** a bar whose track is the control color with a field-colored border, so the remaining length meets 3:1 on the background, filled with the switch-on color; or a ring of the same colors.
+  Both use `--spar-progress-thickness` and the ring `--spar-progress-circle-size`; the indeterminate cycle is `--spar-progress-cycle`.
 - **Text field:** a bordered field, 32 px tall and at least 200 px wide, with a placeholder color that meets AA.
 - **Disabled controls:** secondary text on the control color; a disabled switch's track takes the control color too.
 - **Divider:** `--spar-color-divider`, a decorative color with no contrast pair.
@@ -87,7 +90,7 @@ A style reaches captions inside it too, which are otherwise secondary.
 
 ## Screenshots
 
-`Renderer/browser/toggles.spec.ts` renders `toggles.bin`, toggle styles and control sizes, in light and dark in Chromium and WebKit, with keyboard focus on a checkbox, and checks the checkbox's box and the heights the sizes give.
+`Renderer/browser/inputs.spec.ts` renders `inputs.bin`, toggle styles, control sizes, steppers and progress views, in light and dark in Chromium and WebKit, with keyboard focus on a checkbox and a stepper button, and a reduced-motion run that checks the bar's stripe and the ring's arc.
 
 `Renderer/browser/modifiers.spec.ts` renders `modifiers.bin`, the small visual modifiers and the accessibility modifiers, in light and dark, with keyboard focus on a bordered button, and checks their geometry, paint and accessible names.
 

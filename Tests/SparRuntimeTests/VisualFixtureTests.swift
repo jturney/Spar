@@ -136,6 +136,44 @@ private struct TogglesFixture: View {
     }
 }
 
+/// Steppers and progress views.
+private struct InputsFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Stepper").font(.headline)
+            HStack(spacing: 24) {
+                Stepper("Quantity", value: .constant(3), in: 0...10)
+                Stepper("At minimum", value: .constant(0), in: 0...10)
+            }
+            HStack(spacing: 24) {
+                Stepper("At maximum", value: .constant(10), in: 0...10)
+                Stepper("Disabled", value: .constant(3)).disabled(true)
+            }
+            Text("Stepper sizes").font(.headline)
+            HStack(spacing: 24) {
+                Stepper("Small", value: .constant(3)).controlSize(.small)
+                Stepper("Regular", value: .constant(3))
+                Stepper("Large", value: .constant(3)).controlSize(.large)
+            }
+            Text("Progress").font(.headline)
+            VStack(alignment: .leading, spacing: 12) {
+                ProgressView("Empty", value: 0)
+                ProgressView("Partway", value: 40, total: 100)
+                ProgressView("Complete", value: 1)
+                ProgressView("Indeterminate").progressViewStyle(.linear)
+            }
+            HStack(spacing: 24) {
+                ProgressView(value: 0).progressViewStyle(.circular)
+                ProgressView("40%", value: 0.4).progressViewStyle(.circular)
+                ProgressView(value: 1).progressViewStyle(.circular)
+                ProgressView("Working")
+            }
+        }
+        .padding()
+        .frame(width: 520, alignment: .leading)
+    }
+}
+
 /// A sheet over a page, with a field, a toggle and its buttons.
 private struct SheetFixture: View {
     var body: some View {
@@ -190,11 +228,12 @@ private struct AlertFixture: View {
         case "alert": AlertFixture()
         case "modifiers": ModifiersFixture()
         case "toggles": TogglesFixture()
+        case "inputs": InputsFixture()
         default: Gallery()
         }
     }
 
-    @Test(arguments: ["gallery", "sheet", "alert", "modifiers", "toggles"])
+    @Test(arguments: ["gallery", "sheet", "alert", "modifiers", "toggles", "inputs"])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }
         var frames: [PatchFrame] = []

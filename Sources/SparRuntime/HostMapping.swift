@@ -184,6 +184,19 @@ private func baseRendering(
                 text: toggle.title),
             actions: ["click": { _ in isOn.wrappedValue.toggle() }])
     }
+    if let stepper = view as? any StepperProtocol {
+        return stepperRendering(stepper, extraClasses: extraClasses)
+    }
+    if let part = view as? StepperPart {
+        return stepperPartRendering(part, disabledAttribute: disabledAttribute)
+    }
+    if let progress = view as? ProgressView {
+        return progressRendering(
+            progress, style: controlStyles.progress, extraClasses: extraClasses)
+    }
+    if let part = view as? ProgressPart {
+        return progressPartRendering(part)
+    }
     if let field = view as? TextField {
         let text = field.text
         return ElementRendering(
@@ -386,6 +399,9 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     if let style = modifier as? ToggleStyleModifier {
         // The element's structure changes, so the style goes through the graph's context.
         return ModifierEffect(controlStyles: ControlStyleChange(toggle: style.style))
+    }
+    if let style = modifier as? ProgressViewStyleModifier {
+        return ModifierEffect(controlStyles: ControlStyleChange(progress: style.style))
     }
     if let size = modifier as? ControlSizeModifier {
         return ModifierEffect(classes: ["spar-control-size-\(size.size.name)"])

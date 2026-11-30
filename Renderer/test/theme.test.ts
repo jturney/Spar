@@ -175,6 +175,9 @@ const outlinePairs: [string, string][] = [
   ["switch-on", "bg"],
   ["switch-thumb", "switch-off"],
   ["switch-thumb", "switch-on"],
+  // A progress bar's fill against its track; the track's boundary against the page is
+  // `border-field` on `bg`, above.
+  ["switch-on", "control"],
   // `.border(.accent)`, `.border(.destructive)` and a tinted switch, on the backgrounds they sit on.
   ["accent", "bg"],
   ["accent", "surface"],

@@ -1,4 +1,4 @@
-// Toggle styles and control sizes.
+// Toggle styles, control sizes, `Stepper` and `ProgressView`.
 
 // MARK: Toggle style
 
@@ -89,5 +89,194 @@ extension View {
     }
 }
 
+// MARK: Stepper
+
+/// A pair of buttons that step a number down and up, with its title beside them.
+///
+/// Each click adds or subtracts `step` and clamps to `range`. A button whose direction is at its
+/// bound reports `aria-disabled` and ignores the click, and keeps the keyboard focus.
+///
+/// Each click reads the binding's current value, so two clicks in one frame both count. The
+/// binding's value, and an app's readout of it, follows each click by a round trip.
+///
+/// A `Double` step accumulates rounding error; prefer `Decimal` or `Int`. The value is never
+/// snapped: a step larger than the room left goes to the bound.
+public struct Stepper<Value: Numeric & Comparable>: View {
+    package let title: String
+    package let value: Binding<Value>
+    package let range: ClosedRange<Value>?
+    package let step: Value
+
+    /// Creates a stepper.
+    ///
+    /// - Parameters:
+    ///   - title: What the stepper changes. It is drawn beside the buttons and names the control.
+    ///   - value: The number the stepper reads and writes.
+    ///   - range: The values the stepper keeps to, or `nil` for any.
+    ///   - step: How much each click changes the value. It must be positive.
+    public init(
+        _ title: String, value: Binding<Value>, in range: ClosedRange<Value>? = nil,
+        step: Value = 1
+    ) {
+        self.title = title
+        self.value = value
+        self.range = range
+        self.step = step
+    }
+
+    /// Primitive views have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+/// A ``Stepper`` of any value type.
+@MainActor
+package protocol StepperProtocol {
+    var stepperTitle: String { get }
+    /// Whether the step is positive; a stepper with no usable step has both buttons at a bound.
+    var hasUsableStep: Bool { get }
+    var canDecrement: Bool { get }
+    var canIncrement: Bool { get }
+    func decrement()
+    func increment()
+}
+
+extension Stepper: StepperProtocol {
+    package var stepperTitle: String { title }
+    package var hasUsableStep: Bool { step > .zero }
+
+    package var canDecrement: Bool {
+        guard hasUsableStep else { return false }
+        guard let range else { return true }
+        return value.wrappedValue > range.lowerBound
+    }
+
+    package var canIncrement: Bool {
+        guard hasUsableStep else { return false }
+        guard let range else { return true }
+        return value.wrappedValue < range.upperBound
+    }
+
+    package func decrement() {
+        guard canDecrement else { return }
+        let next = value.wrappedValue - step
+        value.wrappedValue = range.map { max(next, $0.lowerBound) } ?? next
+    }
+
+    package func increment() {
+        guard canIncrement else { return }
+        let next = value.wrappedValue + step
+        value.wrappedValue = range.map { min(next, $0.upperBound) } ?? next
+    }
+}
+
+/// One element inside a stepper's group: its title or one of its two buttons.
+package struct StepperPart: View {
+    package enum Kind: Sendable { case title, decrement, increment }
+
+    package let kind: Kind
+    package let title: String
+    /// Whether the button is at its bound.
+    package let isAtBound: Bool
+    package let action: @MainActor () -> Void
+
+    package init(
+        kind: Kind, title: String, isAtBound: Bool, action: @escaping @MainActor () -> Void
+    ) {
+        self.kind = kind
+        self.title = title
+        self.isAtBound = isAtBound
+        self.action = action
+    }
+
+    package var body: Never { primitiveBody(of: Self.self) }
+}
+
+// MARK: ProgressView
+
+/// How a progress view is drawn. Apply it with ``View/progressViewStyle(_:)``.
+public struct ProgressViewStyle: Hashable, Sendable {
+    /// The style's name, which is also the class suffix.
+    package let name: String
+
+    private init(_ name: String) {
+        self.name = name
+    }
+
+    /// Circular while indeterminate, and a bar once there is a value.
+    public static let automatic = ProgressViewStyle("automatic")
+    /// A bar.
+    public static let linear = ProgressViewStyle("linear")
+    /// A ring.
+    public static let circular = ProgressViewStyle("circular")
+}
+
+/// Sets how the progress views in the modified view are drawn. Apply it with
+/// ``View/progressViewStyle(_:)``.
+public struct ProgressViewStyleModifier: ViewModifier, Equatable {
+    package let style: ProgressViewStyle
+
+    package init(style: ProgressViewStyle) {
+        self.style = style
+    }
+
+    /// Built-in modifiers have no body.
+    public func body(content: Content) -> Never { primitiveBody(of: Self.self) }
+}
+
+extension View {
+    /// Sets how the progress views in this view are drawn; the nearest style wins.
+    public func progressViewStyle(
+        _ style: ProgressViewStyle
+    ) -> ModifiedContent<Self, ProgressViewStyleModifier> {
+        modifier(ProgressViewStyleModifier(style: style))
+    }
+}
+
+/// How far a task has got, or that it is working with no way to say how far.
+///
+/// With no `value` the view is indeterminate: it moves, or under reduced motion shows a
+/// stripe or an arc that cannot be mistaken for a value. A `value` outside `0...total` is
+/// clamped, and a `total` that isn't positive makes the view indeterminate; both are reported.
+///
+/// The value is not announced on every change. Give a longer description with
+/// ``View/accessibilityValue(_:)``.
+public struct ProgressView: View {
+    package let title: String?
+    package let value: Double?
+    package let total: Double
+
+    /// Creates a progress view.
+    ///
+    /// - Parameters:
+    ///   - title: What is in progress. It is drawn as a caption and names the control.
+    ///   - value: How much is done, or `nil` while that is unknown.
+    ///   - total: The value at which the work is done.
+    public init(_ title: String? = nil, value: Double? = nil, total: Double = 1) {
+        self.title = title
+        self.value = value
+        self.total = total
+    }
+
+    /// Primitive views have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+/// One element inside a progress view: its title, the track and fill of a bar, or the ring and
+/// its two circles.
+package struct ProgressPart: View {
+    package enum Kind: Sendable { case title, track, fill, circle, circleTrack, circleFill }
+
+    package let kind: Kind
+    package let title: String
+
+    package init(_ kind: Kind, title: String = "") {
+        self.kind = kind
+        self.title = title
+    }
+
+    package var body: Never { primitiveBody(of: Self.self) }
+}
+
 extension ToggleStyleModifier: BuiltinModifier {}
 extension ControlSizeModifier: BuiltinModifier {}
+extension ProgressViewStyleModifier: BuiltinModifier {}

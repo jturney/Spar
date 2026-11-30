@@ -430,6 +430,192 @@
   --spar-control-padding: var(--spar-control-padding-large);
 }
 
+/* Stepper: the title, then a joined pair of square buttons. */
+.spar-stepper {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--spar-control-height);
+}
+
+.spar-stepper-title {
+  margin-inline-end: var(--spar-space-3);
+}
+
+.spar-stepper-button {
+  appearance: none;
+  position: relative;
+  box-sizing: border-box;
+  width: var(--spar-control-height);
+  height: var(--spar-control-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background-color: var(--spar-color-control);
+  color: var(--spar-color-text);
+  font: inherit;
+  cursor: pointer;
+  user-select: none;
+}
+
+.spar-stepper-button:first-of-type {
+  border-start-start-radius: var(--spar-radius-md);
+  border-end-start-radius: var(--spar-radius-md);
+}
+
+.spar-stepper-button:last-of-type {
+  border-inline-start: var(--spar-border-width) solid var(--spar-color-border-field);
+  border-start-end-radius: var(--spar-radius-md);
+  border-end-end-radius: var(--spar-radius-md);
+}
+
+.spar-stepper-button:hover {
+  background-color: var(--spar-color-control-hover);
+}
+
+.spar-stepper-button:focus-visible {
+  z-index: 1;
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-offset);
+}
+
+.spar-stepper-button:is([aria-disabled="true"], :disabled),
+.spar-stepper-button:is([aria-disabled="true"], :disabled):hover {
+  background-color: var(--spar-color-control);
+  color: var(--spar-color-text-secondary);
+  cursor: default;
+}
+
+/* Progress: a bar or a ring, drawn from the value the runtime sends as --spar-progress, a
+   percentage without its unit. */
+.spar-progress {
+  display: flex;
+  box-sizing: border-box;
+}
+
+.spar-progress-title {
+  color: var(--spar-color-text-secondary);
+  font-size: var(--spar-font-size-caption);
+}
+
+.spar-progress-linear {
+  flex-direction: column;
+  gap: var(--spar-space-1);
+  min-width: var(--spar-field-min-width);
+}
+
+.spar-progress-track {
+  overflow: hidden;
+  box-sizing: content-box;
+  height: var(--spar-progress-thickness);
+  border: var(--spar-border-width) solid var(--spar-color-border-field);
+  border-radius: var(--spar-radius-full);
+  background-color: var(--spar-color-control);
+}
+
+.spar-progress-fill {
+  inline-size: calc(var(--spar-progress, 0) * 1%);
+  height: 100%;
+  border-radius: var(--spar-radius-full);
+  background-color: var(--spar-color-switch-on);
+  transition: inline-size var(--spar-duration-fast) var(--spar-easing-standard);
+}
+
+.spar-progress-indeterminate .spar-progress-fill {
+  inline-size: 40%;
+  transition: none;
+  animation: spar-progress-slide var(--spar-progress-cycle) linear infinite;
+}
+
+.spar-progress-indeterminate .spar-progress-track:dir(rtl) .spar-progress-fill {
+  animation-name: spar-progress-slide-rtl;
+}
+
+@keyframes spar-progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@keyframes spar-progress-slide-rtl {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(-250%);
+  }
+}
+
+.spar-progress-circular {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spar-space-2);
+}
+
+.spar-progress-circle {
+  flex: none;
+  width: var(--spar-progress-circle-size);
+  height: var(--spar-progress-circle-size);
+}
+
+.spar-progress-circle-track,
+.spar-progress-circle-fill {
+  fill: none;
+  stroke-width: calc(var(--spar-progress-thickness) / 2);
+}
+
+.spar-progress-circle-track {
+  stroke: var(--spar-color-border-field);
+}
+
+.spar-progress-circle-fill {
+  stroke: var(--spar-color-switch-on);
+  stroke-dasharray: var(--spar-progress, 0) 100;
+  transform: rotate(-90deg);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: stroke-dasharray var(--spar-duration-fast) var(--spar-easing-standard);
+}
+
+/* Indeterminate: a fixed 270 degree arc, turning. */
+.spar-progress-indeterminate .spar-progress-circle {
+  animation: spar-progress-spin var(--spar-progress-cycle) linear infinite;
+}
+
+.spar-progress-indeterminate .spar-progress-circle-fill {
+  stroke-dasharray: 75 100;
+  transition: none;
+}
+
+@keyframes spar-progress-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Reduced motion: nothing moves, and the rest state still reads as working rather than as a
+   value: the bar is a full stripe pattern and the ring keeps its arc. */
+@media (prefers-reduced-motion: reduce) {
+  .spar-progress-indeterminate .spar-progress-fill,
+  .spar-progress-indeterminate .spar-progress-track:dir(rtl) .spar-progress-fill {
+    inline-size: 100%;
+    animation: none;
+    background-image: repeating-linear-gradient(
+      -45deg,
+      var(--spar-color-switch-on) 0,
+      var(--spar-color-switch-on) var(--spar-space-2),
+      var(--spar-color-control) var(--spar-space-2),
+      var(--spar-color-control) calc(var(--spar-space-2) * 2)
+    );
+  }
+
+  .spar-progress-indeterminate .spar-progress-circle {
+    animation: none;
+  }
+}
+
 /* Text field. */
 .spar-textfield {
   appearance: none;
