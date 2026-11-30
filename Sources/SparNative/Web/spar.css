@@ -209,6 +209,13 @@
 :is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-frame, .spar-measured) > * {
   flex-shrink: 0;
 }
+.spar-hstack > .spar-text {
+  flex-shrink: var(--spar-line-shrink, 0);
+  min-width: var(--spar-line-min-width, auto);
+}
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured) > .spar-text {
+  max-width: var(--spar-line-max-width, none);
+}
 .spar-measured {
   contain: size layout;
   min-width: 0;
@@ -414,6 +421,53 @@
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+.spar-line-limited {
+  --spar-line-display: -webkit-box;
+  --spar-line-wrap: normal;
+  --spar-line-overflow: hidden;
+  --spar-line-clamp: var(--spar-line-limit);
+  --spar-line-shrink: 1;
+  --spar-line-min-width: 0;
+  --spar-line-max-width: 100%;
+}
+.spar-line-limit-one {
+  --spar-line-display: block;
+  --spar-line-wrap: nowrap;
+  --spar-line-clamp: none;
+}
+.spar-line-unlimited {
+  --spar-line-display: inline;
+  --spar-line-wrap: normal;
+  --spar-line-overflow: visible;
+  --spar-line-clamp: none;
+  --spar-line-shrink: 0;
+  --spar-line-min-width: auto;
+  --spar-line-max-width: none;
+}
+:is(.spar-line-limited, .spar-line-unlimited) .spar-text,
+.spar-text:is(.spar-line-limited, .spar-line-unlimited) {
+  display: var(--spar-line-display);
+  white-space: var(--spar-line-wrap);
+  overflow: var(--spar-line-overflow);
+  text-overflow: ellipsis;
+  -webkit-line-clamp: var(--spar-line-clamp);
+  -webkit-box-orient: vertical;
+}
+.spar-line-measuring {
+  --spar-line-display: block;
+  --spar-line-wrap: normal;
+  --spar-line-overflow: visible;
+  --spar-line-clamp: none;
+}
+.spar-text-align-leading {
+  text-align: start;
+}
+.spar-text-align-center {
+  text-align: center;
+}
+.spar-text-align-trailing {
+  text-align: end;
 }
 .spar-foreground-primary {
   --spar-foreground: var(--spar-color-text);

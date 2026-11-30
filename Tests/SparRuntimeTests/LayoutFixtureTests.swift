@@ -312,6 +312,29 @@ extension LayoutCase {
                 Rect("spar-frame", 116, 0, 284, 60),
                 Rect("spar-frame", 116, 0, 284, 60),
             ]),
+        LayoutCase(
+            name: "line-limited-text-compresses-in-a-row",
+            description:
+                "A Text with a line limit is the only child of a row to give up width when the row's children don't fit: it takes what the fixed boxes and the Spacer's minimum leave, and nothing else moves.",
+            view: {
+                HStack(alignment: .top, spacing: 8) {
+                    box(60, 40)
+                    Text(
+                        "A line of text far wider than the row it is in, which one line of limit must cut rather than let it push the other children out of the row."
+                    )
+                    .lineLimit(1)
+                    Spacer()
+                    box(40, 40)
+                }
+                .frame(width: 200)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 40),
+                Rect("spar-hstack", 0, 0, 200, 40),
+                Rect("spar-frame", 0, 0, 60, 40),
+                Rect("spar-spacer", 144, 0, 8, 0),
+                Rect("spar-frame", 160, 0, 40, 40),
+            ]),
     ]
 }
 

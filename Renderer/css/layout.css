@@ -39,6 +39,19 @@
   flex-shrink: 0;
 }
 
+/* An exception to that: a Text with a line limit above it is compressible along a row. Its limit sets --spar-line-shrink and --spar-line-min-width (see
+   components.css), so only these texts give up width, in proportion to their widths. */
+.spar-hstack > .spar-text {
+  flex-shrink: var(--spar-line-shrink, 0);
+  min-width: var(--spar-line-min-width, auto);
+}
+
+/* In a column the same text is never wider than the column: a nowrap text would otherwise ask
+   for its whole line. */
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured) > .spar-text {
+  max-width: var(--spar-line-max-width, none);
+}
+
 /* A size reader's size never depends on what it holds: size containment sizes it as if it were
    empty, so it is exactly the space it's offered, and content built from that size can't change
    it. Its content overflows, visibly, if it's larger. */

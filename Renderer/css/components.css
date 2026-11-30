@@ -108,6 +108,67 @@
   border: 0;
 }
 
+/* Line limits. A limit, or its removal, sets custom properties that every Text below inherits, so
+   the nearest limit wins; the Text itself reads them. A Text with no limit above it matches none
+   of these rules and is untouched. A limit of one stays on one line and is cut at a character;
+   a larger one wraps and is cut at the last line. */
+.spar-line-limited {
+  --spar-line-display: -webkit-box;
+  --spar-line-wrap: normal;
+  --spar-line-overflow: hidden;
+  --spar-line-clamp: var(--spar-line-limit);
+  --spar-line-shrink: 1;
+  --spar-line-min-width: 0;
+  --spar-line-max-width: 100%;
+}
+
+.spar-line-limit-one {
+  --spar-line-display: block;
+  --spar-line-wrap: nowrap;
+  --spar-line-clamp: none;
+}
+
+.spar-line-unlimited {
+  --spar-line-display: inline;
+  --spar-line-wrap: normal;
+  --spar-line-overflow: visible;
+  --spar-line-clamp: none;
+  --spar-line-shrink: 0;
+  --spar-line-min-width: auto;
+  --spar-line-max-width: none;
+}
+
+:is(.spar-line-limited, .spar-line-unlimited) .spar-text,
+.spar-text:is(.spar-line-limited, .spar-line-unlimited) {
+  display: var(--spar-line-display);
+  white-space: var(--spar-line-wrap);
+  overflow: var(--spar-line-overflow);
+  text-overflow: ellipsis;
+  -webkit-line-clamp: var(--spar-line-clamp);
+  -webkit-box-orient: vertical;
+}
+
+/* Measuring a Text as if it had no limit, to tell whether the limit cut it. */
+.spar-line-measuring {
+  --spar-line-display: block;
+  --spar-line-wrap: normal;
+  --spar-line-overflow: visible;
+  --spar-line-clamp: none;
+}
+
+/* How the lines of a text that wraps line up; it reaches every Text below. */
+.spar-text-align-leading {
+  text-align: start;
+}
+
+.spar-text-align-center {
+  text-align: center;
+}
+
+.spar-text-align-trailing {
+  text-align: end;
+}
+
 /* Foreground styles: the custom property reaches captions inside, which have a color of their own. */
 .spar-foreground-primary {
   --spar-foreground: var(--spar-color-text);

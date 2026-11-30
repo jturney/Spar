@@ -2071,6 +2071,49 @@ function valueOf(element) {
   return typeof value === "string" ? value : "";
 }
 
+// src/clipped-text.ts
+var LIMITED = ".spar-line-limited";
+var MEASURING = "spar-line-measuring";
+function isCut(text) {
+  if (text.scrollWidth > text.clientWidth) {
+    return true;
+  }
+  const clipped = text.getBoundingClientRect().height;
+  text.classList.add(MEASURING);
+  const full = text.getBoundingClientRect().height;
+  text.classList.remove(MEASURING);
+  return full > clipped;
+}
+var ClippedText = class {
+  /** The texts this set a title on. */
+  titled = /* @__PURE__ */ new WeakSet();
+  listener = (event) => this.pointerOver(event);
+  document;
+  constructor(document2) {
+    this.document = document2;
+    document2.addEventListener("pointerover", this.listener, true);
+  }
+  close() {
+    this.document.removeEventListener("pointerover", this.listener, true);
+  }
+  pointerOver(event) {
+    const target = event.target;
+    const text = target?.closest?.(".spar-text");
+    if (text === null || text === void 0 || text.closest(LIMITED) === null) {
+      return;
+    }
+    const style = text.ownerDocument.defaultView?.getComputedStyle(text);
+    const clips = style !== void 0 && style.overflowX === "hidden";
+    if (clips && isCut(text)) {
+      text.title = text.textContent ?? "";
+      this.titled.add(text);
+    } else if (this.titled.has(text)) {
+      text.removeAttribute("title");
+      this.titled.delete(text);
+    }
+  }
+};
+
 // src/placement.ts
 function placeAt(anchor, size, view) {
   const left = Math.max(0, Math.min(anchor.left, view.width - size.width));
@@ -3452,6 +3495,8 @@ var Session = class {
   motion;
   /** The menus in this session's root, which the renderer opens and moves through itself. */
   menus;
+  /** Titles the texts a line limit cut with their full text. */
+  clippedText;
   /** The files the app opens and saves through the page, made when it first asks. */
   files;
   fileOptions;
@@ -3465,6 +3510,7 @@ var Session = class {
     this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
     this.motion = new Motion({ send }, root);
     this.menus = new Menus(root, embedding === void 0);
+    this.clippedText = new ClippedText(this.document);
     this.clickListener = (event) => {
       const target = event.target;
       this.lastClicked = target?.closest?.(FOCUSABLE) ?? target;
@@ -3501,6 +3547,7 @@ var Session = class {
     this.document.removeEventListener("click", this.clickListener, true);
     this.motion.close();
     this.menus.close();
+    this.clippedText.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();

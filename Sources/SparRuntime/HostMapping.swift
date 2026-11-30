@@ -468,6 +468,12 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     if let tint = modifier as? TintModifier {
         return ModifierEffect(classes: ["spar-tint-\(tint.style.name.rawValue)"])
     }
+    if let limit = modifier as? LineLimitModifier {
+        return lineLimitEffect(limit.limit)
+    }
+    if let alignment = modifier as? TextAlignmentModifier {
+        return ModifierEffect(classes: ["spar-text-align-\(alignment.alignment)"])
+    }
     if let label = modifier as? AccessibilityLabelModifier {
         return ModifierEffect(attributes: ["aria-label": .string(label.label)])
     }
@@ -505,6 +511,26 @@ private func opacityEffect(_ requested: Double) -> ModifierEffect {
     return effect
 }
 
+/// A line limit: classes that tell the stylesheet how the text below is cut, and the limit itself.
+///
+/// `nil` has a class of its own so that it undoes a limit further out; a limit that is not
+/// positive does nothing.
+private func lineLimitEffect(_ limit: Int?) -> ModifierEffect {
+    var effect = ModifierEffect()
+    guard let limit else {
+        effect.classes = ["spar-line-unlimited"]
+        return effect
+    }
+    guard limit > 0 else {
+        effect.warnings.append("lineLimit \(limit) is not positive; ignoring it")
+        return effect
+    }
+    effect.classes =
+        limit == 1 ? ["spar-line-limited", "spar-line-limit-one"] : ["spar-line-limited"]
+    effect.styles["--spar-line-limit"] = .string("\(limit)")
+    return effect
+}
+
 /// A number without a trailing `.0` for whole numbers.
 func cssNumber(_ value: Double) -> String {
     value.rounded() == value ? "\(Int64(value))" : "\(value)"
@@ -513,7 +539,7 @@ func cssNumber(_ value: Double) -> String {
 /// The style names a built-in modifier may send. A style carries a value, which a class cannot,
 /// so the names are kept to a short list and the values to unitless numbers and design tokens:
 /// the tokens-only rule that the stylesheets obey also holds for what the runtime sends.
-let modifierStyleNames: Set<String> = ["opacity"]
+let modifierStyleNames: Set<String> = ["opacity", "--spar-line-limit"]
 
 /// Whether a built-in modifier may send `value` for the style `name`: the name is on the list
 /// and the value is a unitless number or a `var(--spar-...)` token.

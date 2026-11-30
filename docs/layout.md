@@ -38,7 +38,8 @@ When a change makes an element gain or lose flexibility, the runtime updates tha
 - In a flexible `HStack`, the space its other children and spacing leave is shared equally among its children that are flexible along the line, whatever their content, as in SwiftUI.
   A flexible child is never narrower than its content's narrowest width: its fixed-width content, or its longest word, so text in it wraps to its share rather than widening it to the text's width on one line.
 - A stack that has leftover space and no flexible child to give it to centers its children.
-- Otherwise children never shrink. Children that don't fit overflow the stack.
+- Otherwise children never shrink, with one exception: a `Text` with a line limit (see "Text" below) is compressible.
+  Children that don't fit overflow the stack.
 
 ## Divider
 
@@ -94,9 +95,29 @@ The renderer's container, `spar-root`, is as large as the page makes it.
 It places its content at the top leading corner; flexible content fills it.
 To center content, give it `.frame(maxWidth: .infinity, maxHeight: .infinity)`.
 
+## Text
+
+An unlimited `Text` is as wide as its line and never shrinks, so one that is too long for a row overflows it.
+It wraps only where a container offers it a width: a flexible child of a stack, or a frame.
+
+`.lineLimit(_:)` changes this for the `Text` it reaches, which is every `Text` below the view it is applied to (the nearest limit wins, and `lineLimit(nil)` lifts one):
+
+- A limited `Text` is **compressible** along a row.
+  It is as wide as its content when there is room.
+  When the row's children overflow, compressible children, and only they, give up width, down to zero, sharing the deficit in proportion to their widths.
+  A compressible `Text` is never flexible: it does not take leftover space.
+- Everything else still never shrinks.
+- In a column, a limited `Text` is never wider than the column.
+  It wraps to the width the column is offered and ends in an ellipsis at its limit; a limit of 1 keeps one line and cuts it at a character.
+- A limited `Text` is cut to the width its parent has, and a limit of 1 does not wrap, so its whole line counts as its narrowest width when a stack's size is worked out from its content.
+  A stack that holds one and is sized by its content, even inside a flexible frame, is as wide as the line and nothing is cut.
+  Give the stack its width from outside, as a flexible child of its parent (a column's child, or a row child with `.frame(maxWidth: .infinity)` as in the fixture), or put the `Text` directly in the frame or flexible stack that has it.
+- `.multilineTextAlignment(_:)` aligns the lines of a `Text` that wraps.
+  A `Text` is as wide as its longest line, so it only shows when text wraps to more than one line.
+
 ## Not yet specified
 
-Text truncation, wrapping in a child that isn't flexible, and stack priorities beyond equal sharing, come with the text styles.
+Truncation from the head or the middle, and stack priorities beyond equal sharing.
 
 ## Tests
 

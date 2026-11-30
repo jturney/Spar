@@ -69,6 +69,8 @@ No op is new: this is runtime-internal.
 | `.border(_:)` | `spar-border-<divider, field, accent, destructive>`: an inset outline of `--spar-border-width`, so the size never changes; a control's focus ring replaces it while focused |
 | `.tint(_:)` | `spar-tint-<accent, destructive>`, which remap the accent family for the subtree; of two tints on one element the one closer to the content wins |
 | `.controlSize(_:)` | `spar-control-size-<small, regular, large>`, which redefine `--spar-control-height` and `--spar-control-padding` for the subtree; small also takes the caption size. Of two sizes on one element the one closer to the content wins, and `regular` returns to the default inside a larger or smaller one |
+| `.lineLimit(_:)` | `spar-line-limited` (and `spar-line-limit-one` for a limit of 1) with the style `--spar-line-limit`; `nil` sends `spar-line-unlimited`, which lifts a limit from further out. The limit is inherited by every `Text` below, the nearest wins; a limit of zero or less warns and sends nothing |
+| `.multilineTextAlignment(_:)` | `spar-text-align-<leading, center, trailing>`; inherited by every `Text` below, and visible only when text wraps |
 
 | Modifier | Style or attribute |
 | --- | --- |
@@ -88,6 +90,7 @@ Under `prefers-reduced-motion: reduce`, an indeterminate bar is a full stripe pa
 
 A built-in modifier may send only the style names on a fixed list (`modifierStyleNames` in `Sources/SparRuntime/HostMapping.swift`, pinned by a test), with a unitless number or a `var(--spar-...)` value, so the tokens-only rule also holds for what the runtime sends.
 Where two modifiers set the same style or attribute, the one further out wins.
+The renderer gives a `Text` that a line limit cut its full text as its `title` while the pointer is over it (it measures then, so nothing is observed), and takes the title off again when the text fits.
 An explicit accessibility modifier wins over the name a control sets itself.
 An attribute modifier on content that renders more than one element warns and is ignored; wrap the content in a stack.
 If the content later changes to one element the attributes apply, and back to several they are removed.

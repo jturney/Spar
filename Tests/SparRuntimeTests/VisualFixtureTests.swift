@@ -245,6 +245,48 @@ private struct AlertFixture: View {
     }
 }
 
+/// Line limits and multiline alignment: one, two and three lines, a limited text in a row, and
+/// a short text a limit does not cut.
+private struct TextFixture: View {
+    static let long =
+        "The quick brown fox jumps over the lazy dog while the sun sets behind the hills, and then it keeps running through the fields until the night falls."
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("No limit").font(.headline)
+            Text(Self.long)
+            Text("One line").font(.headline)
+            Text(Self.long).lineLimit(1)
+            Text("Two lines").font(.headline)
+            Text(Self.long).lineLimit(2)
+            Text("Three lines").font(.headline)
+            Text(Self.long).lineLimit(3)
+            Text("Fits within its limit").font(.headline)
+            Text("A short text").lineLimit(2)
+            Text("Centered, two lines").font(.headline)
+            Text(Self.long).lineLimit(2).multilineTextAlignment(.center)
+            Text("Trailing, three lines").font(.headline)
+            Text(Self.long).lineLimit(3).multilineTextAlignment(.trailing)
+            Text("In a row").font(.headline)
+            HStack {
+                Text(Self.long).lineLimit(1)
+                Spacer()
+                Button("Open") {}
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("A limit reaches every text inside it: " + Self.long)
+                Text("Except one that lifts it: " + Self.long).lineLimit(nil)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .lineLimit(2)
+        }
+        // Text wraps only where a container offers it a width, so the column takes the page's.
+        .frame(maxWidth: .infinity)
+        .padding()
+        .frame(width: 360)
+    }
+}
+
 /// Keeps `Tests/VisualFixtures/` in step with the runtime. The browser tests apply the frames
 /// with the built stylesheet and compare screenshots.
 ///
@@ -264,11 +306,14 @@ private struct AlertFixture: View {
         case "toggles": TogglesFixture()
         case "inputs": InputsFixture()
         case "labels": LabelsFixture()
+        case "text": TextFixture()
         default: Gallery()
         }
     }
 
-    @Test(arguments: ["gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "labels"])
+    @Test(arguments: [
+        "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "labels", "text",
+    ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }
         var frames: [PatchFrame] = []

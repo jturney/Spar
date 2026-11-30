@@ -1,0 +1,11 @@
+{
+  "description": "A Text with a line limit is the only child of a row to give up width when the row's children don't fit: it takes what the fixed boxes and the Spacer's minimum leave, and nothing else moves.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 200, "height": 40 },
+    { "element": "spar-hstack", "x": 0, "y": 0, "width": 200, "height": 40 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 60, "height": 40 },
+    { "element": "spar-spacer", "x": 144, "y": 0, "width": 8, "height": 0 },
+    { "element": "spar-frame", "x": 160, "y": 0, "width": 40, "height": 40 }
+  ]
+}

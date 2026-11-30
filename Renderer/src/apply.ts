@@ -7,6 +7,7 @@
  */
 import { eventMessage, type InputState } from "./events.ts";
 import { type Op, ProtocolError, type Value } from "./protocol.ts";
+import { ClippedText } from "./clipped-text.ts";
 import { Menus } from "./menus.ts";
 import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
 import { Motion } from "./motion.ts";
@@ -181,6 +182,8 @@ export class Session {
   private readonly motion: Motion;
   /** The menus in this session's root, which the renderer opens and moves through itself. */
   private readonly menus: Menus;
+  /** Titles the texts a line limit cut with their full text. */
+  private readonly clippedText: ClippedText;
   /** The files the app opens and saves through the page, made when it first asks. */
   private files: PageFiles | undefined;
   private readonly fileOptions: FileOptions | undefined;
@@ -202,6 +205,7 @@ export class Session {
     this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
     this.motion = new Motion({ send }, root);
     this.menus = new Menus(root, embedding === undefined);
+    this.clippedText = new ClippedText(this.document);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
     // return the focus; the clicked element stands in.
     this.clickListener = (event) => {
@@ -243,6 +247,7 @@ export class Session {
     this.document.removeEventListener("click", this.clickListener, true);
     this.motion.close();
     this.menus.close();
+    this.clippedText.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();

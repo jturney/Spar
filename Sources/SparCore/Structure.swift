@@ -115,6 +115,8 @@ extension CornerRadiusModifier: BuiltinModifier {}
 extension ClipShapeModifier: BuiltinModifier {}
 extension BorderModifier: BuiltinModifier {}
 extension TintModifier: BuiltinModifier {}
+extension LineLimitModifier: BuiltinModifier {}
+extension TextAlignmentModifier: BuiltinModifier {}
 extension AccessibilityLabelModifier: BuiltinModifier {}
 extension AccessibilityHintModifier: BuiltinModifier {}
 extension AccessibilityValueModifier: BuiltinModifier {}
