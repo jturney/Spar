@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 import { dateTicks, tickFormatter, valueFormatter, xFormatter } from "../src/charts/format.ts";
 import {
   areaPath,
+  bandPath,
   barRect,
   barSpans,
   type ChartSpec,
@@ -13,6 +14,7 @@ import {
   niceStep,
   niceTicks,
   seriesPoints,
+  tableColumns,
   tableRows,
   xScale,
   xValues,
@@ -115,6 +117,50 @@ describe("chart geometry", () => {
       { x: "Feb", values: ["95.5", "900"] },
       { x: "Mar", values: ["130", null] },
     ]);
+  });
+
+  test("a band spans its ranges' ends without reaching to zero, and the table reads both ends", () => {
+    const outlook: ChartSpec = {
+      x: { label: "Year", kind: "number" },
+      y: { label: "High" },
+      series: [""],
+      marks: [
+        { type: "area", series: 0, x: 2030, y: "180", y0: "120", label0: "Low" },
+        { type: "line", series: 0, x: 2030, y: "150", label: "Median" },
+        { type: "area", series: 0, x: 2040, y: "260", y0: "140", label0: "Low" },
+        { type: "line", series: 0, x: 2040, y: "200", label: "Median" },
+      ],
+    };
+    assert.deepEqual(yTicks(outlook), [100, 150, 200, 250, 300]);
+    // A plain area still reaches to zero beside it.
+    const withArea: ChartSpec = { ...outlook, marks: [...outlook.marks, { type: "area", series: 0, x: 2030, y: "130", label: "Floor" }] };
+    assert.equal(yTicks(withArea)[0], 0);
+    assert.deepEqual(
+      tableColumns(outlook).map((column) => column.heading),
+      ["Low", "High", "Median"],
+    );
+    assert.deepEqual(tableRows(outlook), [
+      { x: 2030, values: ["120", "180", "150"] },
+      { x: 2040, values: ["140", "260", "200"] },
+    ]);
+    // Split into series, a series with several columns heads each with its name and their label.
+    const split: ChartSpec = {
+      ...outlook,
+      series: ["Stocks", "Bonds"],
+      marks: [...outlook.marks, { type: "line", series: 1, x: 2030, y: "110" }],
+    };
+    assert.deepEqual(
+      tableColumns(split).map((column) => column.heading),
+      ["Stocks, Low", "Stocks, High", "Stocks, Median", "Bonds"],
+    );
+    assert.equal(
+      bandPath([
+        { x: 0, y: 10, y0: 30 },
+        { x: 5, y: 5, y0: 20 },
+      ]),
+      "M0,10L5,5L5,20L0,30Z",
+    );
+    assert.equal(bandPath([]), "");
   });
 
   test("each series' line has its own dash", () => {

@@ -10,7 +10,7 @@ import SparProtocol
     @_exported import Foundation
 #endif
 
-/// A line, area or bar chart, drawn in the page from its marks.
+/// A line, area, band or bar chart, drawn in the page from its marks.
 ///
 /// ```swift
 /// Chart(months) { month in
@@ -163,7 +163,8 @@ struct ChartSpec {
         var x: [String: JSONValue] = [
             "label": .string(marks.first?.x.label ?? ""), "kind": .string(kind),
         ]
-        var y: [String: JSONValue] = ["label": .string(marks.first?.y.label ?? "")]
+        let yLabel = marks.first?.y.label ?? ""
+        var y: [String: JSONValue] = ["label": .string(yLabel)]
         if hidesXAxis {
             x["hidden"] = .bool(true)
         }
@@ -176,12 +177,21 @@ struct ChartSpec {
             "series": .array(series.map { .string($0) }),
             "marks": .array(
                 marks.map { mark in
-                    .object([
+                    var fields: [String: JSONValue] = [
                         "type": .string(mark.type.rawValue),
                         "series": .number(Double(index[mark.series] ?? 0)),
                         "x": mark.x.value.json,
                         "y": .string(mark.y.value),
-                    ])
+                    ]
+                    // A mark names its value only where it isn't what the y axis is labelled.
+                    if mark.y.label != yLabel {
+                        fields["label"] = .string(mark.y.label)
+                    }
+                    if let start = mark.yStart {
+                        fields["y0"] = .string(start.value)
+                        fields["label0"] = .string(start.label)
+                    }
+                    return .object(fields)
                 }),
         ]
         if let title {

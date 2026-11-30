@@ -5,7 +5,7 @@ import { build } from "esbuild";
 
 /**
  * The Charts plugin's renderer in real browsers: a gallery of a grouped bar, a line and an area
- * chart, then stacked bars, horizontal bars and a proportion bar, drawn from specs as Swift sends them, with no Swift at all, so anything they do, such
+ * chart, then stacked bars, horizontal bars and a proportion bar, then a band under a line, drawn from specs as Swift sends them, with no Swift at all, so anything they do, such
  * as redrawing on resize, happens in the page.
  */
 
@@ -85,6 +85,17 @@ const specs = {
       type: "area", series: 0, x: year, y: String(0.05 + index * 0.025),
     })),
   },
+  band: {
+    title: "Outlook",
+    format: { style: "currency", currency: "USD" },
+    x: { label: "Year", kind: "number" },
+    y: { label: "High" },
+    series: [""],
+    marks: [0, 1, 2, 3, 4, 5].flatMap((step) => [
+      { type: "area", series: 0, x: 2026 + step * 2, y: String(110 + step * 32), y0: String(90 + step * 12), label0: "Low" },
+      { type: "line", series: 0, x: 2026 + step * 2, y: String(100 + step * 20), label: "Median" },
+    ]),
+  },
 };
 
 const page = `<!doctype html>
@@ -104,6 +115,7 @@ const page = `<!doctype html>
     <spar-charts-chart id="stacked"></spar-charts-chart>
     <spar-charts-chart id="horizontal"></spar-charts-chart>
     <spar-charts-chart id="proportion"></spar-charts-chart>
+    <spar-charts-chart id="band"></spar-charts-chart>
   </div>
   <script type="module">
     import "/charts.js";
@@ -156,9 +168,9 @@ async function open(browserPage: Page): Promise<string[]> {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  test(`the gallery's bar, line, area, stacked, horizontal and proportion charts, ${scheme}`, async ({ page: browserPage }) => {
+  test(`the gallery's bar, line, area, stacked, horizontal, proportion and band charts, ${scheme}`, async ({ page: browserPage }) => {
     await browserPage.emulateMedia({ colorScheme: scheme });
-    await browserPage.setViewportSize({ width: 1060, height: 560 });
+    await browserPage.setViewportSize({ width: 1060, height: 840 });
     const problems = await open(browserPage);
     await expect(browserPage.locator("#gallery")).toHaveScreenshot(`charts-${scheme}.png`);
     expect(problems).toEqual([]);
@@ -266,6 +278,33 @@ test("a proportion bar is as thick as its token, whatever its legend wraps to, a
   expect(wrapped!.bar).toBe(thickness);
   expect(single!.bar).toBe(thickness);
   expect(wrapped!.chart).toBeGreaterThan(single!.chart);
+  expect(problems).toEqual([]);
+});
+
+test("a band lies under its line, spans its ends rather than zero, and reads both ends", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const band = browserPage.locator("#band .spar-chart-marks .spar-chart-band");
+  await expect(band).toHaveCount(1);
+  // Drawn before the line, so under it, and filled with no edge of its own.
+  expect(
+    await browserPage.locator("#band .spar-chart-marks path").evaluateAll((paths) => paths.map((path) => path.getAttribute("class"))),
+  ).toEqual(["spar-chart-area spar-chart-band", "spar-chart-line"]);
+  // The axis starts near the lowest end, not at zero.
+  const ticks = await browserPage.locator("#band .spar-chart-ticks text").allTextContents();
+  expect(ticks).not.toContain("$0");
+  // The line runs inside the band.
+  const [bandBox, lineBox] = [(await band.boundingBox())!, (await browserPage.locator("#band .spar-chart-line").boundingBox())!];
+  expect(lineBox.y).toBeGreaterThan(bandBox.y);
+  expect(lineBox.y + lineBox.height).toBeLessThan(bandBox.y + bandBox.height);
+
+  await browserPage.locator("#band .spar-chart-plot").focus();
+  await browserPage.keyboard.press("End");
+  await expect(browserPage.locator("#band [aria-live]")).toHaveText("2036: Low $150.00, High $270.00, Median $200.00");
+  await expect(browserPage.locator("#band .spar-chart-tooltip")).toHaveText("2036Low: $150.00High: $270.00Median: $200.00");
+  expect(await browserPage.getByRole("table", { name: "Outlook" }).locator("tr").evaluateAll((rows) => rows.slice(0, 2).map((row) => row.textContent))).toEqual([
+    "YearLowHighMedian",
+    "2026$90.00$110.00$100.00",
+  ]);
   expect(problems).toEqual([]);
 });
 

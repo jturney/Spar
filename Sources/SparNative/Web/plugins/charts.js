@@ -74,6 +74,9 @@ function xFormatter(spec, locale, unit = "day") {
 }
 
 // src/charts/geometry.ts
+function isRange(mark) {
+  return mark.y0 !== void 0;
+}
 function xValues(spec) {
   const seen = /* @__PURE__ */ new Map();
   for (const mark of spec.marks) {
@@ -115,7 +118,10 @@ function niceStep(rough) {
 }
 function extentValues(spec) {
   const spans = barSpans(spec);
-  return spec.marks.flatMap((mark) => spans.get(mark) ?? [Number(mark.y)]).filter(Number.isFinite);
+  return spec.marks.flatMap((mark) => spans.get(mark) ?? (mark.y0 === void 0 ? [Number(mark.y)] : [Number(mark.y0), Number(mark.y)])).filter(Number.isFinite);
+}
+function includesZero(spec) {
+  return spec.marks.some((mark) => mark.type !== "line" && !isRange(mark));
 }
 function yTicks(spec) {
   const values = extentValues(spec);
@@ -124,7 +130,7 @@ function yTicks(spec) {
   }
   let low = Math.min(...values);
   let high = Math.max(...values);
-  if (spec.marks.some((mark) => mark.type !== "line")) {
+  if (includesZero(spec)) {
     low = Math.min(low, 0);
     high = Math.max(high, 0);
   }
@@ -155,6 +161,13 @@ function seriesPoints(spec, series, type, x, y) {
 }
 function linePath(points) {
   return points.map((point, index) => `${index === 0 ? "M" : "L"}${round(point.x)},${round(point.y)}`).join("");
+}
+function bandPath(points) {
+  if (points.length === 0) {
+    return "";
+  }
+  const back = [...points].reverse().map((point) => `L${round(point.x)},${round(point.y0)}`);
+  return `${linePath(points)}${back.join("")}Z`;
 }
 function areaPath(points, baseline) {
   if (points.length === 0) {
@@ -212,12 +225,39 @@ function nearestX(spec, x, pixel) {
 function dash(series) {
   return ["", "6 3", "2 3", "8 3 2 3", "1 3", "10 4"][series % 6] ?? "";
 }
+function columnKey(spec, mark) {
+  return JSON.stringify([mark.series, mark.label0 ?? null, mark.label ?? spec.y.label]);
+}
+function tableColumns(spec) {
+  const found = [];
+  for (const mark of spec.marks) {
+    const key = columnKey(spec, mark);
+    if (found.some((each) => each.key === key)) {
+      continue;
+    }
+    const label = mark.label ?? spec.y.label;
+    found.push({ series: mark.series, key, labels: isRange(mark) ? [[mark.label0 ?? "", "y0"], [label, "y"]] : [[label, "y"]] });
+  }
+  const counts = /* @__PURE__ */ new Map();
+  for (const each of found) {
+    counts.set(each.series, (counts.get(each.series) ?? 0) + each.labels.length);
+  }
+  const columns = found.flatMap(
+    (each) => each.labels.map(([label, value]) => {
+      const name = spec.series[each.series] ?? "";
+      const heading = name === "" ? label : counts.get(each.series) === 1 ? name : `${name}, ${label}`;
+      return { series: each.series, heading, key: each.key, value };
+    })
+  );
+  return columns.sort((a, b) => a.series - b.series);
+}
 function tableRows(spec) {
+  const columns = tableColumns(spec);
   return xValues(spec).map((value) => ({
     x: value,
-    values: spec.series.map((_, series) => {
-      const mark = spec.marks.find((each) => each.series === series && String(each.x) === String(value));
-      return mark?.y ?? null;
+    values: columns.map((column) => {
+      const mark = spec.marks.find((each) => String(each.x) === String(value) && columnKey(spec, each) === column.key);
+      return (column.value === "y0" ? mark?.y0 : mark?.y) ?? null;
     })
   }));
 }
@@ -407,8 +447,7 @@ var Chart = class extends SparElement {
     caption.textContent = spec.title ?? "";
     const head = document.createElement("thead");
     const headRow = document.createElement("tr");
-    const columns = spec.series.length === 1 && spec.series[0] === "" ? [spec.y.label] : spec.series;
-    for (const label of [spec.x.label, ...columns]) {
+    for (const label of [spec.x.label, ...tableColumns(spec).map((column) => column.heading)]) {
       const cell = document.createElement("th");
       cell.scope = "col";
       cell.textContent = label;
@@ -493,6 +532,14 @@ var Chart = class extends SparElement {
       this.drawXAxis(spec, plot, x, line, gap);
     }
     const marks = svg(document, "g", { class: "spar-chart-marks" });
+    spec.series.forEach((_, series) => {
+      const bands = seriesPoints(spec, series, "area", x, y).filter((point) => isRange(point.mark)).map((point) => ({ ...point, y0: y(Number(point.mark.y0)) }));
+      if (bands.length > 0) {
+        const group = svg(document, "g", { class: `spar-chart-series-${series % 6 + 1}` });
+        group.append(svg(document, "path", { class: "spar-chart-area spar-chart-band", d: bandPath(bands) }));
+        marks.append(group);
+      }
+    });
     const spans = barSpans(spec);
     const slot = (series) => spec.bars === "grouped" ? [series, spec.series.length] : [0, 1];
     spec.series.forEach((_, series) => {
@@ -501,7 +548,7 @@ var Chart = class extends SparElement {
         const [start, end] = spans.get(bar.mark) ?? [0, 0];
         group.append(svg(document, "rect", { class: "spar-chart-bar", ...barRect(bar.x, x.band, ...slot(series), y(end), y(start)) }));
       }
-      const areas = seriesPoints(spec, series, "area", x, y);
+      const areas = seriesPoints(spec, series, "area", x, y).filter((point) => !isRange(point.mark));
       if (areas.length > 0) {
         group.append(svg(document, "path", { class: "spar-chart-area", d: areaPath(areas, baseline) }));
         group.append(svg(document, "path", { class: "spar-chart-line", d: linePath(areas), "stroke-dasharray": dash(series) }));
@@ -669,14 +716,16 @@ var Chart = class extends SparElement {
     const title = document.createElement("div");
     title.className = "spar-chart-tooltip-title";
     title.textContent = heading;
-    const items = (row?.values ?? []).flatMap((value, series) => {
-      if (value === null) {
+    const columns = tableColumns(spec);
+    const items = (row?.values ?? []).flatMap((value, index2) => {
+      const column = columns[index2];
+      if (value === null || column === void 0) {
         return [];
       }
-      const name = spec.series[series] || spec.y.label;
+      const name = column.heading;
       lines.push(`${name} ${format(value)}`);
       const item = document.createElement("div");
-      item.className = `spar-chart-tooltip-item spar-chart-series-${series % 6 + 1}`;
+      item.className = `spar-chart-tooltip-item spar-chart-series-${column.series % 6 + 1}`;
       const swatch = document.createElement("span");
       swatch.className = "spar-chart-tooltip-swatch";
       item.append(swatch, document.createTextNode(`${name}: ${format(value)}`));
@@ -747,7 +796,7 @@ function isSparkline(spec) {
 }
 function dataRange(spec) {
   const values = extentValues(spec);
-  if (spec.marks.some((mark) => mark.type !== "line")) {
+  if (includesZero(spec)) {
     values.push(0);
   }
   const low = Math.min(...values);

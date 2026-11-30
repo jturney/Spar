@@ -1,6 +1,6 @@
 # Charts
 
-`SparCharts` is a plugin module (`docs/plugins.md`): line, area and bar charts with axes, tooltips, a legend and a table of their data.
+`SparCharts` is a plugin module (`docs/plugins.md`): line, area, band and bar charts with axes, tooltips, a legend and a table of their data.
 An app imports `SparCharts` and lists `ChartsPlugin` in `App.plugins`.
 The Ledger example has a bar chart of each month's money in and out, and a line chart of the balance.
 
@@ -21,6 +21,19 @@ The API is a subset of Swift Charts'.
 - `LineMark`, `AreaMark` and `BarMark` each take `x:` and `y:` as `.value(label, value)`; the labels name the axes and the table's columns.
 - `x` is a `String` (categories, in the order they first appear), a number, or a `Date` (time).
   `y` is an `Int`, a `Double` or a `Decimal`, sent to the page as exact decimal text, so an amount is never rounded through a binary float on its way to a label.
+- `AreaMark(x:yStart:yEnd:)` is a range: a series' ranges fill a band between their starts and their ends, under every line, bar and other area, with no edge line of its own.
+  The y axis covers both ends without reaching to zero, since a band shows where values are rather than how big they are; a plain area still reaches to zero.
+  A band and a line in the same series share its color and its entry in the legend, so a median drawn over the band between two percentiles reads as one series:
+
+  ```swift
+  Chart(years) { year in
+      AreaMark(
+          x: .value("Year", year.number),
+          yStart: .value("10th percentile", year.low),
+          yEnd: .value("90th percentile", year.high))
+      LineMark(x: .value("Year", year.number), y: .value("Median", year.median))
+  }
+  ```
 - `.foregroundStyle(by:)` splits the marks into series: each has a color, a dash for its line, and an entry in the legend.
   Several series' bars in a category stack, as in Swift Charts: in the series' order, the positive ones up from zero and the negative ones down, and the y axis covers the stacks.
   `.position(by:)` stands them side by side instead.
@@ -47,7 +60,7 @@ Chart(days) { day in
 ```
 
 - It draws only its marks, with no points on its lines, and keeps only enough margin that a line at its edge isn't cut off.
-- Its y axis spans its data, and zero for bars and areas, rather than rounding out to labels it doesn't show, so its marks use its height.
+- Its y axis spans its data, and zero for bars and plain areas, rather than rounding out to labels it doesn't show, so its marks use its height.
 - It has no "Show data" button, which wouldn't fit, but assistive technology reads its table as any chart's, and its values show under the pointer and with the arrow keys.
 - Give it a title: it's the chart's accessible name, and its table's caption.
 
@@ -82,14 +95,15 @@ Swift sends the chart as one value, a JSON `spec` property on a `charts/chart` e
 
 `x` is a category's name, a number, or a date in milliseconds since 1970; `series` is an index into `series`, whose one name is empty when the marks aren't split.
 `"hidden": true` in `x` or `y` hides that axis, and `"legend": false` the legend.
+A mark whose value has a label other than the y axis's carries it as `"label"`, and a range carries its start as `"y0"`, with its label as `"label0"`: `{ "type": "area", "series": 0, "x": 2030, "y": "180", "y0": "120", "label0": "Low" }`.
 `"bars": "grouped"` stands a category's bars side by side rather than stacking them, and `"orientation": "horizontal"` draws the bars sideways, with `x` still the categories and `y` the values.
 
 The page draws it as SVG, and redraws it whenever its size changes or a font finishes loading, so resizing never waits on Swift:
 
-- The y axis has ticks at round values, steps of 1, 2 or 5 times a power of 10; bars and areas always include zero, so their size means what it shows.
+- The y axis has ticks at round values, steps of 1, 2 or 5 times a power of 10; bars and areas always include zero, so their size means what it shows, and ranges cover both their ends.
 - Categories have equal bands; numbers and dates are placed by value, with date ticks at the starts of days, months or years in the user's time zone.
 - X labels that would overlap are thinned out, and the left margin fits the widest y label.
-- Moving the pointer over the plot shows the nearest x position's value in every series.
+- Moving the pointer over the plot shows the nearest x position's values in every series, as the table's columns read them: both ends of a range, by their labels.
   When the plot has the focus, the arrow keys, Home and End step through the x positions and show the same, which is also announced; Escape hides it.
 
 The geometry and formatting are in `Renderer/src/charts/`, tested on their own in `Renderer/test/charts.test.ts`; the element is `Renderer/src/plugins/charts.ts`.
@@ -100,9 +114,9 @@ The geometry and formatting are in `Renderer/src/charts/`, tested on their own i
   In the light theme, orange, sky blue and purple are darkened, keeping their hue, so every color is at least 3:1 against the background, the minimum for graphics; the theme test checks each one in both themes.
 - Each series' line also has its own dash, so series don't rely on color alone.
 - The chart is a `figure` labelled by its title.
-  The SVG is hidden from assistive technology, which reads a table of the data instead: one row per x position and one column per series, captioned with the title and formatted as the axes are.
+  The SVG is hidden from assistive technology, which reads a table of the data instead: one row per x position and one column per series, or, for a series with several measures, one for each measure and two for a range, its start and its end, headed "Series, label"; captioned with the title and formatted as the axes are.
   The table is visually hidden until "Show data" shows it.
 
 ## Screenshots
 
-`Renderer/browser/charts.spec.ts` draws a gallery of a grouped bar, a line and an area chart, then stacked bars, horizontal bars and a proportion bar, in Chromium and WebKit, light and dark, with baselines in `browser/__screenshots__/<platform>/`, as `docs/theme.md` describes.
+`Renderer/browser/charts.spec.ts` draws a gallery of a grouped bar, a line and an area chart, then stacked bars, horizontal bars and a proportion bar, then a band under a line, in Chromium and WebKit, light and dark, with baselines in `browser/__screenshots__/<platform>/`, as `docs/theme.md` describes.

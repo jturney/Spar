@@ -17,8 +17,10 @@ public struct ChartMark {
     /// Where the mark is: its category, number or date. A horizontal bar's category is here too,
     /// though it's drawn down the y axis.
     let x: (label: String, value: XValue)
-    /// What the mark measures, as exact decimal text.
+    /// What the mark measures, as exact decimal text: a range's end.
     let y: (label: String, value: String)
+    /// A range's start, as exact decimal text: an area with one is a band from it to `y`.
+    var yStart: (label: String, value: String)?
     var series = ""
     /// A bar that runs along the x axis, with its category on the y axis.
     var isHorizontal = false
@@ -52,13 +54,37 @@ public struct LineMark {
     }
 }
 
-/// A point of an area: a chart fills each series from its line to zero.
+/// A point of an area: a chart fills each series from its line to zero, or, for a range, from
+/// its start to its end.
 public struct AreaMark {
     var mark: ChartMark
 
     /// Creates a point of an area.
     public init<X: ChartXValue, Y: ChartYValue>(x: PlottableValue<X>, y: PlottableValue<Y>) {
         mark = ChartMark(.area, x: x, y: y)
+    }
+
+    /// Creates a range at an x: a chart fills each series' ranges as a band between their starts
+    /// and their ends, under its lines, bars and other areas.
+    ///
+    /// The y axis covers both ends, without reaching to zero, since a band shows where values
+    /// are rather than how big they are. The table and the pointer read both ends, by their
+    /// labels.
+    ///
+    /// ```swift
+    /// Chart(years) { year in
+    ///     AreaMark(
+    ///         x: .value("Year", year.number),
+    ///         yStart: .value("10th percentile", year.low),
+    ///         yEnd: .value("90th percentile", year.high))
+    ///     LineMark(x: .value("Year", year.number), y: .value("Median", year.median))
+    /// }
+    /// ```
+    public init<X: ChartXValue, Y: ChartYValue>(
+        x: PlottableValue<X>, yStart: PlottableValue<Y>, yEnd: PlottableValue<Y>
+    ) {
+        mark = ChartMark(.area, x: x, y: yEnd)
+        mark.yStart = (yStart.label, yStart.value.chartY)
     }
 
     /// Puts the point in a series by a value: each series has its own color and entry in the

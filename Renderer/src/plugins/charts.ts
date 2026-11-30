@@ -1,5 +1,5 @@
 /**
- * The Charts plugin's renderer: `charts/chart`, a line, area or bar chart drawn as SVG from the
+ * The Charts plugin's renderer: `charts/chart`, a line, area, band or bar chart drawn as SVG from the
  * spec Swift sends.
  *
  * The chart redraws itself when its size changes, so resizing never waits on Swift. Moving the
@@ -11,17 +11,21 @@
 import { dateTicks, tickFormatter, valueFormatter, xFormatter } from "../charts/format.ts";
 import {
   areaPath,
+  bandPath,
   barRect,
   barSpans,
   type ChartSpec,
   dash,
   extentValues,
+  includesZero,
+  isRange,
   linear,
   linePath,
   nearestX,
   niceTicks,
   type Plot,
   seriesPoints,
+  tableColumns,
   tableRows,
   xScale,
   type XScale,
@@ -228,8 +232,7 @@ class Chart extends SparElement {
     caption.textContent = spec.title ?? "";
     const head = document.createElement("thead");
     const headRow = document.createElement("tr");
-    const columns = spec.series.length === 1 && spec.series[0] === "" ? [spec.y.label] : spec.series;
-    for (const label of [spec.x.label, ...columns]) {
+    for (const label of [spec.x.label, ...tableColumns(spec).map((column) => column.heading)]) {
       const cell = document.createElement("th");
       cell.scope = "col";
       cell.textContent = label;
@@ -321,6 +324,17 @@ class Chart extends SparElement {
     }
 
     const marks = svg(document, "g", { class: "spar-chart-marks" });
+    // Every series' bands first, so they lie under every line, area and bar.
+    spec.series.forEach((_, series) => {
+      const bands = seriesPoints(spec, series, "area", x, y)
+        .filter((point) => isRange(point.mark))
+        .map((point) => ({ ...point, y0: y(Number(point.mark.y0)) }));
+      if (bands.length > 0) {
+        const group = svg(document, "g", { class: `spar-chart-series-${(series % 6) + 1}` });
+        group.append(svg(document, "path", { class: "spar-chart-area spar-chart-band", d: bandPath(bands) }));
+        marks.append(group);
+      }
+    });
     const spans = barSpans(spec);
     // Grouped bars each have a slot of the band; stacked ones share it.
     const slot = (series: number): [number, number] => (spec.bars === "grouped" ? [series, spec.series.length] : [0, 1]);
@@ -330,7 +344,7 @@ class Chart extends SparElement {
         const [start, end] = spans.get(bar.mark) ?? [0, 0];
         group.append(svg(document, "rect", { class: "spar-chart-bar", ...barRect(bar.x, x.band, ...slot(series), y(end), y(start)) }));
       }
-      const areas = seriesPoints(spec, series, "area", x, y);
+      const areas = seriesPoints(spec, series, "area", x, y).filter((point) => !isRange(point.mark));
       if (areas.length > 0) {
         group.append(svg(document, "path", { class: "spar-chart-area", d: areaPath(areas, baseline) }));
         group.append(svg(document, "path", { class: "spar-chart-line", d: linePath(areas), "stroke-dasharray": dash(series) }));
@@ -515,14 +529,16 @@ class Chart extends SparElement {
     const title = document.createElement("div");
     title.className = "spar-chart-tooltip-title";
     title.textContent = heading;
-    const items = (row?.values ?? []).flatMap((value, series) => {
-      if (value === null) {
+    const columns = tableColumns(spec);
+    const items = (row?.values ?? []).flatMap((value, index) => {
+      const column = columns[index];
+      if (value === null || column === undefined) {
         return [];
       }
-      const name = spec.series[series] || spec.y.label;
+      const name = column.heading;
       lines.push(`${name} ${format(value)}`);
       const item = document.createElement("div");
-      item.className = `spar-chart-tooltip-item spar-chart-series-${(series % 6) + 1}`;
+      item.className = `spar-chart-tooltip-item spar-chart-series-${(column.series % 6) + 1}`;
       const swatch = document.createElement("span");
       swatch.className = "spar-chart-tooltip-swatch";
       item.append(swatch, document.createTextNode(`${name}: ${format(value)}`));
@@ -599,10 +615,10 @@ function isSparkline(spec: ChartSpec): boolean {
   return spec.x.hidden === true && spec.y.hidden === true;
 }
 
-/** The lowest and highest values, stacked bars' ends, and zero for bars and areas, whose size means what it shows. */
+/** The lowest and highest values, ranges' and stacked bars' ends, and zero for bars and areas, whose size means what it shows. */
 function dataRange(spec: ChartSpec): [number, number] {
   const values = extentValues(spec);
-  if (spec.marks.some((mark) => mark.type !== "line")) {
+  if (includesZero(spec)) {
     values.push(0);
   }
   const low = Math.min(...values);

@@ -100,6 +100,33 @@ private let months = [
                 ]))
     }
 
+    @Test func aRangeCarriesItsStartAndAMarkNamesAValueTheAxisDoesNot() throws {
+        let fields = try spec(
+            of: Chart {
+                AreaMark(
+                    x: .value("Year", 2030), yStart: .value("Low", Decimal(string: "120.5")!),
+                    yEnd: .value("High", 180)
+                )
+                .foregroundStyle(by: .value("Fund", "Stocks"))
+                LineMark(x: .value("Year", 2030), y: .value("Median", 150))
+                    .foregroundStyle(by: .value("Fund", "Stocks"))
+            })
+        #expect(fields["y"] == .object(["label": .string("High")]))
+        #expect(fields["series"] == .array([.string("Stocks")]))
+        #expect(
+            fields["marks"]
+                == .array([
+                    .object([
+                        "type": .string("area"), "series": .number(0), "x": .number(2030),
+                        "y": .string("180"), "y0": .string("120.5"), "label0": .string("Low"),
+                    ]),
+                    .object([
+                        "type": .string("line"), "series": .number(0), "x": .number(2030),
+                        "y": .string("150"), "label": .string("Median"),
+                    ]),
+                ]))
+    }
+
     @Test func hiddenAxesAndLegendGoInTheSpecAndShownOnesAddNothing() throws {
         let line = Chart(months) { month in
             LineMark(x: .value("Month", month.name), y: .value("Spent", month.spent))
