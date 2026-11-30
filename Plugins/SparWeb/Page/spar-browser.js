@@ -3058,6 +3058,86 @@ var TextEditors = class {
   }
 };
 
+// src/radiogroups.ts
+var GROUP = '[role="radiogroup"]';
+var RADIO = '[role="radio"]';
+function isUnavailable(radio) {
+  return radio.getAttribute("aria-disabled") === "true" || radio.hasAttribute("disabled");
+}
+function radioTarget(available, from, key, rtl) {
+  const first = available.indexOf(true);
+  const last = available.lastIndexOf(true);
+  if (first < 0) {
+    return null;
+  }
+  if (key === "Home") {
+    return first;
+  }
+  if (key === "End") {
+    return last;
+  }
+  const forward = key === "ArrowDown" || key === (rtl ? "ArrowLeft" : "ArrowRight");
+  const backward = key === "ArrowUp" || key === (rtl ? "ArrowRight" : "ArrowLeft");
+  if (!forward && !backward) {
+    return null;
+  }
+  const count = available.length;
+  const step = forward ? 1 : -1;
+  for (let offset = 1; offset <= count; offset++) {
+    const index = ((from + step * offset) % count + count) % count;
+    if (available[index] === true) {
+      return index;
+    }
+  }
+  return null;
+}
+function isElement4(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+var RadioGroups = class {
+  root;
+  listener;
+  constructor(root) {
+    this.root = root;
+    this.listener = (event) => this.keydown(event);
+    root.addEventListener("keydown", this.listener, true);
+  }
+  /** Removes the listener, as the session closes. */
+  close() {
+    this.root.removeEventListener("keydown", this.listener, true);
+  }
+  keydown(event) {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !isElement4(event.target)) {
+      return;
+    }
+    const current = event.target.closest(RADIO);
+    const group = current?.closest(GROUP);
+    if (current === null || current === void 0 || group === null || group === void 0) {
+      return;
+    }
+    const radios = [...group.querySelectorAll(RADIO)].filter((radio2) => radio2.closest(GROUP) === group);
+    const view = group.ownerDocument.defaultView;
+    const rtl = view?.getComputedStyle(group).direction === "rtl";
+    const index = radios.indexOf(current);
+    const target = radioTarget(
+      radios.map((radio2) => !isUnavailable(radio2)),
+      index,
+      event.key,
+      rtl
+    );
+    if (target === null) {
+      return;
+    }
+    event.preventDefault();
+    const radio = radios[target];
+    if (radio === void 0 || radio === current) {
+      return;
+    }
+    radio.focus();
+    radio.click();
+  }
+};
+
 // src/tooltips.ts
 var TARGET = "[data-spar-help]";
 var DEFAULT_DELAY = 500;
@@ -3069,11 +3149,11 @@ var realTimers = {
   set: (callback, milliseconds) => setTimeout(callback, milliseconds),
   clear: (handle) => clearTimeout(handle)
 };
-function isElement4(target) {
+function isElement5(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function targetOf(target) {
-  return isElement4(target) ? target.closest(TARGET) : null;
+  return isElement5(target) ? target.closest(TARGET) : null;
 }
 function parseToken(text, unit) {
   const match = /^\s*(-?\d*\.?\d+)\s*(ms|s|px)?\s*$/.exec(text);
@@ -3150,7 +3230,7 @@ var Tooltips = class {
       return;
     }
     const to = event.relatedTarget;
-    const stays = isElement4(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
+    const stays = isElement5(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
     if (!stays && targetOf(event.target) === this.target) {
       this.leave();
     }
@@ -3281,7 +3361,7 @@ var Tooltips = class {
     tip.addEventListener("pointerover", () => this.cancelHide());
     tip.addEventListener("pointerout", (event) => {
       const to = event.relatedTarget;
-      const stays = isElement4(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
+      const stays = isElement5(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
       if (!stays) {
         this.leave();
       }
@@ -4345,6 +4425,8 @@ var Session = class {
   searchFields;
   /** Grows a text editor with its text where the engine does not do it in CSS. */
   textEditors;
+  /** The arrow keys of the radio groups in this session's root. */
+  radioGroups;
   /** The shared tooltip that shows `.help`. */
   tooltips;
   /** Titles the texts a line limit cut with their full text. */
@@ -4375,6 +4457,7 @@ var Session = class {
     this.sliders = new Sliders(root, void 0, this.held);
     this.searchFields = new SearchFields(root, this.held);
     this.textEditors = new TextEditors(root);
+    this.radioGroups = new RadioGroups(root);
     this.tooltips = new Tooltips(root);
     this.clippedText = new ClippedText(this.document);
     this.clickListener = (event) => {
@@ -4416,6 +4499,7 @@ var Session = class {
     this.sliders.close();
     this.searchFields.close();
     this.textEditors.close();
+    this.radioGroups.close();
     this.tooltips.close();
     this.clippedText.close();
     this.resizeObserver?.disconnect();

@@ -862,7 +862,8 @@
   }
 }
 
-/* Picker, in the menu style: a field-like button that opens the shared menu. */
+/* Picker. The menu style is a field-like button that opens the shared menu; the segmented and
+   radio-group styles are a radiogroup of buttons whose keys the renderer moves. */
 .spar-picker-button {
   appearance: none;
   display: inline-flex;
@@ -931,6 +932,133 @@
 /* Too many options to size the button by each of them. */
 .spar-picker-wide {
   min-width: var(--spar-field-min-width);
+}
+
+.spar-segmented {
+  display: inline-flex;
+  box-sizing: border-box;
+  border: var(--spar-border-width) solid var(--spar-color-border-field);
+  border-radius: var(--spar-radius-md);
+  background-color: var(--spar-color-control);
+}
+
+.spar-segment {
+  appearance: none;
+  position: relative;
+  box-sizing: border-box;
+  min-height: calc(var(--spar-control-height) - 2 * var(--spar-border-width));
+  margin: 0;
+  padding: 0 var(--spar-control-padding);
+  border: 0;
+  background-color: transparent;
+  color: var(--spar-color-text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+
+.spar-segment:first-child {
+  border-start-start-radius: var(--spar-radius-md);
+  border-end-start-radius: var(--spar-radius-md);
+}
+
+.spar-segment:last-child {
+  border-start-end-radius: var(--spar-radius-md);
+  border-end-end-radius: var(--spar-radius-md);
+}
+
+.spar-segment + .spar-segment {
+  border-inline-start: var(--spar-border-width) solid var(--spar-color-border-field);
+}
+
+.spar-segment:not([aria-checked="true"], [aria-disabled="true"], :disabled):hover {
+  background-color: var(--spar-color-control-hover);
+}
+
+.spar-segment[aria-checked="true"] {
+  background-color: var(--spar-color-accent);
+  color: var(--spar-color-text-on-accent);
+}
+
+.spar-segment:focus-visible {
+  z-index: 1;
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-offset);
+}
+
+.spar-segment:is([aria-disabled="true"], :disabled) {
+  color: var(--spar-color-text-secondary);
+}
+
+/* A disabled segment that is checked cannot keep the accent fill: its secondary text would not
+   read on it. Its weight tells it instead. */
+.spar-segment[aria-checked="true"]:is([aria-disabled="true"], :disabled) {
+  background-color: var(--spar-color-control-hover);
+  color: var(--spar-color-text);
+  font-weight: var(--spar-font-weight-semibold);
+}
+
+.spar-radiogroup {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spar-space-1);
+}
+
+.spar-radio {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spar-space-2);
+  min-height: var(--spar-control-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  color: var(--spar-color-text);
+  font: inherit;
+  text-align: start;
+  cursor: default;
+  user-select: none;
+}
+
+.spar-radio::before {
+  content: "";
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: var(--spar-radio-size);
+  height: var(--spar-radio-size);
+  border: var(--spar-border-width) solid var(--spar-color-border-field);
+  border-radius: var(--spar-radius-full);
+  background-color: var(--spar-color-field);
+}
+
+.spar-radio[aria-checked="true"]::before {
+  border-color: var(--spar-color-switch-on);
+  background-image: radial-gradient(circle, var(--spar-color-switch-on) 40%, transparent 45%);
+}
+
+.spar-radio:focus-visible {
+  outline: none;
+}
+
+.spar-radio:focus-visible::before {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-offset);
+}
+
+.spar-radio:is([aria-disabled="true"], :disabled) {
+  color: var(--spar-color-text-secondary);
+}
+
+.spar-radio:disabled::before {
+  background-color: var(--spar-color-control);
+}
+
+.spar-radio[aria-checked="true"]:is([aria-disabled="true"], :disabled)::before {
+  border-color: var(--spar-color-text-secondary);
+  background-image: radial-gradient(circle, var(--spar-color-text-secondary) 40%, transparent 45%);
 }
 
 /* Text field. */

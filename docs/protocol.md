@@ -228,6 +228,17 @@ A menu stays open or closed in the page alone: no op opens it and no message rep
   A menu button's `aria-keyshortcuts` may name `Alt+` and a letter, which opens its menu.
   In an app's session these keys work anywhere in the page; in an extension instance's, only inside its root.
 
+**Radio groups.** The renderer moves the focus among the radios of a group itself, so the arrow keys never wait on Swift; over a server a round trip would show as a dead keyboard.
+
+- A radio group is an element with `role="radiogroup"` holding elements with `role="radio"`; `aria-disabled="true"` or `disabled` makes a radio unavailable.
+- Left, Up, Right and Down, with no modifier, move the focus to the previous or next available radio, wrapping around, and click it, so Swift hears one `click`, as for a chosen menu item.
+  Left and Right swap in right-to-left text; Up and Down do not.
+  From a radio that is not available, a step goes to the next available one in its direction.
+- Home and End go to the first and last available radios, and click them.
+- The renderer never changes `aria-checked` or `tabindex`; Swift does, after the click.
+  The focus ring moves at once and the checked mark follows a round trip later, as a `Toggle`'s does.
+- Space and Enter on a radio are the browser's own click on a button.
+
 **Tooltips.** The renderer shows `.help` itself: Swift sends the text as a `data-spar-help` attribute on the modified view's element, and hears nothing back.
 Swift also sets the same text as `aria-description` on that element, unless an accessibility hint on it gives one, so assistive technology has the text without a hover.
 
@@ -461,7 +472,7 @@ v2 stays open through phase 2, collecting that phase's additions, and is frozen 
 **v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`), and the file calls on an app's root.
 It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.
 
-**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), the alignment string of `scrollIntoView` (see "`call`"), and menus that hold a choice (`menuitemradio`, opening at the checked item, and a scrolling height).
+**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above), the alignment string of `scrollIntoView` (see "`call`"), menus that hold a choice (`menuitemradio`, opening at the checked item, and a scrolling height), and radio groups (arrow keys that move the focus and click).
 A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; one that lacks the search field behavior would send every keystroke, never send `spar-submit`, and leave the clear button to do nothing; a v4 renderer says it has them by speaking v4.
 It only adds to v3, so a v4 renderer reads v2 and v3 frames too, and says `"protocol":[2,4]` in its `hello`: an extension built for v2 or v3 still runs in a v4 app, and a v4 runtime accepts any `hello` whose range includes 4.
 Frames are written as v4 and the ops and values are unchanged; a renderer that speaks only v3 refuses them by their version byte.

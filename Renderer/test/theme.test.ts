@@ -178,6 +178,8 @@ const outlinePairs: [string, string][] = [
   // A progress bar's fill against its track; the track's boundary against the page is
   // `border-field` on `bg`, above.
   ["switch-on", "control"],
+  // A radio's dot against the field color it is drawn on.
+  ["switch-on", "field"],
   // `.border(.accent)`, `.border(.destructive)` and a tinted switch, on the backgrounds they sit on.
   ["accent", "bg"],
   ["accent", "surface"],

@@ -191,6 +191,67 @@ private struct PickersFixture: View {
     }
 }
 
+/// Pickers as segments and as a radio group: checked, with a disabled option, with nothing
+/// chosen, disabled, and in each control size.
+private struct RadiosFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Segmented").font(.headline)
+            Picker("Plan", selection: .constant(FixturePlan.team), options: FixturePlan.allCases) {
+                PickerOption($0.title, isEnabled: $0 != .legacy)
+            }.pickerStyle(.segmented)
+            Picker("Empty", selection: .constant(FixturePlan?.none), options: FixturePlan.allCases)
+            {
+                PickerOption($0.title)
+            }.pickerStyle(.segmented)
+            Picker(
+                "Legacy", selection: .constant(FixturePlan.legacy), options: FixturePlan.allCases
+            ) {
+                PickerOption($0.title, isEnabled: $0 != .legacy)
+            }.pickerStyle(.segmented)
+            Picker("Locked", selection: .constant(FixturePlan.free), options: FixturePlan.allCases)
+            {
+                PickerOption($0.title)
+            }.pickerStyle(.segmented).disabled(true)
+            Text("Segmented sizes").font(.headline)
+            HStack(spacing: 16) {
+                Picker(
+                    "Small", selection: .constant(FixturePlan.free),
+                    options: [FixturePlan.free, .team]
+                ) {
+                    PickerOption($0.title)
+                }.pickerStyle(.segmented).controlSize(.small)
+                Picker(
+                    "Large", selection: .constant(FixturePlan.free),
+                    options: [FixturePlan.free, .team]
+                ) {
+                    PickerOption($0.title)
+                }.pickerStyle(.segmented).controlSize(.large)
+            }
+            Text("Radio group").font(.headline)
+            HStack(alignment: .top, spacing: 32) {
+                Picker(
+                    "Plan", selection: .constant(FixturePlan.team), options: FixturePlan.allCases
+                ) {
+                    PickerOption($0.title, isEnabled: $0 != .legacy)
+                }.pickerStyle(.radioGroup)
+                Picker(
+                    "Empty", selection: .constant(FixturePlan?.none), options: FixturePlan.allCases
+                ) {
+                    PickerOption($0.title)
+                }.pickerStyle(.radioGroup)
+                Picker(
+                    "Locked", selection: .constant(FixturePlan.free), options: FixturePlan.allCases
+                ) {
+                    PickerOption($0.title)
+                }.pickerStyle(.radioGroup).disabled(true)
+            }
+        }
+        .padding()
+        .frame(width: 520, alignment: .leading)
+    }
+}
+
 /// Steppers and progress views.
 private struct InputsFixture: View {
     var body: some View {
@@ -757,6 +818,7 @@ private struct ScrollToFixture: View {
         case "securefields": SecureFieldsFixture()
         case "searchfields": SearchFieldsFixture()
         case "pickers": PickersFixture()
+        case "radios": RadiosFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
         case "scroll", "scroll-grown": ScrollFixture()
@@ -774,7 +836,7 @@ private struct ScrollToFixture: View {
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
-        "scroll-to", "scroll-to-call", "images", "pickers",
+        "scroll-to", "scroll-to-call", "images", "pickers", "radios",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }

@@ -15,6 +15,10 @@ public struct PickerStyle: Hashable, Sendable {
     public static let automatic = PickerStyle("menu")
     /// A button showing the choice that opens a menu of the options.
     public static let menu = PickerStyle("menu")
+    /// A row of joined segments, one checked. Best for a few short options.
+    public static let segmented = PickerStyle("segmented")
+    /// A column of radio buttons, one checked.
+    public static let radioGroup = PickerStyle("radiogroup")
 }
 
 /// Sets how the pickers in the modified view are drawn. Apply it with ``View/pickerStyle(_:)``.
@@ -33,6 +37,11 @@ extension View {
     /// Sets how the pickers in this view are drawn; the nearest style wins.
     ///
     /// The style changes the element's structure and role, so changing it remounts the picker.
+    ///
+    /// ```swift
+    /// Picker("Plan", selection: $plan, options: Plan.allCases) { PickerOption($0.title) }
+    ///     .pickerStyle(.segmented)
+    /// ```
     public func pickerStyle(_ style: PickerStyle) -> ModifiedContent<Self, PickerStyleModifier> {
         modifier(PickerStyleModifier(style: style))
     }
@@ -118,8 +127,8 @@ public struct Picker<Value: Hashable>: View {
     ///   - selection: The chosen option, or `nil` for none.
     ///   - options: The options, in order.
     ///   - placeholder: What the picker shows with nothing chosen.
-    ///   - clearTitle: When set, the menu adds a first item with this title that sets the
-    ///     selection to `nil`.
+    ///   - clearTitle: When set, the menu style adds a first item with this title that sets the
+    ///     selection to `nil`. The segmented and radio styles offer no way back to `nil`.
     ///   - option: How each option appears.
     public init<Options: RandomAccessCollection>(
         _ title: String, selection: Binding<Value?>, options: Options,

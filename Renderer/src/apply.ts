@@ -13,6 +13,7 @@ import { HeldReports } from "./held-reports.ts";
 import { SearchFields } from "./searchfields.ts";
 import { Sliders } from "./sliders.ts";
 import { TextEditors } from "./texteditors.ts";
+import { RadioGroups } from "./radiogroups.ts";
 import { Tooltips } from "./tooltips.ts";
 import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
 import { Motion } from "./motion.ts";
@@ -200,6 +201,8 @@ export class Session {
   private readonly searchFields: SearchFields;
   /** Grows a text editor with its text where the engine does not do it in CSS. */
   private readonly textEditors: TextEditors;
+  /** The arrow keys of the radio groups in this session's root. */
+  private readonly radioGroups: RadioGroups;
   /** The shared tooltip that shows `.help`. */
   private readonly tooltips: Tooltips;
   /** Titles the texts a line limit cut with their full text. */
@@ -240,6 +243,7 @@ export class Session {
     this.sliders = new Sliders(root, undefined, this.held);
     this.searchFields = new SearchFields(root, this.held);
     this.textEditors = new TextEditors(root);
+    this.radioGroups = new RadioGroups(root);
     this.tooltips = new Tooltips(root);
     this.clippedText = new ClippedText(this.document);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
@@ -286,6 +290,7 @@ export class Session {
     this.sliders.close();
     this.searchFields.close();
     this.textEditors.close();
+    this.radioGroups.close();
     this.tooltips.close();
     this.clippedText.close();
     this.resizeObserver?.disconnect();

@@ -16,7 +16,9 @@ func elementRendering(
     {
         return menu
     }
-    if let picker = pickerRendering(for: view, extraClasses: extraClasses, isDisabled: isDisabled) {
+    if let picker = pickerRendering(
+        for: view, extraClasses: extraClasses, isDisabled: isDisabled, style: controlStyles.picker)
+    {
         return picker
     }
     guard
