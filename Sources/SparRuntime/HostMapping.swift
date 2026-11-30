@@ -163,6 +163,9 @@ private func baseRendering(
                 kind: "svg:use", classes: extraClasses,
                 attributes: ["href": .string("#spar-icon-\(glyph.name.id)")]))
     }
+    if let image = view as? Image {
+        return imageRendering(image, extraClasses: extraClasses)
+    }
     if let part = view as? any LabelPartProtocol {
         let classes =
             [part.isIcon ? "spar-label-icon" : "spar-label-title"]
@@ -419,9 +422,13 @@ func layoutRendering(
                 }
             }
         }
-        return ElementRendering(
+        var rendering = ElementRendering(
             description: description, content: content,
             layout: .wrapper(forces: forces, blocks: blocks))
+        if isActive, let image = content as? Image {
+            rendering.warnings += imageOverflowWarnings(of: image, in: frame)
+        }
+        return rendering
     }
     return nil
 }
@@ -906,4 +913,98 @@ private func patchValue(_ value: PluginValue) -> PatchBatchBuilder.Value {
     case .double(let number): .float(number)
     case .string(let text): .string(text)
     }
+}
+
+// MARK: Image
+
+/// The picture's size in CSS pixels, from its header and `scale`, or `nil` when either is
+/// unusable.
+@MainActor private func imagePixelSize(_ image: Image) -> (width: Int, height: Int)? {
+    guard image.scale.isFinite, image.scale > 0,
+        let size = image.type.headerSize(of: image.data)
+    else { return nil }
+    return (
+        max(1, Int((Double(size.width) / image.scale).rounded())),
+        max(1, Int((Double(size.height) / image.scale).rounded()))
+    )
+}
+
+/// The warning for a fixed-size image in a frame smaller than it, which overflows the frame.
+@MainActor private func imageOverflowWarnings(of image: Image, in frame: FrameModifier) -> [String]
+{
+    guard !image.isResizable, let size = imagePixelSize(image) else { return [] }
+    let tooNarrow = frame.width.map { $0 < Double(size.width) } ?? false
+    let tooShort = frame.height.map { $0 < Double(size.height) } ?? false
+    guard tooNarrow || tooShort else { return [] }
+    return [
+        "a \(size.width) by \(size.height) image in a smaller frame overflows it; call resizable() on the image to fit it to the frame"
+    ]
+}
+
+/// The `img` for an image: the bytes as a `data:` URL, the size from the header so nothing
+/// shifts while it decodes, and the accessible name or the declaration of decoration.
+@MainActor private func imageRendering(_ image: Image, extraClasses: [String]) -> ElementRendering {
+    var warnings: [String] = []
+    var classes = ["spar-image"]
+    var attributes: [String: PatchBatchBuilder.Value] = [
+        "src": .string("data:\(image.type.mimeType);base64,\(image.data.base64EncodedString())"),
+        "decoding": .string("async"),
+        "draggable": .string("false"),
+    ]
+    var styles: [String: PatchBatchBuilder.Value] = [:]
+
+    if let label = image.label, !label.allSatisfy(\.isWhitespace) {
+        attributes["alt"] = .string(label)
+    } else {
+        if image.label != nil {
+            warnings.append(
+                "an Image has an empty label; use Image(decorative:type:) for an image that only decorates"
+            )
+        }
+        attributes["alt"] = .string("")
+        attributes["role"] = .string("presentation")
+    }
+
+    if image.data.count > Image.sizeWarningThreshold {
+        let kibibytes = (image.data.count + 1023) / 1024
+        warnings.append(
+            "an Image of \(kibibytes) KiB is sent as a data: URL, which stays in the page's strings for the session and counts against a server's 8 MiB replay window; keep images over \(Image.sizeWarningThreshold / 1024) KiB out of the view tree"
+        )
+    }
+
+    var sizing = image
+    if !(image.scale.isFinite && image.scale > 0) {
+        warnings.append("an Image scale of \(image.scale) is not a positive number; using 1")
+        sizing = Image(data: image.data, type: image.type, label: "", scale: 1)
+    }
+    if let size = imagePixelSize(sizing) {
+        attributes["width"] = .string("\(size.width)")
+        attributes["height"] = .string("\(size.height)")
+    }
+
+    var fill: Fill = []
+    if image.isResizable {
+        classes.append("spar-image-resizable")
+        fill = [.horizontal, .vertical]
+        if let ratio = image.aspectRatio {
+            if ratio.isFinite, ratio > 0 {
+                styles["--spar-image-ratio"] = .string(cssNumber(ratio))
+                classes.append("spar-image-ratio")
+                fill = .horizontal
+            } else {
+                warnings.append(
+                    "an Image aspect ratio of \(ratio) is not a positive, finite number; ignoring it"
+                )
+            }
+        }
+        switch image.contentMode {
+        case .fit?: classes.append("spar-image-fit")
+        case .fill?: classes.append("spar-image-fill")
+        case nil: break
+        }
+    }
+    return ElementRendering(
+        description: ElementDescription(
+            kind: "img", classes: classes + extraClasses, attributes: attributes, styles: styles),
+        layout: .fixed(fill), warnings: warnings)
 }

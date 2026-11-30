@@ -25,6 +25,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `Divider` | `div` | `spar-divider` | `role="separator"`; it spans the stack it's in | none |
 | `Icon` | `svg`, holding one `svg:use` | `spar-icon`, plus `spar-icon-directional` for an arrow or chevron, which mirrors in right-to-left text | `viewBox="0 0 24 24"`, `focusable="false"`; `aria-hidden="true"`, or with a label `role="img"` and `aria-label` | none |
 | an `Icon`'s drawing | `svg:use` | none | `href="#spar-icon-<name>"`, a symbol in the page's sprite | none |
+| `Image` | `img` | `spar-image`; `spar-image-resizable` for a resizable one, `spar-image-fit` or `spar-image-fill` under `.scaledToFit()` or `.scaledToFill()`, and `spar-image-ratio` with an aspect ratio | `src` the `data:` URL of the bytes, `alt` the label (or `alt=""` with `role="presentation"` for a decorative image), `decoding="async"`, `draggable="false"`, and `width` and `height` in CSS pixels when the header can be read; style `--spar-image-ratio` with a ratio | none |
 | `Label` | the `div` of a centered `HStack` holding the icon part, unless the style is `.titleOnly`, then the title part | `spar-hstack spar-align-center` | none | none |
 | a `Label`'s icon part | `span`, holding the icon | `spar-label-icon` | `aria-hidden="true"` | none |
 | a `Label`'s title part | `span`, holding the title | `spar-label-title`, plus `spar-visually-hidden` for `.iconOnly`, so assistive technology still reads the title | none | none |
@@ -52,6 +53,15 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `.padding` | `div`, holding the content | `spar-padding` | `padding-block-start`, `padding-inline-end`, `padding-block-end`, `padding-inline-start` for the chosen edges, as a length or `var(--spar-space-4)` | none |
 | `.foregroundStyle` | none: a class on the content's elements | `spar-foreground-<primary, secondary, positive, negative, accent or destructive>` | none | none |
 | `.frame` | `div`, holding the content | `spar-frame spar-frame-<alignment>`, plus `spar-capped-h` or `spar-capped-v` for a finite maximum | `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height` as given; an infinite maximum sends none | none |
+
+**Images.** `Image(data:type:label:)` and `Image(decorative:type:)` are the only initializers, so an image always has a label or is declared decorative.
+The bytes become a `data:` URL, which every target's content security policy already allows (`img-src app: data:` on the desktop hosts, `img-src 'self' data:` from the server); remote images stay blocked, and nothing about images is a protocol change.
+The runtime reads the pixel size from the header of a PNG, JPEG, GIF or WebP, or from an SVG's `width` and `height` or its `viewBox`, in plain Swift with no decoder, and sends it as `width` and `height` so nothing shifts while the picture decodes.
+An unreadable header sends neither, and the box is zero until the picture loads: give such an image a frame.
+An SVG is drawn through the same `img`, never inserted into the page, so browsers run none of its script and load none of what it refers to.
+The media type comes from the `ImageType` the app names, never from the bytes.
+A `data:` URL is a third larger than its bytes, stays in the session's string table, and in server mode counts against the 8 MiB replay window, so the runtime reports an image over 256 KiB (`Image.sizeWarningThreshold`) once, naming its size.
+It also reports an empty label, a scale or aspect ratio that is not a positive number, and a fixed image inside a `.frame` smaller than its picture.
 
 The frame alignment classes are `top-leading`, `top`, `top-trailing`, `leading`, `center`, `trailing`, `bottom-leading`, `bottom` and `bottom-trailing`.
 A control inside `.disabled(true)` gets the `disabled` attribute, and Swift also ignores any event that arrives for it; disabling anywhere above a control disables it, and `.disabled(false)` below can't undo that.

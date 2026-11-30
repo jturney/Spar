@@ -257,6 +257,44 @@
   width: var(--spar-border-width);
 }
 
+/* Images. A fixed image is its pixel size, which the width and height attributes carry so
+   nothing shifts while it decodes. A resizable one is flexible: the attributes then only give
+   its shape before it decodes, and it takes the box it is offered, shrinking below its pixels
+   when a frame is smaller. Without either it stretches to the box; fit letterboxes inside it, and fill covers it and clips
+   inside it. */
+.spar-image {
+  display: block;
+  max-width: none;
+}
+
+.spar-image-resizable {
+  width: auto;
+  height: auto;
+}
+
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content, .spar-hstack) > .spar-image-resizable {
+  flex-shrink: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.spar-hstack > .spar-image-resizable.spar-fill-h {
+  min-width: 0;
+}
+
+.spar-image-fit {
+  object-fit: contain;
+}
+
+.spar-image-fill {
+  object-fit: cover;
+}
+
+/* A ratio makes the box that shape: it takes the width it is offered, and the height follows. */
+.spar-image-ratio {
+  aspect-ratio: var(--spar-image-ratio);
+}
+
 /* Spacers: no size outside a stack; inside one, at least their minimum length along it. */
 .spar-spacer {
   flex: 0 0 0;

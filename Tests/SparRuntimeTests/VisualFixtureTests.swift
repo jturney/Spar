@@ -604,6 +604,57 @@ private struct GridFixture: View {
     }
 }
 
+/// Images: a captioned picture, fit against fill, aspect ratios and pixel sizes.
+private struct ImagesFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Captioned").font(.headline)
+            VStack(alignment: .leading, spacing: 4) {
+                Image(data: TestImages.scene, type: .png, label: "A harbor at dusk")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 240)
+                    .cornerRadius(.medium)
+                Text("A harbor at dusk").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Caption over the picture").font(.headline)
+            Image(data: TestImages.scene, type: .png, label: "A harbor at dusk")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 240)
+                .overlay(alignment: .bottomLeading) {
+                    Text("Harbor").font(.caption).padding(4).background(.surface)
+                }
+            Text("Fit and fill in 120 by 120").font(.headline)
+            HStack(spacing: 16) {
+                Image(data: TestImages.scene, type: .png, label: "Fit")
+                    .resizable().scaledToFit().frame(width: 120, height: 120).border(.field)
+                Image(data: TestImages.scene, type: .png, label: "Fill")
+                    .resizable().scaledToFill().frame(width: 120, height: 120).border(.field)
+            }
+            Text("Aspect ratio").font(.headline)
+            HStack(spacing: 16) {
+                Image(data: TestImages.scene, type: .png, label: "Square, filled")
+                    .resizable().aspectRatio(1, contentMode: .fill).frame(width: 100)
+                Image(data: TestImages.square, type: .png, label: "Wide, fitted")
+                    .resizable().aspectRatio(16.0 / 9.0, contentMode: .fit).frame(width: 160)
+                    .border(.field)
+            }
+            Text("Ratio in a frame").font(.headline)
+            Image(data: TestImages.scene, type: .png, label: "Ratio in a frame")
+                .resizable().aspectRatio(2, contentMode: .fit).frame(width: 120, height: 120)
+                .border(.field)
+            Text("Pixel size").font(.headline)
+            HStack(spacing: 16) {
+                Image(data: TestImages.scene, type: .png, label: "At 2x", scale: 2)
+                Image(decorative: TestImages.square, type: .png, scale: 4)
+            }
+        }
+        .padding()
+        .frame(width: 400)
+    }
+}
+
 /// A scroll view in the middle of a page that is taller than the window, with a reader whose
 /// proxy the test keeps, to scroll to a row.
 private struct ScrollToFixture: View {
@@ -658,6 +709,7 @@ private struct ScrollToFixture: View {
         case "sections": SectionsFixture()
         case "layers": LayersFixture()
         case "grid": GridFixture()
+        case "images": ImagesFixture()
         default: Gallery()
         }
     }
@@ -666,7 +718,7 @@ private struct ScrollToFixture: View {
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
-        "scroll-to", "scroll-to-call",
+        "scroll-to", "scroll-to-call", "images",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }

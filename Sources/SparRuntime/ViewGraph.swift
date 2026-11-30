@@ -622,7 +622,8 @@ final class ViewGraph: DependencyReader {
         let applied = applyingModifierEffects(
             to: rendering, styles: context.styles,
             attributes: rendering.attributeTarget == .element ? context.attributes : [:])
-        for warning in applied.warnings where warnedRenderings.insert(warning).inserted {
+        for warning in rendering.warnings + applied.warnings
+        where warnedRenderings.insert(warning).inserted {
             warn(warning)
         }
         return .element(withTransition(applied.rendering, context.transition))

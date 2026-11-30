@@ -66,6 +66,10 @@
             try await run("icons-draw-from-the-sprite-in-the-page")
         }
 
+        @Test func dataImagesDrawUnderThePageSecurityPolicy() async throws {
+            try await run("data-images-draw-under-the-page-security-policy")
+        }
+
         @Test func aFormTakesTypingTogglesListsSheetsAndItsPluginsFields() async throws {
             try await run("form-takes-typing-toggles-lists-sheets-and-plugin-fields")
         }

@@ -273,6 +273,44 @@
                 window.page.server.reports.filter { $0.level != .debug }.isEmpty,
                 "\(window.page.server.reports)")
         }
+
+        @Test func dataImagesDrawUnderThePageSecurityPolicyInWebKitGtk() async throws {
+            let png =
+                "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mO4Y2SEFTEMLQkAbRlQAbXtpYcAAAAASUVORK5CYII="
+            // An SVG that tries to run script; drawn as an image, it must not.
+            let svg =
+                #"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" onload="window.__sparSvgRan = true"><script>window.__sparSvgRan = true</script><rect width="16" height="16" fill="blue"/></svg>"#
+            let window = await open(
+                VStack {
+                    Text("Pictures")
+                    Image(data: Data(base64Encoded: png) ?? Data(), type: .png, label: "Red square")
+                    Image(decorative: Data(svg.utf8), type: .svg)
+                }, showing: "Pictures")
+            defer { window.close() }
+            // Both decode and draw: an image the policy blocks is complete with no width.
+            var drawn: String?
+            await pump("the images to decode") {
+                drawn = await evaluate(
+                    window.page,
+                    """
+                    (() => {
+                      const images = [...document.querySelectorAll('img.spar-image')];
+                      if (images.length !== 2 || !images.every((image) => image.complete)) {
+                        return 'loading';
+                      }
+                      return [
+                        images[0].naturalWidth, images[0].naturalHeight, images[1].naturalWidth,
+                        window.__sparSvgRan === undefined, images[0].getAttribute('alt'),
+                      ].join(',');
+                    })()
+                    """)
+                return drawn != "loading"
+            }
+            #expect(drawn == "8,8,16,true,Red square")
+            #expect(
+                window.page.server.reports.filter { $0.level != .debug }.isEmpty,
+                "\(window.page.server.reports)")
+        }
     }
     /// What a launched app has written to standard error so far, read from its log file.
     private struct OutputLog {

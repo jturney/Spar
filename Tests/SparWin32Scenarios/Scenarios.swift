@@ -73,6 +73,7 @@
             "page-navigates-nowhere-else": pageNavigatesNowhereElse,
             "form-takes-typing-toggles-lists-sheets-and-plugin-fields": formTakesInput,
             "icons-draw-from-the-sprite-in-the-page": iconsDraw,
+            "data-images-draw-under-the-page-security-policy": dataImagesDraw,
         ].merging(more) { first, _ in first }
 
         static let userDataFolder = FileManager.default.temporaryDirectory
@@ -157,6 +158,47 @@
                 })()
                 """)
             check.expect(drawn == "true,true,true,true", "the icon drew as \(drawn ?? "nil")")
+            noReports(window.page, check)
+        }
+
+        static func dataImagesDraw(_ check: Check) async {
+            let png =
+                "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mO4Y2SEFTEMLQkAbRlQAbXtpYcAAAAASUVORK5CYII="
+            // An SVG that tries to run script; drawn as an image, it must not.
+            let svg =
+                #"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" onload="window.__sparSvgRan = true"><script>window.__sparSvgRan = true</script><rect width="16" height="16" fill="blue"/></svg>"#
+            guard
+                let window = await open(
+                    VStack {
+                        Text("Pictures")
+                        Image(
+                            data: Data(base64Encoded: png) ?? Data(), type: .png,
+                            label: "Red square")
+                        Image(decorative: Data(svg.utf8), type: .svg)
+                    }, showing: "Pictures", check)
+            else { return }
+            defer { window.close() }
+            // Both decode and draw: an image the policy blocks is complete with no width.
+            var drawn: String?
+            await check.waitFor("the images to decode") {
+                drawn = await evaluate(
+                    window.page,
+                    """
+                    (() => {
+                      const images = [...document.querySelectorAll('img.spar-image')];
+                      if (images.length !== 2 || !images.every((image) => image.complete)) {
+                        return 'loading';
+                      }
+                      return [
+                        images[0].naturalWidth, images[0].naturalHeight, images[1].naturalWidth,
+                        window.__sparSvgRan === undefined, images[0].getAttribute('alt'),
+                      ].join(',');
+                    })()
+                    """)
+                return drawn != nil && drawn != "loading"
+            }
+            check.expect(
+                drawn == "8,8,16,true,Red square", "the images drew as \(drawn ?? "nil")")
             noReports(window.page, check)
         }
 

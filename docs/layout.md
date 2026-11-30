@@ -31,6 +31,9 @@ Flexibility comes from a few views and spreads outward through every container, 
 | `ScrollView(.horizontal)` | yes | if its content is |
 | `ScrollView([.horizontal, .vertical])` | yes | yes |
 | `Text`, `Toggle` | no | no |
+| `Image` | no | no |
+| `Image` with `.resizable()` | yes | yes |
+| `Image` with `.resizable()` and a ratio | yes | no |
 
 The runtime works flexibility out and sends it to the renderer as the classes `spar-fill-h` and `spar-fill-v`, so the CSS only ever looks at an element's direct children.
 When a change makes an element gain or lose flexibility, the runtime updates that element and each container around it whose flexibility changes as a result, in the same frame.
@@ -69,6 +72,23 @@ Its content is laid out like the root: a column with the default spacing, at the
   `ScrollViewProxy.scrollTo` moves only the nearest scrolling ancestor of its target, never the page (`docs/protocol.md`, "call").
 - A scroll offset is kept while the content changes, because the element stays.
   It is also kept while a navigation stack hides the screen the view is on (`display: none`): Chromium and WebKit restore the offset when the screen is shown again, which `Renderer/browser/scroll.spec.ts` checks.
+
+## Image
+
+- An image that is not `.resizable()` is its picture's pixel size in CSS pixels divided by its `scale`, and is not flexible.
+  A frame smaller than it does not shrink it; the picture overflows the frame, as any content does, and the development diagnostics warn about that case.
+- A resizable image is flexible on both axes and takes its share like any flexible child.
+  It shrinks below its pixel size when its parent is smaller, and its height follows its width, in the picture's own proportions, until something fixes the height.
+- A resizable image with neither of the next two stretches to its box, as in SwiftUI.
+- `.scaledToFit()` draws the whole picture inside the box, letterboxed where the shapes differ.
+  Unlike SwiftUI the box is not shrunk to the picture's shape, so a background fills the whole box; give the image a frame, or a ratio, to get a box of the right shape.
+- `.scaledToFill()` covers the box with the picture and clips what overhangs inside the image's own box.
+- `.aspectRatio(_:contentMode:)` with a ratio makes the box that shape: it takes the width it is offered, so it is flexible horizontally and not vertically, and its height is the width divided by the ratio.
+  In a frame that fixes both sizes the box is still that shape, as wide as the frame, centered in it; a ratio taller than the frame is not shrunk to fit.
+  The box is never wider than the width it is offered, so the content mode only decides how the picture fills the box.
+  A ratio that is not a positive, finite number is reported and ignored.
+- `.scaledToFit()`, `.scaledToFill()` and `.aspectRatio` change nothing about an image that is not resizable.
+- An SVG whose size cannot be read has no box until it loads; give it a frame.
 
 ## Divider
 

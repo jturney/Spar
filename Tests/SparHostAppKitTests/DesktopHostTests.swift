@@ -284,6 +284,35 @@
             #expect(!host.reports.contains { $0.level == .error })
         }
 
+        @Test func dataImagesDrawUnderThePageSecurityPolicyInWKWebView() async throws {
+            let png =
+                "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mO4Y2SEFTEMLQkAbRlQAbXtpYcAAAAASUVORK5CYII="
+            // An SVG that tries to run script; drawn as an image, it must not.
+            let svg =
+                #"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" onload="window.__sparSvgRan = true"><script>window.__sparSvgRan = true</script><rect width="16" height="16" fill="blue"/></svg>"#
+            let host = DesktopHost {
+                VStack {
+                    Image(data: Data(base64Encoded: png) ?? Data(), type: .png, label: "Red square")
+                    Image(decorative: Data(svg.utf8), type: .svg)
+                }
+            }
+            host.load()
+            try await waitFor(host, "document.querySelectorAll('img.spar-image').length === 2")
+            // Both decode and draw: an image the policy blocks is complete with no width.
+            let drawn = try await run(
+                host,
+                """
+                const images = [...document.querySelectorAll('img.spar-image')];
+                await Promise.all(images.map((image) => image.decode().catch(() => null)));
+                return [
+                  images[0].naturalWidth, images[0].naturalHeight, images[1].naturalWidth,
+                  window.__sparSvgRan === undefined, images[0].getAttribute('alt'),
+                ].join(',');
+                """)
+            #expect(drawn as? String == "8,8,16,true,Red square")
+            #expect(!host.reports.contains { $0.level == .error })
+        }
+
         @Test func thePageKnowsTheSystemsLocale() async throws {
             let host = DesktopHost { Counter() }
             host.load()
