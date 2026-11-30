@@ -3612,7 +3612,7 @@ function toolbarTarget(count, from, key, rtl) {
   }
   return ((from + (forward ? 1 : -1)) % count + count) % count;
 }
-function isElement5(target) {
+function isElement7(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 var Toolbars = class {
@@ -3631,7 +3631,7 @@ var Toolbars = class {
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.defaultPrevented) {
       return;
     }
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || !isElement5(event.target)) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || !isElement7(event.target)) {
       return;
     }
     const target = event.target;
@@ -3672,19 +3672,11 @@ var realTimers = {
   set: (callback, milliseconds) => setTimeout(callback, milliseconds),
   clear: (handle) => clearTimeout(handle)
 };
-<<<<<<< HEAD
-function isElement7(target) {
+function isElement8(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function targetOf(target) {
-  return isElement7(target) ? target.closest(TARGET) : null;
-=======
-function isElement6(target) {
-  return typeof target === "object" && target !== null && target.nodeType === 1;
-}
-function targetOf(target) {
-  return isElement6(target) ? target.closest(TARGET) : null;
->>>>>>> 4cc1ea7 (Add .toolbar, ToolbarItem and arrow keys in a toolbar)
+  return isElement8(target) ? target.closest(TARGET) : null;
 }
 function parseToken(text, unit) {
   const match = /^\s*(-?\d*\.?\d+)\s*(ms|s|px)?\s*$/.exec(text);
@@ -3761,11 +3753,7 @@ var Tooltips = class {
       return;
     }
     const to = event.relatedTarget;
-<<<<<<< HEAD
-    const stays = isElement7(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
-=======
-    const stays = isElement6(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
->>>>>>> 4cc1ea7 (Add .toolbar, ToolbarItem and arrow keys in a toolbar)
+    const stays = isElement8(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
     if (!stays && targetOf(event.target) === this.target) {
       this.leave();
     }
@@ -3896,11 +3884,7 @@ var Tooltips = class {
     tip.addEventListener("pointerover", () => this.cancelHide());
     tip.addEventListener("pointerout", (event) => {
       const to = event.relatedTarget;
-<<<<<<< HEAD
-      const stays = isElement7(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
-=======
-      const stays = isElement6(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
->>>>>>> 4cc1ea7 (Add .toolbar, ToolbarItem and arrow keys in a toolbar)
+      const stays = isElement8(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
       if (!stays) {
         this.leave();
       }
@@ -4881,12 +4865,8 @@ var METHODS = /* @__PURE__ */ new Set([
   "showPopover",
   "hidePopover"
 ]);
-<<<<<<< HEAD
 var SLIDER_PROPS = /* @__PURE__ */ new Set(["type", "min", "max", "step", ".value"]);
-var FOCUSABLE2 = "button, input, textarea, select, a[href], [tabindex]";
-=======
 var FOCUSABLE3 = "button, input, textarea, select, a[href], [tabindex]";
->>>>>>> 4cc1ea7 (Add .toolbar, ToolbarItem and arrow keys in a toolbar)
 var DIALOG_METHODS = /* @__PURE__ */ new Set(["showModal", "close"]);
 var POPOVER_METHODS = /* @__PURE__ */ new Set(["showPopover", "hidePopover"]);
 var ROOT_METHODS = /* @__PURE__ */ new Set(["pushHistory", "replaceHistory"]);
