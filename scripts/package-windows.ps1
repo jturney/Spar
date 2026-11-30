@@ -326,7 +326,8 @@ Copy-Item $loader $app
 $text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($executable))
 $bundles = Get-ChildItem $bin -Directory | Where-Object { $_.Extension -in '.bundle', '.resources' }
 foreach ($resources in $bundles) {
-    $module = $resources.BaseName
+    # A directory's BaseName keeps its extension, so the module name is taken from the Name.
+    $module = [System.IO.Path]::GetFileNameWithoutExtension($resources.Name)
     # The product's own bundle holds its Assets folder, which nothing in the executable names.
     if ($module.EndsWith("_$Product") -or $text -match "(^|[^A-Za-z0-9_])$([regex]::Escape($module))([^A-Za-z0-9_]|$)") {
         Copy-Item $resources.FullName $app -Recurse
