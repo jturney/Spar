@@ -162,6 +162,9 @@ async function open(browserPage: Page): Promise<string[]> {
   await browserPage.goto("https://spar.test/");
   await browserPage.waitForFunction(() => "ready" in window);
   await browserPage.evaluate(() => document.fonts.ready);
+  // The charts redraw once the fonts are in, on the next frame, replacing their marks; a test
+  // that found a mark before then could lose it while measuring.
+  await browserPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(browserPage.locator("#bars .spar-chart-marks rect")).toHaveCount(12);
   await expect(browserPage.locator("#proportion .spar-chart-marks rect")).toHaveCount(3);
   return problems;
