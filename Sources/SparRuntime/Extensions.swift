@@ -206,7 +206,7 @@ public final class ExtensionSessions {
             report(
                 .warning,
                 "ignoring a message for instance \(id) that isn't valid: "
-                    + ((error as? MessageError)?.redactedDescription ?? "unreadable"))
+                    + error.redactedDescription)
             return
         }
         if let instance = instances[id] {

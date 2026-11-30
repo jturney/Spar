@@ -401,7 +401,7 @@ private struct Fragment<Content: View>: View {
                 Button("A") {}.help("Tip").accessibilityHint("Hint")
                 Button("B") {}.accessibilityHint("Hint").help("Tip")
             })
-        for button in host.findAll { $0.kind == "button" } {
+        for button in host.findAll(where: { $0.kind == "button" }) {
             #expect(button.attributes["data-spar-help"]?.description == "Tip")
             #expect(button.attributes["aria-description"]?.description == "Hint")
         }

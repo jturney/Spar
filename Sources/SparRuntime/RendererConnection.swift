@@ -103,7 +103,7 @@ public final class RendererConnection {
             report(
                 .warning,
                 "ignoring a message that isn't valid: "
-                    + ((error as? MessageError)?.redactedDescription ?? "unreadable"))
+                    + error.redactedDescription)
             return
         }
         receive(message)
