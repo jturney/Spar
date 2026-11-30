@@ -22,17 +22,33 @@ struct ElementDescription: Equatable {
 /// What a handler does with an event.
 typealias EventAction = @MainActor (EventPayload) -> Void
 
-/// The axes along which a view takes all the space it is offered.
+/// The axes along which a view takes all the space it is offered, and those along which it
+/// gives up size to its siblings because a scroll view inside it can.
 struct Fill: OptionSet, Hashable {
     let rawValue: UInt8
 
     static let horizontal = Fill(rawValue: 1 << 0)
     static let vertical = Fill(rawValue: 1 << 1)
+    /// A scroll view along the horizontal axis is inside, so this view may be narrower than its
+    /// content: the scroll view shrinks and nothing else does.
+    static let shrinksHorizontally = Fill(rawValue: 1 << 2)
+    /// The same along the vertical axis.
+    static let shrinksVertically = Fill(rawValue: 1 << 3)
+
+    /// The shrink axes that go with the flexible ones in `self`.
+    var shrinking: Fill {
+        var result: Fill = []
+        if contains(.horizontal) { result.insert(.shrinksHorizontally) }
+        if contains(.vertical) { result.insert(.shrinksVertically) }
+        return result
+    }
 
     /// The classes that tell the layout CSS.
     var classes: [String] {
         (contains(.horizontal) ? ["spar-fill-h"] : [])
             + (contains(.vertical) ? ["spar-fill-v"] : [])
+            + (contains(.shrinksHorizontally) ? ["spar-shrink-h"] : [])
+            + (contains(.shrinksVertically) ? ["spar-shrink-v"] : [])
     }
 }
 

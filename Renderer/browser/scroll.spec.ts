@@ -1,0 +1,243 @@
+import { expect, test, type Page } from "@playwright/test";
+import { fixture, openRenderer } from "./harness.ts";
+
+/**
+ * Scroll views, from `Tests/VisualFixtures/scroll*.bin`: screenshots in light and dark, what
+ * scrolls and what does not, keyboard scrolling, the focus ring at the edge of the box, the
+ * offset across a frame and across a hidden navigation screen.
+ */
+
+type Size = { width: number | "auto"; height: number | "auto" };
+
+/**
+ * Applies the frames in order to one renderer on `#root`, which stays on the page as
+ * `window.renderer` so later frames can follow, and returns what the renderer sent.
+ */
+async function applyFrames(page: Page, names: string[], size: Size): Promise<string[]> {
+  const frames = names.map((name) => [...fixture(`VisualFixtures/${name}.bin`)]);
+  return page.evaluate(
+    ({ frames, size }) => {
+      const root = document.getElementById("root") as HTMLElement;
+      root.style.width = size.width === "auto" ? "auto" : `${size.width}px`;
+      root.style.height = size.height === "auto" ? "auto" : `${size.height}px`;
+      const messages: string[] = [];
+      const Renderer = (window as unknown as {
+        SparRenderer: new (options: object) => { receive(frame: Uint8Array): unknown[] };
+      }).SparRenderer;
+      const renderer = new Renderer({ root, send: (message: string) => messages.push(message) });
+      (window as unknown as { renderer: unknown }).renderer = renderer;
+      (window as unknown as { messages: string[] }).messages = messages;
+      for (const frame of frames) {
+        renderer.receive(new Uint8Array(frame));
+      }
+      return messages;
+    },
+    { frames, size },
+  );
+}
+
+/** Applies one more frame to the renderer `applyFrames` left. */
+async function applyMore(page: Page, name: string): Promise<string[]> {
+  const frame = [...fixture(`VisualFixtures/${name}.bin`)];
+  return page.evaluate((frame) => {
+    const holder = window as unknown as {
+      renderer: { receive(frame: Uint8Array): unknown[] };
+      messages: string[];
+    };
+    holder.renderer.receive(new Uint8Array(frame));
+    return holder.messages;
+  }, frame);
+}
+
+async function open(page: Page, names: string[], size: Size = { width: 400, height: 700 }): Promise<void> {
+  await openRenderer(page);
+  expect(await applyFrames(page, names, size)).toEqual([]);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await page.evaluate(() => document.fonts.check("14px 'Inter Variable'"))).toBe(true);
+}
+
+const frames = () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(scheme, () => {
+    test.use({ colorScheme: scheme, viewport: { width: 400, height: 700 } });
+
+    test("a scrolling column and a scrolling row", async ({ page }) => {
+      await open(page, ["scroll"]);
+      await expect(page.locator("#root")).toHaveScreenshot(`scroll-${scheme}.png`);
+    });
+
+    test("keyboard focus on the first row, flush with the box's edge", async ({ page }) => {
+      await open(page, ["scroll"]);
+      await page.keyboard.press("Shift");
+      await page.getByRole("button", { name: "Row 1", exact: true }).focus();
+      await expect(page.getByRole("button", { name: "Row 1", exact: true })).toBeFocused();
+      await expect(page.locator("#root")).toHaveScreenshot(`scroll-focus-${scheme}.png`);
+    });
+  });
+}
+
+test.describe("layout", () => {
+  test.use({ colorScheme: "light", viewport: { width: 400, height: 700 } });
+
+  test("a scroll view takes what its fixed siblings leave and scrolls the rest", async ({ page }) => {
+    await open(page, ["scroll"]);
+    const metrics = await page.evaluate(() => {
+      const scroll = document.querySelector(".spar-scroll-y") as HTMLElement;
+      const column = scroll.parentElement as HTMLElement;
+      const rect = (element: Element) => element.getBoundingClientRect();
+      const header = [...column.children].find((child) => child.textContent === "Pinned header")!;
+      const footer = [...column.children].find((child) => child.textContent === "Pinned footer")!;
+      return {
+        clientHeight: scroll.clientHeight,
+        scrollHeight: scroll.scrollHeight,
+        overflowX: getComputedStyle(scroll).overflowX,
+        columnHeight: rect(column).height,
+        footerBottom: rect(footer).bottom,
+        columnBottom: rect(column).bottom,
+        headerHeight: rect(header).height,
+        footerHeight: rect(footer).height,
+      };
+    });
+    // The column is the frame's 220 px less its 16 px of padding; the box is what the header, footer, gaps and padding leave.
+    expect(metrics.columnHeight).toBe(204);
+    expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+    expect(metrics.clientHeight).toBeGreaterThan(100);
+    expect(metrics.overflowX).toBe("hidden");
+    // The fixed siblings are untouched and inside the column.
+    expect(metrics.headerHeight).toBeGreaterThan(10);
+    expect(metrics.footerHeight).toBeGreaterThan(10);
+    expect(metrics.footerBottom).toBeLessThanOrEqual(metrics.columnBottom);
+  });
+
+  test("in a column as large as its content nothing scrolls", async ({ page }) => {
+    await open(page, ["scroll-unbounded"], { width: 400, height: "auto" });
+    const metrics = await page.evaluate(() => {
+      const scroll = document.querySelector(".spar-scroll-y") as HTMLElement;
+      return { client: scroll.clientHeight, scroll: scroll.scrollHeight };
+    });
+    expect(metrics.scroll).toBe(metrics.client);
+    const entries = page.getByText(/^Entry \d+$/);
+    const box = await entries.last().boundingBox();
+    const footer = await page.getByText("Footer", { exact: true }).boundingBox();
+    expect(box!.y + box!.height).toBeLessThan(footer!.y);
+  });
+
+  test("a row scrolls sideways within its width and not up or down", async ({ page }) => {
+    await open(page, ["scroll"]);
+    const metrics = await page.evaluate(() => {
+      const scroll = document.querySelector(".spar-scroll-x") as HTMLElement;
+      const style = getComputedStyle(scroll);
+      return {
+        clientWidth: scroll.clientWidth,
+        scrollWidth: scroll.scrollWidth,
+        overflowX: style.overflowX,
+        overflowY: style.overflowY,
+        verticalScroll: scroll.scrollHeight - scroll.clientHeight,
+      };
+    });
+    expect(metrics.overflowX).toBe("auto");
+    expect(metrics.overflowY).toBe("hidden");
+    expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth);
+    expect(metrics.verticalScroll).toBe(0);
+  });
+
+  test("the box's padding and margin cancel, so layout does not move", async ({ page }) => {
+    await open(page, ["scroll"]);
+    const style = await page.evaluate(() => {
+      const scroll = document.querySelector(".spar-scroll-y") as HTMLElement;
+      const computed = getComputedStyle(scroll);
+      return { padding: computed.paddingLeft, margin: computed.marginLeft };
+    });
+    expect(style).toEqual({ padding: "4px", margin: "-4px" });
+  });
+});
+
+test.describe("keyboard", () => {
+  test.use({ colorScheme: "light", viewport: { width: 400, height: 700 } });
+
+  test("Tab reaches the region, and the arrow and page keys scroll it", async ({ page }) => {
+    await open(page, ["scroll"]);
+    await page.keyboard.press("Tab");
+    const scroll = page.locator(".spar-scroll-y");
+    await expect(scroll).toBeFocused();
+    expect(await scroll.evaluate((element) => element.scrollTop)).toBe(0);
+    await page.keyboard.press("PageDown");
+    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(50);
+    const afterPage = await scroll.evaluate((element) => element.scrollTop);
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(afterPage);
+  });
+
+  test("the focus ring of the first row is inside the box", async ({ page }) => {
+    await open(page, ["scroll"]);
+    await page.keyboard.press("Shift");
+    const row = page.getByRole("button", { name: "Row 1", exact: true });
+    await row.focus();
+    const geometry = await page.evaluate(() => {
+      const scroll = document.querySelector(".spar-scroll-y") as HTMLElement;
+      const button = document.activeElement as HTMLElement;
+      const style = getComputedStyle(button);
+      const ring = Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset);
+      const box = scroll.getBoundingClientRect();
+      const target = button.getBoundingClientRect();
+      return { ring, left: target.left - ring - box.left, top: target.top - ring - box.top, outline: style.outlineStyle };
+    });
+    expect(geometry.outline).not.toBe("none");
+    expect(geometry.ring).toBe(4);
+    expect(geometry.left).toBeGreaterThanOrEqual(0);
+    expect(geometry.top).toBeGreaterThanOrEqual(0);
+  });
+});
+
+test.describe("scroll offset", () => {
+  test.use({ colorScheme: "light", viewport: { width: 400, height: 700 } });
+
+  test("is kept across a frame that adds rows", async ({ page }) => {
+    await open(page, ["scroll"]);
+    const scroll = page.locator(".spar-scroll-y");
+    await scroll.evaluate((element) => {
+      element.setAttribute("data-same", "yes");
+      element.scrollTop = 150;
+    });
+    expect(await scroll.evaluate((element) => element.scrollTop)).toBe(150);
+    const before = await scroll.evaluate((element) => element.scrollHeight);
+    expect(await applyMore(page, "scroll-grown")).toEqual([]);
+    expect(await page.getByRole("button", { name: "Row 40", exact: true }).count()).toBe(1);
+    // The same element, taller, at the same offset.
+    expect(await scroll.getAttribute("data-same")).toBe("yes");
+    expect(await scroll.evaluate((element) => element.scrollHeight)).toBeGreaterThan(before);
+    expect(await scroll.evaluate((element) => element.scrollTop)).toBe(150);
+  });
+
+  test("is kept while a navigation screen is hidden and shown again", async ({ page }) => {
+    await open(page, ["scroll-navigation"], { width: 400, height: 500 });
+    // The pushed screen is on top; the root screen, with the scroll view, is hidden.
+    const hiddenScreen = page.locator(".spar-screen-hidden");
+    await expect(hiddenScreen).toHaveCount(1);
+    const result = await page.evaluate(async (frames) => {
+      const screen = document.querySelector(".spar-screen-hidden") as HTMLElement;
+      const scroll = screen.querySelector(".spar-scroll-y") as HTMLElement;
+      const settle = () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      // Show the screen as a pop would, scroll it, hide it as a push would, and show it again,
+      // each through the class attribute, as the renderer's setClass does.
+      screen.setAttribute("class", screen.getAttribute("class")!.replace("spar-screen-hidden", "").trim());
+      await settle();
+      const scrollable = scroll.scrollHeight - scroll.clientHeight;
+      scroll.scrollTop = 250;
+      const shown = scroll.scrollTop;
+      screen.setAttribute("class", `${screen.getAttribute("class")} spar-screen-hidden`);
+      await settle();
+      const whileHidden = scroll.scrollTop;
+      await settle();
+      screen.setAttribute("class", screen.getAttribute("class")!.replace("spar-screen-hidden", "").trim());
+      await settle();
+      void frames;
+      return { scrollable, shown, whileHidden, after: scroll.scrollTop };
+    }, 0);
+    expect(result.scrollable).toBeGreaterThan(250);
+    expect(result.shown).toBe(250);
+    // A box that is not rendered reports no offset, but it keeps the one it had.
+    expect(result.after).toBe(250);
+  });
+});

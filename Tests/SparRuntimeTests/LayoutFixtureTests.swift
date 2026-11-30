@@ -45,7 +45,7 @@ struct LayoutCase: CustomTestStringConvertible, Sendable {
     /// The first classes of the elements a case measures.
     static let measured: Set<String> = [
         "spar-vstack", "spar-hstack", "spar-spacer", "spar-padding", "spar-frame",
-        "spar-measured",
+        "spar-measured", "spar-scroll", "spar-scroll-content",
     ]
 
     var json: String {
@@ -334,6 +334,31 @@ extension LayoutCase {
                 Rect("spar-frame", 0, 0, 60, 40),
                 Rect("spar-spacer", 144, 0, 8, 0),
                 Rect("spar-frame", 160, 0, 40, 40),
+            ]),
+        LayoutCase(
+            name: "scroll-view-takes-the-leftover-and-scrolls",
+            description:
+                "A ScrollView in a bounded column is the one child that gives up height when the column's children don't fit: its basis is its content and it keeps what its fixed siblings leave. Its box is padded by the focus ring's extent (4 px) and pulled back by the same margin, so its place in the column is unchanged; its content keeps its full height and overflows it.",
+            view: {
+                VStack(alignment: .leading, spacing: 8) {
+                    box(100, 40)
+                    ScrollView {
+                        box(60, 50); box(60, 50); box(60, 50)
+                    }
+                    box(100, 20)
+                }
+                .frame(height: 200)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 100, 200),
+                Rect("spar-vstack", 0, 0, 100, 200),
+                Rect("spar-frame", 0, 0, 100, 40),
+                Rect("spar-scroll", -4, 44, 68, 132),
+                Rect("spar-scroll-content", 0, 48, 60, 166),
+                Rect("spar-frame", 0, 48, 60, 50),
+                Rect("spar-frame", 0, 106, 60, 50),
+                Rect("spar-frame", 0, 164, 60, 50),
+                Rect("spar-frame", 0, 180, 100, 20),
             ]),
     ]
 }

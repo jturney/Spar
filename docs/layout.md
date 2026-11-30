@@ -23,6 +23,9 @@ Flexibility comes from a few views and spreads outward through every container, 
 | `Divider` | in a `VStack`, as the stack is flexible across | in an `HStack`, likewise |
 | `TextField` | yes | no |
 | `SizeReader` | yes | yes |
+| `ScrollView(.vertical)` | if its content is | yes |
+| `ScrollView(.horizontal)` | yes | if its content is |
+| `ScrollView([.horizontal, .vertical])` | yes | yes |
 | `Text`, `Toggle` | no | no |
 
 The runtime works flexibility out and sends it to the renderer as the classes `spar-fill-h` and `spar-fill-v`, so the CSS only ever looks at an element's direct children.
@@ -38,8 +41,28 @@ When a change makes an element gain or lose flexibility, the runtime updates tha
 - In a flexible `HStack`, the space its other children and spacing leave is shared equally among its children that are flexible along the line, whatever their content, as in SwiftUI.
   A flexible child is never narrower than its content's narrowest width: its fixed-width content, or its longest word, so text in it wraps to its share rather than widening it to the text's width on one line.
 - A stack that has leftover space and no flexible child to give it to centers its children.
-- Otherwise children never shrink, with one exception: a `Text` with a line limit (see "Text" below) is compressible.
+- Otherwise children never shrink, with two exceptions: a `Text` with a line limit (see "Text" below) is compressible along a row, and a `ScrollView` (see "ScrollView" below) shrinks along its scroll axes.
   Children that don't fit overflow the stack.
+
+## ScrollView
+
+A `ScrollView` scrolls its content along its axes (vertical by default).
+Its content is laid out like the root: a column with the default spacing, at the top leading corner.
+
+- Along a scroll axis the view is flexible: it takes its share of leftover space like any flexible child.
+  Across a scroll axis it is flexible if its content is.
+- It is the one view that shrinks below its content, and only along its scroll axes.
+  Its basis is its content's size, so where the parent is as large as its content (a sheet's column, a root with no height) it is as large as its content and nothing scrolls.
+  Where the parent has a size, the view takes the space left after the siblings that do not shrink, and scrolls the rest.
+  Every container between the view and the first frame that fixes that size gives way the same way: they are marked `spar-shrink-h` or `spar-shrink-v`, and their other children keep their size.
+- Across a scroll axis the content is laid out at the view's width (vertical) or height (horizontal); what is wider is clipped, not scrolled.
+- Along a scroll axis the content is unbounded: a `Spacer` or `.frame(maxHeight: .infinity)` in a vertical scroll view is as large as its minimum, not the view's size, and the content's element is not flexible along that axis.
+- The region takes keyboard focus (`tabindex="0"`), because WebKit and Gecko do not focus a scroller on their own, and the arrow, page and space keys then scroll it.
+- The box clips, which would cut the focus ring of a control that sits at its edge.
+  It has padding of the ring's extent (`--spar-focus-ring-width` plus `--spar-focus-ring-offset`, 4 px) and an equal negative margin, so its place in the layout is unchanged and the ring stays inside.
+  The cost is that content scrolled past an edge shows in that 4 px band, and a border or background on the view itself is drawn 4 px outside its layout box: put them on a container around it.
+- A scroll offset is kept while the content changes, because the element stays.
+  It is also kept while a navigation stack hides the screen the view is on (`display: none`): Chromium and WebKit restore the offset when the screen is shown again, which `Renderer/browser/scroll.spec.ts` checks.
 
 ## Divider
 

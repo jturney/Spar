@@ -287,6 +287,74 @@ private struct TextFixture: View {
     }
 }
 
+/// Scroll views: a bounded column of buttons that scrolls, with a fixed header and footer around
+/// it, and a row of tiles that scrolls sideways.
+private struct ScrollFixture: View {
+    var rows = 30
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Vertical").font(.headline)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Pinned header").font(.caption)
+                ScrollView {
+                    ForEach(1...rows, id: \.self) { row in
+                        Button("Row \(row)") {}
+                    }
+                }
+                Text("Pinned footer").font(.caption)
+            }
+            .padding(8)
+            .border(.field)
+            .frame(height: 220)
+            Text("Horizontal").font(.headline)
+            ScrollView(.horizontal) {
+                HStack {
+                    ForEach(1...12, id: \.self) { tile in
+                        Text("Tile \(tile)").padding().border(.field)
+                    }
+                }
+            }
+            .frame(width: 300)
+        }
+        .padding()
+        .frame(width: 360)
+    }
+}
+
+/// A scroll view in a column that is as large as its content, where nothing scrolls.
+private struct ScrollUnboundedFixture: View {
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text("Header")
+            ScrollView {
+                ForEach(1...10, id: \.self) { row in Text("Entry \(row)") }
+            }
+            Text("Footer")
+        }
+    }
+}
+
+private enum ScrollRoute: Hashable, Codable {
+    case detail
+}
+
+/// A navigation stack whose root screen holds a scroll view and is hidden under a pushed screen.
+private struct ScrollNavigationFixture: View {
+    var body: some View {
+        NavigationStack(path: .constant([ScrollRoute.detail])) {
+            VStack {
+                Text("Root screen")
+                ScrollView {
+                    ForEach(1...60, id: \.self) { row in Text("Entry \(row)") }
+                }
+            }
+        } destination: { _ in
+            Text("Detail screen")
+        }
+    }
+}
+
 /// Keeps `Tests/VisualFixtures/` in step with the runtime. The browser tests apply the frames
 /// with the built stylesheet and compare screenshots.
 ///
@@ -307,12 +375,16 @@ private struct TextFixture: View {
         case "inputs": InputsFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
+        case "scroll", "scroll-grown": ScrollFixture()
+        case "scroll-unbounded": ScrollUnboundedFixture()
+        case "scroll-navigation": ScrollNavigationFixture()
         default: Gallery()
         }
     }
 
     @Test(arguments: [
-        "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "labels", "text",
+        "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "labels", "text", "scroll",
+        "scroll-grown", "scroll-navigation", "scroll-unbounded",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }
@@ -321,7 +393,12 @@ private struct TextFixture: View {
             scheduler: ManualFrameScheduler(), sink: { frames.append($0) },
             onWarning: { Issue.record("warning: \($0)") })
         runtime.mount(makeView())
-        let bytes = try #require(frames.first).encoded()
+        var bytes = try #require(frames.first).encoded()
+        if name == "scroll-grown" {
+            // The frame that adds rows to a scroll view already on the page.
+            runtime.update(ScrollFixture(rows: 40))
+            bytes = try #require(frames.dropFirst().first).encoded()
+        }
         let file = Self.directory.appendingPathComponent("\(name).bin")
         if ProcessInfo.processInfo.environment["SPAR_REGENERATE_FIXTURES"] == "1" {
             try FileManager.default.createDirectory(

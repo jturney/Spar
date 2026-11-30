@@ -1540,7 +1540,7 @@ final class ViewGraph: DependencyReader {
             }
             return fill
         case .wrapper(let forces, let blocks):
-            return fromChildren.subtracting(blocks).union(forces)
+            return fromChildren.subtracting(blocks.union(blocks.shrinking)).union(forces)
         }
     }
 

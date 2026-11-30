@@ -14,7 +14,8 @@
 .spar-frame,
 .spar-split-sidebar,
 .spar-split-detail,
-.spar-measured {
+.spar-measured,
+.spar-scroll-content {
   display: flex;
   box-sizing: border-box;
   gap: var(--spar-space-2);
@@ -26,7 +27,8 @@
 .spar-frame,
 .spar-split-sidebar,
 .spar-split-detail,
-.spar-measured {
+.spar-measured,
+.spar-scroll-content {
   flex-direction: column;
 }
 
@@ -35,7 +37,7 @@
 }
 
 /* Children keep their size; content that doesn't fit overflows. */
-:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-frame, .spar-measured) > * {
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-frame, .spar-measured, .spar-scroll-content) > * {
   flex-shrink: 0;
 }
 
@@ -48,7 +50,7 @@
 
 /* In a column the same text is never wider than the column: a nowrap text would otherwise ask
    for its whole line. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured) > .spar-text {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-text {
   max-width: var(--spar-line-max-width, none);
 }
 
@@ -87,7 +89,8 @@
 .spar-padding,
 .spar-split-sidebar,
 .spar-split-detail,
-.spar-measured {
+.spar-measured,
+.spar-scroll-content {
   justify-content: flex-start;
   align-items: flex-start;
 }
@@ -136,12 +139,12 @@
 }
 
 /* Flexible children: grow along a row or column, fill across it. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured) > .spar-fill-v,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-v,
 .spar-hstack > .spar-fill-h {
   flex-grow: 1;
 }
 
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured) > .spar-fill-h,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-h,
 .spar-hstack > .spar-fill-v {
   align-self: stretch;
 }
@@ -154,7 +157,7 @@
 }
 
 /* A frame with a finite maximum fills up to it, then the parent's alignment places it. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured) > .spar-capped-h {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-capped-h {
   align-self: auto;
   width: 100%;
 }
@@ -185,6 +188,50 @@
   flex: 1 1 0;
   min-width: 0;
   overflow: auto;
+}
+
+/* A scroll view: a box that scrolls along its axes, around a content element that lays out like
+   the root. Across a scroll axis content is cut to the box rather than scrolled. */
+.spar-scroll {
+  box-sizing: border-box;
+  /* The box clips, and would cut the focus ring of a control flush with its edge; padding of the
+     ring's extent keeps the ring inside, and the equal negative margin leaves the layout alone. */
+  --spar-scroll-ring: calc(var(--spar-focus-ring-width) + var(--spar-focus-ring-offset));
+  padding: var(--spar-scroll-ring);
+  margin: calc(-1 * var(--spar-scroll-ring));
+  overflow: hidden;
+}
+
+.spar-scroll-y {
+  overflow-y: auto;
+}
+
+.spar-scroll-x {
+  overflow-x: auto;
+}
+
+.spar-scroll-x > .spar-scroll-content {
+  width: max-content;
+  min-width: 100%;
+}
+
+.spar-scroll-x:not(.spar-scroll-y) > .spar-scroll-content {
+  min-height: 100%;
+}
+
+/* The one view that shrinks below its content, and only along its scroll axes: its basis is its
+   content's size, so in a parent with no room it is as large as its content and nothing scrolls,
+   and in one with room it takes what its siblings leave. The runtime marks the scroll view, and
+   each container around it up to a frame that fixes the size, with spar-shrink-h or -v, so the
+   whole chain gives way and the siblings of each keep their size. */
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-shrink-v {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+.spar-hstack > .spar-shrink-h {
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 /* A navigation stack's screens below the top one: mounted, but out of layout and out of reach. */

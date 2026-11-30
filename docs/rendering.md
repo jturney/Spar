@@ -12,6 +12,8 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `VStack` | `div` | `spar-vstack spar-align-<leading, center or trailing>` | `gap` only when the app passes a spacing | none |
 | `HStack` | `div` | `spar-hstack spar-align-<top, center or bottom>` | `gap` only when the app passes a spacing | none |
 | `Spacer` | `div` | `spar-spacer` | `--spar-min-length` when a minimum is given; the CSS applies it along the parent stack's axis | none |
+| `ScrollView` | `div`, holding the content element | `spar-scroll spar-scroll-<x, y or both>` | `tabindex="0"`, so the keyboard can scroll it in every engine | none |
+| a `ScrollView`'s content | `div`, holding the content | `spar-scroll-content` | none | none |
 | `Button` | `button`, holding its label | `spar-button` | `type="button"` | `click` runs the action |
 | `Toggle` | `button` with one text node | `spar-toggle`; `spar-toggle-checkbox` too under `.toggleStyle(.checkbox)` | `type="button"`, `role="switch"`, or `role="checkbox"` under `.toggleStyle(.checkbox)`, `aria-checked` | `click` flips the binding |
 | `Stepper` | `div`, holding a title `span` and two buttons | `spar-stepper`, `spar-stepper-title`, `spar-stepper-button` | the `div` has `role="group"` and `aria-label` set to the title; the buttons have `type="button"`, `aria-label` "Decrease <title>" and "Increase <title>" and the text U+2212 (a minus sign) and "+"; a button at its bound has `aria-disabled="true"` (never `disabled`, which would drop its focus) | `click` on each button steps the binding, and does nothing at a bound |
@@ -44,6 +46,7 @@ An available command's shortcut is a page shortcut while the menu is on screen, 
 `.disabled(true)` on a `Menu` greys out every command in it.
 The renderer opens, moves through and closes menus itself; "Menus" in `docs/protocol.md` is the contract.
 Every element that is flexible also has `spar-fill-h`, `spar-fill-v` or both, after its other classes; `docs/layout.md` gives the rules.
+An element with a scroll view inside it, up to a frame that fixes the size, also has `spar-shrink-h` or `spar-shrink-v` along the scroll view's axes, which lets it give up size to its siblings.
 An element's first `setClass` comes after its children are created, so it already holds the flexibility classes.
 
 Lengths are CSS pixels, written without a trailing `.0`.

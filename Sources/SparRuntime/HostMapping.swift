@@ -114,6 +114,29 @@ private func baseRendering(
             content: part.partContent,
             layout: .wrapper(forces: [], blocks: []))
     }
+    if let scroll = view as? any ScrollViewProtocol {
+        var axes = scroll.scrollAxes
+        var warnings: [String] = []
+        if axes.isEmpty {
+            warnings.append("a ScrollView with no axes scrolls vertically")
+            axes = .vertical
+        }
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div",
+                classes: ["spar-scroll"] + scrollClasses(axes) + extraClasses,
+                attributes: ["tabindex": .string("0")]),
+            content: scroll.scrollContent,
+            layout: .wrapper(forces: fill(of: axes).union(fill(of: axes).shrinking), blocks: []),
+            warnings: warnings)
+    }
+    if let content = view as? any ScrollContentProtocol {
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div", classes: ["spar-scroll-content"] + extraClasses),
+            content: content.contentView,
+            layout: .wrapper(forces: [], blocks: fill(of: content.contentAxes)))
+    }
     if view is Divider {
         return ElementRendering(
             description: ElementDescription(
@@ -487,6 +510,19 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
         return ModifierEffect(attributes: hidden.isHidden ? ["aria-hidden": .string("true")] : [:])
     }
     return nil
+}
+
+private func scrollClasses(_ axes: Axis.Set) -> [String] {
+    (axes.contains(.horizontal) ? ["spar-scroll-x"] : [])
+        + (axes.contains(.vertical) ? ["spar-scroll-y"] : [])
+}
+
+/// The layout axes a set of scroll axes makes a scroll view flexible along.
+private func fill(of axes: Axis.Set) -> Fill {
+    var fill: Fill = []
+    if axes.contains(.horizontal) { fill.insert(.horizontal) }
+    if axes.contains(.vertical) { fill.insert(.vertical) }
+    return fill
 }
 
 private func clipClass(_ shape: ClipShape) -> String {
