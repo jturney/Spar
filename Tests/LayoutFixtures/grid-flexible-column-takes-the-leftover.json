@@ -1,0 +1,13 @@
+{
+  "description": "A column with a cell that is flexible along the row takes the width the other columns and the spacing leave, so the grid fills its 300 px frame; the flexible cell fills its column and the fixed cells below it are centered in it.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 300, "height": 48 },
+    { "element": "spar-grid", "x": 0, "y": 0, "width": 300, "height": 48 },
+    { "element": "spar-frame", "x": 10, "y": 0, "width": 40, "height": 20 },
+    { "element": "spar-frame", "x": 68, "y": 0, "width": 232, "height": 20 },
+    { "element": "spar-frame", "x": 174, "y": 0, "width": 20, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 28, "width": 60, "height": 20 },
+    { "element": "spar-frame", "x": 169, "y": 28, "width": 30, "height": 20 }
+  ]
+}

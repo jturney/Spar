@@ -1,0 +1,13 @@
+{
+  "description": "A column is as wide as its widest cell and a row as tall as its tallest, with 8 px between them; each cell is centered in the space its column and row give it.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-grid", "x": 0, "y": 0, "width": 156, "height": 58 },
+    { "element": "spar-frame", "x": 10, "y": 5, "width": 40, "height": 20 },
+    { "element": "spar-frame", "x": 68, "y": 10, "width": 30, "height": 10 },
+    { "element": "spar-frame", "x": 121, "y": 0, "width": 20, "height": 30 },
+    { "element": "spar-frame", "x": 0, "y": 43, "width": 60, "height": 10 },
+    { "element": "spar-frame", "x": 78, "y": 38, "width": 10, "height": 20 },
+    { "element": "spar-frame", "x": 106, "y": 43, "width": 50, "height": 10 }
+  ]
+}

@@ -107,6 +107,7 @@ extension ForegroundStyleModifier: BuiltinModifier {}
 extension GroupBoxSurfaceModifier: BuiltinModifier {}
 extension SectionModifier: BuiltinModifier {}
 extension BackgroundStyleModifier: BuiltinModifier {}
+extension GridCellColumnsModifier: BuiltinModifier {}
 extension ButtonStyleModifier: BuiltinModifier {}
 extension DisabledModifier: BuiltinModifier {}
 extension KeyboardShortcutModifier: BuiltinModifier {}

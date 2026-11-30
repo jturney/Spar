@@ -1,0 +1,12 @@
+{
+  "description": "A cell with gridCellColumns(2) spans both columns and, being narrower than they are together, does not widen them; a Divider that is not in a row is a row of one cell across every column, one border width tall.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-grid", "x": 0, "y": 0, "width": 98, "height": 85 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 40, "height": 20 },
+    { "element": "spar-frame", "x": 48, "y": 0, "width": 50, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 28, "width": 80, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 65, "width": 10, "height": 20 },
+    { "element": "spar-frame", "x": 48, "y": 65, "width": 10, "height": 20 }
+  ]
+}

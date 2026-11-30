@@ -1,0 +1,14 @@
+{
+  "description": "A row with fewer cells than the grid has columns leaves the cells after them empty, and the next row starts at the first column on a line of its own.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-grid", "x": 0, "y": 0, "width": 76, "height": 46 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 20, "height": 10 },
+    { "element": "spar-frame", "x": 28, "y": 0, "width": 20, "height": 10 },
+    { "element": "spar-frame", "x": 56, "y": 0, "width": 20, "height": 10 },
+    { "element": "spar-frame", "x": 0, "y": 18, "width": 20, "height": 10 },
+    { "element": "spar-frame", "x": 0, "y": 36, "width": 20, "height": 10 },
+    { "element": "spar-frame", "x": 28, "y": 36, "width": 20, "height": 10 },
+    { "element": "spar-frame", "x": 56, "y": 36, "width": 20, "height": 10 }
+  ]
+}

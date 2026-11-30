@@ -72,6 +72,36 @@ private func baseRendering(
                     + extraClasses),
             content: zstack.stackContent, layout: .wrapper(forces: [], blocks: []))
     }
+    if let grid = view as? any GridProtocol {
+        var description = ElementDescription(
+            kind: "div",
+            classes: ["spar-grid", "spar-grid-align-\(alignmentName(grid.gridAlignment))"]
+                + extraClasses)
+        var warnings: [String] = []
+        for (name, spacing) in [
+            ("column-gap", grid.gridHorizontalSpacing), ("row-gap", grid.gridVerticalSpacing),
+        ] {
+            guard let spacing else { continue }
+            if spacing.isFinite, spacing >= 0 {
+                description.styles[name] = .string(cssLength(spacing))
+            } else {
+                warnings.append(
+                    "grid spacing of \(spacing) is not a finite, non-negative length; ignoring it")
+            }
+        }
+        return ElementRendering(
+            description: description, content: grid.gridContent,
+            layout: .grid(
+                GridLayout(
+                    alignment: grid.gridAlignment.horizontal,
+                    columnAlignments: grid.gridColumnAlignments)),
+            warnings: warnings)
+    }
+    if let row = view as? any GridRowProtocol {
+        return ElementRendering(
+            description: ElementDescription(kind: "div", classes: ["spar-grid-row"] + extraClasses),
+            content: row.rowContent, layout: .gridRow)
+    }
     if let layered = view as? any LayeredProtocol {
         return ElementRendering(
             description: ElementDescription(
@@ -526,6 +556,13 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     if modifier is GroupBoxSurfaceModifier {
         return ModifierEffect(classes: ["spar-groupbox"])
     }
+    if let span = modifier as? GridCellColumnsModifier {
+        guard span.count >= 1 else {
+            return ModifierEffect(
+                warnings: ["gridCellColumns \(span.count) is less than 1; ignoring it"])
+        }
+        return ModifierEffect(styles: ["grid-column-end": .string("span \(span.count)")])
+    }
     if let background = modifier as? BackgroundStyleModifier {
         return ModifierEffect(classes: ["spar-bg-\(background.style.name.rawValue)"])
     }
@@ -639,12 +676,18 @@ func cssNumber(_ value: Double) -> String {
 /// The style names a built-in modifier may send. A style carries a value, which a class cannot,
 /// so the names are kept to a short list and the values to unitless numbers and design tokens:
 /// the tokens-only rule that the stylesheets obey also holds for what the runtime sends.
-let modifierStyleNames: Set<String> = ["opacity", "--spar-line-limit"]
+let modifierStyleNames: Set<String> = ["opacity", "--spar-line-limit", "grid-column-end"]
 
 /// Whether a built-in modifier may send `value` for the style `name`: the name is on the list
-/// and the value is a unitless number or a `var(--spar-...)` token.
+/// and the value is a unitless number or a `var(--spar-...)` token, or for `grid-column-end`
+/// `span` and a count.
 func isAllowedModifierStyle(name: String, value: PatchBatchBuilder.Value) -> Bool {
     guard modifierStyleNames.contains(name), case .string(let text) = value else { return false }
+    if name == "grid-column-end" {
+        let parts = text.split(separator: " ", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0] == "span", let count = Int(parts[1]) else { return false }
+        return count >= 1
+    }
     if Double(text) != nil { return true }
     return text.hasPrefix("var(--spar-") && text.hasSuffix(")") && !text.dropFirst(4).contains("(")
 }

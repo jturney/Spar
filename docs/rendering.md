@@ -33,6 +33,9 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `ZStack` | `div`, holding the children | `spar-zstack spar-zalign-<alignment>`; the alignment names are the frame's | none | none |
 | `.overlay { }`, `.background { }` | `div`, holding the layer and the modified view in document order, the layer first for a background | `spar-layers` | none | none |
 | an overlay's or background's layer | `div`, holding the layer's content | `spar-layer spar-layer-<front or back> spar-frame spar-frame-<alignment>` | none | none |
+| `Grid` | `div`, holding the rows and any cells outside a row | `spar-grid spar-grid-align-<alignment>`, the frame's alignment names | `column-gap` and `row-gap` when the app passes a spacing; `grid-template-columns` and `grid-template-rows`, a space separated list of `auto` and `1fr`, which the runtime works out and keeps | none |
+| a `GridRow` | `div`, `display: contents`, holding the cells | `spar-grid-row` | none | none |
+| a grid's cell in a column with its own alignment | the cell's own element | `spar-grid-col-<leading, center or trailing>`, after the flexibility classes | none | none |
 | `Section` | the `div` of a leading `VStack` holding the header, in the headline font, then the content, then the footer, in the caption font | `spar-vstack spar-align-leading spar-section` | with a string title, `aria-label` set to it and so `role="group"`; with a view header, neither | none |
 | `Menu` | `div`, `display: contents`, holding its button and then its menu | `spar-menu-anchor` | none | none |
 | a `Menu`'s button | `button`, holding the label | `spar-button spar-menu-button` | `type="button"`, `aria-haspopup="menu"`, `aria-expanded`, which the renderer keeps | none; the renderer opens the menu |
@@ -93,6 +96,7 @@ No op is new: this is runtime-internal.
 
 | Modifier | Style or attribute |
 | --- | --- |
+| `.gridCellColumns(_:)` | style `grid-column-end: span <n>`; a count below 1 warns and sends nothing |
 | `.opacity(_:)` | style `opacity`, clamped to 0 to 1 with a warning outside it; not animated, and the view stays in the accessibility tree and focus order |
 | `.accessibilityLabel(_:)` | `aria-label`, and a `role` when the element has none that takes a name: `img` for text, `svg` and `img`; `group` for a container; `region` for a scroll region. Buttons, fields and dialogs get none |
 | `.accessibilityHint(_:)` | `aria-description` |
@@ -116,7 +120,7 @@ A progress value outside `0...total` is clamped with a warning, and a total that
 Its fill changes with `--spar-duration-fast` and so not at all under reduced motion.
 Under `prefers-reduced-motion: reduce`, an indeterminate bar is a full stripe pattern and an indeterminate ring keeps its static 270 degree arc, so neither reads as a value.
 
-A built-in modifier may send only the style names on a fixed list (`modifierStyleNames` in `Sources/SparRuntime/HostMapping.swift`, pinned by a test), with a unitless number or a `var(--spar-...)` value, so the tokens-only rule also holds for what the runtime sends.
+A built-in modifier may send only the style names on a fixed list (`modifierStyleNames` in `Sources/SparRuntime/HostMapping.swift`, pinned by a test), with a unitless number or a `var(--spar-...)` value (or `span` and a count for `grid-column-end`), so the tokens-only rule also holds for what the runtime sends.
 Where two modifiers set the same style or attribute, the one further out wins.
 The renderer gives a `Text` that a line limit cut its full text as its `title` while the pointer is over it (it measures then, so nothing is observed), and takes the title off again when the text fits.
 An explicit accessibility modifier wins over the name a control sets itself.

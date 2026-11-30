@@ -78,7 +78,7 @@ private struct Fragment<Content: View>: View {
     }
 
     @Test func theModifierStyleListIsPinned() {
-        #expect(modifierStyleNames == ["opacity", "--spar-line-limit"])
+        #expect(modifierStyleNames == ["opacity", "--spar-line-limit", "grid-column-end"])
         #expect(isAllowedModifierStyle(name: "opacity", value: .string("0.4")))
         #expect(isAllowedModifierStyle(name: "--spar-line-limit", value: .string("3")))
         #expect(

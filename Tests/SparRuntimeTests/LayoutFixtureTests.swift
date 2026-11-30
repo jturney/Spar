@@ -46,7 +46,7 @@ struct LayoutCase: CustomTestStringConvertible, Sendable {
     static let measured: Set<String> = [
         "spar-vstack", "spar-hstack", "spar-spacer", "spar-padding", "spar-frame",
         "spar-measured", "spar-scroll", "spar-scroll-content", "spar-zstack", "spar-layers",
-        "spar-layer",
+        "spar-layer", "spar-grid",
     ]
 
     var json: String {
@@ -417,6 +417,131 @@ extension LayoutCase {
                 Rect("spar-layer", 0, 0, 60, 40),
                 Rect("spar-frame", 0, 0, 20, 10),
                 Rect("spar-frame", 0, 0, 60, 40),
+            ]),
+        LayoutCase(
+            name: "grid-columns-are-the-widest-cell",
+            description:
+                "A column is as wide as its widest cell and a row as tall as its tallest, with 8 px between them; each cell is centered in the space its column and row give it.",
+            view: {
+                Grid {
+                    GridRow {
+                        box(40, 20); box(30, 10); box(20, 30)
+                    }
+                    GridRow {
+                        box(60, 10); box(10, 20); box(50, 10)
+                    }
+                }
+            },
+            rects: [
+                Rect("spar-grid", 0, 0, 156, 58),
+                Rect("spar-frame", 10, 5, 40, 20),
+                Rect("spar-frame", 68, 10, 30, 10),
+                Rect("spar-frame", 121, 0, 20, 30),
+                Rect("spar-frame", 0, 43, 60, 10),
+                Rect("spar-frame", 78, 38, 10, 20),
+                Rect("spar-frame", 106, 43, 50, 10),
+            ]),
+        LayoutCase(
+            name: "grid-flexible-column-takes-the-leftover",
+            description:
+                "A column with a cell that is flexible along the row takes the width the other columns and the spacing leave, so the grid fills its 300 px frame; the flexible cell fills its column and the fixed cells below it are centered in it.",
+            view: {
+                Grid {
+                    GridRow {
+                        box(40, 20)
+                        box(20, 20).frame(maxWidth: .infinity)
+                    }
+                    GridRow {
+                        box(60, 20)
+                        box(30, 20)
+                    }
+                }
+                .frame(width: 300)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 300, 48),
+                Rect("spar-grid", 0, 0, 300, 48),
+                Rect("spar-frame", 10, 0, 40, 20),
+                Rect("spar-frame", 68, 0, 232, 20),
+                Rect("spar-frame", 174, 0, 20, 20),
+                Rect("spar-frame", 0, 28, 60, 20),
+                Rect("spar-frame", 169, 28, 30, 20),
+            ]),
+        LayoutCase(
+            name: "grid-cell-spans-columns-and-divider-spans-the-grid",
+            description:
+                "A cell with gridCellColumns(2) spans both columns and, being narrower than they are together, does not widen them; a Divider that is not in a row is a row of one cell across every column, one border width tall.",
+            view: {
+                Grid(alignment: .topLeading) {
+                    GridRow {
+                        box(40, 20); box(50, 20)
+                    }
+                    GridRow {
+                        box(80, 20).gridCellColumns(2)
+                    }
+                    Divider()
+                    GridRow {
+                        box(10, 20); box(10, 20)
+                    }
+                }
+            },
+            rects: [
+                Rect("spar-grid", 0, 0, 98, 85),
+                Rect("spar-frame", 0, 0, 40, 20),
+                Rect("spar-frame", 48, 0, 50, 20),
+                Rect("spar-frame", 0, 28, 80, 20),
+                Rect("spar-frame", 0, 65, 10, 20),
+                Rect("spar-frame", 48, 65, 10, 20),
+            ]),
+        LayoutCase(
+            name: "grid-short-row-leaves-its-cells-empty",
+            description:
+                "A row with fewer cells than the grid has columns leaves the cells after them empty, and the next row starts at the first column on a line of its own.",
+            view: {
+                Grid(alignment: .topLeading) {
+                    GridRow {
+                        box(20, 10); box(20, 10); box(20, 10)
+                    }
+                    GridRow {
+                        box(20, 10)
+                    }
+                    GridRow {
+                        box(20, 10); box(20, 10); box(20, 10)
+                    }
+                }
+            },
+            rects: [
+                Rect("spar-grid", 0, 0, 76, 46),
+                Rect("spar-frame", 0, 0, 20, 10),
+                Rect("spar-frame", 28, 0, 20, 10),
+                Rect("spar-frame", 56, 0, 20, 10),
+                Rect("spar-frame", 0, 18, 20, 10),
+                Rect("spar-frame", 0, 36, 20, 10),
+                Rect("spar-frame", 28, 36, 20, 10),
+                Rect("spar-frame", 56, 36, 20, 10),
+            ]),
+        LayoutCase(
+            name: "grid-column-alignments",
+            description:
+                "columnAlignments places the cells of each column from the first: here the first column's cells sit at its trailing edge and the second's in its middle, while the third, not listed, uses the grid's leading alignment.",
+            view: {
+                Grid(alignment: .topLeading, columnAlignments: [.trailing, .center]) {
+                    GridRow {
+                        box(60, 10); box(40, 10); box(20, 10)
+                    }
+                    GridRow {
+                        box(20, 10); box(10, 10); box(10, 10)
+                    }
+                }
+            },
+            rects: [
+                Rect("spar-grid", 0, 0, 136, 28),
+                Rect("spar-frame", 0, 0, 60, 10),
+                Rect("spar-frame", 68, 0, 40, 10),
+                Rect("spar-frame", 116, 0, 20, 10),
+                Rect("spar-frame", 40, 18, 20, 10),
+                Rect("spar-frame", 83, 18, 10, 10),
+                Rect("spar-frame", 116, 18, 10, 10),
             ]),
     ]
 }

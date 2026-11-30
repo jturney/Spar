@@ -39,10 +39,14 @@ final class ViewGraph: DependencyReader {
         var layout: LayoutRule
         /// The axes along which the element is flexible, as last sent.
         var fill: Fill = []
+        /// The classes a grid gives a cell by the column it is in, as last sent.
+        var placement: [String] = []
+        /// The track styles of a grid, as last sent.
+        var tracks: [String: PatchBatchBuilder.Value] = [:]
 
-        /// The classes as sent: the description's, then the flexibility classes.
+        /// The classes as sent: the description's, then the flexibility and placement classes.
         var wireClasses: String {
-            (description.classes + fill.classes).joined(separator: " ")
+            (description.classes + fill.classes + placement).joined(separator: " ")
         }
     }
 
@@ -793,6 +797,10 @@ final class ViewGraph: DependencyReader {
                     builder.setClass(host, classes: mounted.wireClasses)
                 }
                 set(index, kind: .element(mounted))
+                if case .grid = mounted.layout {
+                    // Its tracks and cell placement are sent with the frame's layout.
+                    layoutDirty.insert(host)
+                }
             }
             builder.insert(host, into: context.hostParent, before: before)
             layoutDirty.insert(context.hostParent)
@@ -1215,7 +1223,9 @@ final class ViewGraph: DependencyReader {
         let host = element.host
         if old.classes != new.classes {
             builder.setClass(
-                host, classes: (new.classes + element.fill.classes).joined(separator: " "))
+                host,
+                classes: (new.classes + element.fill.classes + element.placement)
+                    .joined(separator: " "))
         }
         for key in Set(old.attributes.keys).union(new.attributes.keys).sorted()
         where old.attributes[key] != new.attributes[key] {
@@ -1524,18 +1534,135 @@ final class ViewGraph: DependencyReader {
     /// Brings the flexibility classes up to date for the elements whose children or layout
     /// changed, deepest first, going up to each parent only while the result changes.
     func resolveLayout() {
-        while let host = layoutDirty.max(by: { layoutDepth($0) < layoutDepth($1) }) {
+        // Deepest first, and among equals the lowest node, so the ops do not depend on set order.
+        while let host = layoutDirty.max(by: {
+            let (first, second) = (layoutDepth($0), layoutDepth($1))
+            return first != second ? first < second : $0.rawValue > $1.rawValue
+        }) {
             layoutDirty.remove(host)
             guard let index = hostIndex[host], case .element(var element) = nodes[index.raw]?.kind
             else { continue }
             let updated = fill(of: index, rule: element.layout)
-            guard updated != element.fill else { continue }
+            if case .grid(let layout) = element.layout {
+                updateGrid(index, layout: layout, element: &element)
+            }
+            let changed = updated != element.fill
             element.fill = updated
             set(index, kind: .element(element))
-            builder.setClass(host, classes: element.wireClasses)
-            if let parent = nodes[index.raw]?.context.hostParent {
+            if changed {
+                builder.setClass(host, classes: element.wireClasses)
+            }
+            // A row owns no box and its flexibility is not its grid's: the grid works out its
+            // tracks from the cells, so it is looked at whenever a row's cells change.
+            if changed || element.layout == .gridRow,
+                let parent = nodes[index.raw]?.context.hostParent
+            {
                 layoutDirty.insert(parent)
             }
+        }
+    }
+
+    /// A grid's columns and rows, from its cells.
+    private struct GridPlan {
+        /// Whether each column has a cell that is flexible along the row.
+        var columnFlexible: [Bool]
+        /// Whether each row has a cell that is flexible down the column.
+        var rowFlexible: [Bool]
+        /// Each cell's node and its column, for a cell that is in a row and spans one column; a
+        /// cell that spans several columns, or is not in a row, belongs to no column and has `nil`.
+        var cells: [(node: NodeIndex, column: Int?)]
+    }
+
+    /// The columns a cell spans, from the `grid-column-end` its modifier sets.
+    private func columnSpan(of element: Element) -> Int {
+        guard case .string(let text)? = element.description.styles["grid-column-end"],
+            text.hasPrefix("span "), let count = Int(text.dropFirst("span ".count))
+        else { return 1 }
+        return max(count, 1)
+    }
+
+    /// Works out a grid's tracks. The column count is the greatest sum of cell spans over the
+    /// rows; a view outside any row is a row of one cell across every column.
+    private func gridPlan(of index: NodeIndex) -> GridPlan {
+        typealias Cell = (node: NodeIndex, fill: Fill, start: Int, span: Int?)
+        var rows: [[Cell]] = []
+        var columnCount = 1
+        for child in nodes[index.raw]?.children ?? [] {
+            for top in topElements(of: child) {
+                guard case .element(let element) = nodes[top.raw]?.kind else { continue }
+                guard element.layout == .gridRow else {
+                    rows.append([(top, element.fill, 0, nil)])
+                    continue
+                }
+                var cells: [Cell] = []
+                var column = 0
+                for rowChild in nodes[top.raw]?.children ?? [] {
+                    for cell in topElements(of: rowChild) {
+                        guard case .element(let cellElement) = nodes[cell.raw]?.kind else {
+                            continue
+                        }
+                        let span = columnSpan(of: cellElement)
+                        cells.append((cell, cellElement.fill, column, span))
+                        column += span
+                    }
+                }
+                columnCount = max(columnCount, column)
+                rows.append(cells)
+            }
+        }
+        var columnFlexible = Array(repeating: false, count: columnCount)
+        var spanning: [Range<Int>] = []
+        for cells in rows {
+            for cell in cells where cell.fill.contains(.horizontal) {
+                let range = cell.start..<(cell.span.map { cell.start + $0 } ?? columnCount)
+                if range.count == 1 {
+                    columnFlexible[cell.start] = true
+                } else {
+                    spanning.append(range)
+                }
+            }
+        }
+        // A flexible cell that spans several columns makes the last of them flexible, unless
+        // one already is, so the cell can take the space it asks for.
+        for range in spanning where !range.contains(where: { columnFlexible[$0] }) {
+            columnFlexible[range.upperBound - 1] = true
+        }
+        return GridPlan(
+            columnFlexible: columnFlexible,
+            rowFlexible: rows.map { cells in cells.contains { $0.fill.contains(.vertical) } },
+            cells: rows.flatMap { cells in cells.map { ($0.node, $0.span == 1 ? $0.start : nil) } })
+    }
+
+    /// Sends a grid's track styles and gives its cells the classes that place them by column.
+    private func updateGrid(_ index: NodeIndex, layout: GridLayout, element: inout Element) {
+        let plan = gridPlan(of: index)
+        func tracks(_ flexible: [Bool]) -> PatchBatchBuilder.Value {
+            .string(flexible.map { $0 ? "1fr" : "auto" }.joined(separator: " "))
+        }
+        var sent: [String: PatchBatchBuilder.Value] = [
+            "grid-template-columns": tracks(plan.columnFlexible)
+        ]
+        if !plan.rowFlexible.isEmpty {
+            sent["grid-template-rows"] = tracks(plan.rowFlexible)
+        }
+        for key in Set(element.tracks.keys).union(sent.keys).sorted()
+        where element.tracks[key] != sent[key] {
+            builder.setStyle(element.host, key: key, value: sent[key] ?? .null)
+        }
+        element.tracks = sent
+        for cell in plan.cells {
+            var placement: [String] = []
+            if let column = cell.column, column < layout.columnAlignments.count,
+                layout.columnAlignments[column] != layout.alignment
+            {
+                placement = ["spar-grid-col-\(layout.columnAlignments[column])"]
+            }
+            guard case .element(var cellElement)? = nodes[cell.node.raw]?.kind,
+                cellElement.placement != placement
+            else { continue }
+            cellElement.placement = placement
+            set(cell.node, kind: .element(cellElement))
+            builder.setClass(cellElement.host, classes: cellElement.wireClasses)
         }
     }
 
@@ -1576,6 +1703,14 @@ final class ViewGraph: DependencyReader {
             return fill
         case .wrapper(let forces, let blocks):
             return fromChildren.subtracting(blocks.union(blocks.shrinking)).union(forces)
+        case .gridRow:
+            return fromChildren
+        case .grid:
+            let plan = gridPlan(of: index)
+            var fill: Fill = []
+            if plan.columnFlexible.contains(true) { fill.insert(.horizontal) }
+            if plan.rowFlexible.contains(true) { fill.insert(.vertical) }
+            return fill
         }
     }
 

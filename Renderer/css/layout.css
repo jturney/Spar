@@ -276,7 +276,8 @@
 /* A stack of layers: every child in the one cell of a grid, so the stack is as large as its
    largest child, and later children paint above earlier ones. Alignment places each child; one
    that is flexible along an axis takes the whole cell there. */
-.spar-zstack {
+.spar-zstack,
+.spar-grid {
   display: grid;
   box-sizing: border-box;
   justify-items: center;
@@ -287,19 +288,19 @@
   grid-area: 1 / 1;
 }
 
-:is(.spar-zalign-top-leading, .spar-zalign-leading, .spar-zalign-bottom-leading) {
+:is(.spar-zalign-top-leading, .spar-grid-align-top-leading, .spar-zalign-leading, .spar-grid-align-leading, .spar-zalign-bottom-leading, .spar-grid-align-bottom-leading) {
   justify-items: start;
 }
 
-:is(.spar-zalign-top-trailing, .spar-zalign-trailing, .spar-zalign-bottom-trailing) {
+:is(.spar-zalign-top-trailing, .spar-grid-align-top-trailing, .spar-zalign-trailing, .spar-grid-align-trailing, .spar-zalign-bottom-trailing, .spar-grid-align-bottom-trailing) {
   justify-items: end;
 }
 
-:is(.spar-zalign-top-leading, .spar-zalign-top, .spar-zalign-top-trailing) {
+:is(.spar-zalign-top-leading, .spar-grid-align-top-leading, .spar-zalign-top, .spar-grid-align-top, .spar-zalign-top-trailing, .spar-grid-align-top-trailing) {
   align-items: start;
 }
 
-:is(.spar-zalign-bottom-leading, .spar-zalign-bottom, .spar-zalign-bottom-trailing) {
+:is(.spar-zalign-bottom-leading, .spar-grid-align-bottom-leading, .spar-zalign-bottom, .spar-grid-align-bottom, .spar-zalign-bottom-trailing, .spar-grid-align-bottom-trailing) {
   align-items: end;
 }
 
@@ -330,4 +331,55 @@
 
 .spar-layer-front {
   z-index: 1;
+}
+
+/* A grid: the runtime works out the column and row tracks (grid-template-columns and -rows, auto
+   or 1fr) and sends them, as it works out flexibility, so the CSS only places cells. A row owns
+   no box: its children are the grid's cells. The first cell of each row starts at the first
+   column, which starts a new line even when the row has fewer cells than the grid has columns. */
+.spar-grid {
+  align-content: start;
+  justify-content: start;
+  gap: var(--spar-space-2);
+}
+
+.spar-grid-row {
+  display: contents;
+}
+
+.spar-grid-row > :first-child {
+  grid-column-start: 1;
+}
+
+/* A view that is not in a row is a row of one cell across every column. */
+.spar-grid > :not(.spar-grid-row) {
+  grid-column: 1 / -1;
+}
+
+/* A cell that is flexible fills its track; the others are placed by the alignment. A column's
+   own alignment, which the runtime gives its cells as a class, replaces the grid's. */
+:is(.spar-grid, .spar-grid-row) > .spar-fill-h {
+  justify-self: stretch;
+}
+
+:is(.spar-grid, .spar-grid-row) > .spar-fill-v {
+  align-self: stretch;
+}
+
+.spar-grid-col-leading {
+  justify-self: start;
+}
+
+.spar-grid-col-center {
+  justify-self: center;
+}
+
+.spar-grid-col-trailing {
+  justify-self: end;
+}
+
+/* A divider outside a row is a line across every column. */
+.spar-grid > .spar-divider {
+  height: var(--spar-border-width);
+  justify-self: stretch;
 }

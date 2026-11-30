@@ -536,6 +536,74 @@ private struct LayersFixture: View {
     }
 }
 
+/// Grids: a settings panel of labels and values with a flexible value column, a table of figures
+/// with aligned columns, and a note spanning the columns.
+private struct GridFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Settings").font(.headline)
+            Grid(alignment: .leading, columnAlignments: [.trailing]) {
+                GridRow {
+                    Text("Name").foregroundStyle(.secondary)
+                    TextField("Name", text: .constant("Ada Lovelace"))
+                        .frame(maxWidth: .infinity)
+                }
+                GridRow {
+                    Text("Email").foregroundStyle(.secondary)
+                    TextField("Email", text: .constant("ada@example.com"))
+                        .frame(maxWidth: .infinity)
+                }
+                Divider()
+                GridRow {
+                    Text("Alerts").foregroundStyle(.secondary)
+                    Toggle("Daily summary", isOn: .constant(true))
+                }
+                GridRow {
+                    Text("Theme").foregroundStyle(.secondary)
+                    HStack {
+                        Button("Light") {}
+                        Button("Dark") {}
+                    }
+                }
+                GridRow {
+                    Text("Changes apply the next time the app starts.")
+                        .font(.caption)
+                        .gridCellColumns(2)
+                }
+            }
+            Text("Figures").font(.headline)
+            Grid(
+                alignment: .leading, horizontalSpacing: 24, verticalSpacing: 4,
+                columnAlignments: [.leading, .trailing, .trailing]
+            ) {
+                GridRow {
+                    Text("Item").font(.caption)
+                    Text("Qty").font(.caption)
+                    Text("Price").font(.caption)
+                }
+                Divider()
+                GridRow {
+                    Text("Notebook")
+                    Text("12").font(.body.monospacedDigit())
+                    Text("4.50").font(.body.monospacedDigit())
+                }
+                GridRow {
+                    Text("Pencil case")
+                    Text("3").font(.body.monospacedDigit())
+                    Text("12.00").font(.body.monospacedDigit())
+                }
+                GridRow {
+                    Text("Total").font(.headline)
+                    Text("15").font(.body.monospacedDigit())
+                    Text("90.00").font(.body.monospacedDigit())
+                }
+            }
+        }
+        .padding()
+        .frame(width: 400)
+    }
+}
+
 /// Keeps `Tests/VisualFixtures/` in step with the runtime. The browser tests apply the frames
 /// with the built stylesheet and compare screenshots.
 ///
@@ -565,6 +633,7 @@ private struct LayersFixture: View {
         case "scroll-navigation": ScrollNavigationFixture()
         case "sections": SectionsFixture()
         case "layers": LayersFixture()
+        case "grid": GridFixture()
         default: Gallery()
         }
     }
@@ -572,7 +641,7 @@ private struct LayersFixture: View {
     @Test(arguments: [
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "scroll",
-        "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers",
+        "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }

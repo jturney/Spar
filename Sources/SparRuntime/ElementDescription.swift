@@ -75,6 +75,19 @@ enum LayoutRule: Equatable {
     case stack(StackAxis)
     /// Flexible where its content is, except along `blocks`, and always along `forces`.
     case wrapper(forces: Fill, blocks: Fill)
+    /// A grid: flexible along an axis where a column or row of its cells is, which the runtime
+    /// also sends as the grid's tracks.
+    case grid(GridLayout)
+    /// A grid's row, which owns no box: its children are the grid's cells.
+    case gridRow
+}
+
+/// What the runtime needs to know about a grid to work out its tracks and place its cells.
+struct GridLayout: Equatable {
+    /// How a cell is placed horizontally in a column that `columnAlignments` does not name.
+    var alignment: HorizontalAlignment
+    /// The alignment of each column from the first.
+    var columnAlignments: [HorizontalAlignment]
 }
 
 /// A primitive rendered as one element, with its handlers and the view inside it, if any.

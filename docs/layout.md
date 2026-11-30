@@ -22,6 +22,7 @@ Flexibility comes from a few views and spreads outward through every container, 
 | `.frame(minWidth:maxWidth:...)` | yes, when it gives a maximum width; otherwise if its content is | the same, for the height |
 | `Divider` | in a `VStack`, as the stack is flexible across | in an `HStack`, likewise |
 | `ZStack` | if a child is | if a child is |
+| `Grid` | if a column has a cell that spans one column and is | if a row has a cell that is |
 | `.overlay`, `.background` with a view | if the modified view is; the layer never counts | if the modified view is |
 | `TextField`, `SecureField`, `TextEditor` | yes | no |
 | `Slider` | yes | no |
@@ -85,6 +86,28 @@ Its content is laid out like the root: a column with the default spacing, at the
 - Each child sits in the cell by the stack's alignment (center by default).
   A child that is flexible along an axis takes the whole cell along it instead.
 - A `Spacer` has no size in a `ZStack`, as outside any stack, and a `Divider` draws nothing: its thickness applies only in stacks, paddings and frames.
+
+## Grid
+
+A `Grid` lines up the cells of its `GridRow`s in columns.
+
+- The column count is the greatest sum of cell spans over the rows: a cell spans one column, or the count given to `.gridCellColumns(_:)`.
+  A row with fewer cells leaves the cells after them empty; the next row still starts at the first column.
+- A view in a grid that is not in a row is a row of one cell across every column.
+  A `Divider` there is a line across the grid, `--spar-border-width` thick.
+- A column is `auto` (as wide as its widest cell) unless a cell in it that spans one column is horizontally flexible, then it is `1fr`: the leftover width, shared equally among the flexible columns, and never below the column's content width.
+  Rows work the same way vertically.
+  A flexible cell that spans several columns makes the last of them `1fr` unless one already is.
+  A cell that spans several columns does not otherwise size them, except that the browser widens `auto` columns to fit it.
+- The grid is horizontally flexible if a column is `1fr`, vertically likewise, so it fills its parent's space as any flexible view does.
+- The runtime works the tracks out, as it works flexibility out, and sends them as the styles `grid-template-columns` and `grid-template-rows` on the grid, recomputed in the same pass as the flexibility classes: a row that gains or loses a cell is one changed style on the grid.
+- Spacing is `--spar-space-2` (8 px) between columns and between rows, or the `horizontalSpacing` and `verticalSpacing` the app passes.
+- A cell is placed in the space its column and row give it by the grid's `alignment`; a cell that is flexible fills the space on that axis instead.
+  `columnAlignments:` replaces the horizontal alignment for the columns it lists, from the first; a column not listed uses the grid's.
+  There is no `gridColumnAlignment` modifier.
+  A cell that spans several columns belongs to none of them and uses the grid's alignment.
+- Text in a `1fr` column wraps to the column's share, down to its longest word.
+- `Form` does not use a `Grid`: each field builds its label and input inside one element, so a grid cannot line the labels of fields up.
 
 ## Overlay and background
 
