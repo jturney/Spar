@@ -209,6 +209,9 @@
   --spar-scroll-ring: calc(var(--spar-focus-ring-width) + var(--spar-focus-ring-offset));
   padding: var(--spar-scroll-ring);
   margin: calc(-1 * var(--spar-scroll-ring));
+  /* Scrolling to a row, by the browser or by scrollTo, stops at the row's place in the layout
+     rather than at the padding edge, so a row at the start sits where the first row does. */
+  scroll-padding: var(--spar-scroll-ring);
   overflow: hidden;
 }
 

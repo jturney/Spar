@@ -271,8 +271,17 @@ test.describe("scrollTo", () => {
     const before = await page.evaluate(() => {
       window.scrollTo(0, 500);
       const scroll = document.querySelector(".spar-scroll-y") as HTMLElement;
-      return { page: window.scrollY, scroller: scroll.scrollTop, scrollable: scroll.scrollHeight - scroll.clientHeight };
+      const first = [...scroll.querySelectorAll(".spar-text")].find((text) => text.textContent === "Item 1")!;
+      const box = scroll.getBoundingClientRect();
+      return {
+        page: window.scrollY,
+        scroller: scroll.scrollTop,
+        scrollable: scroll.scrollHeight - scroll.clientHeight,
+        firstOffset: first.getBoundingClientRect().top - (box.top + scroll.clientTop),
+      };
     });
+    // The first row sits inside the box's padding, which keeps a focus ring inside the clip.
+    expect(before.firstOffset).toBeGreaterThan(1);
     expect(before.page).toBe(500);
     expect(before.scroller).toBe(0);
     expect(before.scrollable).toBeGreaterThan(300);
@@ -293,6 +302,8 @@ test.describe("scrollTo", () => {
     });
     expect(after.scroller).toBeGreaterThan(100);
     expect(after.page).toBe(500);
-    expect(Math.abs(after.offsetFromTop)).toBeLessThanOrEqual(1);
+    // At the top anchor the row sits where the first row sat before the scroll, not flush with
+    // the edge of the box's padding.
+    expect(Math.abs(after.offsetFromTop - before.firstOffset)).toBeLessThanOrEqual(0.5);
   });
 });

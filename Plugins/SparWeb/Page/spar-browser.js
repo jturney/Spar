@@ -4788,6 +4788,10 @@ function pluginTag(kind) {
 
 // src/scroll.ts
 var SCROLL_ALIGNMENTS = /* @__PURE__ */ new Set(["start", "center", "end", "nearest"]);
+function pixels(value) {
+  const parsed = Number.parseFloat(value ?? "");
+  return Number.isFinite(parsed) ? parsed : 0;
+}
 var SCROLLING = /* @__PURE__ */ new Set(["auto", "scroll"]);
 function nearestScroller(element) {
   const view = element.ownerDocument?.defaultView;
@@ -4834,12 +4838,15 @@ function scrollWithinNearest(element, alignment) {
   if (scroller === null) {
     return;
   }
+  const style = element.ownerDocument?.defaultView?.getComputedStyle(scroller);
   const box = element.getBoundingClientRect();
   const frame = scroller.getBoundingClientRect();
-  const top = frame.top + scroller.clientTop;
-  const left = frame.left + scroller.clientLeft;
-  scroller.scrollTop += scrollDelta(box.top, box.bottom, top, top + scroller.clientHeight, alignment);
-  scroller.scrollLeft += scrollDelta(box.left, box.right, left, left + scroller.clientWidth, "nearest");
+  const top = frame.top + scroller.clientTop + pixels(style?.scrollPaddingTop);
+  const bottom = frame.top + scroller.clientTop + scroller.clientHeight - pixels(style?.scrollPaddingBottom);
+  const left = frame.left + scroller.clientLeft + pixels(style?.scrollPaddingLeft);
+  const right = frame.left + scroller.clientLeft + scroller.clientWidth - pixels(style?.scrollPaddingRight);
+  scroller.scrollTop += scrollDelta(box.top, box.bottom, top, bottom, alignment);
+  scroller.scrollLeft += scrollDelta(box.left, box.right, left, right, "nearest");
 }
 
 // src/apply.ts

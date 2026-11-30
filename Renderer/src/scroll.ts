@@ -24,7 +24,20 @@ export interface ScrollBox {
 }
 
 export interface ScrollWindow {
-  getComputedStyle(element: never): { overflowX: string; overflowY: string };
+  getComputedStyle(element: never): {
+    overflowX: string;
+    overflowY: string;
+    scrollPaddingTop?: string;
+    scrollPaddingBottom?: string;
+    scrollPaddingLeft?: string;
+    scrollPaddingRight?: string;
+  };
+}
+
+/** A computed scroll padding as pixels; `auto` and anything unreadable is none. */
+function pixels(value: string | undefined): number {
+  const parsed = Number.parseFloat(value ?? "");
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 const SCROLLING = new Set(["auto", "scroll"]);
@@ -85,18 +98,23 @@ export function scrollDelta(
 
 /**
  * Scrolls the nearest scrolling ancestor of `element`, and only that one, so the element is at
- * `alignment` along the block axis and nearest along the inline axis. The page and the scrollers
- * further out stay where they are. Does nothing when no ancestor scrolls.
+ * `alignment` along the block axis and nearest along the inline axis. The place an alignment
+ * names is inside the scroller's `scroll-padding`, as it is for the browser's own scrolling, so
+ * a row scrolled to the start sits where the first row sits unscrolled. The page and the
+ * scrollers further out stay where they are. Does nothing when no ancestor scrolls.
  */
 export function scrollWithinNearest(element: ScrollBox, alignment: ScrollAlignment): void {
   const scroller = nearestScroller(element);
   if (scroller === null) {
     return;
   }
+  const style = element.ownerDocument?.defaultView?.getComputedStyle(scroller as never);
   const box = element.getBoundingClientRect();
   const frame = scroller.getBoundingClientRect();
-  const top = frame.top + scroller.clientTop;
-  const left = frame.left + scroller.clientLeft;
-  scroller.scrollTop += scrollDelta(box.top, box.bottom, top, top + scroller.clientHeight, alignment);
-  scroller.scrollLeft += scrollDelta(box.left, box.right, left, left + scroller.clientWidth, "nearest");
+  const top = frame.top + scroller.clientTop + pixels(style?.scrollPaddingTop);
+  const bottom = frame.top + scroller.clientTop + scroller.clientHeight - pixels(style?.scrollPaddingBottom);
+  const left = frame.left + scroller.clientLeft + pixels(style?.scrollPaddingLeft);
+  const right = frame.left + scroller.clientLeft + scroller.clientWidth - pixels(style?.scrollPaddingRight);
+  scroller.scrollTop += scrollDelta(box.top, box.bottom, top, bottom, alignment);
+  scroller.scrollLeft += scrollDelta(box.left, box.right, left, right, "nearest");
 }

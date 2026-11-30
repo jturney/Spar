@@ -341,6 +341,7 @@
   --spar-scroll-ring: calc(var(--spar-focus-ring-width) + var(--spar-focus-ring-offset));
   padding: var(--spar-scroll-ring);
   margin: calc(-1 * var(--spar-scroll-ring));
+  scroll-padding: var(--spar-scroll-ring);
   overflow: hidden;
 }
 .spar-scroll-y {

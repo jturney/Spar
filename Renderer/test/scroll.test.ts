@@ -8,7 +8,7 @@ type Rect = { top: number; bottom: number; left: number; right: number };
 /** A stand-in box with a rectangle in viewport coordinates and, optionally, scrolling. */
 class Box implements ScrollBox {
   parentNode: Box | null;
-  ownerDocument: { defaultView: { getComputedStyle(box: never): { overflowX: string; overflowY: string } } };
+  ownerDocument: { defaultView: { getComputedStyle(box: never): Record<string, string> & { overflowX: string; overflowY: string } } };
   scrollTop = 0;
   scrollLeft = 0;
   clientTop = 0;
@@ -19,6 +19,7 @@ class Box implements ScrollBox {
   scrollWidth = 0;
   overflowX = "visible";
   overflowY = "visible";
+  scrollPadding = 0;
 
   private readonly rect: Rect;
 
@@ -29,7 +30,15 @@ class Box implements ScrollBox {
       defaultView: {
         getComputedStyle: (box: never) => {
           const at = box as Box;
-          return { overflowX: at.overflowX, overflowY: at.overflowY };
+          const padding = `${at.scrollPadding}px`;
+          return {
+            overflowX: at.overflowX,
+            overflowY: at.overflowY,
+            scrollPaddingTop: padding,
+            scrollPaddingBottom: padding,
+            scrollPaddingLeft: padding,
+            scrollPaddingRight: padding,
+          };
         },
       },
     };
@@ -89,6 +98,15 @@ describe("scrolling the nearest scroller", () => {
   test("end, center and nearest place the item as named", () => {
     for (const [alignment, expected] of [["end", 140], ["center", 220], ["nearest", 140]] as const) {
       const { scroller, item } = tree();
+      scrollWithinNearest(item, alignment);
+      assert.equal(scroller.scrollTop, expected, alignment);
+    }
+  });
+
+  test("start and end leave the scroller's scroll padding clear", () => {
+    for (const [alignment, expected] of [["start", 296], ["end", 144], ["center", 220]] as const) {
+      const { scroller, item } = tree();
+      scroller.scrollPadding = 4;
       scrollWithinNearest(item, alignment);
       assert.equal(scroller.scrollTop, expected, alignment);
     }
