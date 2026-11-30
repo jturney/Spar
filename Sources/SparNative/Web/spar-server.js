@@ -76,6 +76,21 @@ function valueOf(element) {
   return typeof value === "string" ? value : "";
 }
 
+// src/placement.ts
+function placeAt(anchor, size, view) {
+  const left = Math.max(0, Math.min(anchor.left, view.width - size.width));
+  const below = anchor.bottom;
+  const top = below + size.height <= view.height || anchor.top < size.height ? below : anchor.top - size.height;
+  return { left, top: Math.max(0, top) };
+}
+function placeFixed(element, anchor, view) {
+  element.style.position = "fixed";
+  element.style.margin = "0";
+  const { left, top } = placeAt(anchor, element.getBoundingClientRect(), view);
+  element.style.left = `${left}px`;
+  element.style.top = `${top}px`;
+}
+
 // src/menus.ts
 var MENU_BUTTON = 'button[aria-haspopup="menu"]';
 var ITEM = '[role="menuitem"], [role="menuitemcheckbox"]';
@@ -101,7 +116,10 @@ function keyShortcuts(element) {
 var Menus = class {
   root;
   document;
-  /** The menu that's open, and the button it belongs to. */
+  /**
+   * The menu that's open, and its owner: the menu button that opened it or, for a menu with no
+   * button, the element the menu came from. Only a menu button carries `aria-expanded`.
+   */
   open = null;
   /** What had the focus before it moved into a menu bar, where a choice gives it back. */
   returnFocus = null;
@@ -154,40 +172,35 @@ var Menus = class {
     if (menu === null) {
       return;
     }
-    if (this.open?.button === button) {
+    this.show(button, menu, focus);
+  }
+  /** Opens `menu` for `owner`, below the owner's rectangle. */
+  show(owner, menu, focus) {
+    if (this.open?.owner === owner) {
       if (focus !== "none") {
         this.focusItem(menu, focus);
       }
       return;
     }
     this.closeMenu("none");
-    this.open = { button, menu };
-    button.setAttribute("aria-expanded", "true");
+    this.open = { owner, menu };
+    if (owner.matches(MENU_BUTTON)) {
+      owner.setAttribute("aria-expanded", "true");
+    }
     if (!menu.hasAttribute("tabindex")) {
       menu.tabIndex = -1;
     }
     menu.showPopover?.();
-    this.place(button, menu);
+    placeFixed(menu, owner.getBoundingClientRect(), this.viewSize());
     if (focus === "none") {
       menu.focus({ preventScroll: true });
     } else {
       this.focusItem(menu, focus);
     }
   }
-  /** Puts the menu below its button, inside the window: anchor positioning isn't everywhere. */
-  place(button, menu) {
-    const anchor = button.getBoundingClientRect();
+  viewSize() {
     const view = this.document.defaultView;
-    const width = view?.innerWidth ?? 0;
-    const height = view?.innerHeight ?? 0;
-    menu.style.position = "fixed";
-    menu.style.margin = "0";
-    const size = menu.getBoundingClientRect();
-    const left = Math.max(0, Math.min(anchor.left, width - size.width));
-    const below = anchor.bottom;
-    const top = below + size.height <= height || anchor.top < size.height ? below : anchor.top - size.height;
-    menu.style.left = `${left}px`;
-    menu.style.top = `${Math.max(0, top)}px`;
+    return { width: view?.innerWidth ?? 0, height: view?.innerHeight ?? 0 };
   }
   /**
    * Closes the open menu, and moves the focus: to its button, or to what had the focus before
@@ -199,19 +212,21 @@ var Menus = class {
       return;
     }
     this.open = null;
-    open.button.setAttribute("aria-expanded", "false");
+    if (open.owner.matches(MENU_BUTTON)) {
+      open.owner.setAttribute("aria-expanded", "false");
+    }
     if (open.menu.matches(":popover-open")) {
       open.menu.hidePopover?.();
     }
     if (focus === "button") {
-      open.button.focus();
+      open.owner.focus();
     } else if (focus === "return") {
       const target = this.returnFocus;
       this.returnFocus = null;
       if (target !== null && target.isConnected) {
         target.focus();
       } else {
-        open.button.focus();
+        open.owner.focus();
       }
     }
   }
@@ -224,7 +239,7 @@ var Menus = class {
     if (isDisabled(item)) {
       return;
     }
-    const inBar = this.open !== null && this.barOf(this.open.button) !== null;
+    const inBar = this.open !== null && this.barOf(this.open.owner) !== null;
     this.closeMenu(inBar ? "return" : "button");
     this.choosing = true;
     try {
@@ -241,7 +256,7 @@ var Menus = class {
     }
     const button = target.closest(MENU_BUTTON);
     if (button !== null && this.root.contains(button)) {
-      if (this.open?.button === button) {
+      if (this.open?.owner === button) {
         this.closeMenu("button");
       } else {
         if (this.barOf(button) !== null && !this.barOf(button).contains(this.document.activeElement)) {
@@ -258,7 +273,7 @@ var Menus = class {
         event.stopPropagation();
         return;
       }
-      const inBar = this.barOf(this.open.button) !== null;
+      const inBar = this.barOf(this.open.owner) !== null;
       this.closeMenu(inBar ? "return" : "button");
     }
   }
@@ -285,8 +300,8 @@ var Menus = class {
       return;
     }
     const button = event.target.closest(MENU_BUTTON);
-    const bar = this.barOf(open.button);
-    if (button !== null && button !== open.button && bar !== null && this.barOf(button) === bar) {
+    const bar = this.barOf(open.owner);
+    if (button !== null && button !== open.owner && bar !== null && this.barOf(button) === bar) {
       this.openMenu(button, "none");
     }
   }
@@ -296,9 +311,11 @@ var Menus = class {
       const active = this.document.activeElement;
       const focusInside = active === null || active === this.document.body || open.menu.contains(active);
       this.open = null;
-      open.button.setAttribute("aria-expanded", "false");
+      if (open.owner.matches(MENU_BUTTON)) {
+        open.owner.setAttribute("aria-expanded", "false");
+      }
       if (focusInside) {
-        open.button.focus();
+        open.owner.focus();
       }
     }
   }
@@ -447,13 +464,13 @@ var Menus = class {
         return;
       case "ArrowLeft":
       case "ArrowRight": {
-        const bar = this.barOf(open.button);
+        const bar = this.barOf(open.owner);
         if (bar === null) {
           return;
         }
         event.preventDefault();
         const buttons = this.barButtons(bar);
-        const index = buttons.indexOf(open.button);
+        const index = buttons.indexOf(open.owner);
         const next = buttons[(index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
         if (next !== void 0) {
           this.openMenu(next, "first");
