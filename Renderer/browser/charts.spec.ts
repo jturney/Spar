@@ -524,6 +524,15 @@ for (const [name, chartStyle, stackStyle] of [
     await browserPage.locator("#framed .spar-chart-table").locator("..").evaluate((holder) => holder.scrollTo(0, holder.scrollHeight));
     const last = await browserPage.locator("#framed .spar-chart-table tbody tr").last().evaluate((row) => row.getBoundingClientRect().bottom);
     expect(last).toBeLessThanOrEqual((await boxes(browserPage)).holder.bottom + 1);
+    // The header row stays at the top of the table's box while the rows scroll under it.
+    const headers = await browserPage.locator("#framed .spar-chart-table thead th").evaluateAll((cells) => {
+      const top = cells[0]!.closest(".spar-chart-table")!.parentElement!.getBoundingClientRect().top;
+      return cells.map((cell) => Math.abs(cell.getBoundingClientRect().top - top));
+    });
+    expect(headers).toHaveLength(3);
+    for (const offset of headers) {
+      expect(offset).toBeLessThanOrEqual(1);
+    }
 
     await button.click();
     await expect(browserPage.locator("#framed").getByRole("button", { name: "Show data" })).toHaveAttribute("aria-expanded", "false");
@@ -545,6 +554,8 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(browserPage.locator("#framed").getByRole("button", { name: "Hide data" })).toBeVisible();
     // Taken without the focus ring, which depends on how the browser reports focus.
     await browserPage.evaluate(() => (document.activeElement as HTMLElement).blur());
+    // Scrolled to the end, so the sticky header shows over the last rows.
+    await browserPage.locator("#framed .spar-chart-table").locator("..").evaluate((holder) => holder.scrollTo(0, holder.scrollHeight));
     await expect(browserPage.locator("#stack")).toHaveScreenshot(`charts-data-${scheme}.png`);
     expect(problems).toEqual([]);
   });

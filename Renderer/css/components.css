@@ -1763,7 +1763,9 @@ spar-charts-chart.spar-chart-proportion {
 }
 
 .spar-chart-table {
-  border-collapse: collapse;
+  /* Separate, so a sticky header keeps its divider while the rows scroll under it. */
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: var(--spar-font-size-caption);
   line-height: var(--spar-line-height-caption);
   font-variant-numeric: tabular-nums;
@@ -1778,6 +1780,13 @@ spar-charts-chart.spar-chart-proportion {
   padding: var(--spar-space-1) var(--spar-space-2);
   border-bottom: var(--spar-border-width) solid var(--spar-color-divider);
   text-align: end;
+}
+
+/* The header row stays at the top of the scrolling table; the caption scrolls away above it. */
+.spar-chart-table thead th {
+  position: sticky;
+  top: 0;
+  background-color: var(--spar-color-bg);
 }
 
 .spar-chart-table th[scope="row"],
