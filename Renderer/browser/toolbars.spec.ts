@@ -64,8 +64,47 @@ test.describe("the safe-area strip", () => {
   const cases = [
     { name: "toolbar-split", scrollers: [".spar-split-sidebar", ".spar-split-detail"] },
     { name: "split-plain", scrollers: [".spar-split-sidebar", ".spar-split-detail"] },
-    { name: "text", scrollers: ["#app"] },
   ] as const;
+
+  // Without a split view the document scrolls and a fixed strip of the page's color covers the
+  // area: a point in it hits the body, which owns the strip, never the content.
+  test("a long page: nothing scrolls into the strip, and the strip is opaque", async ({ page }) => {
+    await open(page, "text", { width: 720, height: 360 }, { desktop: true });
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await frames(page);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+    const strip = await page.evaluate((height) => {
+      const hits: string[] = [];
+      for (const x of [0.1, 0.5, 0.9]) {
+        for (const y of [0.1, 0.5, 0.9]) {
+          const at = document.elementFromPoint(window.innerWidth * x, height * y);
+          if (at !== document.body) {
+            hits.push(`${at?.tagName}.${at?.className}`);
+          }
+        }
+      }
+      const style = getComputedStyle(document.body, "::before");
+      return { hits, color: style.backgroundColor, height: style.height };
+    }, SAFE_AREA);
+    expect(strip.hits).toEqual([]);
+    expect(strip.height).toBe(`${SAFE_AREA}px`);
+    expect(strip.color).toMatch(/^rgb\(/);
+  });
+
+  test("a sticky bar on a long page sticks below the strip", async ({ page }) => {
+    await open(page, "toolbar", { width: 560, height: 200 }, { desktop: true });
+    // Make the page long: the frame's bar is the first child of the app element.
+    await page.evaluate(() => {
+      const frame = document.querySelector(".spar-toolbar-frame") as HTMLElement;
+      frame.style.minHeight = "2000px";
+      frame.style.flexShrink = "0";
+      frame.style.justifyContent = "flex-start";
+    });
+    await page.evaluate(() => window.scrollTo(0, 400));
+    await frames(page);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+    expect((await page.locator(".spar-toolbar").boundingBox())?.y).toBe(SAFE_AREA);
+  });
 
   for (const { name, scrollers } of cases) {
     for (const area of [SAFE_AREA, 0]) {
@@ -99,6 +138,25 @@ test.describe("the safe-area strip", () => {
         }
       });
     }
+  }
+});
+
+test.describe("keyboard scrolling of a long page without a split view", () => {
+  test.use({ viewport: { width: 720, height: 360 } });
+
+  for (const key of ["PageDown", "Space", "ArrowDown", "End"]) {
+    test(`${key} scrolls it with nothing focused`, async ({ page, browserName }) => {
+      // Playwright's WebKit does not scroll on an arrow key with the body focused, with or
+      // without this page's rules; the other keys do.
+      test.skip(key === "ArrowDown" && browserName === "webkit", "headless WebKit ignores the arrow key");
+      await open(page, "text", { width: 720, height: 360 }, { desktop: true });
+      expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+      const first = page.locator(".spar-text").first();
+      const before = (await first.boundingBox())?.y ?? Number.NaN;
+      await page.keyboard.press(key);
+      await frames(page);
+      await expect.poll(async () => (await first.boundingBox())?.y ?? Number.NaN).toBeLessThan(before);
+    });
   }
 });
 

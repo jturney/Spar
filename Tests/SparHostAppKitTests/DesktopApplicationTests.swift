@@ -281,7 +281,7 @@
             let inset =
                 try await run(
                     main.host,
-                    "return getComputedStyle(document.getElementById('app')).borderTopWidth;")
+                    "return getComputedStyle(document.getElementById('app')).paddingTop;")
                 as? String
             #expect(inset == "\(Int(titleBar))px")
         }

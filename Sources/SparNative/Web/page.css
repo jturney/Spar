@@ -6,23 +6,29 @@ body {
   background-color: var(--spar-color-bg);
 }
 
-/* The window's title bar overlaps the page; the host sets how much. The area it covers is a
-   border of the element that scrolls, not padding in it: padding scrolls with the content, so
-   content would pass under the title bar and its buttons. A border stays put, and the element's
-   background still paints under it. The app element scrolls, not the document. */
+/* The window's title bar overlaps the page; the host sets how much. The page pads by it and the
+   document keeps scrolling, so the keyboard scrolls it as usual. The padding scrolls with the
+   content, so a strip of the page's color, fixed over that area, hides what passes under the
+   title bar and the window's buttons. */
 #app {
   box-sizing: border-box;
   height: 100%;
-  overflow: auto;
-  /* An in-page menu bar's own padding clears the same area; the border does it here. */
-  padding-top: 0;
-  border-top: var(--spar-safe-area-top, 0) solid transparent;
+  padding-top: var(--spar-safe-area-top, 0);
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: var(--spar-safe-area-top, 0);
+  background-color: var(--spar-color-bg);
 }
 
 /* With a split view, the window's vibrancy shows through the sidebar: the page, the root and the
    sidebar are clear, the detail keeps its color, and the columns clear the title bar themselves,
-   with a border, so the sidebar runs up behind the window's buttons and nothing scrolls under
-   them. */
+   with a border that stays put, so the sidebar runs up behind the window's buttons and nothing
+   scrolls under them. */
 html:has(.spar-split),
 html:has(.spar-split) body,
 #app:has(.spar-split) {
@@ -30,7 +36,19 @@ html:has(.spar-split) body,
 }
 
 #app:has(.spar-split) {
-  border-top-width: 0;
+  padding-top: 0;
+}
+
+/* A split view's columns scroll on their own and cover their own strip; the page's would hide the
+   sidebar's vibrancy. */
+html:has(.spar-split) body::before {
+  display: none;
+}
+
+/* Without a split view the document scrolls, so a sticky bar sticks at the window's top, and
+   stays below the title bar. */
+html:not(:has(.spar-split)) .spar-toolbar {
+  inset-block-start: var(--spar-safe-area-top, 0);
 }
 
 .spar-split > .spar-split-sidebar {
