@@ -107,6 +107,29 @@ test.describe("geometry and paint", () => {
     expect(await track("Plain")).toBe(await tokenColor(page, "--spar-color-switch-on"));
   });
 
+  test("a tint between a prominent button style and its button applies", async ({ page }) => {
+    // The classes `.buttonStyle(.borderedProminent)` and `.tint(.destructive)` put on the
+    // elements they modify, with the tint below the style.
+    const colors = await page.evaluate(() => {
+      const style = document.createElement("div");
+      style.className = "spar-button-style-bordered-prominent";
+      const tint = document.createElement("div");
+      tint.className = "spar-tint-destructive";
+      const button = document.createElement("button");
+      button.className = "spar-button";
+      button.textContent = "Delete";
+      tint.append(button);
+      style.append(tint);
+      document.body.append(style);
+      const computed = getComputedStyle(button);
+      const result = { background: computed.backgroundColor, text: computed.color };
+      style.remove();
+      return result;
+    });
+    expect(colors.background).toBe(await tokenColor(page, "--spar-color-destructive"));
+    expect(colors.text).toBe(await tokenColor(page, "--spar-color-text-on-destructive"));
+  });
+
   test("foreground styles use the text tokens", async ({ page }) => {
     const text = (style: string) =>
       page.locator(`.spar-foreground-${style}`).evaluate((element) => getComputedStyle(element).color);

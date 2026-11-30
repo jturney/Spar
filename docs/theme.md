@@ -78,7 +78,7 @@ A style reaches captions inside it too, which are otherwise secondary.
 - **Tint:** `.tint(.destructive)` sets `--spar-color-accent`, its hover and pressed states, `--spar-color-text-on-accent` and `--spar-color-switch-on` to the destructive tokens, so every pair it produces is already checked.
   The focus ring is not remapped.
   `.tint(.accent)` restores the theme's accent from `--spar-tint-base-*`, which hold the root's values under other names, since a custom property cannot refer to itself.
-  A button style set on an element above the tint has already resolved its colors, so put `.tint` on the button, or on the same element as the style.
+  A tint between a `.borderedProminent` style and its buttons applies, since the prominent style leaves the accent to be resolved on each button.
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
 
 ## Screenshots

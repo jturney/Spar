@@ -470,11 +470,11 @@
   background-color: var(--spar-button-background-pressed, var(--spar-color-accent-pressed));
 }
 .spar-button-style-bordered-prominent {
-  --spar-button-background: var(--spar-color-accent);
-  --spar-button-background-hover: var(--spar-color-accent-hover);
-  --spar-button-background-pressed: var(--spar-color-accent-pressed);
-  --spar-button-text: var(--spar-color-text-on-accent);
-  --spar-button-shadow: var(--spar-shadow-1);
+  --spar-button-background: initial;
+  --spar-button-background-hover: initial;
+  --spar-button-background-pressed: initial;
+  --spar-button-text: initial;
+  --spar-button-shadow: initial;
 }
 .spar-button-style-bordered {
   --spar-button-background: var(--spar-color-control);

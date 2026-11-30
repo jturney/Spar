@@ -194,13 +194,15 @@
 }
 
 /* `.buttonStyle(_:)` sets these on the element it styles, and the buttons inside inherit them,
-   so the nearest style wins. */
+   so the nearest style wins. The prominent style unsets them, so each button falls back to the
+   accent family and resolves it on itself, where a `.tint` between the style and the button
+   applies. */
 .spar-button-style-bordered-prominent {
-  --spar-button-background: var(--spar-color-accent);
-  --spar-button-background-hover: var(--spar-color-accent-hover);
-  --spar-button-background-pressed: var(--spar-color-accent-pressed);
-  --spar-button-text: var(--spar-color-text-on-accent);
-  --spar-button-shadow: var(--spar-shadow-1);
+  --spar-button-background: initial;
+  --spar-button-background-hover: initial;
+  --spar-button-background-pressed: initial;
+  --spar-button-text: initial;
+  --spar-button-shadow: initial;
 }
 
 .spar-button-style-bordered {
