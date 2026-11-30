@@ -64,6 +64,8 @@ final class ViewGraph: DependencyReader {
         /// content while not; `content` is the content's node, wherever it is.
         case conditionalModifier(isActive: Bool, content: NodeRef?)
         case modifierContent
+        /// `.id(_:)`, with the identity as last rendered.
+        case identified(AnyHashable)
         /// `.onAppear`, `.onDisappear` or `.task`; the node keeps the modifier and its task.
         case lifecycle
         /// `.focusedSceneValue`: publishes to the window's focused values while mounted.
@@ -167,6 +169,7 @@ final class ViewGraph: DependencyReader {
         case customModifier(content: any View, modifier: any ViewModifier)
         case conditionalModifier(content: any View, modifier: any ViewModifier, isActive: Bool)
         case modifierContent
+        case identified(content: any View, identity: AnyHashable)
         case animationModifier(content: any View, animation: Animation?, value: Any)
         case transitionModifier(content: any View, transition: String)
         case empty
@@ -681,6 +684,9 @@ final class ViewGraph: DependencyReader {
             if let published = modifier as? FocusedSceneValueModifier {
                 return .focusedValue(content: content, modifier: published)
             }
+            if let identity = modifier as? IdentityModifier {
+                return .identified(content: content, identity: identity.identity)
+            }
             if let animated = modifier as? any AnimationModifierProtocol {
                 return .animationModifier(
                     content: content, animation: isActive ? animated.animation : nil,
@@ -854,6 +860,10 @@ final class ViewGraph: DependencyReader {
         case .focusedValue(let content, let modifier):
             set(index, kind: .focusedValue)
             publish(modifier, for: index)
+            let child = mount(content, parent: index, in: context, before: before)
+            nodes[index.raw]?.children = [child]
+        case .identified(let content, let identity):
+            set(index, kind: .identified(identity))
             let child = mount(content, parent: index, in: context, before: before)
             nodes[index.raw]?.children = [child]
         case .animationModifier(let content, _, let value):
@@ -1104,6 +1114,17 @@ final class ViewGraph: DependencyReader {
         case .focusedValue(let content, let modifier):
             publish(modifier, for: index)
             updateSingleChild(of: index, with: content, in: context)
+        case .identified(let content, let identity):
+            guard case .identified(let old) = node.kind, let child = node.children.first else {
+                return
+            }
+            set(index, kind: .identified(identity))
+            if old == identity {
+                update(child, with: content, in: context)
+            } else {
+                // A new identity is a new view: its state and elements start over.
+                replace(child, with: content, in: context)
+            }
         case .animationModifier(let content, let animation, let value):
             var changed = false
             if case .animation(let old) = node.kind {
@@ -2009,6 +2030,7 @@ final class ViewGraph: DependencyReader {
             modifier is any BuiltinModifier || modifier is any EnvironmentWriting
             || modifier is LifecycleModifier || modifier is FocusedSceneValueModifier
             || modifier is any AnimationModifierProtocol || modifier is TransitionModifier
+            || modifier is IdentityModifier
         return builtin ? nil : modifier
     }
 

@@ -151,6 +151,8 @@ The runtime keeps a graph of mounted views and reconciles each new value against
 - A different branch or type unmounts the old subtree with one `remove` per top-level element, and mounts the new one, assembled off-screen and inserted before the next sibling's first element.
 - Event handlers keep their handler ids across updates; a new closure costs no ops.
 - `ForEach` children are matched by id. Removed ids are unmounted, new ids mounted, and only children outside the longest run already in order are moved, one `insert` per top-level element. If two elements share an id, the first is shown and the runtime warns.
+- `.id(_:)` gives the view it modifies an explicit identity, with no element of its own.
+  While its value stays equal the view updates in place; when it changes to an unequal value (a different type counts as unequal) the content is unmounted and mounted again where it stood, with fresh `@State` and new elements.
 - A composite view whose type is `Equatable` and whose value is unchanged is not re-evaluated.
 
 ## State and dependencies
