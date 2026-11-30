@@ -319,6 +319,26 @@ describe("context menus", () => {
     assert.equal(opener.openings.length, 1);
   });
 
+  test("a contextmenu sent after the release opens the menu at once, even when no pointerup was seen", () => {
+    const { root, outerContent, opener } = scene();
+    root.fire(new StubEvent("pointerdown", { target: outerContent }));
+    root.fire(Object.assign(pointer(outerContent, 50, 60), { buttons: 0 }));
+    assert.equal(opener.openings.length, 1);
+    assert.deepEqual(opener.openings[0]?.anchor, { left: 50, top: 60, right: 50, bottom: 60 });
+  });
+
+  test("a contextmenu sent with the button down waits for the release", () => {
+    const { deferred, document, root, outerContent, opener } = scene();
+    root.fire(new StubEvent("pointerdown", { target: outerContent }));
+    root.fire(Object.assign(pointer(outerContent), { buttons: 2 }));
+    assert.equal(opener.openings.length, 0);
+    document.fire(new StubEvent("pointerup", { target: outerContent }));
+    for (const run of deferred) {
+      run();
+    }
+    assert.equal(opener.openings.length, 1);
+  });
+
   test("closing removes the listeners", () => {
     const { document, root, menus } = scene();
     assert.ok(root.listenerCount() > 0);

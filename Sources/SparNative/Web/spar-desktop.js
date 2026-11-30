@@ -1958,9 +1958,11 @@ var ContextMenus = class {
     const owner = this.inRoot(before) && before !== this.document.body && typeof before.focus === "function" ? before : target;
     const anchorRect = pointRect(event.clientX, event.clientY);
     const open = () => this.menus.openAt(owner, menu, anchorRect, "none");
-    if (this.pressed) {
+    const down = typeof event.buttons === "number" ? event.buttons !== 0 : this.pressed;
+    if (down) {
       this.pending = open;
     } else {
+      this.pressed = false;
       open();
     }
   }

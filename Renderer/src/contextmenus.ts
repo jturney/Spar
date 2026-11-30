@@ -171,9 +171,13 @@ export class ContextMenus {
         : (target as HTMLElement);
     const anchorRect = pointRect(event.clientX, event.clientY);
     const open = () => this.menus.openAt(owner, menu, anchorRect, "none");
-    if (this.pressed) {
+    // The event says whether the button is down: WebKit on macOS sends `contextmenu` on the press,
+    // WebKit on Linux after the release, and a release that never reports must not hold the menu.
+    const down = typeof event.buttons === "number" ? event.buttons !== 0 : this.pressed;
+    if (down) {
       this.pending = open;
     } else {
+      this.pressed = false;
       open();
     }
   }
