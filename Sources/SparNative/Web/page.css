@@ -67,9 +67,11 @@ html:not(:has(.spar-split)) .spar-toolbar {
 }
 
 /* A border on the side would meet that border at a slanted corner, so the divider between the
-   columns is the detail's shadow, which runs the full height, behind the window's buttons too. */
+   columns is the detail's shadow, which runs the full height, behind the window's buttons too.
+   The border stays, clear, so the sidebar's content is as wide as the same page's without this
+   stylesheet; the shadow draws in its place. */
 .spar-split > .spar-split-sidebar {
-  border-inline-end: 0;
+  border-inline-end-color: transparent;
 }
 
 .spar-split > .spar-split-detail {

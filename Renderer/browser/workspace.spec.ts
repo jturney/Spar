@@ -204,3 +204,17 @@ for (const scheme of ["light", "dark"] as const) {
     expect(problems).toEqual([]);
   });
 }
+
+// The Wasm page and a server's page share the layout: the server's page.css restyles the divider
+// between a split's columns, and must leave the sidebar's content as wide as the Wasm page's, so
+// the sidebar's fields end on the same pixel in both and the baselines are shared.
+test("Workspace: the sidebar's content is as wide on a server's page as on the Wasm page", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  const problems = await openExample(page, "Workspace", "Choose a station");
+  const width = await page.locator(".spar-split-sidebar").evaluate((sidebar) => sidebar.clientWidth);
+  const field = await page.getByPlaceholder("Search stations").boundingBox();
+  // 240 px of sidebar, less the divider's 1 px, which a server draws as the detail's shadow.
+  expect(width).toBe(239);
+  expect(field === null ? 0 : field.x + field.width).toBe(223);
+  expect(problems).toEqual([]);
+});
