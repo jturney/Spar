@@ -7,8 +7,10 @@ public enum Axis: Hashable, Sendable {
 
     /// A set of axes, for ``ScrollView``.
     public struct Set: OptionSet, Hashable, Sendable {
+        /// The axes as bits: horizontal is the lowest, vertical the next.
         public let rawValue: UInt8
 
+        /// Creates a set from its bits.
         public init(rawValue: UInt8) {
             self.rawValue = rawValue
         }
