@@ -2531,14 +2531,210 @@ var Menus = class {
   }
 };
 
+// src/held-reports.ts
+var HeldReports = class {
+  /** The elements with a report held, and what sends it. */
+  pending = /* @__PURE__ */ new Map();
+  /** When each element's last report went out, on the clock of the module that asked. */
+  lastReport = /* @__PURE__ */ new WeakMap();
+  /** Holds a report for an element, replacing one it had. */
+  hold(element, send) {
+    this.pending.set(element, send);
+  }
+  /** Whether a report is held for the element, so Swift's answers to it are dropped. */
+  holds(element) {
+    return this.pending.has(element);
+  }
+  /** The elements with a report held, in the order they were first held. */
+  elements() {
+    return [...this.pending.keys()];
+  }
+  /** When the element's last report went out, or minus infinity if none has. */
+  lastSent(element) {
+    return this.lastReport.get(element) ?? Number.NEGATIVE_INFINITY;
+  }
+  /** Sends the element's held report now, noting the time. A report for a departed element is dropped. */
+  flush(element, now) {
+    const send = this.pending.get(element);
+    if (send === void 0) {
+      return;
+    }
+    this.pending.delete(element);
+    this.lastReport.set(element, now);
+    if (isLive(element)) {
+      send();
+    }
+  }
+  /** Sends every held report. */
+  flushAll(now) {
+    for (const element of this.elements()) {
+      this.flush(element, now);
+    }
+  }
+  /** Forgets the element's held report without sending it. */
+  drop(element) {
+    this.pending.delete(element);
+  }
+};
+function isLive(element) {
+  return element.isConnected !== false;
+}
+
+// src/searchfields.ts
+function pageClock() {
+  return {
+    now: () => typeof performance === "object" ? performance.now() : Date.now(),
+    setTimer: (callback, milliseconds) => setTimeout(callback, milliseconds),
+    clearTimer: (handle) => clearTimeout(handle)
+  };
+}
+function isElement2(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+function hasClass(element, name) {
+  return (element.getAttribute("class") ?? "").split(" ").includes(name);
+}
+function withClass(start2, name) {
+  for (let at = start2; at !== null && at !== void 0; at = at.parentNode) {
+    if (isElement2(at) && hasClass(at, name)) {
+      return at;
+    }
+  }
+  return null;
+}
+var SearchFields = class {
+  root;
+  document;
+  clock;
+  held;
+  /** The timer that sends each element's held report. */
+  timers = /* @__PURE__ */ new Map();
+  listeners = [];
+  constructor(root, held, clock) {
+    this.root = root;
+    this.document = root.ownerDocument;
+    this.held = held;
+    this.clock = clock ?? pageClock();
+    this.listen(root, "keydown", (event) => this.keydown(event));
+    this.listen(root, "click", (event) => this.clicked(event));
+    this.listen(root, "blur", (event) => this.blurred(event));
+    this.listen(this.document, "visibilitychange", () => this.hidden());
+  }
+  /** Removes every listener and drops held reports, as the session closes. */
+  close() {
+    for (const [target, type, listener] of this.listeners) {
+      target.removeEventListener(type, listener, true);
+    }
+    this.listeners.length = 0;
+    for (const [element, timer] of this.timers) {
+      this.clock.clearTimer(timer);
+      this.held.drop(element);
+    }
+    this.timers.clear();
+  }
+  listen(target, type, listener) {
+    target.addEventListener(type, listener, true);
+    this.listeners.push([target, type, listener]);
+  }
+  /** Whether an element is a search field's input, which this module looks after. */
+  isSearch(element) {
+    return isElement2(element) && element.localName === "input" && element.getAttribute("type") === "search" && hasClass(element, "spar-search-input");
+  }
+  /** The quiet time a field's reports wait for, in milliseconds; zero sends them at once. */
+  debounce(element) {
+    const text = element.getAttribute("data-spar-debounce");
+    const value = text === null || text === "" ? Number.NaN : Number(text);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+  /**
+   * Notes an `input` event on a search field: `send`, which reports the field's text as it is
+   * when called, is held until the field has been quiet for its debounce time.
+   */
+  report(element, send) {
+    this.held.hold(element, send);
+    const earlier = this.timers.get(element);
+    if (earlier !== void 0) {
+      this.clock.clearTimer(earlier);
+    }
+    this.timers.set(
+      element,
+      this.clock.setTimer(() => {
+        this.timers.delete(element);
+        this.held.flush(element, this.clock.now());
+      }, this.debounce(element))
+    );
+  }
+  /** Sends the element's held report now. */
+  flush(element) {
+    const timer = this.timers.get(element);
+    if (timer !== void 0) {
+      this.clock.clearTimer(timer);
+      this.timers.delete(element);
+    }
+    this.held.flush(element, this.clock.now());
+  }
+  /** Sends every held report of a search field now. */
+  flushAll() {
+    for (const element of [...this.timers.keys()]) {
+      this.flush(element);
+    }
+  }
+  target(event) {
+    const target = event.target;
+    return this.isSearch(target) && this.root.contains(target) ? target : null;
+  }
+  keydown(event) {
+    const element = this.target(event);
+    if (element === null || event.isComposing || event.defaultPrevented) {
+      return;
+    }
+    if (event.key === "Enter") {
+      this.flush(element);
+      element.dispatchEvent(new CustomEvent("spar-submit", { detail: element.value }));
+      event.preventDefault();
+    } else if (event.key === "Escape" && element.value !== "") {
+      event.preventDefault();
+      event.stopPropagation();
+      this.clear(element);
+    }
+  }
+  clicked(event) {
+    const button = withClass(event.target, "spar-search-clear");
+    if (button === null || !this.root.contains(button)) {
+      return;
+    }
+    const field = [...button.parentNode?.childNodes ?? []].find((node) => this.isSearch(node));
+    if (field !== void 0) {
+      this.clear(field);
+    }
+  }
+  /** Empties a field as the user's select-all and Delete would, and keeps the focus in it. */
+  clear(element) {
+    element.value = "";
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.focus();
+  }
+  blurred(event) {
+    const element = this.target(event);
+    if (element !== null) {
+      this.flush(element);
+    }
+  }
+  hidden() {
+    if (this.document.visibilityState === "hidden") {
+      this.flushAll();
+    }
+  }
+};
+
 // src/sliders.ts
 var MIN_REPORT_INTERVAL = 16;
 var FRAME_BACKSTOP = 100;
 var MOVING_KEYS = /* @__PURE__ */ new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
-function isElement2(target) {
+function isElement3(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
-function pageClock(document2) {
+function pageClock2(document2) {
   const view = document2.defaultView;
   const now = () => typeof performance === "object" ? performance.now() : Date.now();
   if (view !== null && typeof view.requestAnimationFrame === "function") {
@@ -2584,18 +2780,17 @@ var Sliders = class {
   root;
   document;
   clock;
-  /** The range inputs with a report held, and what sends it. */
-  pending = /* @__PURE__ */ new Map();
-  /** When each element's last report went out. */
-  lastReport = /* @__PURE__ */ new WeakMap();
+  /** The reports held, which may include other controls' as well as range inputs'. */
+  held;
   /** The editing sessions that are open, and what began each. */
   sessions = /* @__PURE__ */ new Map();
   frame;
   listeners = [];
-  constructor(root, clock) {
+  constructor(root, clock, held) {
     this.root = root;
+    this.held = held ?? new HeldReports();
     this.document = root.ownerDocument;
-    this.clock = clock ?? pageClock(this.document);
+    this.clock = clock ?? pageClock2(this.document);
     this.listen(root, "pointerdown", (event) => this.pointerdown(event));
     this.listen(root, "keydown", (event) => this.keydown(event));
     this.listen(root, "keyup", (event) => this.keyup(event));
@@ -2616,7 +2811,9 @@ var Sliders = class {
       this.clock.cancelFrame(this.frame);
       this.frame = void 0;
     }
-    this.pending.clear();
+    for (const element of this.pendingRanges()) {
+      this.held.drop(element);
+    }
     this.sessions.clear();
   }
   listen(target, type, listener) {
@@ -2625,11 +2822,11 @@ var Sliders = class {
   }
   /** Whether an element is a range input, which this module looks after. */
   isRange(element) {
-    return isElement2(element) && element.localName === "input" && element.getAttribute("type") === "range";
+    return isElement3(element) && element.localName === "input" && element.getAttribute("type") === "range";
   }
   /** Whether a report is held for the element, so Swift's answers to it are dropped. */
   holds(element) {
-    return this.pending.has(element);
+    return this.held.holds(element);
   }
   /**
    * Notes an `input` event on a range input: the fill follows at once, and `send`, which
@@ -2640,7 +2837,7 @@ var Sliders = class {
     if (!this.sessions.has(element)) {
       this.begin(element, "other");
     }
-    this.pending.set(element, send);
+    this.held.hold(element, send);
     this.schedule();
   }
   /** Brings the element's fill in step with its value, bounds and step. */
@@ -2659,45 +2856,35 @@ var Sliders = class {
     element.style.setProperty("--spar-slider-fill", String(Math.round(fraction * 1e5) / 1e3));
   }
   // MARK: Reports
+  /** The range inputs with a report held. */
+  pendingRanges() {
+    return this.held.elements().filter((element) => this.isRange(element));
+  }
   schedule() {
-    if (this.frame === void 0 && this.pending.size > 0) {
+    if (this.frame === void 0 && this.pendingRanges().length > 0) {
       this.frame = this.clock.requestFrame(() => this.frameArrived());
     }
   }
   frameArrived() {
     this.frame = void 0;
     const now = this.clock.now();
-    for (const [element, send] of [...this.pending]) {
-      if (!this.isLive(element)) {
-        this.pending.delete(element);
-      } else if (now - (this.lastReport.get(element) ?? Number.NEGATIVE_INFINITY) >= MIN_REPORT_INTERVAL) {
-        this.pending.delete(element);
-        this.lastReport.set(element, now);
-        send();
+    for (const element of this.pendingRanges()) {
+      if (!isLive(element)) {
+        this.held.drop(element);
+      } else if (now - this.held.lastSent(element) >= MIN_REPORT_INTERVAL) {
+        this.held.flush(element, now);
       }
     }
     this.schedule();
   }
   /** Sends the held report for an element now. */
   flush(element) {
-    const send = this.pending.get(element);
-    if (send === void 0) {
-      return;
-    }
-    this.pending.delete(element);
-    this.lastReport.set(element, this.clock.now());
-    if (this.isLive(element)) {
-      send();
-    }
+    this.held.flush(element, this.clock.now());
   }
   flushAll() {
-    for (const element of [...this.pending.keys()]) {
+    for (const element of this.pendingRanges()) {
       this.flush(element);
     }
-  }
-  /** Whether an element is still in the page. A fake element has no way to say, so it is. */
-  isLive(element) {
-    return element.isConnected !== false;
   }
   hidden() {
     if (this.document.visibilityState === "hidden") {
@@ -2865,11 +3052,11 @@ var realTimers = {
   set: (callback, milliseconds) => setTimeout(callback, milliseconds),
   clear: (handle) => clearTimeout(handle)
 };
-function isElement3(target) {
+function isElement4(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function targetOf(target) {
-  return isElement3(target) ? target.closest(TARGET) : null;
+  return isElement4(target) ? target.closest(TARGET) : null;
 }
 function parseToken(text, unit) {
   const match = /^\s*(-?\d*\.?\d+)\s*(ms|s|px)?\s*$/.exec(text);
@@ -2946,7 +3133,7 @@ var Tooltips = class {
       return;
     }
     const to = event.relatedTarget;
-    const stays = isElement3(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
+    const stays = isElement4(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
     if (!stays && targetOf(event.target) === this.target) {
       this.leave();
     }
@@ -3077,7 +3264,7 @@ var Tooltips = class {
     tip.addEventListener("pointerover", () => this.cancelHide());
     tip.addEventListener("pointerout", (event) => {
       const to = event.relatedTarget;
-      const stays = isElement3(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
+      const stays = isElement4(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
       if (!stays) {
         this.leave();
       }
@@ -4075,8 +4262,14 @@ var Session = class {
   motion;
   /** The menus in this session's root, which the renderer opens and moves through itself. */
   menus;
+  /** The `input` reports controls are holding back, sent before any other message. */
+  held = new HeldReports();
+  /** Whether held reports are being sent, so the messages they build don't flush again. */
+  flushing = false;
   /** Coalesces the reports of range inputs and tells Swift where an edit begins and ends. */
   sliders;
+  /** Debounces search fields, clears them and tells Swift when Enter submits one. */
+  searchFields;
   /** Grows a text editor with its text where the engine does not do it in CSS. */
   textEditors;
   /** The shared tooltip that shows `.help`. */
@@ -4089,14 +4282,25 @@ var Session = class {
   constructor(root, send, registry, embedding, slots, files) {
     this.document = root.ownerDocument;
     this.fileOptions = files;
-    this.send = send;
+    this.send = (message) => {
+      if (!this.flushing) {
+        this.flushing = true;
+        try {
+          this.held.flushAll(performance.now());
+        } finally {
+          this.flushing = false;
+        }
+      }
+      send(message);
+    };
     this.registry = registry;
     this.embedding = embedding;
     this.slots = embedding === void 0 ? slots : void 0;
     this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
-    this.motion = new Motion({ send }, root);
+    this.motion = new Motion({ send: this.send }, root);
     this.menus = new Menus(root, embedding === void 0);
-    this.sliders = new Sliders(root);
+    this.sliders = new Sliders(root, void 0, this.held);
+    this.searchFields = new SearchFields(root, this.held);
     this.textEditors = new TextEditors(root);
     this.tooltips = new Tooltips(root);
     this.clippedText = new ClippedText(this.document);
@@ -4137,6 +4341,7 @@ var Session = class {
     this.motion.close();
     this.menus.close();
     this.sliders.close();
+    this.searchFields.close();
     this.textEditors.close();
     this.tooltips.close();
     this.clippedText.close();
@@ -4429,6 +4634,8 @@ var Session = class {
           const message = () => this.send(eventMessage(handler, kind, event, element, node));
           if (kind === "input" && this.sliders.isRange(element)) {
             this.sliders.report(element, message);
+          } else if (kind === "input" && this.searchFields.isSearch(element) && this.searchFields.debounce(element) > 0) {
+            this.searchFields.report(element, message);
           } else {
             message();
           }
@@ -4518,7 +4725,7 @@ var Session = class {
         const node = this.node(op.node);
         const input = node.dom;
         const value = this.string(op.value);
-        if (this.sliders.holds(input)) {
+        if (this.held.holds(input)) {
           return;
         }
         if (op.seq >= node.reportedSeq && input.value !== value) {

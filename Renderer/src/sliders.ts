@@ -1,3 +1,5 @@
+import { HeldReports, isLive } from "./held-reports.ts";
+
 /**
  * Sliders: the page owns a range input's thumb, and this module decides what Swift hears of it.
  * "Sliders" in docs/protocol.md is the contract.
@@ -9,7 +11,9 @@
  * - A held value is flushed at once before a `change`, before an editing end, when the element
  *   loses focus and when the page is hidden.
  * - While a value is held, Swift's `setInputValue` for the element is dropped: the answer would
- *   carry the `seq` of the last report and overwrite the user's newer position.
+ *   carry the `seq` of the last report and overwrite the user's newer position. That rule, and
+ *   sending a held report before any other message, are shared with search fields, in
+ *   `held-reports.ts`.
  * - `spar-editing` custom events, with the detail `begin` or `end`, mark where a drag or a
  *   key press starts and stops, and are balanced: one end for each begin, after the flush.
  * - The element's `--spar-slider-fill` is kept in step with its value, so the filled part of
@@ -92,17 +96,16 @@ export class Sliders {
   private readonly root: Element;
   private readonly document: Document;
   private readonly clock: SliderClock;
-  /** The range inputs with a report held, and what sends it. */
-  private readonly pending = new Map<Element, () => void>();
-  /** When each element's last report went out. */
-  private readonly lastReport = new WeakMap<Element, number>();
+  /** The reports held, which may include other controls' as well as range inputs'. */
+  private readonly held: HeldReports;
   /** The editing sessions that are open, and what began each. */
   private readonly sessions = new Map<Element, Source>();
   private frame: number | undefined;
   private readonly listeners: [EventTarget, string, (event: Event) => void][] = [];
 
-  constructor(root: Element, clock?: SliderClock) {
+  constructor(root: Element, clock?: SliderClock, held?: HeldReports) {
     this.root = root;
+    this.held = held ?? new HeldReports();
     this.document = root.ownerDocument;
     this.clock = clock ?? pageClock(this.document);
     this.listen(root, "pointerdown", (event) => this.pointerdown(event as PointerEvent));
@@ -127,7 +130,9 @@ export class Sliders {
       this.clock.cancelFrame(this.frame);
       this.frame = undefined;
     }
-    this.pending.clear();
+    for (const element of this.pendingRanges()) {
+      this.held.drop(element);
+    }
     this.sessions.clear();
   }
 
@@ -143,7 +148,7 @@ export class Sliders {
 
   /** Whether a report is held for the element, so Swift's answers to it are dropped. */
   holds(element: Element): boolean {
-    return this.pending.has(element);
+    return this.held.holds(element);
   }
 
   /**
@@ -156,7 +161,7 @@ export class Sliders {
       // A change with no pointer or key before it, such as an assistive technology's.
       this.begin(element, "other");
     }
-    this.pending.set(element, send);
+    this.held.hold(element, send);
     this.schedule();
   }
 
@@ -178,8 +183,13 @@ export class Sliders {
 
   // MARK: Reports
 
+  /** The range inputs with a report held. */
+  private pendingRanges(): Element[] {
+    return this.held.elements().filter((element) => this.isRange(element));
+  }
+
   private schedule(): void {
-    if (this.frame === undefined && this.pending.size > 0) {
+    if (this.frame === undefined && this.pendingRanges().length > 0) {
       this.frame = this.clock.requestFrame(() => this.frameArrived());
     }
   }
@@ -187,13 +197,11 @@ export class Sliders {
   private frameArrived(): void {
     this.frame = undefined;
     const now = this.clock.now();
-    for (const [element, send] of [...this.pending]) {
-      if (!this.isLive(element)) {
-        this.pending.delete(element);
-      } else if (now - (this.lastReport.get(element) ?? Number.NEGATIVE_INFINITY) >= MIN_REPORT_INTERVAL) {
-        this.pending.delete(element);
-        this.lastReport.set(element, now);
-        send();
+    for (const element of this.pendingRanges()) {
+      if (!isLive(element)) {
+        this.held.drop(element);
+      } else if (now - this.held.lastSent(element) >= MIN_REPORT_INTERVAL) {
+        this.held.flush(element, now);
       }
     }
     this.schedule();
@@ -201,26 +209,13 @@ export class Sliders {
 
   /** Sends the held report for an element now. */
   private flush(element: Element): void {
-    const send = this.pending.get(element);
-    if (send === undefined) {
-      return;
-    }
-    this.pending.delete(element);
-    this.lastReport.set(element, this.clock.now());
-    if (this.isLive(element)) {
-      send();
-    }
+    this.held.flush(element, this.clock.now());
   }
 
   private flushAll(): void {
-    for (const element of [...this.pending.keys()]) {
+    for (const element of this.pendingRanges()) {
       this.flush(element);
     }
-  }
-
-  /** Whether an element is still in the page. A fake element has no way to say, so it is. */
-  private isLive(element: Element): boolean {
-    return element.isConnected !== false;
   }
 
   private hidden(): void {

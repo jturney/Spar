@@ -24,6 +24,7 @@ func elementRendering(
     let focusable =
         view is any ButtonProtocol || view is Toggle || view is TextField
         || view is SecureField || view is TextEditor || isSliderControl(view)
+        || isSearchInput(view)
     if focusable, let focus {
         rendering.takesFocus = true
         rendering.description.wantsFocus = focus.wrappedValue
@@ -288,6 +289,12 @@ private func baseRendering(
                 }
             ],
             layout: .fixed(.horizontal))
+    }
+    if let field = view as? SearchField {
+        return searchFieldRendering(field, extraClasses: extraClasses)
+    }
+    if let part = view as? SearchFieldPart {
+        return searchFieldPartRendering(part, disabledAttribute: disabledAttribute)
     }
     if let field = view as? SecureField {
         return secureFieldRendering(

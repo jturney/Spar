@@ -38,6 +38,9 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `TextField` | `input` | `spar-textfield` | `type="text"`, `autocomplete` from its content type (`off` by default), and the prompt as both `placeholder` and `aria-label`, so the field keeps its accessible name once text is typed; the value is sent with `setInputValue` | `input` writes the binding |
 | `SecureField` | `input` | `spar-textfield spar-securefield` | `type="password"`, the prompt as `placeholder` and `aria-label`, `autocomplete` from its content type (`current-password` by default), and `spellcheck="false"`, `autocapitalize="off"` and `autocorrect="off"`; the runtime sends `setInputValue` only with the empty string, to clear it | `input` writes the binding |
 | `TextEditor` | `textarea` | `spar-texteditor spar-textfield` | `rows` (the fewest lines), the prompt as both `placeholder` and `aria-label`, and the styles `--spar-editor-min-lines` and `--spar-editor-max-lines`; the value is sent with `setInputValue` | `input` writes the binding |
+| `SearchField` | `div` holding the magnifier icon (an `Icon`, `aria-hidden`), the `input` and the clear button | `spar-search`, plus `spar-search-sidebar` or `spar-search-toolbar` for those placements of `.searchable` | `role="search"` | none |
+| a `SearchField`'s input | `input` | `spar-textfield spar-search-input` | `type="search"`, the prompt ("Search" if empty) as both `placeholder` and `aria-label`, `autocomplete="off"`, `spellcheck="false"`, and `data-spar-debounce` in milliseconds only for a debounce above zero | `input` writes the binding; `spar-submit` (the text, after Enter) calls `onSubmit`, and only a field with an `onSubmit` listens for it |
+| a `SearchField`'s clear button | `button`, holding an `Icon` | `spar-search-clear` | `type="button"`, `aria-label="Clear"` | none: the renderer empties the field, and the stylesheet shows the button only while the field has text |
 | `.padding` | `div`, holding the content | `spar-padding` | `padding-block-start`, `padding-inline-end`, `padding-block-end`, `padding-inline-start` for the chosen edges, as a length or `var(--spar-space-4)` | none |
 | `.foregroundStyle` | none: a class on the content's elements | `spar-foreground-<primary, secondary, positive, negative, accent or destructive>` | none | none |
 | `.frame` | `div`, holding the content | `spar-frame spar-frame-<alignment>`, plus `spar-capped-h` or `spar-capped-v` for a finite maximum | `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height` as given; an infinite maximum sends none | none |
@@ -48,6 +51,10 @@ A control inside `.disabled(true)` gets the `disabled` attribute, and Swift also
 A `Menu`'s content is commands, read as a menu bar reads them: buttons, toggles and dividers, through any structure.
 An available command's shortcut is a page shortcut while the menu is on screen, and the item shows it after its title: `⇧⌘D` on Apple's platforms and `Ctrl+Shift+D` elsewhere.
 `.disabled(true)` on a `Menu` greys out every command in it.
+`.searchable(text:placement:prompt:debounce:onSubmit:)` makes the modified view a `VStack` of a `SearchField` and the view, so the field is its first row.
+There is no hoisting and, until a toolbar can take it, no merge into one: `.toolbar` placement only gives the field `--spar-search-width`.
+A field inside a split view's sidebar column is drawn as a sidebar's by the stylesheet, with no placement.
+"Search fields" in `docs/protocol.md` is the contract for what the renderer does with it.
 The renderer opens, moves through and closes menus itself; "Menus" in `docs/protocol.md` is the contract.
 Every element that is flexible also has `spar-fill-h`, `spar-fill-v` or both, after its other classes; `docs/layout.md` gives the rules.
 An element with a scroll view inside it, up to a frame that fixes the size, also has `spar-shrink-h` or `spar-shrink-v` along the scroll view's axes, which lets it give up size to its siblings.

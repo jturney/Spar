@@ -91,6 +91,7 @@ Some kinds carry more fields:
 | any other | `value` when the event is a `CustomEvent` whose `detail` is a string, such as an extension slot's events and a plugin element's own; otherwise none |
 
 For an `input[type=range]` (a slider), `input` reports are coalesced, and the renderer dispatches `spar-editing` events; see "Sliders" under Renderer semantics.
+For an `input[type=search]` with a `data-spar-debounce` attribute, `input` reports are held, and Enter dispatches `spar-submit`; see "Search fields" under Renderer semantics.
 
 `hello` also carries `location`: the page's location fragment when it loaded (`#/...`), or empty, so Swift can start on a deep link.
 
@@ -243,7 +244,7 @@ Swift also sets the same text as `aria-description` on that element, unless an a
   The report is built when it is sent, so it carries the element's value and `seq` of that moment.
   `seq` still counts reports, so a coalesced stream stays consistent.
   A page that gets no frames (a window nobody can see) sends a held report after 100 ms at most.
-- Flushing: a held report is sent at once before a `change` event is handled, before an editing end, when the element loses focus, and when the page becomes hidden.
+- Flushing: a held report is sent at once before a `change` event is handled, before an editing end, when the element loses focus, when the page becomes hidden, and before any other message the renderer sends ("Search fields" shares this rule and the next).
 - `setInputValue` for a node with a held report is dropped, whatever its `seq`: the answer to the last report carries a `seq` equal to the count, and would overwrite the user's newer position.
 - Editing: the renderer dispatches `CustomEvent("spar-editing", { detail })` on the range input, with `detail` `begin` or `end`, which a `spar-editing` listener forwards like any other custom event, as `value`.
   Begin comes on a primary-button `pointerdown`, on the first `keydown` of ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Home, End, PageUp or PageDown with no Alt, Ctrl or Meta, or, failing both, before the first report of a change that neither started (an assistive technology's).
@@ -252,6 +253,22 @@ Swift also sets the same text as `aria-description` on that element, unless an a
 - Fill: the renderer sets `--spar-slider-fill` on the element, a number from 0 to 100 for the value's place between its `min` and `max`, on every `input` and after any `setInputValue`, or `min`, `max`, `step`, `type` or value property set on it.
   Swift never sets it, so a late frame cannot pull the filled part of the track from the thumb.
 - A slider that leaves the page during a drag sends no `end`.
+
+**Search fields.** The renderer looks after every `input` of `type="search"` with the class `spar-search-input`, inside a `div.spar-search` that also holds its clear button, `button.spar-search-clear`.
+
+- Clear: a click on the clear button, or on anything inside it, sets the field's value to empty, dispatches a bubbling `input` event on it and focuses it; Escape does the same in a field that has text, and then goes no further (its default is prevented and it is not propagated), while in an empty field it does nothing and the key goes on, so a dialog's Escape still works.
+  Swift hears the clearing as an ordinary edit with the next `seq`, which is correct under latency as a user's select-all and Delete is.
+- Clear button: shown by the stylesheet alone, only while the field has text, as `:placeholder-shown` tells; the field's `placeholder` is never empty for that reason.
+  The engines' own cancel button and decoration are hidden.
+- Submit: Enter, outside text composition, sends any held `input` report and then dispatches `CustomEvent("spar-submit", { detail })` on the field, `detail` being its text, which a `spar-submit` listener forwards like any other custom event, as `value`.
+  Swift therefore never hears a submit before the text it submits.
+  Enter's default is prevented.
+- Debounce: `data-spar-debounce="<ms>"` with a number above zero makes the renderer hold the field's `input` report until the field has been quiet for that long; each further `input` event starts the wait again.
+  An absent attribute, zero, or anything that is not a positive number sends every report at once.
+  The report is built when it is sent, so it carries the field's text and `seq` of that moment, and `seq` counts reports, not keystrokes.
+  Typing is never delayed on screen: the DOM owns the text, and only how often Swift hears changes.
+- The held-report rules are shared with sliders: a held report is sent before any other message the renderer sends (a click, a shortcut, a `change`, a slider's report, a `spar-submit`), and also when the field loses focus and when the page becomes hidden; and `setInputValue` for a node with a held report is dropped, whatever its `seq`, since applying it would overwrite typing Swift has not heard of.
+- A field that leaves the page with a report held sends nothing.
 
 **Text editors.** A `textarea` with the class `spar-texteditor` grows with its text between a minimum and a maximum height that its CSS takes from `--spar-editor-min-lines` and `--spar-editor-max-lines`, then scrolls.
 Where `CSS.supports("field-sizing", "content")` is true, the stylesheet does it and the renderer does nothing.
@@ -438,7 +455,7 @@ v2 stays open through phase 2, collecting that phase's additions, and is frozen 
 **v3** adds the bytes value (tag 6), for opening and saving files (`docs/files.md`), and the file calls on an app's root.
 It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"protocol":[2,3]` in its `hello`: an extension built for v2 still runs in a v3 app, and a v3 runtime accepts any `hello` whose range includes 3.
 
-**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), and sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above).
-A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; a v4 renderer says it has it by speaking v4.
+**v4** adds renderer behavior only, in the places the controls need it: tooltips (`data-spar-help`, above), sliders: coalesced `input` reports for a range input, the `spar-editing` event, and `setInputValue` dropped while a report is held (above), and search fields: clearing, `spar-submit`, `data-spar-debounce`, and a held report sent before any other message (above).
+A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; one that lacks the search field behavior would send every keystroke, never send `spar-submit`, and leave the clear button to do nothing; a v4 renderer says it has them by speaking v4.
 It only adds to v3, so a v4 renderer reads v2 and v3 frames too, and says `"protocol":[2,4]` in its `hello`: an extension built for v2 or v3 still runs in a v4 app, and a v4 runtime accepts any `hello` whose range includes 4.
 Frames are written as v4 and the ops and values are unchanged; a renderer that speaks only v3 refuses them by their version byte.

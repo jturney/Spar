@@ -9,6 +9,8 @@ import { eventMessage, type InputState } from "./events.ts";
 import { type Op, ProtocolError, type Value } from "./protocol.ts";
 import { ClippedText } from "./clipped-text.ts";
 import { Menus } from "./menus.ts";
+import { HeldReports } from "./held-reports.ts";
+import { SearchFields } from "./searchfields.ts";
 import { Sliders } from "./sliders.ts";
 import { TextEditors } from "./texteditors.ts";
 import { Tooltips } from "./tooltips.ts";
@@ -187,8 +189,14 @@ export class Session {
   private readonly motion: Motion;
   /** The menus in this session's root, which the renderer opens and moves through itself. */
   private readonly menus: Menus;
+  /** The `input` reports controls are holding back, sent before any other message. */
+  private readonly held = new HeldReports();
+  /** Whether held reports are being sent, so the messages they build don't flush again. */
+  private flushing = false;
   /** Coalesces the reports of range inputs and tells Swift where an edit begins and ends. */
   private readonly sliders: Sliders;
+  /** Debounces search fields, clears them and tells Swift when Enter submits one. */
+  private readonly searchFields: SearchFields;
   /** Grows a text editor with its text where the engine does not do it in CSS. */
   private readonly textEditors: TextEditors;
   /** The shared tooltip that shows `.help`. */
@@ -209,14 +217,27 @@ export class Session {
   ) {
     this.document = root.ownerDocument;
     this.fileOptions = files;
-    this.send = send;
+    // A held report goes before any other message, so Swift never hears of an event before the
+    // text or position it follows.
+    this.send = (message) => {
+      if (!this.flushing) {
+        this.flushing = true;
+        try {
+          this.held.flushAll(performance.now());
+        } finally {
+          this.flushing = false;
+        }
+      }
+      send(message);
+    };
     this.registry = registry;
     this.embedding = embedding;
     this.slots = embedding === undefined ? slots : undefined;
     this.nodes.set(ROOT_NODE, record(root, ROOT_KIND));
-    this.motion = new Motion({ send }, root);
+    this.motion = new Motion({ send: this.send }, root);
     this.menus = new Menus(root, embedding === undefined);
-    this.sliders = new Sliders(root);
+    this.sliders = new Sliders(root, undefined, this.held);
+    this.searchFields = new SearchFields(root, this.held);
     this.textEditors = new TextEditors(root);
     this.tooltips = new Tooltips(root);
     this.clippedText = new ClippedText(this.document);
@@ -262,6 +283,7 @@ export class Session {
     this.motion.close();
     this.menus.close();
     this.sliders.close();
+    this.searchFields.close();
     this.textEditors.close();
     this.tooltips.close();
     this.clippedText.close();
@@ -584,6 +606,10 @@ export class Session {
             // A slider's reports are held and sent once a frame; the message is built when it
             // goes, from the element's value then.
             this.sliders.report(element, message);
+          } else if (kind === "input" && this.searchFields.isSearch(element) && this.searchFields.debounce(element) > 0) {
+            // A debounced search field's report waits for the quiet time, or for anything else
+            // the renderer sends first.
+            this.searchFields.report(element, message);
           } else {
             message();
           }
@@ -675,8 +701,8 @@ export class Session {
         const node = this.node(op.node);
         const input = node.dom as HTMLInputElement;
         const value = this.string(op.value);
-        // A slider with a report held has a newer position than any answer can know of.
-        if (this.sliders.holds(input)) {
+        // A control with a report held has newer input than any answer can know of.
+        if (this.held.holds(input)) {
           return;
         }
         // Apply only if Swift has seen the latest user edit; assign only on change, so the

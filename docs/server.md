@@ -124,6 +124,10 @@ A client turned away gets a reason, which the page shows in place of "Reconnecti
 
 The memory limit is on resident memory, read from `/proc` on Linux and the process's task information on macOS, rather than an address-space limit, since Swift reserves much more address space than it uses.
 
+A search field over a server should have a debounce, since each report is a full message and a pass over the page's dirty views: `.searchable(text: $query, debounce: .milliseconds(250))`, or 200 to 300 ms, turns a typist's dozen messages a second into a few, well under the limit above.
+The renderer holds the report and sends it after that quiet time, or before any other message, so nothing is lost and the text on screen is never delayed; only the filtered results lag.
+The default is no debounce, so a desktop or Wasm app that filters locally answers every keystroke.
+
 The server closes a connection with the WebSocket's closing handshake: it sends the reason and a close frame, and reads on until the page answers or two seconds pass, so the page gets the reason even while it's still sending.
 
 ## Extensions

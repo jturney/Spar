@@ -15,7 +15,7 @@ Zero, unitless numbers and percentages are allowed.
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
 | Elevation | `--spar-shadow-1`, `--spar-shadow-2`, and `--spar-shadow-3` for dialogs |
-| Controls | control height (`--spar-control-height-small`, `-regular`, `-large`) and padding, field width, switch and checkbox size, the slider track height and thumb size, the progress thickness, circle size and cycle, focus ring width and offset, `--spar-table-row-height`, `--spar-devtools-width`, and `--spar-chart-line-width`, `--spar-chart-point-radius`, `--spar-chart-proportion-thickness` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
+| Controls | control height (`--spar-control-height-small`, `-regular`, `-large`) and padding, field width, switch and checkbox size, the slider track height and thumb size, `--spar-search-width` (a toolbar's search field), the progress thickness, circle size and cycle, focus ring width and offset, `--spar-table-row-height`, `--spar-devtools-width`, and `--spar-chart-line-width`, `--spar-chart-point-radius`, `--spar-chart-proportion-thickness` and `--spar-chart-area-opacity` (stronger in dark mode, where a light tint is lost) |
 | Icons | `--spar-icon-size-caption`, `-body`, `-headline`, `-title` and `-large-title`, which the text style classes copy into `--spar-icon-size`, and `--spar-icon-stroke`, the line weight in pixels, the same at every size |
 | Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-sheet-width` and `--spar-alert-width`; `--spar-popover-offset`, the gap between a floating element and what it points at, and `--spar-tooltip-max-width` |
 | Motion | `--spar-duration-fast` and `--spar-easing-standard`, and the spring of `Animation.default`, `--spar-motion-spring-duration` and `--spar-motion-spring-bounce` (`docs/motion.md`); `--spar-tooltip-delay`, how long a tooltip waits (the renderer reads it); durations are 0 when the OS asks for reduced motion |
@@ -92,6 +92,9 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
 - **Progress:** a bar whose track is the control color with a field-colored border, so the remaining length meets 3:1 on the background, filled with the switch-on color; or a ring of the same colors.
   Both use `--spar-progress-thickness` and the ring `--spar-progress-circle-size`; the indeterminate cycle is `--spar-progress-cycle`.
 - **Text field:** a bordered field, 32 px tall and at least 200 px wide, with a placeholder color that meets AA.
+- **Search field:** the text field with a magnifier at its start in the placeholder color and a round clear button at its end in secondary text, which hovers to the control-hover color and takes the focus ring; the engines' own cancel button and decoration are hidden.
+  In a sidebar column, or under `.searchable(placement: .sidebar)`, the field is on the control color instead of the field color, so it shows on a sidebar that is clear.
+  `--spar-search-width` (220 px) is the width of a toolbar's field.
 - **Secure field:** the text field with its text masked; the engines' own reveal and fill buttons are hidden.
 - **Text editor:** the text field as tall as its text between the fewest and most lines (three to eight unless `.lineLimit` says otherwise), then scrolling; the line height is `--spar-line-height-body` and the vertical padding `--spar-space-2`.
   Where the engine has `field-sizing: content` the stylesheet sizes it; elsewhere the renderer sets its height from the text (see "Text editors" in `docs/protocol.md`).
@@ -118,6 +121,8 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
 
 ## Screenshots
+
+`Renderer/browser/searchfields.spec.ts` renders `searchfields.bin`, search fields plain, with text, disabled, at a toolbar's width, as a sidebar's and in a split view's sidebar, in light and dark in Chromium and WebKit, with keyboard focus on one, and checks the clear button, Escape, the debounce, Enter and the geometry.
 
 `Renderer/browser/sliders.spec.ts` renders `sliders.bin`, sliders in light and dark in Chromium and WebKit, with keyboard focus on one, checks the fill, the heights, keyboard stepping and the order of editing events, and drags a real slider with and without answers from a page that plays a slow Swift.
 

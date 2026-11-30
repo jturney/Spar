@@ -233,6 +233,29 @@ private struct SecureFieldsFixture: View {
     }
 }
 
+/// Search fields: empty, with text, debounced, disabled, in a toolbar's width, as a sidebar's and
+/// at the top of a split view's sidebar.
+private struct SearchFieldsFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SearchField(text: .constant(""))
+            SearchField("Search files", text: .constant("quarterly"), debounce: .milliseconds(250))
+            SearchField("Locked", text: .constant("frozen")).disabled(true)
+            Text("Toolbar width").searchable(text: .constant(""), placement: .toolbar)
+            Text("Sidebar placement").searchable(
+                text: .constant("notes"), placement: .sidebar, prompt: "Filter")
+            NavigationSplitView {
+                Text("Items").searchable(text: .constant("")).padding(8)
+            } detail: {
+                Text("Detail")
+            }
+            .frame(height: 120)
+        }
+        .padding()
+        .frame(width: 520, alignment: .leading)
+    }
+}
+
 /// Icons and labels beside text of each style, and in buttons.
 private struct LabelsFixture: View {
     var body: some View {
@@ -435,6 +458,7 @@ private struct ScrollNavigationFixture: View {
         case "sliders": SlidersFixture()
         case "texteditors": TextEditorsFixture()
         case "securefields": SecureFieldsFixture()
+        case "searchfields": SearchFieldsFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
         case "scroll", "scroll-grown": ScrollFixture()
@@ -446,7 +470,7 @@ private struct ScrollNavigationFixture: View {
 
     @Test(arguments: [
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
-        "securefields", "labels", "text", "scroll",
+        "securefields", "searchfields", "labels", "text", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {

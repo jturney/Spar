@@ -888,6 +888,89 @@
   outline-offset: calc(-1 * var(--spar-border-width));
 }
 
+/* Search field: a text field with a magnifier at its start and a clear button at its end. The
+   engines' own cancel button and decoration are hidden, since they differ between them, and the
+   clear button shows only while the field has text, which the placeholder being shown tells: the
+   prompt is never empty. */
+.spar-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: var(--spar-field-min-width);
+}
+
+.spar-search-toolbar {
+  width: var(--spar-search-width);
+  min-width: 0;
+}
+
+.spar-search-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  padding-inline-start: calc(var(--spar-control-padding) + var(--spar-icon-size-body) + var(--spar-space-2));
+  padding-inline-end: calc(var(--spar-space-1) + var(--spar-control-height));
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.spar-search-input::-webkit-search-cancel-button,
+.spar-search-input::-webkit-search-decoration,
+.spar-search-input::-webkit-search-results-button,
+.spar-search-input::-webkit-search-results-decoration {
+  appearance: none;
+  -webkit-appearance: none;
+  display: none;
+}
+
+/* In a sidebar the field is on the control color, so it shows on a sidebar that is clear. */
+:is(.spar-split-sidebar .spar-search, .spar-search-sidebar) .spar-search-input {
+  background-color: var(--spar-color-control);
+}
+
+.spar-search > .spar-icon {
+  position: absolute;
+  inset-inline-start: var(--spar-control-padding);
+  color: var(--spar-color-text-placeholder);
+  pointer-events: none;
+  --spar-icon-size: var(--spar-icon-size-body);
+}
+
+.spar-search-clear {
+  appearance: none;
+  position: absolute;
+  inset-inline-end: var(--spar-space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: calc(var(--spar-control-height) - 2 * var(--spar-space-1));
+  height: calc(var(--spar-control-height) - 2 * var(--spar-space-1));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--spar-radius-full);
+  background: transparent;
+  color: var(--spar-color-text-secondary);
+  cursor: pointer;
+  --spar-icon-size: var(--spar-icon-size-caption);
+}
+
+.spar-search-clear:hover {
+  background-color: var(--spar-color-control-hover);
+}
+
+.spar-search-clear:focus-visible {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-offset);
+}
+
+.spar-search-input:placeholder-shown + .spar-search-clear,
+.spar-search-input:disabled + .spar-search-clear {
+  display: none;
+}
+
 /* Secure field: the engines' own button that reveals the text or fills a saved one is hidden, so
    every host behaves the same. */
 .spar-securefield::-ms-reveal,
