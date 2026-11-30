@@ -223,6 +223,14 @@ It wraps only where a container offers it a width: a flexible child of a stack, 
 - `.multilineTextAlignment(_:)` aligns the lines of a `Text` that wraps.
   A `Text` is as wide as its longest line, so it only shows when text wraps to more than one line.
 
+### Known limit: the ellipsis of a trailing or centered `Text` in Chromium
+
+In Chromium (Chrome and the Windows WebView2 host), a `Text` with a line limit of 2 or more and trailing or centered alignment can draw its ellipsis about one ellipsis width past the right edge of the lines above.
+This happens when the cut line had room for the ellipsis.
+Chromium aligns the cut line without the ellipsis, then draws the ellipsis after it.
+WebKit and Firefox are exact.
+No CSS can correct it for every text.
+
 ## Not yet specified
 
 Truncation from the head or the middle, and stack priorities beyond equal sharing.
