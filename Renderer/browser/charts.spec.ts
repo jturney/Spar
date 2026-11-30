@@ -594,3 +594,57 @@ test("a chart redraws itself when its size changes", async ({ page: browserPage 
   await expect.poll(width).toBeGreaterThan(before + 150);
   expect(problems).toEqual([]);
 });
+
+/** Adds a chart drawn from `spec` to the page, 360 by 240, and waits for it to draw. */
+async function addChart(browserPage: Page, id: string, spec: unknown): Promise<void> {
+  await browserPage.evaluate(
+    ({ id: chartId, spec: chartSpec }) => {
+      const chart = document.createElement("spar-charts-chart");
+      chart.id = chartId;
+      chart.style.cssText = "width: 360px; height: 240px; margin: 16px;";
+      document.body.append(chart);
+      (chart as unknown as { spec: string }).spec = JSON.stringify(chartSpec);
+    },
+    { id, spec },
+  );
+  await browserPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+const worth = (fractionDigits?: number) => ({
+  title: "Net worth",
+  format: { style: "currency", currency: "USD", ...(fractionDigits === undefined ? {} : { fractionDigits }) },
+  x: { label: "Year", kind: "category" },
+  y: { label: "Worth" },
+  series: [""],
+  marks: [2026, 2027, 2028, 2029].map((year, index) => ({ type: "line", series: 0, x: String(year), y: String(1_000_000 + index * 62_549.8) })),
+});
+
+test("a currency's fraction digits apply to the table, the tooltip and the axis alike", async ({ page: browserPage }) => {
+  await browserPage.emulateMedia({ colorScheme: "light" });
+  const problems = await open(browserPage);
+  await browserPage.evaluate(() => document.getElementById("gallery")?.remove());
+  await addChart(browserPage, "whole", worth(0));
+  await addChart(browserPage, "own", worth());
+  const table = (id: string) => browserPage.locator(`#${id} table`);
+  // The table.
+  expect(await table("whole").locator("tr").evaluateAll((rows) => rows.map((row) => row.textContent))).toEqual([
+    "YearWorth",
+    "2026$1,000,000",
+    "2027$1,062,550",
+    "2028$1,125,100",
+    "2029$1,187,649",
+  ]);
+  // The tooltip and the live region, from the keyboard.
+  await browserPage.locator("#whole .spar-chart-plot").focus();
+  await browserPage.keyboard.press("End");
+  await expect(browserPage.locator("#whole [aria-live]")).toHaveText("2029: Worth $1,187,649");
+  await expect(browserPage.locator("#whole .spar-chart-tooltip")).toHaveText("2029Worth: $1,187,649");
+  // The axis shows no fraction.
+  const ticks = await browserPage.locator("#whole .spar-chart-ticks text").allTextContents();
+  expect(ticks.length).toBeGreaterThan(2);
+  expect(ticks.filter((tick) => /\.\d/.test(tick))).toEqual([]);
+  // Without a count, the currency's own digits show, as before.
+  expect(await table("own").locator("tr").nth(4).textContent()).toBe("2029$1,187,649.40");
+  await expect(browserPage.locator("#whole")).toHaveScreenshot("charts-fraction-digits.png");
+  expect(problems).toEqual([]);
+});

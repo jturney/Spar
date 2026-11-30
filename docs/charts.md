@@ -56,6 +56,10 @@ The API is a subset of Swift Charts'.
 - `Chart { ... }` takes marks directly, with `for` loops and `if`s; `Chart(data) { element in ... }` makes marks for each element.
 - `.chartTitle(_:)` labels the chart for assistive technology and captions its table.
 - `.chartValueFormat(_:)` writes values as `.number`, `.percent` (of a fraction) or `.currency(code)`, in the user's locale, as the Forms fields do.
+  `.currency(code, fractionDigits:)` shows that many fraction digits instead of the currency's own: `.currency("USD", fractionDigits: 0)` writes `$1,187,649`.
+  The count applies to the table, the tooltips and the live region, and the value axis alike, and rounds only what is shown; the data stays exact.
+  On the axis it is also the most digits a tick shows, so a count of 0 never puts a fraction on a tick, and a currency left to its own digits writes exactly what it always did.
+  A count below 0 or above 10 is reported as a warning in the console, once, and ignored.
 - A chart fills the space it's offered, so size it with a frame.
 - `.chartXAxis(.hidden)` drops the x axis's labels and baseline, `.chartYAxis(.hidden)` the y axis's labels and gridlines, and `.chartLegend(.hidden)` the legend; `.visible` and `.automatic` show them.
 
@@ -108,6 +112,8 @@ Swift sends the chart as one value, a JSON `spec` property on a `charts/chart` e
 ```
 
 `x` is a category's name, a number, or a date in milliseconds since 1970; `series` is an index into `series`, whose one name is empty when the marks aren't split.
+`format` is `{ "style": "number" }`, `{ "style": "percent" }`, or `{ "style": "currency", "currency": "USD" }`, which may add `"fractionDigits": 0` to show that many digits; a spec without it, as older apps sent, keeps the currency's own.
+The renderer ignores a `fractionDigits` that isn't a whole number from 0 to 10, with a console warning, as Swift's `.chartValueFormat` does before it sends one.
 `"hidden": true` in `x` or `y` hides that axis, and `"legend": false` the legend.
 A mark whose value has a label other than the y axis's carries it as `"label"`, and a range carries its start as `"y0"`, with its label as `"label0"`: `{ "type": "area", "series": 0, "x": 2030, "y": "180", "y0": "120", "label0": "Low" }`.
 A rule is `{ "type": "rule", "x": 2042, "label": "Event", "text": "Home sold" }`, with no series and no value: `label` names its x value and heads its table column, and `text` is its annotation.

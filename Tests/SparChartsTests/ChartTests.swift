@@ -66,6 +66,41 @@ private let months = [
                 ]))
     }
 
+    @Test func aCurrencyCarriesItsFractionDigitsOnlyWhenGiven() throws {
+        func format(_ value: ChartValueFormat) throws -> JSONValue? {
+            try spec(
+                of: Chart { LineMark(x: .value("Year", 2030), y: .value("Balance", 1)) }
+                    .chartValueFormat(value))["format"]
+        }
+        #expect(
+            try format(.currency("USD", fractionDigits: 0))
+                == .object([
+                    "style": .string("currency"), "currency": .string("USD"),
+                    "fractionDigits": .number(0),
+                ]))
+        #expect(
+            try format(.currency("JPY", fractionDigits: 2))
+                == .object([
+                    "style": .string("currency"), "currency": .string("JPY"),
+                    "fractionDigits": .number(2),
+                ]))
+        // Left out, the spec is as it was, so an older renderer and older specs read the same.
+        #expect(
+            try format(.currency("USD"))
+                == .object(["style": .string("currency"), "currency": .string("USD")]))
+    }
+
+    @Test func aNegativeOrAbsurdFractionDigitCountFallsBackToTheCurrencysOwn() throws {
+        for digits in [-1, 11, 400] {
+            let fields = try spec(
+                of: Chart { LineMark(x: .value("Year", 2030), y: .value("Balance", 1)) }
+                    .chartValueFormat(.currency("USD", fractionDigits: digits)))
+            #expect(
+                fields["format"]
+                    == .object(["style": .string("currency"), "currency": .string("USD")]))
+        }
+    }
+
     @Test func linesAndAreasTakeNumbersAndDates() throws {
         let start = Date(timeIntervalSince1970: 1_767_225_600)  // 2026-01-01T00:00:00Z
         let fields = try spec(

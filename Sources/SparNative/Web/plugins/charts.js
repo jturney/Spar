@@ -1,9 +1,33 @@
 // src/charts/format.ts
+var MAX_FRACTION_DIGITS = 10;
+var warned = /* @__PURE__ */ new Set();
+function warnOnce(message) {
+  if (!warned.has(message)) {
+    warned.add(message);
+    console.warn(`[Spar] warning: ${message}`);
+  }
+}
+function currencyFractionDigits(spec) {
+  const digits = spec.format?.fractionDigits;
+  if (spec.format?.style !== "currency" || digits === void 0 || digits === null) {
+    return void 0;
+  }
+  if (!Number.isInteger(digits) || digits < 0 || digits > MAX_FRACTION_DIGITS) {
+    warnOnce(`a chart's currency fractionDigits is ${String(digits)}, not a whole number from 0 to ${MAX_FRACTION_DIGITS}; using the currency's own`);
+    return void 0;
+  }
+  return digits;
+}
 function valueFormatter(spec, locale) {
   const style = spec.format?.style ?? "number";
+  const digits = currencyFractionDigits(spec);
   const format = new Intl.NumberFormat(locale, {
     numberingSystem: "latn",
-    ...style === "currency" ? { style: "currency", currency: spec.format?.currency ?? "USD" } : style === "percent" ? { style: "percent", maximumFractionDigits: 2 } : { maximumFractionDigits: 6 }
+    ...style === "currency" ? {
+      style: "currency",
+      currency: spec.format?.currency ?? "USD",
+      ...digits === void 0 ? {} : { minimumFractionDigits: digits, maximumFractionDigits: digits }
+    } : style === "percent" ? { style: "percent", maximumFractionDigits: 2 } : { maximumFractionDigits: 6 }
   });
   return (value) => format.format(value);
 }
@@ -12,10 +36,12 @@ function tickFormatter(spec, locale, ticks) {
   const style = spec.format?.style ?? "number";
   const scaled = style === "percent" ? step * 100 : step;
   const decimals = scaled >= 1 || scaled === 0 ? 0 : Math.min(6, Math.ceil(-Math.log10(scaled)));
+  const digits = currencyFractionDigits(spec);
   const format = new Intl.NumberFormat(locale, {
     numberingSystem: "latn",
     minimumFractionDigits: 0,
-    maximumFractionDigits: decimals,
+    // A currency set to show some digits never shows more on its axis, however fine the ticks.
+    maximumFractionDigits: digits ?? decimals,
     ...style === "currency" ? { style: "currency", currency: spec.format?.currency ?? "USD" } : style === "percent" ? { style: "percent" } : {}
   });
   return (value) => format.format(value);

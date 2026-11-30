@@ -215,6 +215,48 @@ describe("chart formatting", () => {
     assert.equal(tickFormatter(percent, "en-US", [0, 0.05])(0.1), "10%");
   });
 
+  test("a currency's fraction digits replace its own, in values and on the axis", () => {
+    const whole = { ...spending, format: { style: "currency" as const, currency: "USD", fractionDigits: 0 } };
+    assert.equal(valueFormatter(whole, "en-US")("1187649.4"), "$1,187,649");
+    assert.equal(valueFormatter(whole, "en-US")("0.6"), "$1");
+    assert.equal(tickFormatter(whole, "en-US", [0, 200])(400), "$400");
+    // Fine ticks show no fraction either, though they'd need one.
+    assert.equal(tickFormatter(whole, "en-US", [0, 0.5])(1.5), "$2");
+    const fine = { ...spending, format: { style: "currency" as const, currency: "USD", fractionDigits: 3 } };
+    assert.equal(valueFormatter(fine, "en-US")("1.5"), "$1.500");
+    assert.equal(tickFormatter(fine, "en-US", [0, 200])(400), "$400");
+    assert.equal(tickFormatter(fine, "en-US", [0, 0.25])(0.25), "$0.25");
+    // A currency without minor units can be shown with some.
+    const yen = { ...spending, format: { style: "currency" as const, currency: "JPY", fractionDigits: 2 } };
+    assert.equal(valueFormatter(yen, "en-US")("100"), "¥100.00");
+  });
+
+  test("a currency left to its own digits formats as before", () => {
+    const own = { ...spending, format: { style: "currency" as const, currency: "USD" } };
+    assert.equal(valueFormatter(own, "en-US")("1187649.4"), "$1,187,649.40");
+    assert.equal(valueFormatter({ ...spending, format: { style: "currency", currency: "JPY" } }, "en-US")("100"), "¥100");
+    assert.equal(tickFormatter(own, "en-US", [0, 200])(400), "$400");
+    assert.equal(tickFormatter(own, "en-US", [0, 0.5])(1.5), "$1.5");
+  });
+
+  test("a negative or absurd count of fraction digits warns once and falls back to the currency's own", () => {
+    const warnings: string[] = [];
+    const original = console.warn;
+    console.warn = (message: string) => void warnings.push(message);
+    try {
+      for (const fractionDigits of [-1, 99, 1.5]) {
+        const bad = { ...spending, format: { style: "currency" as const, currency: "USD", fractionDigits } };
+        assert.equal(valueFormatter(bad, "en-US")("1187649.4"), "$1,187,649.40");
+        assert.equal(valueFormatter(bad, "en-US")("1.5"), "$1.50");
+        assert.equal(tickFormatter(bad, "en-US", [0, 200])(400), "$400");
+      }
+    } finally {
+      console.warn = original;
+    }
+    assert.equal(warnings.length, 3);
+    assert.match(warnings[0] ?? "", /^\[Spar\] warning: .*fractionDigits is -1/);
+  });
+
   test("date ticks fall on whole days, months or years in the user's time zone", () => {
     const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime();
     const days = dateTicks(day(2026, 1, 1), day(2026, 1, 20));

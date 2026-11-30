@@ -3,13 +3,47 @@
  */
 import type { ChartSpec } from "./geometry.ts";
 
+/** The most fraction digits a currency may be given. */
+export const MAX_FRACTION_DIGITS = 10;
+
+const warned = new Set<string>();
+
+/** Warns once about a spec's mistake, in the console, as development feedback. */
+export function warnOnce(message: string): void {
+  if (!warned.has(message)) {
+    warned.add(message);
+    console.warn(`[Spar] warning: ${message}`);
+  }
+}
+
+/**
+ * The fraction digits a currency is set to show, or `undefined` for the currency's own. A value
+ * that isn't a whole number from 0 to 10 is warned about and ignored.
+ */
+export function currencyFractionDigits(spec: ChartSpec): number | undefined {
+  const digits = spec.format?.fractionDigits;
+  if (spec.format?.style !== "currency" || digits === undefined || digits === null) {
+    return undefined;
+  }
+  if (!Number.isInteger(digits) || digits < 0 || digits > MAX_FRACTION_DIGITS) {
+    warnOnce(`a chart's currency fractionDigits is ${String(digits)}, not a whole number from 0 to ${MAX_FRACTION_DIGITS}; using the currency's own`);
+    return undefined;
+  }
+  return digits;
+}
+
 /** Formats a value, given as exact decimal text or a number, the chart's way. */
 export function valueFormatter(spec: ChartSpec, locale: string): (value: string | number) => string {
   const style = spec.format?.style ?? "number";
+  const digits = currencyFractionDigits(spec);
   const format = new Intl.NumberFormat(locale, {
     numberingSystem: "latn",
     ...(style === "currency"
-      ? { style: "currency", currency: spec.format?.currency ?? "USD" }
+      ? {
+          style: "currency",
+          currency: spec.format?.currency ?? "USD",
+          ...(digits === undefined ? {} : { minimumFractionDigits: digits, maximumFractionDigits: digits }),
+        }
       : style === "percent"
         ? { style: "percent", maximumFractionDigits: 2 }
         : { maximumFractionDigits: 6 }),
@@ -24,10 +58,12 @@ export function tickFormatter(spec: ChartSpec, locale: string, ticks: readonly n
   const style = spec.format?.style ?? "number";
   const scaled = style === "percent" ? step * 100 : step;
   const decimals = scaled >= 1 || scaled === 0 ? 0 : Math.min(6, Math.ceil(-Math.log10(scaled)));
+  const digits = currencyFractionDigits(spec);
   const format = new Intl.NumberFormat(locale, {
     numberingSystem: "latn",
     minimumFractionDigits: 0,
-    maximumFractionDigits: decimals,
+    // A currency set to show some digits never shows more on its axis, however fine the ticks.
+    maximumFractionDigits: digits ?? decimals,
     ...(style === "currency"
       ? { style: "currency", currency: spec.format?.currency ?? "USD" }
       : style === "percent"

@@ -6,8 +6,11 @@
 /** A chart as Swift sends it, in the element's `spec` property. */
 export interface ChartSpec {
   title?: string;
-  /** How values are formatted: `number`, `percent` (of a fraction), or `currency` with a code. */
-  format?: { style: "number" | "percent" | "currency"; currency?: string };
+  /**
+   * How values are formatted: `number`, `percent` (of a fraction), or `currency` with a code and,
+   * optionally, how many fraction digits to show instead of the currency's own.
+   */
+  format?: { style: "number" | "percent" | "currency"; currency?: string; fractionDigits?: number };
   /** `hidden` drops an axis's labels, and the x axis's baseline or the y axis's gridlines. */
   x: { label: string; kind: "category" | "number" | "date"; hidden?: boolean };
   y: { label: string; hidden?: boolean };

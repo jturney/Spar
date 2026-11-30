@@ -97,7 +97,7 @@ public struct Chart: View {
     /// The chart's element.
     public var body: some View {
         let spec = ChartSpec(
-            marks: marks, title: title, format: format, hidesXAxis: xAxis == .hidden,
+            marks: marks, title: title, format: format.validated(), hidesXAxis: xAxis == .hidden,
             hidesYAxis: yAxis == .hidden, hidesLegend: legend == .hidden)
         return ChartElement(spec: spec.json, fillsHeight: !spec.isProportionBar)
     }
@@ -109,8 +109,35 @@ public enum ChartValueFormat: Hashable, Sendable {
     case number
     /// Fractions as percentages: `0.05` is `5%`.
     case percent
-    /// Amounts in a currency, by its ISO 4217 code.
-    case currency(String)
+    /// Amounts in a currency, by its ISO 4217 code, with the currency's own fraction digits
+    /// unless `fractionDigits` says how many to show.
+    ///
+    /// ```swift
+    /// .chartValueFormat(.currency("USD", fractionDigits: 0))  // $1,187,649
+    /// ```
+    ///
+    /// The count applies to the table, the tooltips and the value axis alike, and rounds the
+    /// shown value only; the data stays exact. A count that isn't from 0 to 10 is reported as
+    /// a warning and ignored, so the currency's own digits show.
+    case currency(String, fractionDigits: Int? = nil)
+
+    /// The fraction digit counts a chart accepts.
+    static let fractionDigitsRange = 0...10
+
+    /// This format with a fraction digit count that isn't accepted dropped, with a warning.
+    @MainActor func validated() -> ChartValueFormat {
+        guard case .currency(let code, let digits?) = self,
+            !Self.fractionDigitsRange.contains(digits)
+        else { return self }
+        let message =
+            "a chart's currency fractionDigits is \(digits), not a whole number from \(Self.fractionDigitsRange.lowerBound) to \(Self.fractionDigitsRange.upperBound); using the currency's own"
+        if Self.warned.insert(message).inserted {
+            print("[Spar] warning: \(message)")
+        }
+        return .currency(code)
+    }
+
+    @MainActor private static var warned: Set<String> = []
 }
 
 /// The chart's element, `charts/chart`, with the chart as JSON.
@@ -219,8 +246,14 @@ struct ChartSpec {
         switch format {
         case .number: fields["format"] = .object(["style": .string("number")])
         case .percent: fields["format"] = .object(["style": .string("percent")])
-        case .currency(let code):
-            fields["format"] = .object(["style": .string("currency"), "currency": .string(code)])
+        case .currency(let code, let digits):
+            var format: [String: JSONValue] = [
+                "style": .string("currency"), "currency": .string(code),
+            ]
+            if let digits {
+                format["fractionDigits"] = .number(Double(digits))
+            }
+            fields["format"] = .object(format)
         }
         return JSONValue.object(fields).text
     }
