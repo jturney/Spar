@@ -164,9 +164,30 @@ test.describe("keyboard", () => {
     expect(await scroll.evaluate((element) => element.scrollTop)).toBe(0);
     await page.keyboard.press("PageDown");
     await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(50);
-    const afterPage = await scroll.evaluate((element) => element.scrollTop);
-    await page.keyboard.press("ArrowDown");
-    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(afterPage);
+    // WebKit animates a key's scroll and drops a key that lands as the animation ends, so the
+    // arrow key is pressed again until the offset moves, from where the page key came to rest.
+    const afterPage = await scroll.evaluate(
+      (element) =>
+        new Promise<number>((resolve) => {
+          let last = -1;
+          const frame = () => {
+            const now = element.scrollTop;
+            if (now === last) {
+              resolve(now);
+            } else {
+              last = now;
+              requestAnimationFrame(frame);
+            }
+          };
+          requestAnimationFrame(frame);
+        }),
+    );
+    await expect
+      .poll(async () => {
+        await page.keyboard.press("ArrowDown");
+        return scroll.evaluate((element) => element.scrollTop);
+      })
+      .toBeGreaterThan(afterPage);
   });
 
   test("the focus ring of the first row is inside the box", async ({ page }) => {
