@@ -24,11 +24,6 @@ public struct CurrencyField: View {
     private let currency: String
     private var allowsNegative = false
     private var rule: (@MainActor (Decimal?) -> String?)?
-    @State private var echo = EchoGuard<Decimal?>()
-    @State private var touched = false
-    @State private var field = FieldID()
-    @Environment(\.formLocale) private var locale
-    @Environment(\.formShowsAllMessages) private var showsAllMessages
 
     /// Creates a currency field.
     ///
@@ -58,23 +53,13 @@ public struct CurrencyField: View {
 
     /// The field.
     public var body: some View {
-        let error = rule?(value)
-        let binding = $value
-        let echo = echo
-        let touched = $touched
-        ReportsValidity(
-            field: field, error: error,
-            content: NumberInput(
+        FieldBody(value: $value, rule: rule, canonical: { $0.map { "\($0)" } ?? "" }) { input in
+            NumberInput(
                 format: "currency", currency: currency, decimals: nil, label: label,
-                value: echo.text(for: value) { $0.map { "\($0)" } ?? "" }, locale: locale,
-                message: touched.wrappedValue || showsAllMessages ? error : nil,
+                value: input.text, locale: input.locale, message: input.message,
                 allowsNegative: allowsNegative,
-                onInput: { text in
-                    let parsed = Decimal(string: text)
-                    echo.reported(parsed)
-                    binding.wrappedValue = parsed
-                },
-                onLeave: { touched.wrappedValue = true }))
+                onInput: { input.report(Decimal(string: $0)) }, onLeave: input.leave)
+        }
     }
 }
 
@@ -88,11 +73,6 @@ public struct PercentField: View {
     private var decimals = 2
     private var allowsNegative = false
     private var rule: (@MainActor (Decimal?) -> String?)?
-    @State private var echo = EchoGuard<Decimal?>()
-    @State private var touched = false
-    @State private var field = FieldID()
-    @Environment(\.formLocale) private var locale
-    @Environment(\.formShowsAllMessages) private var showsAllMessages
 
     /// Creates a percent field.
     ///
@@ -127,23 +107,13 @@ public struct PercentField: View {
 
     /// The field.
     public var body: some View {
-        let error = rule?(value)
-        let binding = $value
-        let echo = echo
-        let touched = $touched
-        ReportsValidity(
-            field: field, error: error,
-            content: NumberInput(
+        FieldBody(value: $value, rule: rule, canonical: { $0.map { "\($0)" } ?? "" }) { input in
+            NumberInput(
                 format: "percent", currency: nil, decimals: decimals, label: label,
-                value: echo.text(for: value) { $0.map { "\($0)" } ?? "" }, locale: locale,
-                message: touched.wrappedValue || showsAllMessages ? error : nil,
+                value: input.text, locale: input.locale, message: input.message,
                 allowsNegative: allowsNegative,
-                onInput: { text in
-                    let parsed = Decimal(string: text)
-                    echo.reported(parsed)
-                    binding.wrappedValue = parsed
-                },
-                onLeave: { touched.wrappedValue = true }))
+                onInput: { input.report(Decimal(string: $0)) }, onLeave: input.leave)
+        }
     }
 }
 
@@ -152,10 +122,6 @@ public struct DateField: View {
     private let label: String
     @Binding private var value: CalendarDate?
     private var rule: (@MainActor (CalendarDate?) -> String?)?
-    @State private var echo = EchoGuard<CalendarDate?>()
-    @State private var touched = false
-    @State private var field = FieldID()
-    @Environment(\.formShowsAllMessages) private var showsAllMessages
 
     /// Creates a date field.
     ///
@@ -176,21 +142,78 @@ public struct DateField: View {
 
     /// The field.
     public var body: some View {
+        FieldBody(value: $value, rule: rule, canonical: { $0?.iso ?? "" }) { input in
+            DateInput(
+                label: label, value: input.text, message: input.message,
+                onInput: { input.report(CalendarDate(iso: $0)) }, onLeave: input.leave)
+        }
+    }
+}
+
+/// What a field's body gives its element: the text to show, the message, and the callbacks.
+struct FieldInput<Value: Equatable> {
+    let text: String
+    let message: String?
+    let locale: String?
+    let report: @MainActor (Value?) -> Void
+    let leave: @MainActor () -> Void
+}
+
+/// The part every field shares: the echo guard, the touched state, the message rule and the
+/// report of the field's validity to its form. A field's body gives it the binding, the rule,
+/// how the value is written for the page, and the element to draw from a ``FieldInput``.
+struct FieldBody<Value: Equatable, Content: View>: View {
+    @Binding var value: Value?
+    let rule: (@MainActor (Value?) -> String?)?
+    let canonical: (Value?) -> String
+    /// Brings the value into bounds when the user leaves the field; `nil` for no bounds.
+    var normalize: ((Value?) -> Value?)?
+    let content: (FieldInput<Value>) -> Content
+    @State private var echo = EchoGuard<Value?>()
+    @State private var touched = false
+    @State private var field = FieldID()
+    @Environment(\.formLocale) private var locale
+    @Environment(\.formShowsAllMessages) private var showsAllMessages
+
+    init(
+        value: Binding<Value?>, rule: (@MainActor (Value?) -> String?)?,
+        canonical: @escaping (Value?) -> String,
+        normalize: ((Value?) -> Value?)? = nil,
+        @ViewBuilder content: @escaping (FieldInput<Value>) -> Content
+    ) {
+        _value = value
+        self.rule = rule
+        self.canonical = canonical
+        self.normalize = normalize
+        self.content = content
+    }
+
+    var body: some View {
         let error = rule?(value)
         let binding = $value
         let echo = echo
         let touched = $touched
+        let normalize = normalize
         ReportsValidity(
             field: field, error: error,
-            content: DateInput(
-                label: label, value: echo.text(for: value) { $0?.iso ?? "" },
-                message: touched.wrappedValue || showsAllMessages ? error : nil,
-                onInput: { text in
-                    let parsed = CalendarDate(iso: text)
-                    echo.reported(parsed)
-                    binding.wrappedValue = parsed
-                },
-                onLeave: { touched.wrappedValue = true }))
+            content: content(
+                FieldInput(
+                    text: echo.text(for: value, canonical: canonical),
+                    message: touched.wrappedValue || showsAllMessages ? error : nil,
+                    locale: locale,
+                    report: { parsed in
+                        echo.reported(parsed)
+                        binding.wrappedValue = parsed
+                    },
+                    leave: {
+                        touched.wrappedValue = true
+                        if let normalize {
+                            let bounded = normalize(binding.wrappedValue)
+                            if bounded != binding.wrappedValue {
+                                binding.wrappedValue = bounded
+                            }
+                        }
+                    })))
     }
 }
 
