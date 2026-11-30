@@ -111,6 +111,22 @@
         }
     }
 
+    /// A split view whose detail column has a toolbar with one button.
+    private struct Toolbarred: View {
+        @State private var taps = 0
+
+        var body: some View {
+            NavigationSplitView {
+                Text("Sidebar")
+            } detail: {
+                Text("Taps \(taps)")
+                    .toolbar {
+                        ToolbarItem(placement: .primaryAction) { Button("Add") { taps += 1 } }
+                    }
+            }
+        }
+    }
+
     private struct Badge: PluginElement {
         static let kind = "test/badge"
         let label: String
@@ -443,6 +459,30 @@
             let locale = try await run(
                 host, "return document.documentElement.getAttribute('data-spar-locale');")
             #expect(locale as? String == Locale.current.identifier(.bcp47))
+        }
+
+        @Test func aToolbarSitsBelowTheSafeAreaAndItsButtonsReachSwift() async throws {
+            let host = DesktopHost { Toolbarred() }
+            host.setSafeAreaTop(28)
+            host.load()
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('Taps 0')")
+            let top = try await run(
+                host,
+                """
+                const bar = document.querySelector('[role=toolbar]');
+                return bar === null ? -1 : Math.round(bar.getBoundingClientRect().top);
+                """)
+            #expect((top as? NSNumber)?.intValue == 28, "the bar's top is \(String(describing: top))")
+            _ = try await run(
+                host,
+                """
+                [...document.querySelectorAll('[role=toolbar] button')]
+                    .find((button) => button.textContent.trim() === 'Add').click();
+                """)
+            try await waitFor(
+                host, "document.getElementById('app').textContent.includes('Taps 1')")
+            #expect(!host.reports.contains { $0.level == .error })
         }
 
         @Test func anAppMountsAndAnswersClicks() async throws {

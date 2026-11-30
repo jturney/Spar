@@ -99,6 +99,28 @@
         }
     }
 
+    /// A split view whose detail column has a toolbar with one button.
+    private struct Toolbarred: View {
+        @State private var taps = 0
+
+        var body: some View {
+            NavigationSplitView {
+                Text("Sidebar")
+            } detail: {
+                Text("Taps \(taps)")
+                    .toolbar {
+                        ToolbarItem(placement: .primaryAction) { Button("Add") { taps += 1 } }
+                    }
+            }
+        }
+    }
+
+    private struct ToolbarScene: Scene {
+        var body: some Scene {
+            WindowGroup("Toolbar", id: "spar-test-toolbar") { Toolbarred() }
+        }
+    }
+
     private struct PassportScene: Scene {
         var body: some Scene {
             WindowGroup("Passport", id: "spar-test-passport") { Passport() }
@@ -111,7 +133,41 @@
             "an-extension-renders-and-tells-the-app": extensionRendersAndTellsTheApp,
             "a-remote-app-shows-the-servers-app": remoteAppShowsTheServersApp,
             "a-remote-app-draws-the-sessions-menus-and-windows": remoteAppDrawsMenusAndWindows,
+            "a-toolbar-sits-below-the-safe-area-and-its-buttons-reach-swift":
+                toolbarSitsBelowTheSafeArea,
         ]
+
+        static func toolbarSitsBelowTheSafeArea(
+            _ check: Check, _ application: UnsafeMutableRawPointer
+        ) async {
+            let app = GtkDesktopApplication(
+                name: "Test", application: application, placements: WindowPlacements(file: nil),
+                scene: ToolbarScene())
+            guard let window = app.openInitialWindow() else {
+                return check.expect(false, "no window")
+            }
+            let page = window.window.page
+            let text = { await evaluate(page, "document.body.textContent") ?? "" }
+            await check.waitFor("the first render") { await text().contains("Taps 0") }
+            let script = """
+                (() => {
+                  const bar = document.querySelector('[role=toolbar]');
+                  const area = parseFloat(
+                    getComputedStyle(document.documentElement).getPropertyValue('--spar-safe-area-top')) || 0;
+                  return bar === null ? 'none' : String(bar.getBoundingClientRect().top >= area);
+                })()
+                """
+            let below = await evaluate(page, script)
+            check.expect(below == "true", "the bar is below the safe area: \(below ?? "nil")")
+            _ = await evaluate(
+                page,
+                "[...document.querySelectorAll('[role=toolbar] button')].find((b) => b.textContent.trim() === 'Add').click(); 'ok'"
+            )
+            await check.waitFor("the click's update") { await text().contains("Taps 1") }
+            for open in app.windows {
+                open.window.close()
+            }
+        }
 
         /// Takes a string GLib allocated.
         private static func take(_ raw: UnsafeMutablePointer<CChar>?) -> String? {

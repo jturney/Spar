@@ -74,6 +74,10 @@
             try await run("context-menus-are-the-pages-to-decide")
         }
 
+        @Test func aToolbarSitsBelowTheSafeAreaAndItsButtonsReachSwift() async throws {
+            try await run("a-toolbar-sits-below-the-safe-area-and-its-buttons-reach-swift")
+        }
+
         @Test func aFormTakesTypingTogglesListsSheetsAndItsPluginsFields() async throws {
             try await run("form-takes-typing-toggles-lists-sheets-and-plugin-fields")
         }

@@ -75,6 +75,8 @@
             "icons-draw-from-the-sprite-in-the-page": iconsDraw,
             "data-images-draw-under-the-page-security-policy": dataImagesDraw,
             "context-menus-are-the-pages-to-decide": contextMenusArePagesToDecide,
+            "a-toolbar-sits-below-the-safe-area-and-its-buttons-reach-swift":
+                toolbarSitsBelowTheSafeArea,
         ].merging(more) { first, _ in first }
 
         static let userDataFolder = FileManager.default.temporaryDirectory
@@ -243,6 +245,29 @@
             noReports(window.page, check)
         }
 
+        static func toolbarSitsBelowTheSafeArea(_ check: Check) async {
+            guard let window = await open(Toolbarred(), showing: "Taps 0", check) else { return }
+            defer { window.close() }
+            let script = """
+                (() => {
+                  const bar = document.querySelector('[role=toolbar]');
+                  const area = parseFloat(
+                    getComputedStyle(document.documentElement).getPropertyValue('--spar-safe-area-top')) || 0;
+                  return bar === null ? 'none' : String(bar.getBoundingClientRect().top >= area);
+                })()
+                """
+            let below = await evaluate(window.page, script)
+            check.expect(below == "true", "the bar is below the safe area: \(below ?? "nil")")
+            _ = await evaluate(
+                window.page,
+                "[...document.querySelectorAll('[role=toolbar] button')].find((b) => b.textContent.trim() === 'Add').click(); 'ok'"
+            )
+            await check.waitFor("the click's update") {
+                await evaluate(window.page, "document.body.textContent")?.contains("Taps 1") == true
+            }
+            noReports(window.page, check)
+        }
+
         static func formTakesInput(_ check: Check) async {
             guard
                 let window = await open(
@@ -299,6 +324,22 @@
             VStack {
                 Text("Count: \(count)")
                 Button("Increment") { count += 1 }
+            }
+        }
+    }
+
+    /// A split view whose detail column has a toolbar with one button.
+    private struct Toolbarred: View {
+        @State private var taps = 0
+
+        var body: some View {
+            NavigationSplitView {
+                Text("Sidebar")
+            } detail: {
+                Text("Taps \(taps)")
+                    .toolbar {
+                        ToolbarItem(placement: .primaryAction) { Button("Add") { taps += 1 } }
+                    }
             }
         }
     }
