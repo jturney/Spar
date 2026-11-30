@@ -1851,3 +1851,37 @@ spar-devtools-inspector {
     opacity: 0;
   }
 }
+
+/* Background styles: each sets the color and the text color that is checked against it. A
+   caption inside reads the foreground property, so it follows on the colored backgrounds. */
+.spar-bg-surface {
+  background-color: var(--spar-color-surface);
+  color: var(--spar-color-text);
+}
+
+.spar-bg-elevated {
+  background-color: var(--spar-color-elevated);
+  color: var(--spar-color-text);
+}
+
+.spar-bg-control {
+  background-color: var(--spar-color-control);
+  color: var(--spar-color-text);
+}
+
+.spar-bg-selection {
+  background-color: var(--spar-color-selection);
+  color: var(--spar-color-text);
+}
+
+.spar-bg-accent {
+  --spar-foreground: var(--spar-color-text-on-accent);
+  background-color: var(--spar-color-accent);
+  color: var(--spar-foreground);
+}
+
+.spar-bg-destructive {
+  --spar-foreground: var(--spar-color-text-on-destructive);
+  background-color: var(--spar-color-destructive);
+  color: var(--spar-foreground);
+}

@@ -64,6 +64,31 @@ private func baseRendering(
         return ElementRendering(
             description: description, content: stack.stackContent, layout: .stack(stack.axis))
     }
+    if let zstack = view as? any ZStackProtocol {
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div",
+                classes: ["spar-zstack", "spar-zalign-\(alignmentName(zstack.stackAlignment))"]
+                    + extraClasses),
+            content: zstack.stackContent, layout: .wrapper(forces: [], blocks: []))
+    }
+    if let layered = view as? any LayeredProtocol {
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div", classes: ["spar-layers"] + extraClasses),
+            content: layered.layeredContent, layout: .wrapper(forces: [], blocks: []))
+    }
+    if let layer = view as? any LayerBoxProtocol {
+        let alignment = alignmentName(layer.layerAlignment)
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div",
+                classes: [
+                    "spar-layer", layer.layerIsBackground ? "spar-layer-back" : "spar-layer-front",
+                    "spar-frame", "spar-frame-\(alignment)",
+                ] + extraClasses),
+            content: layer.layerContent, layout: .fixed([]))
+    }
     if let spacer = view as? Spacer {
         var description = ElementDescription(kind: "div", classes: ["spar-spacer"] + extraClasses)
         if let minLength = spacer.minLength {
@@ -500,6 +525,9 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     }
     if modifier is GroupBoxSurfaceModifier {
         return ModifierEffect(classes: ["spar-groupbox"])
+    }
+    if let background = modifier as? BackgroundStyleModifier {
+        return ModifierEffect(classes: ["spar-bg-\(background.style.name.rawValue)"])
     }
     if let section = modifier as? SectionModifier {
         return ModifierEffect(

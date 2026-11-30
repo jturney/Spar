@@ -45,7 +45,8 @@ struct LayoutCase: CustomTestStringConvertible, Sendable {
     /// The first classes of the elements a case measures.
     static let measured: Set<String> = [
         "spar-vstack", "spar-hstack", "spar-spacer", "spar-padding", "spar-frame",
-        "spar-measured", "spar-scroll", "spar-scroll-content",
+        "spar-measured", "spar-scroll", "spar-scroll-content", "spar-zstack", "spar-layers",
+        "spar-layer",
     ]
 
     var json: String {
@@ -378,6 +379,44 @@ extension LayoutCase {
                 Rect("spar-vstack", 0, 44, 60, 20),
                 Rect("spar-frame", 0, 44, 60, 20),
                 Rect("spar-frame", 0, 72, 60, 20),
+            ]),
+        LayoutCase(
+            name: "zstack-places-layers-by-alignment",
+            description:
+                "A ZStack is as large as its largest child on each axis, and flexible along an axis where a child is. Each child sits in the one cell by the alignment (bottom trailing here); a child flexible across the cell takes its whole width, and its own content is centered in that.",
+            view: {
+                ZStack(alignment: .bottomTrailing) {
+                    box(60, 40)
+                    box(20, 20).frame(maxWidth: .infinity)
+                }
+            },
+            rects: [
+                Rect("spar-zstack", 0, 0, 400, 40),
+                Rect("spar-frame", 340, 0, 60, 40),
+                Rect("spar-frame", 0, 20, 400, 20),
+                Rect("spar-frame", 190, 20, 20, 20),
+            ]),
+        LayoutCase(
+            name: "overlay-larger-than-its-base-overflows",
+            description:
+                "An overlay is offered the base's box and never changes it: the wrapper and the layer are exactly the base's size, and an overlay content larger than that overflows equally on every side.",
+            view: { box(60, 40).overlay { box(100, 80) } },
+            rects: [
+                Rect("spar-layers", 0, 0, 60, 40),
+                Rect("spar-frame", 0, 0, 60, 40),
+                Rect("spar-layer", 0, 0, 60, 40),
+                Rect("spar-frame", -20, -20, 100, 80),
+            ]),
+        LayoutCase(
+            name: "background-does-not-change-the-size-of-its-base",
+            description:
+                "A background fills the base's box, comes before it in the document, and places its content by its alignment (top leading here) without changing the size of the wrapper.",
+            view: { box(60, 40).background(alignment: .topLeading) { box(20, 10) } },
+            rects: [
+                Rect("spar-layers", 0, 0, 60, 40),
+                Rect("spar-layer", 0, 0, 60, 40),
+                Rect("spar-frame", 0, 0, 20, 10),
+                Rect("spar-frame", 0, 0, 60, 40),
             ]),
     ]
 }

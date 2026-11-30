@@ -118,6 +118,9 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
   The focus ring is not remapped.
   `.tint(.accent)` restores the theme's accent from `--spar-tint-base-*`, which hold the root's values under other names, since a custom property cannot refer to itself.
   A tint between a `.borderedProminent` style and its buttons applies, since the prominent style leaves the accent to be resolved on each button.
+- **Background styles:** `.background(.surface)`, `.elevated`, `.control`, `.selection`, `.accent` and `.destructive` each set the background color and the text color that is checked against it (`--spar-color-text`, or `-text-on-accent` and `-text-on-destructive`), so the pair on screen is the pair the theme test checks.
+  The accent and destructive styles also set `--spar-foreground`, so a caption inside follows.
+  Because the accent follows a tint, `.background(.accent)` inside `.tint(.destructive)` is the destructive color.
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
 
 ## Screenshots

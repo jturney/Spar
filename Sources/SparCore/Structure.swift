@@ -106,6 +106,7 @@ extension FontModifier: BuiltinModifier {}
 extension ForegroundStyleModifier: BuiltinModifier {}
 extension GroupBoxSurfaceModifier: BuiltinModifier {}
 extension SectionModifier: BuiltinModifier {}
+extension BackgroundStyleModifier: BuiltinModifier {}
 extension ButtonStyleModifier: BuiltinModifier {}
 extension DisabledModifier: BuiltinModifier {}
 extension KeyboardShortcutModifier: BuiltinModifier {}

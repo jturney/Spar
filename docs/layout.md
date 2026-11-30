@@ -21,6 +21,8 @@ Flexibility comes from a few views and spreads outward through every container, 
 | `.frame(width:height:)` | no, when it gives a width; otherwise if its content is | the same, for the height |
 | `.frame(minWidth:maxWidth:...)` | yes, when it gives a maximum width; otherwise if its content is | the same, for the height |
 | `Divider` | in a `VStack`, as the stack is flexible across | in an `HStack`, likewise |
+| `ZStack` | if a child is | if a child is |
+| `.overlay`, `.background` with a view | if the modified view is; the layer never counts | if the modified view is |
 | `TextField`, `SecureField`, `TextEditor` | yes | no |
 | `Slider` | yes | no |
 | `SizeReader` | yes | yes |
@@ -75,6 +77,24 @@ Its content is laid out like the root: a column with the default spacing, at the
 - A `GroupBox` is a leading `VStack` of its label and then its content, so it lays out as that stack does, with the padding and border of its card around it.
 - Its children are 12 px apart (`--spar-space-3`) rather than a stack's 8, and its padding is 16 px (`--spar-space-4`).
 - It's as wide as its content; give cards side by side `.frame(maxWidth: .infinity)` to share a row.
+
+## ZStack
+
+- A `ZStack` puts every child in one cell, so it is as large as its largest child on each axis, and flexible along an axis if a child is.
+  Later children paint above earlier ones, in document order.
+- Each child sits in the cell by the stack's alignment (center by default).
+  A child that is flexible along an axis takes the whole cell along it instead.
+- A `Spacer` has no size in a `ZStack`, as outside any stack, and a `Divider` draws nothing: its thickness applies only in stacks, paddings and frames.
+
+## Overlay and background
+
+- `.overlay { }` and `.background { }` wrap the modified view in an element that has the view's own box, and put the layer in a second element that is exactly that box: the layer is offered the view's size and never changes it.
+  The wrapper is flexible where the modified view is.
+  The layer is never flexible, so what is inside it cannot change the wrapper.
+- Inside the layer, content is placed by the alignment as a frame places its content, centered by default, and content larger than the box overflows it equally on every side.
+- A background is before the view in the document and paints below it, an overlay after it and above.
+  The layer receives pointer events, so an overlay covers the view's own controls, as in SwiftUI.
+- `.background(_ style:)` with a `BackgroundStyle` adds no element: it is a class on the first elements of the modified view, so `.background(.surface).padding()` backs the content tightly and `.padding().background(.surface)` backs the padding.
 
 ## Section
 

@@ -1,0 +1,10 @@
+{
+  "description": "A ZStack is as large as its largest child on each axis, and flexible along an axis where a child is. Each child sits in the one cell by the alignment (bottom trailing here); a child flexible across the cell takes its whole width, and its own content is centered in that.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-zstack", "x": 0, "y": 0, "width": 400, "height": 40 },
+    { "element": "spar-frame", "x": 340, "y": 0, "width": 60, "height": 40 },
+    { "element": "spar-frame", "x": 0, "y": 20, "width": 400, "height": 20 },
+    { "element": "spar-frame", "x": 190, "y": 20, "width": 20, "height": 20 }
+  ]
+}

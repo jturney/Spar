@@ -192,6 +192,7 @@
 .spar-vstack,
 .spar-hstack,
 .spar-padding,
+.spar-layers,
 .spar-frame,
 .spar-split-sidebar,
 .spar-split-detail,
@@ -204,6 +205,7 @@
 .spar-root,
 .spar-vstack,
 .spar-padding,
+.spar-layers,
 .spar-frame,
 .spar-split-sidebar,
 .spar-split-detail,
@@ -214,14 +216,14 @@
 .spar-hstack {
   flex-direction: row;
 }
-:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-frame, .spar-measured, .spar-scroll-content) > * {
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > * {
   flex-shrink: 0;
 }
 .spar-hstack > .spar-text {
   flex-shrink: var(--spar-line-shrink, 0);
   min-width: var(--spar-line-min-width, auto);
 }
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-text {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-text {
   max-width: var(--spar-line-max-width, none);
 }
 .spar-measured {
@@ -247,6 +249,7 @@
 }
 .spar-root,
 .spar-padding,
+.spar-layers,
 .spar-split-sidebar,
 .spar-split-detail,
 .spar-measured,
@@ -286,11 +289,11 @@
 :is(.spar-frame-top-trailing, .spar-frame-trailing, .spar-frame-bottom-trailing) {
   align-items: flex-end;
 }
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-v,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-v,
 .spar-hstack > .spar-fill-h {
   flex-grow: 1;
 }
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-h,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-h,
 .spar-hstack > .spar-fill-v {
   align-self: stretch;
 }
@@ -298,7 +301,7 @@
   flex-basis: 0;
   min-width: min-content;
 }
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-capped-h {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-capped-h {
   align-self: auto;
   width: 100%;
 }
@@ -344,7 +347,7 @@
 .spar-scroll-x:not(.spar-scroll-y) > .spar-scroll-content {
   min-height: 100%;
 }
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-shrink-v {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-shrink-v {
   flex-shrink: 1;
   min-height: 0;
 }
@@ -360,7 +363,7 @@
   align-self: stretch;
 }
 .spar-vstack > .spar-divider,
-:is(.spar-root, .spar-padding, .spar-frame) > .spar-divider {
+:is(.spar-root, .spar-padding, .spar-layers, .spar-frame) > .spar-divider {
   height: var(--spar-border-width);
 }
 .spar-hstack > .spar-divider {
@@ -375,6 +378,47 @@
 }
 .spar-section + .spar-section {
   margin-block-start: var(--spar-space-4);
+}
+.spar-zstack {
+  display: grid;
+  box-sizing: border-box;
+  justify-items: center;
+  align-items: center;
+}
+.spar-zstack > * {
+  grid-area: 1 / 1;
+}
+:is(.spar-zalign-top-leading, .spar-zalign-leading, .spar-zalign-bottom-leading) {
+  justify-items: start;
+}
+:is(.spar-zalign-top-trailing, .spar-zalign-trailing, .spar-zalign-bottom-trailing) {
+  justify-items: end;
+}
+:is(.spar-zalign-top-leading, .spar-zalign-top, .spar-zalign-top-trailing) {
+  align-items: start;
+}
+:is(.spar-zalign-bottom-leading, .spar-zalign-bottom, .spar-zalign-bottom-trailing) {
+  align-items: end;
+}
+.spar-zstack > .spar-fill-h {
+  justify-self: stretch;
+}
+.spar-zstack > .spar-fill-v {
+  align-self: stretch;
+}
+.spar-layers {
+  position: relative;
+  isolation: isolate;
+}
+.spar-layer {
+  position: absolute;
+  inset: 0;
+}
+.spar-layer-back {
+  z-index: -1;
+}
+.spar-layer-front {
+  z-index: 1;
 }
 
 /* css/components.css */
@@ -1845,6 +1889,32 @@ spar-devtools-inspector {
   .spar-tooltip:popover-open {
     opacity: 0;
   }
+}
+.spar-bg-surface {
+  background-color: var(--spar-color-surface);
+  color: var(--spar-color-text);
+}
+.spar-bg-elevated {
+  background-color: var(--spar-color-elevated);
+  color: var(--spar-color-text);
+}
+.spar-bg-control {
+  background-color: var(--spar-color-control);
+  color: var(--spar-color-text);
+}
+.spar-bg-selection {
+  background-color: var(--spar-color-selection);
+  color: var(--spar-color-text);
+}
+.spar-bg-accent {
+  --spar-foreground: var(--spar-color-text-on-accent);
+  background-color: var(--spar-color-accent);
+  color: var(--spar-foreground);
+}
+.spar-bg-destructive {
+  --spar-foreground: var(--spar-color-text-on-destructive);
+  background-color: var(--spar-color-destructive);
+  color: var(--spar-foreground);
 }
 
 /* css/spar.css */

@@ -11,6 +11,7 @@
 .spar-vstack,
 .spar-hstack,
 .spar-padding,
+.spar-layers,
 .spar-frame,
 .spar-split-sidebar,
 .spar-split-detail,
@@ -24,6 +25,7 @@
 .spar-root,
 .spar-vstack,
 .spar-padding,
+.spar-layers,
 .spar-frame,
 .spar-split-sidebar,
 .spar-split-detail,
@@ -37,7 +39,7 @@
 }
 
 /* Children keep their size; content that doesn't fit overflows. */
-:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-frame, .spar-measured, .spar-scroll-content) > * {
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > * {
   flex-shrink: 0;
 }
 
@@ -50,7 +52,7 @@
 
 /* In a column the same text is never wider than the column: a nowrap text would otherwise ask
    for its whole line. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-text {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-text {
   max-width: var(--spar-line-max-width, none);
 }
 
@@ -87,6 +89,7 @@
 /* The root, padding, split columns and size readers place content at the top leading corner. */
 .spar-root,
 .spar-padding,
+.spar-layers,
 .spar-split-sidebar,
 .spar-split-detail,
 .spar-measured,
@@ -139,12 +142,12 @@
 }
 
 /* Flexible children: grow along a row or column, fill across it. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-v,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-v,
 .spar-hstack > .spar-fill-h {
   flex-grow: 1;
 }
 
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-h,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-h,
 .spar-hstack > .spar-fill-v {
   align-self: stretch;
 }
@@ -157,7 +160,7 @@
 }
 
 /* A frame with a finite maximum fills up to it, then the parent's alignment places it. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-capped-h {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-capped-h {
   align-self: auto;
   width: 100%;
 }
@@ -224,7 +227,7 @@
    and in one with room it takes what its siblings leave. The runtime marks the scroll view, and
    each container around it up to a frame that fixes the size, with spar-shrink-h or -v, so the
    whole chain gives way and the siblings of each keep their size. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-shrink-v {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-shrink-v {
   flex-shrink: 1;
   min-height: 0;
 }
@@ -246,7 +249,7 @@
 }
 
 .spar-vstack > .spar-divider,
-:is(.spar-root, .spar-padding, .spar-frame) > .spar-divider {
+:is(.spar-root, .spar-padding, .spar-layers, .spar-frame) > .spar-divider {
   height: var(--spar-border-width);
 }
 
@@ -268,4 +271,63 @@
    the one layout rule that uses a margin. */
 .spar-section + .spar-section {
   margin-block-start: var(--spar-space-4);
+}
+
+/* A stack of layers: every child in the one cell of a grid, so the stack is as large as its
+   largest child, and later children paint above earlier ones. Alignment places each child; one
+   that is flexible along an axis takes the whole cell there. */
+.spar-zstack {
+  display: grid;
+  box-sizing: border-box;
+  justify-items: center;
+  align-items: center;
+}
+
+.spar-zstack > * {
+  grid-area: 1 / 1;
+}
+
+:is(.spar-zalign-top-leading, .spar-zalign-leading, .spar-zalign-bottom-leading) {
+  justify-items: start;
+}
+
+:is(.spar-zalign-top-trailing, .spar-zalign-trailing, .spar-zalign-bottom-trailing) {
+  justify-items: end;
+}
+
+:is(.spar-zalign-top-leading, .spar-zalign-top, .spar-zalign-top-trailing) {
+  align-items: start;
+}
+
+:is(.spar-zalign-bottom-leading, .spar-zalign-bottom, .spar-zalign-bottom-trailing) {
+  align-items: end;
+}
+
+.spar-zstack > .spar-fill-h {
+  justify-self: stretch;
+}
+
+.spar-zstack > .spar-fill-v {
+  align-self: stretch;
+}
+
+/* A background or an overlay: the wrapper is the base view's box, and the layer is exactly that
+   box, below or above the base. The isolation keeps the background above whatever is behind the
+   wrapper and below the base. */
+.spar-layers {
+  position: relative;
+  isolation: isolate;
+}
+
+.spar-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.spar-layer-back {
+  z-index: -1;
+}
+
+.spar-layer-front {
+  z-index: 1;
 }

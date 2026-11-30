@@ -480,6 +480,62 @@ private struct SectionsFixture: View {
     }
 }
 
+/// Layers: a badge over a button, rows with a selected one, every background style, and a
+/// ZStack of an icon-sized tile and its caption.
+private struct LayersFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Badge").font(.headline)
+            HStack(spacing: 24) {
+                Button(action: {}) { Text("Inbox").padding(.trailing, 16) }
+                    .overlay(alignment: .topTrailing) {
+                        Text("3")
+                            .font(.caption)
+                            .padding(.horizontal, 6)
+                            .background(.destructive)
+                            .clipShape(.capsule)
+                    }
+                Button("Drafts") {}
+            }
+            Text("Rows").font(.headline)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(["Alpha", "Beta", "Gamma"], id: \.self) { row in
+                    Text(row)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(row == "Beta" ? .selection : .surface)
+                }
+            }
+            Text("Backgrounds").font(.headline)
+            HStack(spacing: 8) {
+                Text("Surface").padding(8).background(.surface)
+                Text("Elevated").padding(8).background(.elevated)
+                Text("Control").padding(8).background(.control)
+            }
+            HStack(spacing: 8) {
+                Text("Selection").padding(8).background(.selection)
+                Text("Accent").padding(8).background(.accent)
+                Text("Destructive").padding(8).background(.destructive)
+            }
+            Text("View background").font(.headline)
+            Text("A tile")
+                .padding(12)
+                .background {
+                    Text("").frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.control)
+                        .cornerRadius(.large)
+                }
+            Text("ZStack").font(.headline)
+            ZStack(alignment: .bottomLeading) {
+                Text("").frame(width: 160, height: 64).background(.surface).border(.divider)
+                Text("Caption").font(.caption).padding(6)
+            }
+        }
+        .padding()
+        .frame(width: 360)
+    }
+}
+
 /// Keeps `Tests/VisualFixtures/` in step with the runtime. The browser tests apply the frames
 /// with the built stylesheet and compare screenshots.
 ///
@@ -508,6 +564,7 @@ private struct SectionsFixture: View {
         case "scroll-unbounded": ScrollUnboundedFixture()
         case "scroll-navigation": ScrollNavigationFixture()
         case "sections": SectionsFixture()
+        case "layers": LayersFixture()
         default: Gallery()
         }
     }
@@ -515,7 +572,7 @@ private struct SectionsFixture: View {
     @Test(arguments: [
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "scroll",
-        "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections",
+        "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers",
     ])
     func fixtureMatchesTheRuntime(_ name: String) throws {
         let makeView = { Self.view(named: name) }

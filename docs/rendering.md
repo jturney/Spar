@@ -30,6 +30,9 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `DisclosureGroup` | the `div` of a leading `VStack` holding its label row, then its content while expanded | `spar-vstack spar-align-leading` | none | none |
 | a `DisclosureGroup`'s label row | `button`, holding the label | `spar-disclosure-button` | `type="button"`, `aria-expanded` | `click` expands or collapses it |
 | `GroupBox` | the `div` of a leading `VStack` holding the label, in the headline font, then the content | `spar-vstack spar-align-leading spar-groupbox` | none | none |
+| `ZStack` | `div`, holding the children | `spar-zstack spar-zalign-<alignment>`; the alignment names are the frame's | none | none |
+| `.overlay { }`, `.background { }` | `div`, holding the layer and the modified view in document order, the layer first for a background | `spar-layers` | none | none |
+| an overlay's or background's layer | `div`, holding the layer's content | `spar-layer spar-layer-<front or back> spar-frame spar-frame-<alignment>` | none | none |
 | `Section` | the `div` of a leading `VStack` holding the header, in the headline font, then the content, then the footer, in the caption font | `spar-vstack spar-align-leading spar-section` | with a string title, `aria-label` set to it and so `role="group"`; with a view header, neither | none |
 | `Menu` | `div`, `display: contents`, holding its button and then its menu | `spar-menu-anchor` | none | none |
 | a `Menu`'s button | `button`, holding the label | `spar-button spar-menu-button` | `type="button"`, `aria-haspopup="menu"`, `aria-expanded`, which the renderer keeps | none; the renderer opens the menu |
@@ -83,6 +86,7 @@ No op is new: this is runtime-internal.
 | `.clipShape(_:)` | `spar-radius-<sm, md, lg>` for a rounded `rect`, `spar-clip` for a square one, `spar-radius-full` for a capsule, `spar-clip-circle` for a circle |
 | `.border(_:)` | `spar-border-<divider, field, accent, destructive>`: an inset outline of `--spar-border-width`, so the size never changes; a control's focus ring replaces it while focused |
 | `.tint(_:)` | `spar-tint-<accent, destructive>`, which remap the accent family for the subtree; of two tints on one element the one closer to the content wins |
+| `.background(_ style:)` | `spar-bg-<surface, elevated, control, selection, accent, destructive>`: the background color and the text color that goes with it |
 | `.controlSize(_:)` | `spar-control-size-<small, regular, large>`, which redefine `--spar-control-height` and `--spar-control-padding` for the subtree; small also takes the caption size. Of two sizes on one element the one closer to the content wins, and `regular` returns to the default inside a larger or smaller one |
 | `.lineLimit(_:)` | `spar-line-limited` (and `spar-line-limit-one` for a limit of 1) with the style `--spar-line-limit`; `nil` sends `spar-line-unlimited`, which lifts a limit from further out. The limit is inherited by every `Text` below, the nearest wins; a limit of zero or less warns and sends nothing |
 | `.multilineTextAlignment(_:)` | `spar-text-align-<leading, center, trailing>`; inherited by every `Text` below, and visible only when text wraps |

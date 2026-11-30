@@ -1,0 +1,10 @@
+{
+  "description": "A background fills the base's box, comes before it in the document, and places its content by its alignment (top leading here) without changing the size of the wrapper.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-layers", "x": 0, "y": 0, "width": 60, "height": 40 },
+    { "element": "spar-layer", "x": 0, "y": 0, "width": 60, "height": 40 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 20, "height": 10 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 60, "height": 40 }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "An overlay is offered the base's box and never changes it: the wrapper and the layer are exactly the base's size, and an overlay content larger than that overflows equally on every side.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-layers", "x": 0, "y": 0, "width": 60, "height": 40 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 60, "height": 40 },
+    { "element": "spar-layer", "x": 0, "y": 0, "width": 60, "height": 40 },
+    { "element": "spar-frame", "x": -20, "y": -20, "width": 100, "height": 80 }
+  ]
+}
