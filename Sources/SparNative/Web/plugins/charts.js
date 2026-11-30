@@ -279,7 +279,14 @@ function tableColumns(spec) {
       return { series: each.series, heading, key: each.key, value };
     })
   );
-  return columns.sort((a, b) => (a.series ?? Infinity) - (b.series ?? Infinity));
+  columns.sort((a, b) => (a.series ?? Infinity) - (b.series ?? Infinity));
+  const named = [...new Set(spec.tableColumns ?? [])].flatMap((name) => columns.filter((column) => column.heading === name));
+  const taken = new Set(named);
+  return [...named, ...columns.filter((column) => !taken.has(column))];
+}
+function unmatchedTableColumns(spec) {
+  const headings = new Set(tableColumns(spec).map((column) => column.heading));
+  return [...new Set(spec.tableColumns ?? [])].filter((name) => !headings.has(name));
 }
 function tableRows(spec) {
   const columns = tableColumns(spec);
@@ -501,6 +508,9 @@ var Chart = class extends SparElement {
     const head = document.createElement("thead");
     const headRow = document.createElement("tr");
     const columns = tableColumns(spec);
+    for (const name of unmatchedTableColumns(spec)) {
+      warnOnce(`a chart's tableColumns names "${name}", which is no column's heading; ignoring it`);
+    }
     for (const label of [spec.x.label, ...columns.map((column) => column.heading)]) {
       const cell = document.createElement("th");
       cell.scope = "col";

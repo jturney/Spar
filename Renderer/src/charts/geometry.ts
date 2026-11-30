@@ -22,6 +22,8 @@ export interface ChartSpec {
   orientation?: "vertical" | "horizontal";
   /** The series' names, in order; one unnamed series when the marks aren't split. */
   series: string[];
+  /** The headings of the table's columns that come first, in this order. */
+  tableColumns?: string[];
   marks: ChartMark[];
 }
 
@@ -298,7 +300,8 @@ function columnKey(spec: ChartSpec, mark: ChartMark): string {
  * The table's columns, in the order their marks first appear: one for each series and measure,
  * and two for a range, its start and its end. A series' one column is headed with its name, and
  * an unnamed series' columns with their measures' labels. The rules' labels come last, in a
- * column for each of the rules' value labels.
+ * column for each of the rules' value labels. Columns the spec's `tableColumns` names, by
+ * heading, come first in its order, and a heading several columns share takes them all.
  */
 export function tableColumns(spec: ChartSpec): TableColumn[] {
   const found: { series: number | undefined; key: string; labels: [string, TableColumn["value"]][] }[] = [];
@@ -323,7 +326,17 @@ export function tableColumns(spec: ChartSpec): TableColumn[] {
     }),
   );
   // Each series' columns together, in the series' order, then the rules'.
-  return columns.sort((a, b) => (a.series ?? Infinity) - (b.series ?? Infinity));
+  columns.sort((a, b) => (a.series ?? Infinity) - (b.series ?? Infinity));
+  // The columns the spec names come first, in its order; the rest follow as they were.
+  const named = [...new Set(spec.tableColumns ?? [])].flatMap((name) => columns.filter((column) => column.heading === name));
+  const taken = new Set(named);
+  return [...named, ...columns.filter((column) => !taken.has(column))];
+}
+
+/** The headings `spec.tableColumns` names that no column of the table has. */
+export function unmatchedTableColumns(spec: ChartSpec): string[] {
+  const headings = new Set(tableColumns(spec).map((column) => column.heading));
+  return [...new Set(spec.tableColumns ?? [])].filter((name) => !headings.has(name));
 }
 
 /** The data as a table: one row per x value, a value for each of `tableColumns`, empty where none. */

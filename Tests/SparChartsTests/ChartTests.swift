@@ -101,6 +101,24 @@ private let months = [
         }
     }
 
+    @Test func tableColumnsGoInTheSpecOnlyWhenGiven() throws {
+        let percentiles = Chart {
+            AreaMark(
+                x: .value("Year", 2030), yStart: .value("10th percentile", 120),
+                yEnd: .value("90th percentile", 180))
+            LineMark(x: .value("Year", 2030), y: .value("Median", 150))
+        }
+        #expect(try spec(of: percentiles)["tableColumns"] == nil)
+        #expect(try spec(of: percentiles.chartTableColumns([]))["tableColumns"] == nil)
+        #expect(
+            try spec(
+                of: percentiles.chartTableColumns(["10th percentile", "Median", "90th percentile"])
+            )["tableColumns"]
+                == .array([
+                    .string("10th percentile"), .string("Median"), .string("90th percentile"),
+                ]))
+    }
+
     @Test func linesAndAreasTakeNumbersAndDates() throws {
         let start = Date(timeIntervalSince1970: 1_767_225_600)  // 2026-01-01T00:00:00Z
         let fields = try spec(

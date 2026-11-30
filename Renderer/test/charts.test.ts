@@ -16,6 +16,7 @@ import {
   seriesPoints,
   tableColumns,
   tableRows,
+  unmatchedTableColumns,
   xScale,
   xValues,
   yTicks,
@@ -191,6 +192,66 @@ describe("chart geometry", () => {
       { x: 2040, values: ["160", null] },
       { x: 2050, values: [null, "Home sold; Moved"] },
     ]);
+  });
+
+  test("named columns come first in the order given, and the others keep theirs after them", () => {
+    const percentiles: ChartSpec = {
+      x: { label: "Year", kind: "number" },
+      y: { label: "90th percentile" },
+      series: [""],
+      marks: [2030, 2040].flatMap((year) => [
+        { type: "area" as const, series: 0, x: year, y: "180", y0: "120", label0: "10th percentile" },
+        { type: "line" as const, series: 0, x: year, y: "150", label: "Median" },
+      ]),
+    };
+    const headings = (spec: ChartSpec) => tableColumns(spec).map((column) => column.heading);
+    assert.deepEqual(headings(percentiles), ["10th percentile", "90th percentile", "Median"]);
+    const ordered = { ...percentiles, tableColumns: ["10th percentile", "Median", "90th percentile"] };
+    assert.deepEqual(headings(ordered), ["10th percentile", "Median", "90th percentile"]);
+    // The rows follow the columns.
+    assert.deepEqual(tableRows(ordered), [
+      { x: 2030, values: ["120", "150", "180"] },
+      { x: 2040, values: ["120", "150", "180"] },
+    ]);
+    assert.deepEqual(unmatchedTableColumns(ordered), []);
+    // Naming only some puts those first; the rest keep their order after.
+    assert.deepEqual(headings({ ...percentiles, tableColumns: ["Median"] }), ["Median", "10th percentile", "90th percentile"]);
+    // A name that is no column's heading is ignored and reported; a repeated name counts once.
+    const odd = { ...percentiles, tableColumns: ["Nope", "Median", "Median", "Mean"] };
+    assert.deepEqual(headings(odd), ["Median", "10th percentile", "90th percentile"]);
+    assert.deepEqual(unmatchedTableColumns(odd), ["Nope", "Mean"]);
+    // Without any, nothing changes, and an empty list is the same.
+    assert.deepEqual(headings({ ...percentiles, tableColumns: [] }), headings(percentiles));
+  });
+
+  test("a heading several columns share takes them all, in their order, and the rules' column can lead", () => {
+    const shared: ChartSpec = {
+      x: { label: "Year", kind: "number" },
+      y: { label: "Balance" },
+      series: ["Stocks", "Bonds"],
+      marks: [
+        { type: "line", series: 0, x: 2030, y: "1" },
+        { type: "line", series: 1, x: 2030, y: "2", label: "Stocks" },
+        { type: "line", series: 1, x: 2030, y: "3", label: "Balance" },
+        { type: "rule", x: 2030, label: "Event", text: "Sold" },
+      ],
+    };
+    const headings = (spec: ChartSpec) => tableColumns(spec).map((column) => column.heading);
+    // Series 1 has two columns, so its headings are "Bonds, Stocks" and "Bonds, Balance".
+    assert.deepEqual(headings(shared), ["Stocks", "Bonds, Stocks", "Bonds, Balance", "Event"]);
+    assert.deepEqual(headings({ ...shared, tableColumns: ["Event", "Stocks"] }), ["Event", "Stocks", "Bonds, Stocks", "Bonds, Balance"]);
+    const twins: ChartSpec = {
+      ...shared,
+      series: ["", ""],
+      marks: [
+        { type: "line", series: 0, x: 2030, y: "1", label: "Value" },
+        { type: "line", series: 1, x: 2030, y: "2", label: "Value" },
+        { type: "line", series: 1, x: 2030, y: "3", label: "Other" },
+      ],
+    };
+    assert.deepEqual(headings(twins), ["Value", "Value", "Other"]);
+    assert.deepEqual(headings({ ...twins, tableColumns: ["Other", "Value"] }), ["Other", "Value", "Value"]);
+    assert.deepEqual(tableRows({ ...twins, tableColumns: ["Other", "Value"] }), [{ x: 2030, values: ["3", "1", "2"] }]);
   });
 
   test("each series' line has its own dash", () => {

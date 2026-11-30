@@ -32,6 +32,7 @@ public struct Chart: View {
     private var xAxis = Visibility.automatic
     private var yAxis = Visibility.automatic
     private var legend = Visibility.automatic
+    private var tableColumns: [String] = []
 
     /// Creates a chart from marks.
     public init(@ChartContentBuilder content: () -> [ChartMark]) {
@@ -94,11 +95,38 @@ public struct Chart: View {
         return copy
     }
 
+    /// Puts the named columns first in the chart's table, in the order given.
+    ///
+    /// A column is named by the heading the table shows. A series with one column is headed by
+    /// the series' name, or by the value's label when it has no name; a series with several is
+    /// headed "Series, label", and a range's start and end are two of them. The rules' column is
+    /// last, headed by their label. Columns not named keep their order after the named ones, a
+    /// name several columns share takes all of them, in their order, and a name that matches no
+    /// column is ignored, with a warning in the console. The tooltips and the live region read
+    /// the columns in the same order.
+    ///
+    /// ```swift
+    /// Chart(years) { year in
+    ///     AreaMark(
+    ///         x: .value("Year", year.number),
+    ///         yStart: .value("10th percentile", year.low),
+    ///         yEnd: .value("90th percentile", year.high))
+    ///     LineMark(x: .value("Year", year.number), y: .value("Median", year.median))
+    /// }
+    /// .chartTableColumns(["10th percentile", "Median", "90th percentile"])
+    /// ```
+    public func chartTableColumns(_ order: [String]) -> Self {
+        var copy = self
+        copy.tableColumns = order
+        return copy
+    }
+
     /// The chart's element.
     public var body: some View {
         let spec = ChartSpec(
             marks: marks, title: title, format: format.validated(), hidesXAxis: xAxis == .hidden,
-            hidesYAxis: yAxis == .hidden, hidesLegend: legend == .hidden)
+            hidesYAxis: yAxis == .hidden, hidesLegend: legend == .hidden, tableColumns: tableColumns
+        )
         return ChartElement(spec: spec.json, fillsHeight: !spec.isProportionBar)
     }
 }
@@ -162,6 +190,7 @@ struct ChartSpec {
     var hidesXAxis = false
     var hidesYAxis = false
     var hidesLegend = false
+    var tableColumns: [String] = []
 
     /// Whether it's a proportion bar: one category's bar on its side, split into series, with
     /// no axes. It's as tall as its legend and its bar, rather than the height it's offered.
@@ -235,6 +264,9 @@ struct ChartSpec {
         }
         if hidesLegend {
             fields["legend"] = .bool(false)
+        }
+        if !tableColumns.isEmpty {
+            fields["tableColumns"] = .array(tableColumns.map { .string($0) })
         }
         if marks.contains(where: \.isGrouped) {
             fields["bars"] = .string("grouped")

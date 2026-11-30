@@ -60,6 +60,14 @@ The API is a subset of Swift Charts'.
   The count applies to the table, the tooltips and the live region, and the value axis alike, and rounds only what is shown; the data stays exact.
   On the axis it is also the most digits a tick shows, so a count of 0 never puts a fraction on a tick, and a currency left to its own digits writes exactly what it always did.
   A count below 0 or above 10 is reported as a warning in the console, once, and ignored.
+- `.chartTableColumns(_:)` puts the named columns first in the table, in the order given, naming each by the heading the table shows: a series with one column is headed by the series' name, or by the value's label when it has no name; a series with several by "Series, label", with a range's start and end two of them; the rules' column last, by their label.
+  Columns not named keep their order after the named ones, a name that several columns share takes all of them in their order, and a name that matches no column is ignored, with a console warning, once.
+  The tooltips and the live region read the columns in the same order as the table.
+  A median over a band between two percentiles, ordered low to high:
+
+  ```swift
+  .chartTableColumns(["10th percentile", "Median", "90th percentile"])
+  ```
 - A chart fills the space it's offered, so size it with a frame.
 - `.chartXAxis(.hidden)` drops the x axis's labels and baseline, `.chartYAxis(.hidden)` the y axis's labels and gridlines, and `.chartLegend(.hidden)` the legend; `.visible` and `.automatic` show them.
 
@@ -114,6 +122,7 @@ Swift sends the chart as one value, a JSON `spec` property on a `charts/chart` e
 `x` is a category's name, a number, or a date in milliseconds since 1970; `series` is an index into `series`, whose one name is empty when the marks aren't split.
 `format` is `{ "style": "number" }`, `{ "style": "percent" }`, or `{ "style": "currency", "currency": "USD" }`, which may add `"fractionDigits": 0` to show that many digits; a spec without it, as older apps sent, keeps the currency's own.
 The renderer ignores a `fractionDigits` that isn't a whole number from 0 to 10, with a console warning, as Swift's `.chartValueFormat` does before it sends one.
+`"tableColumns": ["10th percentile", "Median"]` names the table's first columns, by heading, as `.chartTableColumns` does; a spec without it has the columns in the order their marks appear, and the renderer ignores a name that matches no heading, with a console warning.
 `"hidden": true` in `x` or `y` hides that axis, and `"legend": false` the legend.
 A mark whose value has a label other than the y axis's carries it as `"label"`, and a range carries its start as `"y0"`, with its label as `"label0"`: `{ "type": "area", "series": 0, "x": 2030, "y": "180", "y0": "120", "label0": "Low" }`.
 A rule is `{ "type": "rule", "x": 2042, "label": "Event", "text": "Home sold" }`, with no series and no value: `label` names its x value and heads its table column, and `text` is its annotation.

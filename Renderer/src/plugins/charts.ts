@@ -8,7 +8,7 @@
  * technology, which reads the data from a table instead, and "Show data" shows the table to
  * anyone. `docs/charts.md` describes the chart.
  */
-import { dateTicks, tickFormatter, valueFormatter, xFormatter } from "../charts/format.ts";
+import { dateTicks, tickFormatter, valueFormatter, warnOnce, xFormatter } from "../charts/format.ts";
 import {
   areaPath,
   bandPath,
@@ -28,6 +28,7 @@ import {
   seriesPoints,
   tableColumns,
   tableRows,
+  unmatchedTableColumns,
   xScale,
   type XScale,
   xValues,
@@ -256,6 +257,9 @@ class Chart extends SparElement {
     const head = document.createElement("thead");
     const headRow = document.createElement("tr");
     const columns = tableColumns(spec);
+    for (const name of unmatchedTableColumns(spec)) {
+      warnOnce(`a chart's tableColumns names "${name}", which is no column's heading; ignoring it`);
+    }
     for (const label of [spec.x.label, ...columns.map((column) => column.heading)]) {
       const cell = document.createElement("th");
       cell.scope = "col";

@@ -648,3 +648,33 @@ test("a currency's fraction digits apply to the table, the tooltip and the axis 
   await expect(browserPage.locator("#whole")).toHaveScreenshot("charts-fraction-digits.png");
   expect(problems).toEqual([]);
 });
+
+const percentiles = (tableColumns?: string[]) => ({
+  title: "Projection",
+  format: { style: "currency", currency: "USD", fractionDigits: 0 },
+  x: { label: "Year", kind: "number" },
+  y: { label: "90th percentile" },
+  series: [""],
+  ...(tableColumns === undefined ? {} : { tableColumns }),
+  marks: [0, 1, 2, 3].flatMap((step) => [
+    { type: "area", series: 0, x: 2026 + step, y: String(1_300_000 + step * 90_000), y0: String(900_000 + step * 30_000), label0: "10th percentile" },
+    { type: "line", series: 0, x: 2026 + step, y: String(1_100_000 + step * 60_000), label: "Median" },
+  ]),
+});
+
+test("a chart's table columns come in the order it names, in the table, the tooltip and the live region", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  await browserPage.evaluate(() => document.getElementById("gallery")?.remove());
+  await addChart(browserPage, "plain", percentiles());
+  await addChart(browserPage, "named", percentiles(["10th percentile", "Median", "90th percentile", "Missing"]));
+  const rows = (id: string) => browserPage.locator(`#${id} table tr`).evaluateAll((all) => all.slice(0, 2).map((row) => row.textContent));
+  // As the marks come: the range's two ends, then the line.
+  expect(await rows("plain")).toEqual(["Year10th percentile90th percentileMedian", "2026$900,000$1,300,000$1,100,000"]);
+  expect(await rows("named")).toEqual(["Year10th percentileMedian90th percentile", "2026$900,000$1,100,000$1,300,000"]);
+  await browserPage.locator("#named .spar-chart-plot").focus();
+  await browserPage.keyboard.press("Home");
+  await expect(browserPage.locator("#named [aria-live]")).toHaveText("2026: 10th percentile $900,000, Median $1,100,000, 90th percentile $1,300,000");
+  await expect(browserPage.locator("#named .spar-chart-tooltip")).toHaveText("202610th percentile: $900,000Median: $1,100,00090th percentile: $1,300,000");
+  // A name that is no column's heading is warned about once, and ignored.
+  expect(problems).toEqual([`[Spar] warning: a chart's tableColumns names "Missing", which is no column's heading; ignoring it`]);
+});
