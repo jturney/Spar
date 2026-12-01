@@ -270,6 +270,15 @@ jobs:
   server:
     name: Server
     runs-on: ubuntu-24.04
+    # Playwright's own image: the browsers and their system libraries are baked in, so no
+    # install step. The tag must match @playwright/test in Renderer/package.json (checked below).
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
+      # Chromium needs the host's shared memory, per Playwright's CI guide.
+      options: --ipc=host
+    env:
+      # Firefox needs HOME to be root's when run as root in GitHub Actions.
+      HOME: /root
     timeout-minutes: 20
     needs: native-linux
     defaults:
@@ -287,8 +296,18 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Install browsers
-        run: npx playwright install --with-deps chromium webkit
+      # Fails if the image's Playwright and the one npm installed differ, so the image tag and
+      # Renderer/package.json cannot drift: the tag is the only copy of the version outside the
+      # lockfile, and a container image cannot be derived from a file at job start.
+      - name: Check the image matches the installed Playwright
+        run: |
+          image="${{ job.container.image }}"
+          want=${image##*:v}; want=${want%%-*}
+          have=$(npx playwright --version | awk '{print $2}')
+          if [ "$want" != "$have" ]; then
+            echo "::error::image has Playwright $want but package.json installs $have: update the container tag"
+            exit 1
+          fi
 
       - uses: actions/download-artifact@v8
         with:
@@ -531,6 +550,15 @@ jobs:
   browser:
     name: Browser
     runs-on: ubuntu-24.04
+    # Playwright's own image: the browsers and their system libraries are baked in, so no
+    # install step. The tag must match @playwright/test in Renderer/package.json (checked below).
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
+      # Chromium needs the host's shared memory, per Playwright's CI guide.
+      options: --ipc=host
+    env:
+      # Firefox needs HOME to be root's when run as root in GitHub Actions.
+      HOME: /root
     timeout-minutes: 20
     needs: wasm
     defaults:
@@ -538,6 +566,10 @@ jobs:
         working-directory: Renderer
     steps:
       - uses: actions/checkout@v7
+
+      # The checkout is owned by another user inside the container, and git refuses it otherwise.
+      - name: Trust the checkout for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - uses: actions/setup-node@v7
         with:
@@ -548,8 +580,18 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Install browsers
-        run: npx playwright install --with-deps chromium webkit firefox
+      # Fails if the image's Playwright and the one npm installed differ, so the image tag and
+      # Renderer/package.json cannot drift: the tag is the only copy of the version outside the
+      # lockfile, and a container image cannot be derived from a file at job start.
+      - name: Check the image matches the installed Playwright
+        run: |
+          image="${{ job.container.image }}"
+          want=${image##*:v}; want=${want%%-*}
+          have=$(npx playwright --version | awk '{print $2}')
+          if [ "$want" != "$have" ]; then
+            echo "::error::image has Playwright $want but package.json installs $have: update the container tag"
+            exit 1
+          fi
 
       - name: Build
         run: npm run build

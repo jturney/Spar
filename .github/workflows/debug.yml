@@ -58,6 +58,13 @@ jobs:
     name: Browser (Linux, one spec)
     if: inputs.target == 'browser-linux'
     runs-on: ubuntu-24.04
+    # Playwright's own image: the browsers and their system libraries are baked in, so no
+    # install step. The tag must match @playwright/test in Renderer/package.json (checked below).
+    # Same as the Browser job in ci.yml.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
+      # Chromium needs the host's shared memory, per Playwright's CI guide.
+      options: --ipc=host
     timeout-minutes: 15
     defaults:
       run:
@@ -65,6 +72,8 @@ jobs:
     env:
       # Runs the tests marked fixme for a known open problem, so they can be debugged.
       SPAR_RUN_KNOWN_OPEN: "1"
+      # Firefox needs HOME to be root's when run as root in GitHub Actions.
+      HOME: /root
     steps:
       - uses: actions/checkout@v7
 
@@ -77,8 +86,18 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Install the browser
-        run: npx playwright install --with-deps "${{ inputs.project }}"
+      # Fails if the image's Playwright and the one npm installed differ, so the image tag and
+      # Renderer/package.json cannot drift: the tag is the only copy of the version outside the
+      # lockfile, and a container image cannot be derived from a file at job start.
+      - name: Check the image matches the installed Playwright
+        run: |
+          image="${{ job.container.image }}"
+          want=${image##*:v}; want=${want%%-*}
+          have=$(npx playwright --version | awk '{print $2}')
+          if [ "$want" != "$have" ]; then
+            echo "::error::image has Playwright $want but package.json installs $have: update the container tag"
+            exit 1
+          fi
 
       - name: Build
         run: npm run build

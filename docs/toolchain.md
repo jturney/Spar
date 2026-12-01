@@ -80,4 +80,5 @@ esbuild's postinstall only validates the platform binary, which npm already inst
 
 `npm run test:browser` runs `browser/*.spec.ts` with Playwright in Chromium and WebKit, against the built `dist/` files, so run `npm run build` first.
 Install the browsers once with `npx playwright install chromium webkit`; they go to Playwright's cache outside the repo (`~/Library/Caches/ms-playwright` on macOS), about 900 MB for both.
-CI installs them with `--with-deps`, which also installs the system libraries they need on Ubuntu.
+CI runs the Browser and Server jobs in Playwright's own image (`mcr.microsoft.com/playwright:v<version>-noble`), which has the browsers and their system libraries, so there is no install step.
+The image tag must match `@playwright/test` in `Renderer/package.json`; a step in each job fails if they differ, so bump both together.
