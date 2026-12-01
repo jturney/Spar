@@ -845,8 +845,8 @@ test("Ledger: a subtitle is secondary, and the month's change is colored by its 
 }) => {
   // The tokens' colors in each scheme.
   const colors = {
-    light: { secondary: "rgb(75, 85, 99)", positive: "rgb(4, 120, 87)", negative: "rgb(185, 28, 28)" },
-    dark: { secondary: "rgb(167, 173, 185)", positive: "rgb(52, 211, 153)", negative: "rgb(248, 113, 113)" },
+    light: { secondary: "rgb(75, 85, 99)", positive: "rgb(4, 114, 81)", negative: "rgb(185, 28, 28)" },
+    dark: { secondary: "rgb(167, 173, 185)", positive: "rgb(52, 211, 153)", negative: "rgb(249, 124, 124)" },
   };
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
