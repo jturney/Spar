@@ -86,18 +86,17 @@ jobs:
       - name: Install
         run: npm ci
 
-      # Fails if the image's Playwright and the one npm installed differ, so the image tag and
-      # Renderer/package.json cannot drift: the tag is the only copy of the version outside the
-      # lockfile, and a container image cannot be derived from a file at job start.
+      # Fails if the image's browsers are not the ones the installed Playwright wants, so the
+      # image tag and Renderer/package.json cannot drift. A container image cannot be derived
+      # from a file, and job.container.image is empty in steps, so this checks the result: each
+      # browser revision the npm package expects must already be in the image.
       - name: Check the image matches the installed Playwright
         run: |
-          image="${{ job.container.image }}"
-          want=${image##*:v}; want=${want%%-*}
-          have=$(npx playwright --version | awk '{print $2}')
-          if [ "$want" != "$have" ]; then
-            echo "::error::image has Playwright $want but package.json installs $have: update the container tag"
-            exit 1
-          fi
+          missing=0
+          for dir in $(npx playwright install --dry-run chromium webkit firefox | awk '/Install location:/ {print $3}'); do
+            [ -d "$dir" ] || { echo "::error::$dir is not in the image: update the container tag to match package.json"; missing=1; }
+          done
+          exit $missing
 
       - name: Build
         run: npm run build
