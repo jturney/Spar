@@ -207,6 +207,19 @@
   color: var(--spar-foreground);
 }
 
+/* A foreground style also names itself for the buttons below it. A bordered or borderless button
+   reads it for its label; `--spar-foreground` is no use there, since a background sets that too. */
+:is(
+    .spar-foreground-primary,
+    .spar-foreground-secondary,
+    .spar-foreground-positive,
+    .spar-foreground-negative,
+    .spar-foreground-accent,
+    .spar-foreground-destructive
+  ) {
+  --spar-button-foreground: var(--spar-foreground);
+}
+
 /* A group box: its label and content on a surface of their own. */
 .spar-groupbox {
   box-sizing: border-box;
@@ -288,8 +301,24 @@
   outline: none;
 }
 
-/* Button. */
+/* Button.
+
+   A button's label is in one of two colors: the filled one, on the accent or destructive fill, or
+   the quiet one, on a bordered or borderless background. The button style says which through two
+   flags, and the label color is built from both, so the one that does not apply drops out. A flag
+   is empty when set and invalid when not, which makes a fallback apply. Both flags are inherited
+   and the nearest style wins. The quiet color is a foreground style's color, if there is one, and
+   it is read here, on the button, because a custom property set by a style resolves where the style
+   is and would miss a foreground style below it. A filled button never takes a foreground style:
+   the text tokens are not made for the fill. */
+:root {
+  --spar-button-filled: ;
+  --spar-button-quiet: initial;
+}
+
 .spar-button {
+  --spar-button-quiet-text: var(--spar-button-foreground, var(--spar-color-text));
+  --spar-button-filled-text: var(--spar-color-text-on-accent);
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -303,7 +332,8 @@
   border-radius: var(--spar-radius-md);
   background-color: var(--spar-button-background, var(--spar-color-accent));
   box-shadow: var(--spar-button-shadow, var(--spar-shadow-1));
-  color: var(--spar-button-text, var(--spar-color-text-on-accent));
+  color: var(--spar-button-filled, var(--spar-button-quiet-text))
+    var(--spar-button-quiet, var(--spar-button-filled-text));
   font: inherit;
   font-weight: var(--spar-font-weight-medium);
   cursor: pointer;
@@ -327,24 +357,27 @@
   --spar-button-background: initial;
   --spar-button-background-hover: initial;
   --spar-button-background-pressed: initial;
-  --spar-button-text: initial;
   --spar-button-shadow: initial;
+  --spar-button-filled: ;
+  --spar-button-quiet: initial;
 }
 
 .spar-button-style-bordered {
   --spar-button-background: var(--spar-color-control);
   --spar-button-background-hover: var(--spar-color-control-hover);
   --spar-button-background-pressed: var(--spar-color-control-hover);
-  --spar-button-text: var(--spar-color-text);
   --spar-button-shadow: none;
+  --spar-button-filled: initial;
+  --spar-button-quiet: ;
 }
 
 .spar-button-style-borderless {
   --spar-button-background: transparent;
   --spar-button-background-hover: var(--spar-color-control-hover);
   --spar-button-background-pressed: var(--spar-color-control);
-  --spar-button-text: var(--spar-color-text);
   --spar-button-shadow: none;
+  --spar-button-filled: initial;
+  --spar-button-quiet: ;
 }
 
 /* A cancel button is quiet: text on the control color. */
@@ -358,18 +391,20 @@
   background-color: var(--spar-color-control-hover);
 }
 
-/* A destructive button is in the destructive color. */
+/* A destructive button is in the destructive color: filled, unless its style is bordered or
+   borderless, which keep their background and take the destructive text color. */
 .spar-button-destructive {
-  background-color: var(--spar-color-destructive);
-  color: var(--spar-color-text-on-destructive);
+  --spar-button-quiet-text: var(--spar-button-foreground, var(--spar-color-text-destructive));
+  --spar-button-filled-text: var(--spar-color-text-on-destructive);
+  background-color: var(--spar-button-background, var(--spar-color-destructive));
 }
 
 .spar-button-destructive:hover {
-  background-color: var(--spar-color-destructive-hover);
+  background-color: var(--spar-button-background-hover, var(--spar-color-destructive-hover));
 }
 
 .spar-button-destructive:active {
-  background-color: var(--spar-color-destructive-pressed);
+  background-color: var(--spar-button-background-pressed, var(--spar-color-destructive-pressed));
 }
 
 /* Disabled controls: secondary text on the control color, and no response to the pointer. */

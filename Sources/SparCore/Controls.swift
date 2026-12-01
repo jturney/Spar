@@ -156,8 +156,9 @@ extension View {
     /// .buttonStyle(.bordered)
     /// ```
     ///
-    /// A button's role still decides its color where it has one: a destructive button stays in
-    /// the destructive color.
+    /// A destructive button is a solid destructive fill in the default and prominent styles. In the
+    /// bordered and borderless styles it keeps the style's background and its label takes the
+    /// destructive text color.
     public func buttonStyle(_ style: ButtonStyle) -> ModifiedContent<Self, ButtonStyleModifier> {
         modifier(ButtonStyleModifier(style: style))
     }

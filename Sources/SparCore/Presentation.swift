@@ -5,7 +5,8 @@
 public enum ButtonRole: Hashable, Sendable {
     /// Backs out without doing anything. In an alert or confirmation dialog, Escape runs it.
     case cancel
-    /// Deletes or discards something, drawn in the destructive color.
+    /// Deletes or discards something, drawn in the destructive color: a solid fill, or, in a
+    /// bordered or borderless button style, destructive text on the style's background.
     case destructive
 }
 

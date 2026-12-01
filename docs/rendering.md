@@ -273,6 +273,10 @@ Primitives' own reads count too; a `Toggle` bound to a parent's state depends on
 - **Measurement.** `SizeReader { size in ... }` renders a `div.spar-measured` that fills the space it's offered, listened to for `resize`. It mounts empty; when the renderer reports its size, the content is built from it in one more update pass, and each later change of size rebuilds it once. Its size never depends on its content, so it can't loop. On a hidden screen it isn't reported, so it keeps its last size.
 - **The layout overlay.** In debug builds, a page in the browser toggles the layout overlay with Control-Option-Command-L, a shortcut the runtime handles itself and lists with the page's own, and the desktop host from its Debug menu; the runtime sets the root's `data-spar-overlay`, and the renderer draws it.
 - **Button roles.** `Button(_:role:action:)` with `.cancel` draws a quiet button (`spar-button-cancel`) and with `.destructive` one in the destructive color (`spar-button-destructive`).
+  A destructive button is a solid destructive fill in the default and `.borderedProminent` styles.
+  In `.bordered` and `.borderless` it keeps the style's background, hover and pressed colors, and its label takes the destructive text color.
+  `.foregroundStyle(_:)` colors the label of a bordered or borderless button, set on the button or on a view around it; a button with a fill never takes it.
+  The label color is built on the button from two inherited flags that the style classes set and a `--spar-button-foreground` that the `spar-foreground-*` classes set, because a custom property set by a style resolves where the style is and would miss a foreground style between the style and the button.
 - **Changes.** `.onChange(of:initial:_:)` runs its action after the frame in which the value changed to an unequal one, and as the view appears when `initial` is true.
 - **Unmounted views.** References to views carry a generation, so a change that arrives after a view was unmounted, or after its slot was reused, is ignored.
 

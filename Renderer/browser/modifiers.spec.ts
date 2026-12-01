@@ -130,6 +130,130 @@ test.describe("geometry and paint", () => {
     expect(colors.text).toBe(await tokenColor(page, "--spar-color-text-on-destructive"));
   });
 
+  /**
+   * A button's colors with the classes the modifiers put on the elements they modify, outside in:
+   * each entry is the classes of one nested element, and the last is the button's own.
+   */
+  async function buttonColors(page: Page, chain: string[], role?: "destructive") {
+    return page.evaluate(
+      ({ chain, role }) => {
+        const outer = document.createElement("div");
+        let parent: HTMLElement = outer;
+        for (const classes of chain.slice(0, -1)) {
+          const element = document.createElement("div");
+          element.className = classes;
+          parent.append(element);
+          parent = element;
+        }
+        const button = document.createElement("button");
+        button.className = ["spar-button", role ? "spar-button-destructive" : "", chain[chain.length - 1]]
+          .filter(Boolean)
+          .join(" ");
+        button.textContent = "Delete";
+        parent.append(button);
+        document.body.append(outer);
+        const computed = getComputedStyle(button);
+        const result = { background: computed.backgroundColor, text: computed.color };
+        outer.remove();
+        return result;
+      },
+      { chain, role },
+    );
+  }
+
+  test("a destructive button keeps the fill of its style", async ({ page }) => {
+    const destructive = await tokenColor(page, "--spar-color-destructive");
+    const onDestructive = await tokenColor(page, "--spar-color-text-on-destructive");
+    const textDestructive = await tokenColor(page, "--spar-color-text-destructive");
+    const control = await tokenColor(page, "--spar-color-control");
+    // The default style and the prominent style fill with the destructive color.
+    for (const chain of [[""], ["spar-button-style-bordered-prominent", ""]]) {
+      expect(await buttonColors(page, chain, "destructive")).toEqual({ background: destructive, text: onDestructive });
+    }
+    // The bordered style keeps its background and takes the destructive text color.
+    for (const chain of [["spar-button-style-bordered", ""], ["", "spar-button-style-bordered"]]) {
+      expect(await buttonColors(page, chain, "destructive")).toEqual({ background: control, text: textDestructive });
+    }
+    expect(await buttonColors(page, ["spar-button-style-borderless", ""], "destructive")).toEqual({
+      background: "rgba(0, 0, 0, 0)",
+      text: textDestructive,
+    });
+    // The nearest style wins.
+    expect(
+      await buttonColors(page, ["spar-button-style-bordered", "spar-button-style-bordered-prominent", ""], "destructive"),
+    ).toEqual({ background: destructive, text: onDestructive });
+  });
+
+  test("a destructive button's hover and pressed colors follow its style", async ({ page }) => {
+    const background = async (style: string, state: "rest" | "hover" | "pressed") => {
+      await page.evaluate((style) => {
+        document.body.innerHTML = `<div class="${style}"><button class="spar-button spar-button-destructive" id="probe">Delete</button></div>`;
+      }, style);
+      const probe = page.locator("#probe");
+      if (state !== "rest") await probe.hover();
+      if (state === "pressed") await page.mouse.down();
+      // The color transition is short; wait it out.
+      await page.waitForTimeout(300);
+      const value = await probe.evaluate((element) => getComputedStyle(element).backgroundColor);
+      if (state === "pressed") await page.mouse.up();
+      return value;
+    };
+    expect(await background("spar-button-style-bordered", "hover")).toBe(
+      await tokenColor(page, "--spar-color-control-hover"),
+    );
+    expect(await background("spar-button-style-bordered", "pressed")).toBe(
+      await tokenColor(page, "--spar-color-control-hover"),
+    );
+    expect(await background("spar-button-style-borderless", "hover")).toBe(
+      await tokenColor(page, "--spar-color-control-hover"),
+    );
+    expect(await background("spar-button-style-borderless", "pressed")).toBe(await tokenColor(page, "--spar-color-control"));
+    expect(await background("", "hover")).toBe(await tokenColor(page, "--spar-color-destructive-hover"));
+    expect(await background("spar-button-style-bordered-prominent", "pressed")).toBe(
+      await tokenColor(page, "--spar-color-destructive-pressed"),
+    );
+  });
+
+  test("a foreground style colors the label of a bordered or borderless button", async ({ page }) => {
+    const textDestructive = await tokenColor(page, "--spar-color-text-destructive");
+    const text = await tokenColor(page, "--spar-color-text");
+    const onAccent = await tokenColor(page, "--spar-color-text-on-accent");
+    const fg = "spar-foreground-destructive";
+    for (const style of ["spar-button-style-bordered", "spar-button-style-borderless"]) {
+      // On the button, on a container around it, in either order against the style, and on the
+      // element that has the style.
+      expect((await buttonColors(page, [`${style} ${fg}`])).text).toBe(textDestructive);
+      expect((await buttonColors(page, [style, fg])).text).toBe(textDestructive);
+      expect((await buttonColors(page, [fg, style])).text).toBe(textDestructive);
+      expect((await buttonColors(page, [fg, style, ""])).text).toBe(textDestructive);
+      expect((await buttonColors(page, [`${style} ${fg}`, ""])).text).toBe(textDestructive);
+      // Without one, the text color.
+      expect((await buttonColors(page, [style, ""])).text).toBe(text);
+    }
+    // The nearest foreground style wins.
+    expect((await buttonColors(page, ["spar-button-style-bordered", fg, "spar-foreground-accent"])).text).toBe(
+      await tokenColor(page, "--spar-color-text-accent"),
+    );
+    // A background sets a foreground for its labels, but not for a bordered button's.
+    expect((await buttonColors(page, ["spar-bg-accent", "spar-button-style-bordered"])).text).toBe(text);
+    // A filled button, which the text tokens are not made for, keeps its own.
+    for (const chain of [
+      [fg],
+      [`spar-button-style-bordered-prominent ${fg}`],
+      [fg, "spar-button-style-bordered-prominent", ""],
+      ["spar-button-style-bordered", fg, "spar-button-style-bordered-prominent"],
+      ["spar-button-style-bordered-prominent", fg],
+    ]) {
+      expect((await buttonColors(page, chain)).text).toBe(onAccent);
+    }
+    // Nor does a destructive fill take one.
+    const onDestructive = await tokenColor(page, "--spar-color-text-on-destructive");
+    expect((await buttonColors(page, [fg, "spar-foreground-accent"], "destructive")).text).toBe(onDestructive);
+    expect(
+      (await buttonColors(page, ["spar-foreground-accent", "spar-button-style-bordered-prominent"], "destructive")).text,
+    ).toBe(onDestructive);
+  });
+
   test("foreground styles use the text tokens", async ({ page }) => {
     const text = (style: string) =>
       page.locator(`.spar-foreground-${style}`).evaluate((element) => getComputedStyle(element).color);

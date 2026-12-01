@@ -155,6 +155,34 @@ private struct Fragment<Content: View>: View {
         #expect(host.find(text: "d")?.classes.contains("spar-foreground-destructive") == true)
     }
 
+    @Test func aButtonCarriesItsRoleAndForegroundClassesOnItsOwnElement() throws {
+        // The stylesheet decides what a destructive or foreground-styled button looks like from
+        // these classes, so they must reach the button's own element, in either order against
+        // the button style.
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Button("Delete", role: .destructive) {}.buttonStyle(.bordered)
+                Button("Plain") {}.buttonStyle(.bordered).foregroundStyle(.destructive)
+                Button("Reversed") {}.foregroundStyle(.destructive).buttonStyle(.borderless)
+            })
+        let buttons = host.findAll { $0.kind == "button" }
+        #expect(buttons.count == 3)
+        let classes = buttons.map { Set($0.classes) }
+        #expect(
+            classes[0].isSuperset(of: [
+                "spar-button", "spar-button-destructive", "spar-button-style-bordered",
+            ]))
+        #expect(
+            classes[1].isSuperset(of: [
+                "spar-button", "spar-foreground-destructive", "spar-button-style-bordered",
+            ]))
+        #expect(
+            classes[2].isSuperset(of: [
+                "spar-button", "spar-foreground-destructive", "spar-button-style-borderless",
+            ]))
+    }
+
     @Test func aBorderLeavesAnElementTheSameSize() throws {
         // The border is an outline, so nothing in what is sent is a padding, border or size.
         let host = HeadlessHost()

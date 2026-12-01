@@ -649,6 +649,9 @@
   --spar-foreground: var(--spar-color-text-destructive);
   color: var(--spar-foreground);
 }
+:is(.spar-foreground-primary, .spar-foreground-secondary, .spar-foreground-positive, .spar-foreground-negative, .spar-foreground-accent, .spar-foreground-destructive) {
+  --spar-button-foreground: var(--spar-foreground);
+}
 .spar-groupbox {
   box-sizing: border-box;
   padding: var(--spar-space-4);
@@ -713,7 +716,13 @@
 .spar-toggle:focus-visible {
   outline: none;
 }
+:root {
+  --spar-button-filled: ;
+  --spar-button-quiet: initial;
+}
 .spar-button {
+  --spar-button-quiet-text: var(--spar-button-foreground, var(--spar-color-text));
+  --spar-button-filled-text: var(--spar-color-text-on-accent);
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -727,7 +736,7 @@
   border-radius: var(--spar-radius-md);
   background-color: var(--spar-button-background, var(--spar-color-accent));
   box-shadow: var(--spar-button-shadow, var(--spar-shadow-1));
-  color: var(--spar-button-text, var(--spar-color-text-on-accent));
+  color: var(--spar-button-filled, var(--spar-button-quiet-text)) var(--spar-button-quiet, var(--spar-button-filled-text));
   font: inherit;
   font-weight: var(--spar-font-weight-medium);
   cursor: pointer;
@@ -744,22 +753,25 @@
   --spar-button-background: initial;
   --spar-button-background-hover: initial;
   --spar-button-background-pressed: initial;
-  --spar-button-text: initial;
   --spar-button-shadow: initial;
+  --spar-button-filled: ;
+  --spar-button-quiet: initial;
 }
 .spar-button-style-bordered {
   --spar-button-background: var(--spar-color-control);
   --spar-button-background-hover: var(--spar-color-control-hover);
   --spar-button-background-pressed: var(--spar-color-control-hover);
-  --spar-button-text: var(--spar-color-text);
   --spar-button-shadow: none;
+  --spar-button-filled: initial;
+  --spar-button-quiet: ;
 }
 .spar-button-style-borderless {
   --spar-button-background: transparent;
   --spar-button-background-hover: var(--spar-color-control-hover);
   --spar-button-background-pressed: var(--spar-color-control);
-  --spar-button-text: var(--spar-color-text);
   --spar-button-shadow: none;
+  --spar-button-filled: initial;
+  --spar-button-quiet: ;
 }
 .spar-button-cancel {
   background-color: var(--spar-color-control);
@@ -770,14 +782,15 @@
   background-color: var(--spar-color-control-hover);
 }
 .spar-button-destructive {
-  background-color: var(--spar-color-destructive);
-  color: var(--spar-color-text-on-destructive);
+  --spar-button-quiet-text: var(--spar-button-foreground, var(--spar-color-text-destructive));
+  --spar-button-filled-text: var(--spar-color-text-on-destructive);
+  background-color: var(--spar-button-background, var(--spar-color-destructive));
 }
 .spar-button-destructive:hover {
-  background-color: var(--spar-color-destructive-hover);
+  background-color: var(--spar-button-background-hover, var(--spar-color-destructive-hover));
 }
 .spar-button-destructive:active {
-  background-color: var(--spar-color-destructive-pressed);
+  background-color: var(--spar-button-background-pressed, var(--spar-color-destructive-pressed));
 }
 .spar-button:disabled {
   background-color: var(--spar-color-control);

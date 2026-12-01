@@ -95,6 +95,11 @@ extension View {
     /// Every style meets WCAG AA contrast on the theme's backgrounds in light and dark mode. Pair
     /// a positive or negative color with a sign or an arrow, so the color never carries the
     /// meaning alone.
+    ///
+    /// On a button in the bordered or borderless style, set on the button or on a view around it,
+    /// it colors the label. A button with a fill, which is the default and prominent styles and a
+    /// destructive button in them, keeps its label color, since the text colors are not made to
+    /// read on a fill.
     public func foregroundStyle(_ style: ForegroundStyle) -> ModifiedContent<
         Self, ForegroundStyleModifier
     > {
