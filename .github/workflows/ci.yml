@@ -154,9 +154,11 @@ jobs:
           # tests' other publisher.
           scripts/server-extensions.sh server-build/extensions Stamps=stamps:card -- --static-swift-stdlib
           cp "$bin/spar-sign" server-build/
-          # The page's resources, and ServerFixture's own (SwiftPM names each folder
-          # <package>_<target>.resources on Linux): its Assets folder is what /assets/ serves.
-          cp -R "$bin"/Spar_SparNative.* "$bin"/Spar_ServerFixture.* server-build/
+          # The page's resources, and ServerFixture's Assets folder, which /assets/ serves, from
+          # its source folder (SwiftPM names the page's folder <package>_<target>.resources on
+          # Linux).
+          cp -R "$bin"/Spar_SparNative.* server-build/
+          cp -RL Tests/ServerFixture/Assets server-build/Assets
 
       - uses: actions/upload-artifact@v7
         with:

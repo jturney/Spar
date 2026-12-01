@@ -328,23 +328,34 @@ $bundles = Get-ChildItem $bin -Directory | Where-Object { $_.Extension -in '.bun
 foreach ($resources in $bundles) {
     # A directory's BaseName keeps its extension, so the module name is taken from the Name.
     $module = [System.IO.Path]::GetFileNameWithoutExtension($resources.Name)
-    # The product's own bundle holds its Assets folder, which nothing in the executable names.
+    # The product's own bundle, if it still has one, holds its Assets folder, which nothing in the
+    # executable names.
     if ($module.EndsWith("_$Product") -or $text -match "(^|[^A-Za-z0-9_])$([regex]::Escape($module))([^A-Za-z0-9_]|$)") {
         Copy-Item $resources.FullName $app -Recurse
     }
 }
-# An app that declares Assets has them in its resource folder in the build (SwiftPM names it
-# <package>_<Product>.resources here); the package must carry them, or Image("name") draws nothing.
-$built = Get-ChildItem $bin -Directory -Filter "*_$Product.*" | Where-Object { $_.Extension -in '.bundle', '.resources' } |
-    ForEach-Object { Join-Path $_.FullName 'Assets' } | Where-Object { Test-Path $_ }
-if ($built) {
-    $packaged = 0
-    foreach ($assets in Get-ChildItem $app -Directory -Filter "*_$Product.*" | ForEach-Object { Join-Path $_.FullName 'Assets' } | Where-Object { Test-Path $_ }) {
-        $count = (Get-ChildItem $assets -File -Recurse | Measure-Object).Count
-        $packaged += $count
-        Write-Host "package: assets: $count file(s) in $assets"
+# An app's Assets folder is in the product's target's source folder (docs/packaging.md); the
+# package carries it beside the executable, or Image("name") draws nothing. Each file is copied
+# by content, so a link in the folder leaves the package holding no link to this machine. An app
+# that still declares it as a resource has it in its bundle, as before.
+$describe = (swift package describe --type json 2>$null) -join "`n" | ConvertFrom-Json
+$assetsSource = $null
+foreach ($name in ($describe.products | Where-Object { $_.name -eq $Product } | ForEach-Object { $_.targets })) {
+    $target = $describe.targets | Where-Object { $_.name -eq $name } | Select-Object -First 1
+    $candidate = Join-Path (Join-Path $describe.path $target.path) 'Assets'
+    if ($target -and (Test-Path $candidate -PathType Container)) { $assetsSource = $candidate; break }
+}
+if ($assetsSource) {
+    $assetsFolder = Join-Path $app 'Assets'
+    New-Item -ItemType Directory -Force -Path $assetsFolder | Out-Null
+    foreach ($file in Get-ChildItem $assetsSource -File) {
+        # .NET's copy reads through a link, so the copy is the file the link leads to.
+        [System.IO.File]::Copy($file.FullName, (Join-Path $assetsFolder $file.Name), $true)
     }
-    if ($packaged -eq 0) { Fail "$Product declares an Assets folder ($($built -join ', ')) but none was packaged" }
+    $count = (Get-ChildItem $assetsFolder -File | Measure-Object).Count
+    Write-Host "package: assets: $count file(s) from $assetsSource"
+} elseif (Get-ChildItem $app -Directory -Filter "*_$Product.*" | ForEach-Object { Join-Path $_.FullName 'Assets' } | Where-Object { Test-Path $_ }) {
+    Write-Host "package: assets: from the product's resource bundle (deprecated: move Assets out of resources, docs/packaging.md)"
 }
 # Every app has Spar's page and renderer; without them it can't start.
 if (-not (Get-ChildItem $app -Directory -Filter 'Spar_SparNative.*')) {

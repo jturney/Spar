@@ -115,25 +115,24 @@ if $stage; then
     for resources in "$bin"/*.resources "$bin"/*.bundle; do
         [[ -d $resources ]] || continue
         module=$(basename "${resources%.*}")
-        # The product's own bundle holds its Assets folder, which nothing in the executable names.
+        # The product's own bundle, if it still has one, holds its Assets folder, which nothing in
+        # the executable names.
         if [[ $module == *"_$product" ]] ||
             grep -qaE "(^|[^A-Za-z0-9_])$module([^A-Za-z0-9_]|$)" "/app/bin/$product"; then
             cp -R "$resources" /app/bin/
         fi
     done
-    # An app that declares Assets has them in its resource folder in the build (SwiftPM names it
-    # <package>_<product>.resources on Linux); the package must carry them, or Image("name")
-    # draws nothing.
-    for built in "$bin"/*_"$product".resources/Assets "$bin"/*_"$product".bundle/Assets; do
-        [[ -d $built ]] || continue
-        packaged=0
-        for assets in /app/bin/*_"$product".*/Assets; do
-            [[ -d $assets ]] || continue
-            packaged=$(find "$assets" -type f | wc -l | tr -d ' ')
-            echo "package: assets: $packaged file(s) in $assets"
-        done
-        [[ $packaged -gt 0 ]] || fail "$product declares an Assets folder ($built) but none was packaged"
-    done
+    # An app's Assets folder is in the product's target's source folder; the package carries it
+    # beside the executable, or Image("name") draws nothing. Links in it are followed, so the
+    # package holds no link to the build machine. An app that still declares it as a resource has
+    # it in its bundle, as before.
+    assets_source=$(scripts/assets-source.sh "$product")
+    if [[ -n $assets_source ]]; then
+        cp -RL "$assets_source" /app/bin/Assets
+        echo "package: assets: $(find /app/bin/Assets -type f | wc -l | tr -d ' ') file(s) from $assets_source"
+    elif compgen -G "/app/bin/*_$product.*/Assets" >/dev/null; then
+        echo "package: assets: from the product's resource bundle (deprecated: move Assets out of resources, docs/packaging.md)"
+    fi
     if ! compgen -G "/app/bin/Spar_SparNative.*" >/dev/null; then
         echo "package: the build folder, $bin, has no Spar_SparNative bundle; what .build has:" >&2
         find .build -name 'Spar_SparNative*' -maxdepth 6 >&2 || true

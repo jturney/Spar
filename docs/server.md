@@ -71,7 +71,7 @@ The desktop hosts' page and script aren't served.
 
 ### Images
 
-The app's `Assets` folder (`docs/rendering.md`, "App assets"), declared as a resource of the server's executable target, is served at `/assets/<name>`.
+The app's `Assets` folder (`docs/rendering.md`, "App assets"), kept in the server's executable target's source folder and excluded from its resources, is served at `/assets/<name>`.
 The supervisor reads each served image at startup into the same table as the page's files, by `/assets/<name>`, so a request is answered from that table or not at all: a path with `..`, an encoded `/` or `\`, a subfolder, a trailing slash or a name that is not in the table is 404.
 Only plain file names with an image extension whose file, with links followed, stays inside the folder go into the table.
 Each session process reads the images' sizes from the same folder, so `Image("name")` sends `width` and `height` as it does on the desktop.
@@ -209,7 +209,8 @@ The menus and windows are tested against the fixture server by `Renderer/browser
 
 ## Deploying
 
-A server is one executable, with SparNative's resource bundle (and its own, if it declares an `Assets` folder, as `<package>_<Server>.resources` on Linux) beside it, as `swift build -c release --static-swift-stdlib --product <Server>` makes them; with Swift's runtime linked in, it runs on a Linux machine without Swift, and without GTK or WebKitGTK.
+A server is one executable, with SparNative's resource bundle and the app's `Assets` folder beside it; `scripts/package-server.sh <Server>` builds with `swift build -c release --static-swift-stdlib --product <Server>` and makes a folder of the three, with the `Assets` folder copied from the app's source with links followed (`docs/packaging.md`, "Servers"); with Swift's runtime linked in, it runs on a Linux machine without Swift, and without GTK or WebKitGTK.
+The server finds the folder beside its executable, or where `SPAR_ASSETS` names (`docs/rendering.md`, "App assets").
 Run it under a service manager that restarts it, behind a reverse proxy that terminates TLS and passes WebSockets through.
 
 With Caddy, which gets and renews the certificate itself:

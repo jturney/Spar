@@ -17,7 +17,7 @@ scripts/check-app.sh Workspace
 | --- | --- |
 | `Contents/MacOS/<Product>` | The release executable |
 | `Contents/Resources/Spar_SparNative.bundle` | The page, renderer, stylesheet, font and plugin renderers, as SwiftPM builds them; the graph inspector's renderer is left out |
-| `Contents/Resources/Spar_<Product>.bundle` | The app's own resources; its `Assets` folder is what `Image("name")` draws (`docs/rendering.md`), which the script always copies, since nothing in the executable names it |
+| `Contents/Resources/Assets/` | The app's images, which `Image("name")` draws (`docs/rendering.md`), copied from the `Assets` folder in the product's target's source folder (found with `swift package describe`) with links followed, so the app holds no link to the build machine |
 | `Contents/Resources/AppIcon.icns` | The icon: an SF Symbol in white on the accent color, drawn by `scripts/make-icon.swift` |
 | `Contents/Frameworks/` | Frameworks the product links, such as Sparkle, with an rpath to find them |
 | `Contents/PlugIns/<id>.sparextension` | Extension bundles, from `--extension <Product>=<id>:<element>,...` (`docs/extensions.md`) |
@@ -89,7 +89,7 @@ It runs on Windows, with the WebView2 SDK fetched (`scripts/fetch-webview2.ps1`)
 | --- | --- |
 | `<Product>.exe` | The release executable, with the icon and the version embedded |
 | `Spar_SparNative.bundle\` | The page, renderer, stylesheet, font and plugin renderers, as SwiftPM builds them; the graph inspector's renderer is left out |
-| `<package>_<Product>.resources\` | The app's own resources, with its `Assets` folder (`docs/rendering.md`); always copied, since nothing in the executable names it, and the script fails if the build has an `Assets` folder and none was packaged |
+| `Assets\` | The app's images (`docs/rendering.md`), copied file by file from the `Assets` folder in the product's target's source folder (found with `swift package describe`), reading through links, so the folder holds no link to the build machine |
 | `*.dll` | The DLLs the executable imports, and those they import: Swift's runtime and Foundation, from the folders on `PATH` where Swift's installer puts them, and the C++ runtime, from Visual Studio's redistributable files |
 | `WebView2Loader.dll` | WebView2's loader, from the SDK |
 | `extensions.pub`, `Extensions\<id>.sparextension\` | The publisher's key and the extension bundles, from `-Extension <Product>=<id>:<element>,...`; each bundle carries the DLLs its helper imports and is signed with the key (`docs/extensions.md`) |
@@ -152,7 +152,7 @@ Building needs the network, for SwiftPM to fetch the package's dependencies; Fla
 | --- | --- |
 | `/app/bin/<Product>` | The release executable, with Swift's runtime and Foundation linked in (`--static-swift-stdlib`) |
 | `/app/bin/Spar_SparNative.bundle/` | The page, renderer, stylesheet, font and plugin renderers, beside the executable, where SwiftPM's resource accessor looks for them; the graph inspector's renderer is left out |
-| `/app/bin/<package>_<Product>.resources/` | The app's own resources, with its `Assets` folder, beside the executable where the host looks; always copied, and the script fails if the build has an `Assets` folder and none was packaged |
+| `/app/bin/Assets/` | The app's images, beside the executable where the host looks, copied from the `Assets` folder in the product's target's source folder (found with `swift package describe`) with links followed |
 | `/app/bin/extensions.pub`, `/app/lib/<Product>/extensions/<id>.sparextension/` | The publisher's key and the extension bundles, from `--extension <Product>=<id>:<element>,...`, each signed with the key (`docs/extensions.md`) |
 | `/app/share/applications/<app-id>.desktop` | The desktop entry, with `--name` as the name the launcher shows |
 | `/app/share/icons/hicolor/scalable/apps/<app-id>.svg` | The icon |
@@ -201,3 +201,11 @@ It waits for the page to be ready and fails if the app quits, its window lacks t
 `--start-link` opens it on a deep link, `--extension <id>` checks that the extension's helper is running from the app, and `--app-id` names a Flatpak packaged with another identifier.
 
 CI's "Package (Linux)" job installs Flatpak and Flathub's flatpak-builder on Ubuntu, packages Workspace and Atlas, with its Stamps extension, checks both, and keeps their bundles and icons as the `linux-apps` artifact.
+
+## Servers
+
+`scripts/package-server.sh <Server>` makes a folder to copy to the machine that runs a server (`.build/server/<Server>` unless a folder is given): the release executable (on Linux with Swift's runtime linked in), SparNative's resource bundle beside it, and the app's `Assets` folder, copied from the target's source folder with links followed.
+Options after `--` go to `swift build`.
+The server finds the `Assets` folder beside its executable (`docs/rendering.md`, "App assets"), so the folder runs from wherever it is put.
+Like the other scripts it finds the folder with `scripts/assets-source.sh`, which asks `swift package describe` for the product's target path.
+An app that still declares `Assets` as a SwiftPM resource keeps working for one release: its bundle is copied as before, and the script says it is deprecated.

@@ -89,14 +89,36 @@ The name is a plain file name (letters, digits, `.`, `_`, `-`, not starting with
 A name that is not one draws nothing, with no `src`, and is reported; so is a name the app has no file for, though the page still asks for it (and the host reports the 404).
 The size comes from the file's header, as for bytes, read by the host: the native hosts and a server's session processes read it when the image first renders and remember it, and `spar-web` reads it at build time into `assets/assets.json`, which the page script hands to the app.
 An AVIF's size is read from its `ispe` box when that is in the first 64 KiB.
-An app declares the folder as a resource of its executable target:
+An app keeps the folder in its executable target's source folder, excludes it from SwiftPM's resources, and adds one debug-only line to its `App` type:
 
 ```swift
-.executableTarget(name: "MyApp", dependencies: ["SparUI"], resources: [.copy("Assets")])
+// Package.swift
+.executableTarget(name: "MyApp", dependencies: ["SparUI"], exclude: ["Assets"])
+
+// MyApp.swift
+@main
+struct MyApp: App {
+    #if DEBUG
+        static let assetsSource: String? = #filePath
+    #endif
+    var body: some Scene { /* ... */ }
+}
 ```
 
-so SwiftPM builds `<package>_MyApp.bundle/Assets` beside the executable, which every native host and the server find by the executable's name (`AppAssets.discover`), and `spar-web` finds as `Assets` in the executable target's folder.
-The same declaration works on all five targets (macOS, Windows, Linux, the server and the browser), and nothing in the app's code names a path.
+The folder is deliberately not a resource: SwiftPM would generate a resource bundle accessor for the target, which imports Foundation, and in the browser's Wasm build that links Foundation and ICU for a bundle the browser never reads.
+`spar-web` reads the folder from the target's source folder, so the browser needs nothing else.
+The native hosts and the server find the folder, in this order (`AppAssets.discover`):
+
+1. the folder the `SPAR_ASSETS` environment variable names, an override for tests, containers and unusual deployments;
+2. `Assets` in the app's resources folder, then beside the executable, where packaging puts it (`docs/packaging.md`);
+3. `Assets` beside the source file `assetsSource` names, which only a debug build has, so `swift run` shows the working tree and edits to an image show without a rebuild;
+4. the old `<package>_<executable>.bundle` or `.resources` resource bundle, for an app that still declares `resources: [.copy("Assets")]`.
+   This last place is a fallback for one release and is then removed.
+
+A release build has no `assetsSource`, so it carries no path from the machine that built it.
+An app that has no folder where the host looks gets an error in the host's log that names every place it looked.
+`SPAR_ASSETS` is read by the host process, so it grants nothing a person who can launch the app does not already have, and the per-file checks above still apply.
+Nothing else in the app's code names a path, and the same declaration works on all five targets (macOS, Windows, Linux, the server and the browser).
 Assets are the right place for pictures over a few hundred kilobytes: they cost nothing in the session's strings or a server's replay window.
 
 The frame alignment classes are `top-leading`, `top`, `top-trailing`, `leading`, `center`, `trailing`, `bottom-leading`, `bottom` and `bottom-trailing`.

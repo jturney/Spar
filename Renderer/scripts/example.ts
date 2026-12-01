@@ -14,6 +14,7 @@ import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { brotliCompressSync, constants as zlib } from "node:zlib";
 import { repository, swiftCommand, wasmSDK } from "./swift.ts";
+import { resourceAccessors } from "./wasm-resources.ts";
 import { debugSections } from "./wasm-sections.ts";
 
 function fail(message: string): never {
@@ -57,6 +58,22 @@ function build(): void {
   const swift = spawnSync(command, commandArgs, { cwd: repository, stdio: "inherit" });
   if (swift.status !== 0) {
     fail(`swift package spar-web failed for ${product}`);
+  }
+  checkNoResourceBundle();
+}
+
+/**
+ * Fails if SwiftPM generated a resource bundle accessor for the app's own target, which links
+ * Foundation into the Wasm build: an app excludes its `Assets` folder from `resources` instead
+ * (docs/rendering.md, "App assets").
+ */
+function checkNoResourceBundle(): void {
+  const accessors = resourceAccessors(join(repository, ".build", "wasm"), product);
+  if (accessors.length > 0) {
+    fail(
+      `${product} has a resource bundle in its Wasm build (${accessors.join(", ")}); ` +
+        'keep its Assets folder out of `resources` with `exclude: ["Assets"]`',
+    );
   }
 }
 

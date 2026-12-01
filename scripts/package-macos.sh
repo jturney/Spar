@@ -103,19 +103,23 @@ cp "$bin/$product" "$app/Contents/MacOS/$product"
 for bundle in "$bin"/*.bundle; do
     [[ -e $bundle ]] || continue
     name=$(basename "$bundle" .bundle)
-    # The product's own bundle holds its Assets folder, which nothing in the executable names.
+    # The product's own bundle, if it still has one, holds its Assets folder, which nothing in the
+    # executable names.
     if [[ $name == *"_$product" ]] ||
         strings "$bin/$product" | grep -qE "(^|[^A-Za-z0-9_])$name([^A-Za-z0-9_]|$)"; then
         cp -R "$bundle" "$app/Contents/Resources/"
     fi
 done
-# An app's Assets folder is served at app://spar/assets/; say what the app carries.
-assets=$(find "$app/Contents/Resources" -type d -name Assets -path "*_$product.bundle/*" | head -n 1)
-if [[ -n $assets ]]; then
-    echo "package: assets: $(find "$assets" -type f | wc -l | tr -d ' ') file(s) from $(basename "$(dirname "$(dirname "$(dirname "$assets")")")")"
-elif compgen -G "$bin/*_$product.bundle/Assets" >/dev/null ||
-    compgen -G "$bin/*_$product.bundle/Contents/Resources/Assets" >/dev/null; then
-    fail "$product declares an Assets folder but none was packaged"
+# An app's Assets folder is served at app://spar/assets/. It is in the product's target's source
+# folder, not in a resource bundle; links in it are followed, so the app holds no link to this
+# machine. An app that still declares it as a resource has it in its bundle, as before.
+assets_source=$(scripts/assets-source.sh "$product")
+if [[ -n $assets_source ]]; then
+    cp -RL "$assets_source" "$app/Contents/Resources/Assets"
+    echo "package: assets: $(find "$app/Contents/Resources/Assets" -type f | wc -l | tr -d ' ') file(s) from $assets_source"
+elif compgen -G "$app/Contents/Resources/*_$product.bundle/Assets" >/dev/null ||
+    compgen -G "$app/Contents/Resources/*_$product.bundle/Contents/Resources/Assets" >/dev/null; then
+    echo "package: assets: from the product's resource bundle (deprecated: move Assets out of resources, docs/packaging.md)"
 fi
 find "$app/Contents/Resources" -path "*/Web/plugins/devtools.js" -delete
 
