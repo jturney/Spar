@@ -15,6 +15,13 @@
 #                              with the publisher's key; repeat it for each extension.
 #   -ExtensionKeys <folder>    Where the publisher's key pair is, made there if there's none
 #                              (default: .build\extension-keys).
+#   -BuildSystem <default|native>
+#                              Which build system `swift build` uses: SwiftPM's default, or the
+#                              native one (`--build-system native`), for every build here.
+#   -SilenceLimitMinutes <n>   How long a build may print nothing before it is taken as stalled,
+#                              diagnosed, killed and tried once more (default: 8).
+#   -StallTest                 For testing the watchdog: the build is replaced by a command that
+#                              prints a line and hangs, so it should stall twice and fail.
 #
 # Windows has no system Swift runtime, so the folder carries the DLLs its executables import:
 # Swift's runtime and Foundation, and the C++ runtime from Visual Studio's redistributable files.
@@ -29,7 +36,10 @@ param(
     [string]$Publisher,
     [string]$Glyph = 'E71D',
     [string[]]$Extension = @(),
-    [string]$ExtensionKeys
+    [string]$ExtensionKeys,
+    [ValidateSet('default', 'native')][string]$BuildSystem = 'default',
+    [double]$SilenceLimitMinutes = 8,
+    [switch]$StallTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -233,14 +243,221 @@ if (-not (Test-Path $loader)) { Fail "the WebView2 SDK isn't fetched; run script
 # Visual Studio 18's C++ library refuses Swift 6.4.2's clang 21 unless this check is off
 # (docs/toolchain.md); swift-crypto's BoringSSL has C++ files.
 $swiftOptions = @('-c', 'release', '-Xcxx', '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH')
+if ($BuildSystem -eq 'native') { $swiftOptions += @('--build-system', 'native') }
+
+# On a runner, `swift build` sometimes stops printing in its planning phase and never resumes,
+# which takes the step's whole timeout to notice. So the build runs under a watchdog: a build
+# that prints nothing for the silence limit is stalled. Before it is killed, what it was doing is
+# kept in .build\stall-diagnostics\ (every process in its tree, their thread stacks and dumps),
+# and the build is tried once more.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+
+// A child process whose standard output and error are read on other threads into a queue, so the
+// script can show each line as it comes and also tell how long it has been since the last one.
+public sealed class SparBuildProcess {
+    readonly Process process;
+    readonly ConcurrentQueue<string> lines = new ConcurrentQueue<string>();
+
+    SparBuildProcess(Process process) { this.process = process; }
+
+    public static SparBuildProcess Start(string file, string arguments) {
+        var info = new ProcessStartInfo(file, arguments) {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        var process = new Process { StartInfo = info };
+        var result = new SparBuildProcess(process);
+        process.OutputDataReceived += (sender, e) => { if (e.Data != null) result.lines.Enqueue(e.Data); };
+        process.ErrorDataReceived += (sender, e) => { if (e.Data != null) result.lines.Enqueue(e.Data); };
+        process.Start();
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        return result;
+    }
+
+    public int Id { get { return process.Id; } }
+    public bool HasExited { get { return process.HasExited; } }
+    public int ExitCode { get { return process.ExitCode; } }
+    public bool TryRead(out string line) { return lines.TryDequeue(out line); }
+    // A grandchild that outlives the process can hold the pipes open, so this waits only briefly.
+    public void Settle() { process.WaitForExit(5000); }
+}
+'@
+
+$stallDirectory = Join-Path $repository '.build\stall-diagnostics'
+
+# The build's process tree: the processes under $RootId, and Swift Build's service by name, since
+# it can outlive its parent and be reparented.
+function Get-Process-Tree([int]$RootId) {
+    $all = @(Get-CimInstance Win32_Process)
+    $keep = [System.Collections.Generic.HashSet[int]]::new()
+    $null = $keep.Add($RootId)
+    do {
+        $grew = $false
+        foreach ($candidate in $all) {
+            if (-not $keep.Contains([int]$candidate.ProcessId) -and $keep.Contains([int]$candidate.ParentProcessId)) {
+                $null = $keep.Add([int]$candidate.ProcessId)
+                $grew = $true
+            }
+        }
+    } while ($grew)
+    $all | Where-Object { $keep.Contains([int]$_.ProcessId) -or $_.Name -match '^SWBBuildService' }
+}
+
+# The debugger from the Windows SDK, if the runner has one.
+function Find-Cdb {
+    foreach ($root in @(${env:ProgramFiles(x86)}, $env:ProgramFiles) | Where-Object { $_ }) {
+        $candidate = Join-Path $root 'Windows Kits\10\Debuggers\x64\cdb.exe'
+        if (Test-Path $candidate) { return $candidate }
+    }
+    $onPath = Get-Command cdb.exe -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    return $null
+}
+
+# Records the build's processes, their stacks and dumps in a folder of its own, before the
+# build is killed. Nothing here may fail the script: a stall is already the bad case.
+function Save-Stall-Diagnostics([int]$RootId, [string]$Label) {
+    $folder = Join-Path $stallDirectory $Label
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    try {
+        $tree = @(Get-Process-Tree $RootId)
+        $table = @(foreach ($entry in $tree) {
+            $live = Get-Process -Id $entry.ProcessId -ErrorAction SilentlyContinue
+            [pscustomobject]@{
+                Name = $entry.Name; ProcessId = $entry.ProcessId; ParentProcessId = $entry.ParentProcessId
+                ThreadCount = $entry.ThreadCount
+                UserSeconds = [math]::Round($entry.UserModeTime / 1e7, 2)
+                KernelSeconds = [math]::Round($entry.KernelModeTime / 1e7, 2)
+                WorkingSetMB = [math]::Round($entry.WorkingSetSize / 1MB, 1)
+                Started = if ($live) { try { $live.StartTime.ToString('o') } catch { '' } } else { '' }
+                CommandLine = $entry.CommandLine
+            }
+        })
+        $table | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $folder 'processes.json') -Encoding utf8
+        $table | Format-Table Name, ProcessId, ParentProcessId, ThreadCount, UserSeconds, KernelSeconds, WorkingSetMB -AutoSize |
+            Out-String -Width 200 | Set-Content (Join-Path $folder 'processes.txt') -Encoding utf8
+        Write-Host "package: stall: $($tree.Count) process(es) in the build's tree"
+        $table | ForEach-Object { Write-Host "package: stall:   $($_.ProcessId) <- $($_.ParentProcessId) $($_.Name) threads=$($_.ThreadCount) cpu=$($_.UserSeconds + $_.KernelSeconds)s" }
+
+        $cdb = Find-Cdb
+        if ($cdb) {
+            Write-Host "package: stall: cdb is $cdb"
+        } else {
+            Write-Host "package: stall: cdb.exe isn't on this runner; dumping with comsvcs.dll, which gives no stacks here"
+            'cdb.exe not found under the Windows Kits debugger folders or PATH' | Set-Content (Join-Path $folder 'no-cdb.txt')
+        }
+        foreach ($entry in $tree) {
+            $id = [int]$entry.ProcessId
+            if ($id -eq $PID) { continue }
+            $stem = "$($entry.Name -replace '\.exe$', '')-$id"
+            $dump = Join-Path $folder "$stem.dmp"
+            if ($cdb) {
+                # -pv attaches without suspending or changing the process, so a hung one is only read.
+                # The commands are in a script file: Start-Process doesn't quote an argument that
+                # holds spaces, which would split them.
+                $commands = Join-Path $folder "$stem.commands.txt"
+                # A compiler's stacks are kept, but not its dump: there can be many, and they're large.
+                $lines = @('~*k')
+                if ($entry.Name -notmatch '^(swift-frontend|clang|lld|link|cl)') { $lines += ".dump /ma `"$dump`"" }
+                Set-Content $commands -Value ($lines + 'qd') -Encoding ascii
+                $arguments = @('-pv', '-p', $id, '-logo', "`"$(Join-Path $folder "$stem.stacks.txt")`"", '-cf', "`"$commands`"")
+                $debugger = Start-Process -FilePath $cdb -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $folder "$stem.cdb-out.txt")
+                if (-not $debugger.WaitForExit(240000)) {
+                    Write-Host "package: stall: cdb on $id took over 4 minutes; stopped"
+                    Stop-Process -Id $debugger.Id -Force -ErrorAction SilentlyContinue
+                }
+            } else {
+                # The same full dump without the debugger; Windows' own library writes it.
+                Start-Process -FilePath rundll32.exe -ArgumentList "$env:SystemRoot\System32\comsvcs.dll, MiniDump $id `"$dump`" full" -Wait -NoNewWindow -ErrorAction SilentlyContinue
+            }
+            $size = if (Test-Path $dump) { [math]::Round((Get-Item $dump).Length / 1MB, 1) } else { 'none' }
+            Write-Host "package: stall: $stem dump $size MB"
+        }
+        if ($cdb) {
+            # The stacks of the processes that aren't compilers, in the log itself.
+            foreach ($stacks in Get-ChildItem $folder -Filter '*.stacks.txt' | Where-Object { $_.Name -notmatch '^(swift-frontend|clang)' }) {
+                Write-Host "package: stall: ---- $($stacks.Name)"
+                $text = @(Get-Content $stacks.FullName)
+                $first = 0
+                for ($i = 0; $i -lt $text.Count; $i++) { if ($text[$i] -match '^[.# ]\s*0\s+Id:') { $first = $i; break } }
+                $text | Select-Object -Skip $first -First 400 | ForEach-Object { Write-Host "  $_" }
+            }
+        }
+    } catch {
+        Write-Host "package: stall: the diagnostics were cut short: $($_.Exception.Message)"
+    }
+}
+
+# Kills the build and everything under it, Swift Build's service included.
+function Stop-Build-Tree([int]$RootId) {
+    & taskkill.exe /T /F /PID $RootId 2>&1 | Out-Null
+    Get-Process -Name SWBBuildService -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+# Runs `swift build` and shows its lines as they come, timed. Returns the exit code, or $null if
+# the build printed nothing for the silence limit (after saving diagnostics and killing it).
+function Invoke-Watched-Build([string[]]$Arguments, [string]$Label) {
+    $file = (Get-Command swift -ErrorAction Stop).Source
+    if ($StallTest) {
+        # A line, then a child that sleeps and a parent that sleeps, so the tree has to be killed.
+        $self = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        $script = 'Write-Host "stall test: one line, then nothing"; Start-Process -FilePath "' + $self + '" -ArgumentList "-NoProfile","-Command","Start-Sleep 3600" -NoNewWindow; Start-Sleep 3600'
+        $file = $self
+        $Arguments = @('-NoProfile', '-OutputFormat', 'Text', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script)))
+    }
+    $quoted = ($Arguments | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    $build = [SparBuildProcess]::Start($file, $quoted)
+    $lastOutput = [System.Diagnostics.Stopwatch]::StartNew()
+    $line = $null
+    while ($true) {
+        $any = $false
+        while ($build.TryRead([ref]$line)) {
+            $any = $true
+            Write-Host "$([int]$clock.Elapsed.TotalSeconds)s $line"
+        }
+        if ($any) { $lastOutput.Restart() }
+        if ($build.HasExited) {
+            $build.Settle()
+            while ($build.TryRead([ref]$line)) { Write-Host "$([int]$clock.Elapsed.TotalSeconds)s $line" }
+            return $build.ExitCode
+        }
+        if (-not $any) {
+            if ($lastOutput.Elapsed.TotalMinutes -ge $SilenceLimitMinutes) {
+                Write-Host "package: stall: no output for $([int]$lastOutput.Elapsed.TotalSeconds)s (limit $SilenceLimitMinutes minute(s)); keeping diagnostics before killing it"
+                Save-Stall-Diagnostics $build.Id $Label
+                Stop-Build-Tree $build.Id
+                $build.Settle()
+                return $null
+            }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+}
+
 function Swift-Build([string]$Target) {
     # Windows PowerShell turns a native command's standard error into errors, which would stop.
     $ErrorActionPreference = 'Continue'
-    # The build's lines are shown as they come, timed, so a slow build shows where it is.
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    swift build @swiftOptions --product $Target 2>&1 | ForEach-Object { Write-Host "$([int]$clock.Elapsed.TotalSeconds)s $_" }
-    if ($LASTEXITCODE -ne 0) { Fail "swift build --product $Target failed" }
-    Write-Host "package: built $Target in $([int]$clock.Elapsed.TotalSeconds)s"
+    foreach ($attempt in 1, 2) {
+        $code = Invoke-Watched-Build (@('build') + $swiftOptions + @('--product', $Target)) "$Target-attempt$attempt"
+        # A build that failed is a real failure, with its own messages; only a stall is retried.
+        if ($null -ne $code) {
+            if ($code -ne 0) { Fail "swift build --product $Target failed" }
+            Write-Host "package: built $Target in $([int]$clock.Elapsed.TotalSeconds)s"
+            return
+        }
+        if ($attempt -eq 1) {
+            Write-Host "::warning::swift build --product $Target stalled (no output for $SilenceLimitMinutes minute(s)) and was retried; the stacks are in the windows-stall-diagnostics artifact"
+        }
+    }
+    Fail "swift build --product $Target stalled twice with no output for $SilenceLimitMinutes minute(s); the stacks are in $stallDirectory"
 }
 Write-Host "package: building $Product in release"
 Swift-Build $Product

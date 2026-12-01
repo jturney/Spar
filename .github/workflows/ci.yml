@@ -360,6 +360,14 @@ jobs:
             .build/apps/*-icon.png
           if-no-files-found: ignore
 
+      # What the build watchdog kept if a build stalled: process tree, stacks and dumps.
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-stall-diagnostics
+          path: .build/stall-diagnostics/
+          if-no-files-found: ignore
+
   package-linux:
     name: Package (Linux)
     runs-on: ubuntu-24.04

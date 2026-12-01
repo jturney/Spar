@@ -4,6 +4,8 @@ name: Debug
 # package one app on Windows, in a few minutes instead of a full CI run. Started by hand:
 #   gh workflow run debug.yml --ref <branch> -f target=browser-linux -f spec=browser/contextmenus.spec.ts -f project=webkit
 #   gh workflow run debug.yml --ref <branch> -f target=package-windows -f product=Counter
+#   gh workflow run debug.yml --ref <branch> -f target=package-windows -f product=Workspace -f build_system=native
+#   gh workflow run debug.yml --ref <branch> -f target=package-windows -f stall_test=true -f silence_minutes=1
 # Specs that need the example apps or the server don't run here; use CI for those.
 
 on:
@@ -29,6 +31,24 @@ on:
       product:
         description: "package-windows: the app to package and check"
         default: Counter
+      build_system:
+        description: "package-windows: SwiftPM's build system, default or native"
+        type: choice
+        options: [default, native]
+        default: default
+      package_args:
+        description: "package-windows: more package-windows.ps1 options, e.g. -Glyph E774 -Extension 'Stamps=stamps:card'"
+        default: ""
+      check_args:
+        description: "package-windows: more check-app.ps1 options, e.g. -Extension stamps"
+        default: ""
+      stall_test:
+        description: "package-windows: replace the build with a command that hangs, to test the stall watchdog (the run should fail)"
+        type: boolean
+        default: false
+      silence_minutes:
+        description: "package-windows: minutes of build silence before the watchdog acts"
+        default: "8"
 
 permissions:
   contents: read
@@ -100,15 +120,24 @@ jobs:
         timeout-minutes: 40
         env:
           PRODUCT: ${{ inputs.product }}
-        run: ./scripts/package-windows.ps1 $env:PRODUCT
+          BUILD_SYSTEM: ${{ inputs.build_system }}
+          PACKAGE_ARGS: ${{ inputs.package_args }}
+          STALL_TEST: ${{ inputs.stall_test }}
+          SILENCE_MINUTES: ${{ inputs.silence_minutes }}
+        run: |
+          $options = @('-BuildSystem', $env:BUILD_SYSTEM, '-SilenceLimitMinutes', $env:SILENCE_MINUTES)
+          if ($env:STALL_TEST -eq 'true') { $options += '-StallTest' }
+          Invoke-Expression "./scripts/package-windows.ps1 $env:PRODUCT $($options -join ' ') $env:PACKAGE_ARGS"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       # What the build made and what the package holds, links included, whatever the outcome.
       - name: List the build's resource folders and the package
         if: ${{ !cancelled() }}
         env:
           PRODUCT: ${{ inputs.product }}
+          BUILD_SYSTEM: ${{ inputs.build_system }}
         run: |
-          $bin = (swift build -c release -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --show-bin-path).Trim()
+          $bin = (swift build -c release -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --build-system $(if ($env:BUILD_SYSTEM -eq 'native') { 'native' } else { 'swiftbuild' }) --show-bin-path).Trim()
           Write-Host "bin: $bin"
           Get-ChildItem $bin -Directory | Where-Object { $_.Extension -in '.bundle', '.resources' } | ForEach-Object {
               Write-Host "built: $($_.Name) link=$($_.LinkType)"
@@ -123,11 +152,22 @@ jobs:
         timeout-minutes: 5
         env:
           PRODUCT: ${{ inputs.product }}
-        run: ./scripts/check-app.ps1 $env:PRODUCT
+          CHECK_ARGS: ${{ inputs.check_args }}
+        run: |
+          Invoke-Expression "./scripts/check-app.ps1 $env:PRODUCT $env:CHECK_ARGS"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: debug-windows-app
           path: .build/apps/
+          if-no-files-found: ignore
+
+      # What the watchdog kept if a build stalled: process tree, stacks and dumps.
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-stall-diagnostics
+          path: .build/stall-diagnostics/
           if-no-files-found: ignore
