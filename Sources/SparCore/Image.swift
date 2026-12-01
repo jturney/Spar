@@ -1,4 +1,9 @@
-import Foundation
+// Not full Foundation: on Wasm it links FoundationInternationalization and ICU data into every app.
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
 
 /// How an image that is not the shape of its box fills it. See ``Image/scaledToFit()``.
 public enum ContentMode: Sendable, Hashable {
@@ -83,15 +88,47 @@ package enum AssetName {
     package static func isPlain(_ name: String) -> Bool {
         !name.isEmpty && !name.hasPrefix(".")
             && name.unicodeScalars.allSatisfy {
-                CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)
+                isLetterOrDigit($0) || "._-".unicodeScalars.contains($0)
             }
+    }
+
+    /// Whether a scalar is a letter, a mark or a number, in any script.
+    private static func isLetterOrDigit(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+            .nonspacingMark, .spacingMark, .enclosingMark,
+            .decimalNumber, .letterNumber, .otherNumber:
+            true
+        default:
+            false
+        }
     }
 
     /// The URL the page asks for an asset at, relative to the page: `assets/<name>`. The
     /// renderer resolves it against the page's own address, so a history entry cannot change
     /// where it points.
     package static func path(of name: String) -> String {
-        "assets/" + (name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)
+        "assets/" + percentEncoded(name)
+    }
+
+    /// `name` with every byte that is not an unreserved URL character written as `%XX`.
+    private static func percentEncoded(_ name: String) -> String {
+        let digits = Array("0123456789ABCDEF")
+        var result = ""
+        for byte in name.utf8 {
+            let unreserved =
+                (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5A)
+                || (byte >= 0x61 && byte <= 0x7A) || byte == 0x2D || byte == 0x2E
+                || byte == 0x5F || byte == 0x7E
+            if unreserved {
+                result.append(Character(Unicode.Scalar(byte)))
+            } else {
+                result.append("%")
+                result.append(digits[Int(byte >> 4)])
+                result.append(digits[Int(byte & 0xF)])
+            }
+        }
+        return result
     }
 }
 

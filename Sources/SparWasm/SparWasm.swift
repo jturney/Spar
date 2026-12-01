@@ -2,7 +2,7 @@
 // TypeScript renderer through memory shared with the page.
 
 #if os(WASI)
-    import Foundation
+    import FoundationEssentials
     import JavaScriptEventLoop
     import JavaScriptKit
     import SparCore

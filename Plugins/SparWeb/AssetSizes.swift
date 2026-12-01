@@ -173,15 +173,39 @@ enum ImageHeaders {
         return nil
     }
 
+    /// The first place `needle` occurs in `text`, found with the standard library alone: Foundation's
+    /// search is not in the lightweight module a Wasm app links.
+    static func find(_ needle: String, in text: Substring) -> Range<String.Index>? {
+        guard let first = needle.first else { return nil }
+        var from = text.startIndex
+        while let candidate = text[from...].firstIndex(of: first) {
+            if let end = text.index(candidate, offsetBy: needle.count, limitedBy: text.endIndex),
+                text[candidate..<end] == needle
+            {
+                return candidate..<end
+            }
+            from = text.index(after: candidate)
+        }
+        return nil
+    }
+
+    /// `text` without the spaces and tabs around it.
+    static func trimmed(_ text: String) -> String {
+        let blank: (Character) -> Bool = { $0 == " " || $0 == "\t" }
+        let head = text.drop(while: blank)
+        guard let last = head.lastIndex(where: { !blank($0) }) else { return "" }
+        return String(head[...last])
+    }
+
     static func svgSize(_ b: [UInt8]) -> (Int, Int)? {
         let text = String(decoding: b, as: UTF8.self)
-        guard let start = text.range(of: "<svg"),
+        guard let start = find("<svg", in: text[...]),
             let end = text[start.upperBound...].firstIndex(of: ">")
         else { return nil }
         let tag = String(text[start.upperBound..<end])
         func attribute(_ name: String) -> String? {
             var search = tag.startIndex
-            while let found = tag.range(of: name, range: search..<tag.endIndex) {
+            while let found = find(name, in: tag[search...]) {
                 search = found.upperBound
                 // Whole names only: `width` is not the tail of `stroke-width`.
                 if found.lowerBound > tag.startIndex {
@@ -199,7 +223,7 @@ enum ImageHeaders {
             return nil
         }
         func length(_ text: String?) -> Double? {
-            guard var text = text?.trimmingCharacters(in: .whitespaces) else { return nil }
+            guard var text = text.map({ trimmed($0) }) else { return nil }
             if text.hasSuffix("px") { text.removeLast(2) }
             guard let value = Double(text), value.isFinite, value > 0 else { return nil }
             return value

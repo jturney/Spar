@@ -1,4 +1,9 @@
-import Foundation
+// Not full Foundation: on Wasm it links FoundationInternationalization and ICU data into every app.
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
 
 // MARK: Number text
 
@@ -100,7 +105,7 @@ package func plainDecimalText(_ text: String) -> String {
     if let marker = text.firstIndex(where: { $0 == "e" || $0 == "E" }) {
         mantissa = text[..<marker]
         exponent =
-            Int(text[text.index(after: marker)...].replacingOccurrences(of: "+", with: "")) ?? 0
+            Int(String(text[text.index(after: marker)...].filter { $0 != "+" })) ?? 0
     }
     var sign = ""
     if mantissa.hasPrefix("-") {
