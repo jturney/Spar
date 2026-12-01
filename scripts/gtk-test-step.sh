@@ -34,7 +34,7 @@ pid=$!
     {
         echo "== processes"
         ps -eLo pid,ppid,tid,stat,wchan:32,args | grep -v "ps -eLo"
-        for target in $(pgrep -f 'xctest|swiftpm-testing-helper|PackageTests|WebKit(Web|Network|GPU)Process'); do
+        for target in $(pgrep -f 'test-runner|WebKit(Web|Network|GPU)Process'); do
             [ "$target" = "$$" ] && continue
             echo
             echo "== backtrace of $target: $(tr '\0' ' ' < /proc/"$target"/cmdline | cut -c1-200)"
@@ -51,7 +51,7 @@ pid=$!
     pkill -TERM -P "$pid" 2>/dev/null
     kill -TERM "$pid" 2>/dev/null
     sleep 5
-    pkill -KILL -f 'xctest|swiftpm-testing-helper|PackageTests|WebKit(Web|Network|GPU)Process' 2>/dev/null
+    pkill -KILL -f 'test-runner|WebKit(Web|Network|GPU)Process' 2>/dev/null
     kill -KILL "$pid" 2>/dev/null
     : > "$out/.timed-out-$name"
 ) &
