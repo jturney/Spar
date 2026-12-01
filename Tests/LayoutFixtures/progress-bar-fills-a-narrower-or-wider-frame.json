@@ -1,0 +1,11 @@
+{
+  "description": "A ProgressView is exactly the width of a frame that gives it a width, narrower or wider than its natural 200 px.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 300, "height": 26 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 140, "height": 8 },
+    { "element": "spar-progress", "x": 0, "y": 0, "width": 140, "height": 8 },
+    { "element": "spar-frame", "x": 0, "y": 18, "width": 300, "height": 8 },
+    { "element": "spar-progress", "x": 0, "y": 18, "width": 300, "height": 8 }
+  ]
+}

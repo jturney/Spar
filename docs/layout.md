@@ -183,6 +183,13 @@ A `Grid` lines up the cells of its `GridRow`s in columns.
 - The frame places its content with `alignment`, centered by default.
 - Content larger than the frame overflows it equally on both sides around the alignment point, and doesn't change the frame's size.
   It isn't clipped.
+- A control whose ideal width is 200 px (`--spar-field-min-width`) is bounded by a frame that gives it a width or a finite maximum width: a linear `ProgressView`, a `Slider`, a `TextField`, a `SecureField`, a `SearchField`, a `Picker` with too many options to size by, and the input of a `CurrencyField`, `PercentField`, `NumberField` or `DateField`.
+  It is never wider than the frame, so a frame narrower than 200 px gives the control the frame's width and nothing spills into its neighbors.
+  In a frame of 200 px or more it keeps its 200 px, and a control that is flexible fills the frame.
+  A linear `ProgressView` also fills a frame that gives it a width, though it isn't flexible elsewhere.
+  A `Picker` or a forms field is not flexible, so a wider frame leaves it 200 px wide and its alignment places it.
+  Only a frame that holds the control directly bounds it; the layout fixtures `progress-bar-fills-a-narrower-or-wider-frame` and its siblings cover each control.
+- Outside such a frame a control keeps its 200 px as a minimum: a flexible one in a row or column narrower than that is no narrower than its content's narrowest width (see "Stacks"), and a progress bar in a narrow row overflows it (`progress-bar-keeps-its-natural-width-in-a-narrow-row`).
 - A size or minimum that is negative, infinite or NaN, a maximum that is negative or NaN, or a minimum above the maximum, is reported as a warning, and that axis is left unconstrained.
 
 ## SizeReader

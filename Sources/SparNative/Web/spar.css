@@ -491,6 +491,21 @@
   height: var(--spar-border-width);
   justify-self: stretch;
 }
+:is(.spar-sized-h, .spar-capped-h) > :is(.spar-progress-linear, .spar-slider, .spar-textfield, .spar-search),
+:is(.spar-sized-h, .spar-capped-h) > .spar-menu-anchor > .spar-picker-wide,
+:is(.spar-sized-h, .spar-capped-h) > :is(spar-forms-number, spar-forms-date) .spar-field-input {
+  min-width: min(var(--spar-field-min-width), 100%);
+}
+:is(.spar-sized-h, .spar-capped-h) > :is(spar-forms-number, spar-forms-date),
+:is(.spar-sized-h, .spar-capped-h) > :is(spar-forms-number, spar-forms-date) .spar-field-input {
+  max-width: 100%;
+}
+:is(.spar-sized-h, .spar-capped-h) > .spar-slider-row > .spar-slider {
+  min-width: 0;
+}
+.spar-sized-h > .spar-progress-linear {
+  align-self: stretch;
+}
 
 /* css/components.css */
 .spar-root {

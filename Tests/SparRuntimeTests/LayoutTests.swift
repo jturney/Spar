@@ -32,7 +32,7 @@ extension HeadlessNode {
         try host.mount(Text("a").frame(width: 100, height: 40.5, alignment: .bottomTrailing))
         #expect(
             host.markup
-                == #"<div class="spar-frame spar-frame-bottom-trailing" style="height:40.5px;width:100px">"#
+                == #"<div class="spar-frame spar-frame-bottom-trailing spar-sized-h" style="height:40.5px;width:100px">"#
                 + #"<span class="spar-text">a</span></div>"#)
     }
 
@@ -122,7 +122,9 @@ extension HeadlessNode {
                     VStack { Spacer() }; Spacer()
                 }.frame(width: 100)
             })
-        #expect(classes(host, "spar-frame") == ["spar-frame spar-frame-center spar-fill-v"])
+        #expect(
+            classes(host, "spar-frame") == ["spar-frame spar-frame-center spar-sized-h spar-fill-v"]
+        )
         #expect(classes(host, "spar-vstack").first == "spar-vstack spar-align-center spar-fill-v")
     }
 

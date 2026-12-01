@@ -72,7 +72,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | a `SearchField`'s clear button | `button`, holding an `Icon` | `spar-search-clear` | `type="button"`, `aria-label="Clear"` | none: the renderer empties the field, and the stylesheet shows the button only while the field has text |
 | `.padding` | `div`, holding the content | `spar-padding` | `padding-block-start`, `padding-inline-end`, `padding-block-end`, `padding-inline-start` for the chosen edges, as a length or `var(--spar-space-4)` | none |
 | `.foregroundStyle` | none: a class on the content's elements | `spar-foreground-<primary, secondary, positive, negative, accent or destructive>` | none | none |
-| `.frame` | `div`, holding the content | `spar-frame spar-frame-<alignment>`, plus `spar-capped-h` or `spar-capped-v` for a finite maximum | `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height` as given; an infinite maximum sends none | none |
+| `.frame` | `div`, holding the content | `spar-frame spar-frame-<alignment>`, plus `spar-sized-h` for a width, and `spar-capped-h` or `spar-capped-v` for a finite maximum | `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height` as given; an infinite maximum sends none | none |
 
 **Images.** `Image(data:type:label:)`, `Image(decorative:type:)`, `Image("name", label:)` and `Image(decorative: "name")` are the only initializers, so an image always has a label or is declared decorative.
 For bytes, they become a `data:` URL, which every target's content security policy already allows (`img-src app: data:` on the desktop hosts, `img-src 'self' data:` from the server); remote images stay blocked, and nothing about images is a protocol change.

@@ -1,0 +1,10 @@
+{
+  "description": "A linear ProgressView in a frame narrower than its natural width is exactly the frame's width, so it doesn't spill into the next column.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-grid", "x": 0, "y": 0, "width": 208, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 140, "height": 8 },
+    { "element": "spar-progress", "x": 0, "y": 0, "width": 140, "height": 8 },
+    { "element": "spar-frame", "x": 148, "y": 0, "width": 60, "height": 20 }
+  ]
+}

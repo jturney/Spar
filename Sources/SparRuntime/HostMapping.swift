@@ -449,6 +449,7 @@ func layoutRendering(
                 if let size = valid.size {
                     description.styles[axis.property("")] = .string(cssLength(size))
                     blocks.insert(axis.fill)
+                    if axis == .horizontal { description.classes.append("spar-sized-h") }
                 }
                 if let minimum = valid.minimum {
                     description.styles[axis.property("min-")] = .string(cssLength(minimum))

@@ -106,6 +106,19 @@ private struct OptionalField: View {
         #expect(fields(host)[2].attributes[".value"] == .string("2026-11-25"))
     }
 
+    /// The CSS bounds a field's input by a frame's width through the frame's `spar-sized-h` class
+    /// on the field's direct parent; `Renderer/browser/forms-frame.spec.ts` checks the geometry.
+    @Test func aFieldInAFixedWidthFrameIsItsChild() throws {
+        let host = HeadlessHost(plugins: [FormsPlugin.self])
+        try host.mount(
+            CurrencyField("Amount", value: .constant(nil), currency: "USD").frame(width: 140))
+        let field = try #require(fields(host).first)
+        let frames = host.findAll { $0.classes.first == "spar-frame" }
+        let frame = try #require(frames.first)
+        #expect(frame.classes.contains("spar-sized-h"))
+        #expect(frame.children.contains(field.id))
+    }
+
     @Test func aDateFieldTakesTheDateInputsISOText() throws {
         let budget = Budget()
         let host = try mounted(budget)

@@ -46,7 +46,8 @@ struct LayoutCase: CustomTestStringConvertible, Sendable {
     static let measured: Set<String> = [
         "spar-vstack", "spar-hstack", "spar-spacer", "spar-padding", "spar-frame",
         "spar-measured", "spar-scroll", "spar-scroll-content", "spar-zstack", "spar-layers",
-        "spar-layer", "spar-grid",
+        "spar-layer", "spar-grid", "spar-progress", "spar-slider", "spar-textfield",
+        "spar-picker-button", "spar-search",
     ]
 
     var json: String {
@@ -543,7 +544,132 @@ extension LayoutCase {
                 Rect("spar-frame", 83, 18, 10, 10),
                 Rect("spar-frame", 116, 18, 10, 10),
             ]),
+        LayoutCase(
+            name: "progress-bar-takes-the-width-of-its-grid-cell-frame",
+            description:
+                "A linear ProgressView in a frame narrower than its natural width is exactly the frame's width, so it doesn't spill into the next column.",
+            view: {
+                Grid(alignment: .topLeading) {
+                    GridRow {
+                        ProgressView(value: 0.8, total: 1).frame(width: 140)
+                        box(60, 20)
+                    }
+                }
+            },
+            rects: [
+                Rect("spar-grid", 0, 0, 208, 20),
+                Rect("spar-frame", 0, 0, 140, 8),
+                Rect("spar-progress", 0, 0, 140, 8),
+                Rect("spar-frame", 148, 0, 60, 20),
+            ]),
+        LayoutCase(
+            name: "progress-bar-fills-a-narrower-or-wider-frame",
+            description:
+                "A ProgressView is exactly the width of a frame that gives it a width, narrower or wider than its natural 200 px.",
+            view: {
+                VStack(alignment: .leading, spacing: 10) {
+                    ProgressView(value: 0.5, total: 1).frame(width: 140)
+                    ProgressView(value: 0.5, total: 1).frame(width: 300)
+                }
+            },
+            rects: [
+                Rect("spar-vstack", 0, 0, 300, 26),
+                Rect("spar-frame", 0, 0, 140, 8),
+                Rect("spar-progress", 0, 0, 140, 8),
+                Rect("spar-frame", 0, 18, 300, 8),
+                Rect("spar-progress", 0, 18, 300, 8),
+            ]),
+        LayoutCase(
+            name: "slider-fills-a-narrower-or-wider-frame",
+            description:
+                "A Slider is exactly the width of a frame that gives it a width, narrower or wider than its natural 200 px.",
+            view: {
+                VStack(alignment: .leading, spacing: 10) {
+                    Slider("Level", value: .constant(0.5), in: 0...1).frame(width: 140)
+                    Slider("Level", value: .constant(0.5), in: 0...1).frame(width: 300)
+                }
+            },
+            rects: [
+                Rect("spar-vstack", 0, 0, 300, 74),
+                Rect("spar-frame", 0, 0, 140, 32),
+                Rect("spar-slider", 0, 0, 140, 32),
+                Rect("spar-frame", 0, 42, 300, 32),
+                Rect("spar-slider", 0, 42, 300, 32),
+            ]),
+        LayoutCase(
+            name: "text-field-fills-a-narrower-or-wider-frame",
+            description:
+                "A TextField is exactly the width of a frame that gives it a width, narrower or wider than its natural 200 px.",
+            view: {
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("Name", text: .constant("")).frame(width: 140)
+                    TextField("Name", text: .constant("")).frame(width: 300)
+                }
+            },
+            rects: [
+                Rect("spar-vstack", 0, 0, 300, 74),
+                Rect("spar-frame", 0, 0, 140, 32),
+                Rect("spar-textfield", 0, 0, 140, 32),
+                Rect("spar-frame", 0, 42, 300, 32),
+                Rect("spar-textfield", 0, 42, 300, 32),
+            ]),
+        LayoutCase(
+            name: "search-field-fills-a-narrower-or-wider-frame",
+            description:
+                "A SearchField is exactly the width of a frame that gives it a width, narrower or wider than its natural 200 px.",
+            view: {
+                VStack(alignment: .leading, spacing: 10) {
+                    SearchField("Find", text: .constant("")).frame(width: 140)
+                    SearchField("Find", text: .constant("")).frame(width: 300)
+                }
+            },
+            rects: [
+                Rect("spar-vstack", 0, 0, 300, 74),
+                Rect("spar-frame", 0, 0, 140, 32),
+                Rect("spar-search", 0, 0, 140, 32),
+                Rect("spar-textfield", 0, 0, 140, 32),
+                Rect("spar-frame", 0, 42, 300, 32),
+                Rect("spar-search", 0, 42, 300, 32),
+                Rect("spar-textfield", 0, 42, 300, 32),
+            ]),
+        LayoutCase(
+            name: "wide-picker-fits-a-narrower-frame",
+            description:
+                "A Picker too long to size by its options is 200 px wide; a frame narrower than that gives it the frame's width, and a wider one leaves it its own width, since a picker is not flexible.",
+            view: {
+                VStack(alignment: .leading, spacing: 10) {
+                    wideLayoutPicker().frame(width: 140)
+                    wideLayoutPicker().frame(width: 300)
+                }
+            },
+            rects: [
+                Rect("spar-vstack", 0, 0, 300, 74),
+                Rect("spar-frame", 0, 0, 140, 32),
+                Rect("spar-picker-button", 0, 0, 140, 32),
+                Rect("spar-frame", 0, 42, 300, 32),
+                Rect("spar-picker-button", 50, 42, 200, 32),
+            ]),
+        LayoutCase(
+            name: "progress-bar-keeps-its-natural-width-in-a-narrow-row",
+            description:
+                "With no frame of its own, a progress bar in a row narrower than 200 px keeps its 200 px and overflows the row.",
+            view: {
+                HStack { ProgressView(value: 0.5, total: 1) }.frame(width: 150)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 150, 8),
+                Rect("spar-hstack", -25, 0, 200, 8),
+                Rect("spar-progress", -25, 0, 200, 8),
+            ]),
     ]
+}
+
+/// A picker with more options than are sized by, so it is the token's width.
+@MainActor
+private func wideLayoutPicker() -> some View {
+    Picker("Number", selection: .constant(1), options: Array(1...60)) {
+        PickerOption("\($0)")
+    }
 }
 
 /// Checks the layout fixtures in `Tests/LayoutFixtures/` against the runtime. The browser tests
