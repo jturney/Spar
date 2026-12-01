@@ -436,7 +436,7 @@
    minimum: they are never wider than the frame, and keep the minimum when the frame has room
    for it. A frame's percentage resolves against the frame's own width, which is definite.
    A forms field's input is the one with the width. */
-:is(.spar-sized-h, .spar-capped-h) > :is(.spar-progress-linear, .spar-slider, .spar-textfield, .spar-search),
+:is(.spar-sized-h, .spar-capped-h) > :is(.spar-slider, .spar-textfield, .spar-search),
 :is(.spar-sized-h, .spar-capped-h) > .spar-menu-anchor > .spar-picker-wide,
 :is(.spar-sized-h, .spar-capped-h) > :is(spar-forms-number, spar-forms-date) .spar-field-input {
   min-width: min(var(--spar-field-min-width), 100%);
@@ -449,9 +449,4 @@
 
 :is(.spar-sized-h, .spar-capped-h) > .spar-slider-row > .spar-slider {
   min-width: 0;
-}
-
-/* A linear progress bar takes the width a frame gives it. */
-.spar-sized-h > .spar-progress-linear {
-  align-self: stretch;
 }

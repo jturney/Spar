@@ -1,0 +1,9 @@
+{
+  "description": "A linear ProgressView is flexible and has no minimum width, so in a row narrower than 200 px it takes the row's width rather than spilling.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 150, "height": 8 },
+    { "element": "spar-hstack", "x": 0, "y": 0, "width": 150, "height": 8 },
+    { "element": "spar-progress", "x": 0, "y": 0, "width": 150, "height": 8 }
+  ]
+}

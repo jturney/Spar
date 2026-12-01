@@ -1,9 +1,0 @@
-{
-  "description": "With no frame of its own, a progress bar in a row narrower than 200 px keeps its 200 px and overflows the row.",
-  "container": { "width": 400, "height": 300 },
-  "rects": [
-    { "element": "spar-frame", "x": 0, "y": 0, "width": 150, "height": 8 },
-    { "element": "spar-hstack", "x": -25, "y": 0, "width": 200, "height": 8 },
-    { "element": "spar-progress", "x": -25, "y": 0, "width": 200, "height": 8 }
-  ]
-}

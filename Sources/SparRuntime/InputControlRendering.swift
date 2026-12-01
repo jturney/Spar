@@ -161,7 +161,7 @@ func progressRendering(
     return ElementRendering(
         description: ElementDescription(
             kind: "div", classes: classes + extraClasses, attributes: attributes, styles: styles),
-        content: content, layout: .fixed([]), warnings: warnings)
+        content: content, layout: .fixed(isCircular ? [] : .horizontal), warnings: warnings)
 }
 
 @MainActor

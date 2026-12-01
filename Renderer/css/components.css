@@ -890,7 +890,6 @@
 .spar-progress-linear {
   flex-direction: column;
   gap: var(--spar-space-1);
-  min-width: var(--spar-field-min-width);
 }
 
 .spar-progress-track {

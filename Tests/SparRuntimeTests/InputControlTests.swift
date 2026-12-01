@@ -254,7 +254,7 @@ import Testing
         let host = HeadlessHost()
         try host.mount(ProgressView("Upload", value: 40, total: 100))
         let bar = try #require(host.find(role: "progressbar"))
-        #expect(bar.classes == ["spar-progress", "spar-progress-linear"])
+        #expect(bar.classes == ["spar-progress", "spar-progress-linear", "spar-fill-h"])
         #expect(attribute(bar, "aria-label") == "Upload")
         #expect(attribute(bar, "aria-valuemin") == "0")
         #expect(attribute(bar, "aria-valuemax") == "100")

@@ -650,16 +650,33 @@ extension LayoutCase {
                 Rect("spar-picker-button", 50, 42, 200, 32),
             ]),
         LayoutCase(
-            name: "progress-bar-keeps-its-natural-width-in-a-narrow-row",
+            name: "progress-bar-fits-a-narrow-row",
             description:
-                "With no frame of its own, a progress bar in a row narrower than 200 px keeps its 200 px and overflows the row.",
+                "A linear ProgressView is flexible and has no minimum width, so in a row narrower than 200 px it takes the row's width rather than spilling.",
             view: {
                 HStack { ProgressView(value: 0.5, total: 1) }.frame(width: 150)
             },
             rects: [
                 Rect("spar-frame", 0, 0, 150, 8),
-                Rect("spar-hstack", -25, 0, 200, 8),
-                Rect("spar-progress", -25, 0, 200, 8),
+                Rect("spar-hstack", 0, 0, 150, 8),
+                Rect("spar-progress", 0, 0, 150, 8),
+            ]),
+        LayoutCase(
+            name: "progress-bars-share-a-row-beside-fixed-content",
+            description:
+                "Two linear ProgressViews beside a fixed box share the width the box and spacing leave equally, as any flexible children do.",
+            view: {
+                HStack(spacing: 8) {
+                    box(60, 20)
+                    ProgressView(value: 0.2, total: 1)
+                    ProgressView(value: 0.8, total: 1)
+                }
+            },
+            rects: [
+                Rect("spar-hstack", 0, 0, 400, 20),
+                Rect("spar-frame", 0, 0, 60, 20),
+                Rect("spar-progress", 68, 6, 162, 8),
+                Rect("spar-progress", 238, 6, 162, 8),
             ]),
     ]
 }
