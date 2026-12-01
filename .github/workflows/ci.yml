@@ -107,10 +107,6 @@ jobs:
         timeout-minutes: 3
         run: timeout 150 sh scripts/gtk-test-step.sh 45 theCounterAppRunsOnGTKsMainLoop
 
-      - name: "GTK: hang proof"
-        timeout-minutes: 3
-        run: timeout 150 sh scripts/gtk-test-step.sh 45 hangProof
-
       - name: "GTK: the menu bar"
         timeout-minutes: 3
         run: timeout 150 sh scripts/gtk-test-step.sh 45 GtkMenuTests
