@@ -7,16 +7,23 @@
 
     /// The images an app ships in its `Assets` folder.
     ///
-    /// An app declares the folder as a resource of its executable target,
-    /// `resources: [.copy("Assets")]`, and SwiftPM builds it into `<package>_<target>.bundle`
-    /// beside the executable (`<package>_<target>.resources` on Linux and Windows, where the
-    /// folder holds `Assets` directly). ``discover(executable:searching:)`` finds that bundle by the
-    /// executable's name, so packaging only has to carry the bundle, as it does the page's.
+    /// An app keeps the folder in its executable target's source folder and excludes it from
+    /// SwiftPM's resources, `exclude: ["Assets"]`, so no resource bundle (and no Foundation, in
+    /// the browser's Wasm build) comes with it. Packaging copies the folder beside the
+    /// executable, or into a macOS app's `Contents/Resources`, and
+    /// ``discover(executable:searching:environment:source:)`` finds it there.
     ///
     /// Every lookup is by a plain file name with an image extension, and the file it names must
     /// resolve, after following symbolic links, to a regular file inside the folder: a name
     /// cannot reach another directory, and a link in the folder cannot reach a file outside it.
     package struct AppAssets: Sendable {
+        /// The environment variable that names the folder, ahead of every other place.
+        package static let folderVariable = "SPAR_ASSETS"
+
+        /// The source file of the app's type, as `App.assetsSource` gave it, in a debug build. The
+        /// folder beside it is the last place a development run looks.
+        nonisolated(unsafe) package static var appSourceFile: String?
+
         /// The folder, with its own symbolic links resolved.
         package let folder: URL
 
@@ -30,22 +37,71 @@
             self.folder = resolved
         }
 
-        /// The folder of the executable target that built `executable`, or `nil` if the app has
-        /// none.
+        /// The directories packaging puts `Assets` in: the app's resources folder and the
+        /// executable's own.
+        private static func packagedDirectories(executable: URL?) -> [URL] {
+            [Bundle.main.resourceURL, executable?.deletingLastPathComponent()].compactMap { $0 }
+        }
+
+        /// The app's folder, or `nil` if the app has none.
         ///
-        /// It looks in each of `directories` (by default the app's resources folder and the
-        /// executable's own) for a resource bundle or folder named `<package>_<executable>`, with
-        /// a `.bundle` or `.resources` extension, and in it for `Assets`.
+        /// It looks, in order, at
+        /// 1. the folder `SPAR_ASSETS` names in `environment`;
+        /// 2. `Assets` in each of `directories` (by default the app's resources folder and the
+        ///    executable's own), where packaging puts it;
+        /// 3. `Assets` beside the app's source file `source`, which only a debug build has, so a
+        ///    development run shows the working tree;
+        /// 4. the resource bundle of the executable's target, `<package>_<executable>.bundle` or
+        ///    `.resources`, which SwiftPM builds for an app that still declares `Assets` as a
+        ///    resource. This last place is a fallback for one release, to be removed.
         package static func discover(
-            executable: URL? = Bundle.main.executableURL, searching directories: [URL]? = nil
+            executable: URL? = Bundle.main.executableURL, searching directories: [URL]? = nil,
+            environment: [String: String] = ProcessInfo.processInfo.environment,
+            source: String? = AppAssets.appSourceFile
         ) -> AppAssets? {
+            if let path = environment[folderVariable], !path.isEmpty,
+                let assets = AppAssets(folder: URL(fileURLWithPath: path))
+            {
+                return assets
+            }
+            let directories = directories ?? packagedDirectories(executable: executable)
+            for directory in directories {
+                if let assets = AppAssets(folder: directory.appendingPathComponent("Assets")) {
+                    return assets
+                }
+            }
+            if let folder = sourceFolder(of: source), let assets = AppAssets(folder: folder) {
+                return assets
+            }
+            return legacy(executable: executable, searching: directories)
+        }
+
+        /// The `Assets` folder beside an app's source file.
+        private static func sourceFolder(of source: String?) -> URL? {
+            guard let source, !source.isEmpty else { return nil }
+            return URL(fileURLWithPath: source).deletingLastPathComponent()
+                .appendingPathComponent("Assets")
+        }
+
+        /// The places ``discover(executable:searching:environment:source:)`` looks, in order, for
+        /// a message that says why an app has no images.
+        package static func searchedPlaces(
+            executable: URL? = Bundle.main.executableURL, searching directories: [URL]? = nil,
+            source: String? = AppAssets.appSourceFile
+        ) -> [String] {
+            var places = ["$\(folderVariable)"]
+            places +=
+                (directories ?? packagedDirectories(executable: executable))
+                .map { $0.appendingPathComponent("Assets").path }
+            places.append(sourceFolder(of: source)?.path ?? "the app's `assetsSource` (not set)")
+            return places
+        }
+
+        /// To be removed after one release: the resource bundle of an app whose `Assets` is still
+        /// a SwiftPM resource, found by the executable's name in each of `directories`.
+        private static func legacy(executable: URL?, searching directories: [URL]) -> AppAssets? {
             guard let executable else { return nil }
             let product = executable.deletingPathExtension().lastPathComponent
-            let directories =
-                directories
-                ?? [Bundle.main.resourceURL, executable.deletingLastPathComponent()].compactMap {
-                    $0
-                }
             for directory in directories {
                 let entries =
                     (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
@@ -62,7 +118,7 @@
             return nil
         }
 
-        /// The `Assets` folder of a resource bundle, in whichever layout the platform's SwiftPM
+        /// To be removed with the fallback: the `Assets` folder of a resource bundle, in whichever layout the platform's SwiftPM
         /// builds: `Assets` directly inside a plain folder (`<package>_<target>.resources` on Linux
         /// and Windows, and a flat `.bundle`), or inside the Apple bundle's `Contents/Resources`.
         package static func assets(inBundle bundle: URL) -> AppAssets? {

@@ -21,6 +21,10 @@ struct Counter: View {
 
 @main
 struct CounterApp: App {
+    #if DEBUG
+        static let assetsSource: String? = #filePath
+    #endif
+
     var body: some Scene {
         WindowGroup("Counter") { Counter() }
     }

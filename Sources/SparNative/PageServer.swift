@@ -453,6 +453,12 @@
         private func answerAsset(_ name: String, to request: any SchemeRequest) {
             guard let type = AppAssets.mediaType(of: name), let body = appAssets?.contents(of: name)
             else {
+                if appAssets == nil {
+                    report(
+                        .error,
+                        "the app has no Assets folder; it looked in "
+                            + AppAssets.searchedPlaces().joined(separator: ", "))
+                }
                 report(
                     .error,
                     "the page asked for the image \(name), which the app's Assets don't have")

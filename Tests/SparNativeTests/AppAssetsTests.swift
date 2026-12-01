@@ -148,6 +148,122 @@
             #expect(lookup("missing.png") == nil)
         }
 
+        // MARK: Where the folder is looked for
+
+        /// A folder of one image under `root`, named `place`, and the path of that folder.
+        private func folder(_ place: String, image: String, in tree: Tree) throws -> URL {
+            let folder = tree.root.appendingPathComponent(place)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try tree.write(image, "x", in: folder)
+            return folder
+        }
+
+        @Test func theVariableNamesTheFolderAheadOfEveryOtherPlace() throws {
+            let tree = try Tree()
+            defer { tree.remove() }
+            let beside = tree.root.appendingPathComponent("bin")
+            _ = try folder("bin/Assets", image: "packaged.png", in: tree)
+            _ = try folder("src/Assets", image: "source.png", in: tree)
+            let override = try folder("elsewhere", image: "override.png", in: tree)
+            let found = AppAssets.discover(
+                executable: beside.appendingPathComponent("Tool"), searching: [beside],
+                environment: [AppAssets.folderVariable: override.path],
+                source: tree.root.appendingPathComponent("src/main.swift").path)
+            #expect(found?.names == ["override.png"])
+        }
+
+        @Test func aVariableThatNamesNoFolderIsPassedOver() throws {
+            let tree = try Tree()
+            defer { tree.remove() }
+            let beside = tree.root.appendingPathComponent("bin")
+            _ = try folder("bin/Assets", image: "packaged.png", in: tree)
+            for value in ["", tree.root.appendingPathComponent("missing").path] {
+                let found = AppAssets.discover(
+                    executable: beside.appendingPathComponent("Tool"), searching: [beside],
+                    environment: [AppAssets.folderVariable: value], source: nil)
+                #expect(found?.names == ["packaged.png"])
+            }
+        }
+
+        @Test func aPackagedFolderBeatsTheSourceFolder() throws {
+            let tree = try Tree()
+            defer { tree.remove() }
+            let beside = tree.root.appendingPathComponent("bin")
+            let resources = tree.root.appendingPathComponent("Resources")
+            _ = try folder("bin/Assets", image: "beside.png", in: tree)
+            _ = try folder("Resources/Assets", image: "resources.png", in: tree)
+            _ = try folder("src/Assets", image: "source.png", in: tree)
+            let source = tree.root.appendingPathComponent("src/main.swift").path
+            // Directories are tried in the order given: the resources folder, then the
+            // executable's own.
+            #expect(
+                AppAssets.discover(
+                    executable: beside.appendingPathComponent("Tool"),
+                    searching: [resources, beside], environment: [:], source: source)?.names
+                    == ["resources.png"])
+            #expect(
+                AppAssets.discover(
+                    executable: beside.appendingPathComponent("Tool"), searching: [beside],
+                    environment: [:], source: source)?.names == ["beside.png"])
+        }
+
+        @Test func theSourceFolderIsTheLastPlaceButTheOldBundle() throws {
+            let tree = try Tree()
+            defer { tree.remove() }
+            let beside = tree.root.appendingPathComponent("bin")
+            try FileManager.default.createDirectory(
+                at: beside, withIntermediateDirectories: true)
+            _ = try folder("src/Assets", image: "source.png", in: tree)
+            _ = try folder("bin/Spar_Tool.resources/Assets", image: "bundle.png", in: tree)
+            let source = tree.root.appendingPathComponent("src/main.swift").path
+            let executable = beside.appendingPathComponent("Tool")
+            #expect(
+                AppAssets.discover(
+                    executable: executable, searching: [beside], environment: [:],
+                    source: source)?.names == ["source.png"])
+            // Without a source, the resource bundle SwiftPM built is still found.
+            #expect(
+                AppAssets.discover(
+                    executable: executable, searching: [beside], environment: [:], source: nil)?
+                    .names == ["bundle.png"])
+            // A source file with no Assets beside it finds nothing there.
+            #expect(
+                AppAssets.discover(
+                    executable: beside.appendingPathComponent("Other"), searching: [beside],
+                    environment: [:],
+                    source: tree.root.appendingPathComponent("bin/main.swift").path) == nil)
+        }
+
+        @Test func theSearchedPlacesAreNamedInOrder() {
+            let places = AppAssets.searchedPlaces(
+                executable: URL(fileURLWithPath: "/app/bin/Tool"),
+                searching: [URL(fileURLWithPath: "/app/res"), URL(fileURLWithPath: "/app/bin")],
+                source: "/src/Tool/main.swift")
+            #expect(
+                places == [
+                    "$SPAR_ASSETS", "/app/res/Assets", "/app/bin/Assets", "/src/Tool/Assets",
+                ])
+            #expect(
+                AppAssets.searchedPlaces(searching: [], source: nil).last
+                    == "the app's `assetsSource` (not set)")
+        }
+
+        @Test func aLinkInTheSourceFolderStillCannotLeaveIt() throws {
+            let tree = try Tree()
+            defer { tree.remove() }
+            _ = try folder("src/Assets", image: "inside.png", in: tree)
+            try tree.write("secret.png", "secret", in: tree.root)
+            try FileManager.default.createSymbolicLink(
+                at: tree.root.appendingPathComponent("src/Assets/escape.png"),
+                withDestinationURL: tree.root.appendingPathComponent("secret.png"))
+            let found = AppAssets.discover(
+                executable: nil, searching: [], environment: [:],
+                source: tree.root.appendingPathComponent("src/main.swift").path)
+            #expect(found?.names == ["inside.png"])
+            #expect(found?.file(named: "escape.png") == nil)
+        }
+
+        // The old layout, kept as a fallback for one release.
         @Test func theFolderIsFoundByTheExecutablesName() throws {
             let tree = try Tree()
             defer { tree.remove() }
@@ -222,12 +338,20 @@
             // With no directories given, it looks beside the executable.
             let tree = try Tree()
             defer { tree.remove() }
-            let folder = tree.root.appendingPathComponent("Spar_Tool.resources/Assets")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try tree.write("mark.png", "x", in: folder)
+            try tree.write("mark.png", "x")
             #expect(
-                AppAssets.discover(executable: tree.root.appendingPathComponent("Tool"))?.names
-                    == ["mark.png"])
+                AppAssets.discover(
+                    executable: tree.root.appendingPathComponent("Tool"), environment: [:],
+                    source: nil)?.names == ["mark.png"])
+            // The old resource bundle is found there too, when there is no `Assets` folder.
+            let bundled = tree.root.appendingPathComponent("bundled")
+            let folder = bundled.appendingPathComponent("Spar_Tool.resources/Assets")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try tree.write("old.png", "x", in: folder)
+            #expect(
+                AppAssets.discover(
+                    executable: bundled.appendingPathComponent("Tool"), environment: [:],
+                    source: nil)?.names == ["old.png"])
         }
 
         // MARK: Through the page server

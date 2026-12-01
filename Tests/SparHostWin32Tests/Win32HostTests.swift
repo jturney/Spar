@@ -164,8 +164,9 @@
             #expect(process.isRunning, "the app quit: \(text())")
             #expect(!text().contains("[Spar] error"), "\(text())")
 
-            // Counter's two pictures come from the Assets folder in its resource bundle beside
-            // the executable: both are asked for at the app's own path, and neither is missing.
+            // Counter's two pictures come from its Assets folder, which its debug build finds
+            // from its source file: both are asked for at the app's own path, and neither is
+            // missing.
             let pictures = [
                 "request app://spar/assets/counter-mark.png",
                 "request app://spar/assets/counter-divider.svg",

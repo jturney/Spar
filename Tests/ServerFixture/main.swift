@@ -144,6 +144,10 @@ struct FixtureView: View {
 }
 
 struct FixtureApp: App {
+    #if DEBUG
+        static let assetsSource: String? = #filePath
+    #endif
+
     var body: some Scene {
         WindowGroup("Fixture") { FixtureView() }
             .commands { FixtureCommands() }

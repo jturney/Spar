@@ -28,10 +28,13 @@ extension App {
             guard let root = browserRoot() else { return }
             WasmHost.run(plugins: Self.plugins, withRuntime: root)
         #elseif os(macOS)
+            registerAssetsSource()
             DesktopApplication.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #elseif os(Linux)
+            registerAssetsSource()
             GtkApplicationHost.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #elseif os(Windows)
+            registerAssetsSource()
             Win32ApplicationHost.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #else
             print(

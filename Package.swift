@@ -93,7 +93,7 @@ import PackageDescription
         // A small app whose server's authentication and limits the server tests set.
         .executableTarget(
             name: "ServerFixture", dependencies: ["SparServer", "SparApp"],
-            path: "Tests/ServerFixture", resources: [.copy("Assets")]),
+            path: "Tests/ServerFixture", exclude: ["Assets"]),
         // Atlas with its Swift on a server, and its Stamps extension's helper there too.
         .executableTarget(
             name: "AtlasServer", dependencies: ["SparServer", "AtlasCore"],
@@ -251,10 +251,11 @@ let package = Package(
             exclude: ["Page"]),
 
         // Examples.
-        // Its Assets folder is the app's images, which `Image("name")` draws (docs/desktop.md).
+        // Its Assets folder is the app's images, which `Image("name")` draws; it is excluded from
+        // SwiftPM's resources, so the Wasm build links no resource bundle (docs/desktop.md).
         .executableTarget(
             name: "Counter", dependencies: ["SparUI"], path: "Examples/Counter",
-            resources: [.copy("Assets")]),
+            exclude: ["Assets"]),
         .executableTarget(
             name: "FormDemo", dependencies: ["SparUI", "SparForms"], path: "Examples/FormDemo"),
         // Atlas's app is a library, so the browser and desktop app and the server share it.

@@ -145,6 +145,7 @@
         public static func run<Application: App>(
             _ app: Application.Type, configuration: Configuration = Configuration()
         ) -> Never {
+            Application.registerAssetsSource()
             if let session = ProcessInfo.processInfo.environment[sessionVariable] {
                 SessionProcess.run(
                     app, session: session, extensions: configuration.extensions,

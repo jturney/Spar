@@ -44,11 +44,36 @@ public protocol App {
     /// The plugin modules the app uses, such as charts; each must be registered for its elements
     /// to show. None by default.
     static var plugins: [any FrameworkPlugin.Type] { get }
+
+    /// The path of the source file the app's type is in, so a development run finds the app's
+    /// `Assets` folder beside it and shows the working tree. `nil` by default.
+    ///
+    /// An app with images adds one debug-only line to its type, and excludes the folder from
+    /// SwiftPM's resources in its manifest (`exclude: ["Assets"]`):
+    ///
+    /// ```swift
+    /// @main
+    /// struct CounterApp: App {
+    ///     #if DEBUG
+    ///         static let assetsSource: String? = #filePath
+    ///     #endif
+    ///     var body: some Scene { WindowGroup("Counter") { Counter() } }
+    /// }
+    /// ```
+    ///
+    /// A release build has no such line, so it carries no path from the machine that built it;
+    /// packaging copies the folder next to the executable instead. The `SPAR_ASSETS` environment
+    /// variable, naming a folder, overrides every other place.
+    static var assetsSource: String? { get }
 }
 
 extension App {
     /// No plugins.
     public static var plugins: [any FrameworkPlugin.Type] { [] }
+
+    /// No source file: the app's `Assets` folder is found only where packaging puts it, or by
+    /// `SPAR_ASSETS`.
+    public static var assetsSource: String? { nil }
 
     /// The type's name without a trailing "App": `CounterApp` is "Counter".
     package static var appName: String {
@@ -95,6 +120,18 @@ package func withPageFiles(_ content: any View, _ files: PageFiles) -> any View 
     }
     return wrap(content)
 }
+
+#if !os(WASI)
+    extension App {
+        /// Tells the native hosts where the app's source is, in a debug build, so they can find
+        /// its `Assets` folder (``assetsSource``). Release builds ignore it.
+        @MainActor package static func registerAssetsSource() {
+            #if DEBUG
+                AppAssets.appSourceFile = assetsSource
+            #endif
+        }
+    }
+#endif
 
 /// An app's name and scenes, for a server's session, which shows them in a browser tab or in a
 /// desktop app's windows.
