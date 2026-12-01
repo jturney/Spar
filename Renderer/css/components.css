@@ -1370,6 +1370,12 @@ spar-forms-date {
   line-height: var(--spar-line-height-caption);
 }
 
+/* A field with its label hidden keeps no line for a message while it has none, and so no gap
+   above it: in a table the row is the input. A message that appears takes its line then. */
+.spar-labels-hidden .spar-field-message:empty {
+  display: none;
+}
+
 /* A toggle's title is its own text, so it is shrunk out of sight rather than clipped: the text
    stays in the button, which is still named by it, and the switch is a fixed size. */
 .spar-labels-hidden .spar-toggle,

@@ -113,7 +113,8 @@ extension View {
     /// ```
     ///
     /// The label is not drawn and takes no room, so a row of a table is as tall as the control
-    /// alone. It stays the control's name, so a screen reader still announces "Groceries" for the
+    /// alone. A `SparForms` field also keeps no line for its message while it has none; a
+    /// message that appears takes its line, and the field grows to show it. It stays the control's name, so a screen reader still announces "Groceries" for the
     /// field. The labels it hides are the ones a control draws: those of a `Toggle` and a
     /// `Stepper`, and of the fields in `SparForms`. A `TextField`, `SecureField`, `SearchField`
     /// or `TextEditor` draws only its prompt, which stays, and a `Picker` and a `Slider` draw

@@ -1577,6 +1577,9 @@ spar-forms-date {
   font-weight: var(--spar-font-weight-medium);
   line-height: var(--spar-line-height-caption);
 }
+.spar-labels-hidden .spar-field-message:empty {
+  display: none;
+}
 .spar-labels-hidden .spar-toggle,
 .spar-toggle.spar-labels-hidden {
   gap: 0;

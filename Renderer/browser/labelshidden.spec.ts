@@ -113,17 +113,18 @@ for (const [shown, hidden] of [
   test(`${hidden}: the label takes no room and is still the field's name`, async ({ page }) => {
     const visible = field(page, shown);
     const gone = field(page, hidden);
-    // The field is its input and its message line, one gap apart, and nothing of the label; the
-    // labeled one is taller by exactly the label and its gap.
+    // With no message the field is its input alone; the labeled one is its label, its input and
+    // its reserved message line, one gap apart.
     const input = await size(gone.input);
     const gap = await gone.host.evaluate((element) => parseFloat(getComputedStyle(element).rowGap));
-    const message = await size(gone.host.locator(".spar-field-message"));
+    const reserved = await size(visible.host.locator(".spar-field-message"));
     expect(gap).toBeGreaterThan(0);
-    expect((await size(gone.host)).height).toBe(input.height + gap + message.height);
+    expect(reserved.height).toBeGreaterThan(8);
+    expect((await size(gone.host)).height).toBe(input.height);
     expect((await size(visible.input)).height).toBe(input.height);
     const drawn = await size(visible.label);
     expect(drawn.height).toBeGreaterThan(8);
-    expect((await size(visible.host)).height).toBe((await size(gone.host)).height + drawn.height + gap);
+    expect((await size(visible.host)).height).toBe(drawn.height + input.height + reserved.height + 2 * gap);
     // The label is clipped to a point, so nothing of it is drawn.
     const label = await size(gone.label);
     expect(label.width).toBeLessThanOrEqual(1);
@@ -196,8 +197,7 @@ test("controls that draw no label keep their names, and their size", async ({ pa
 
 test("on a container, it reaches the controls inside", async ({ page }) => {
   const currency = field(page, "Inside currency");
-  const reference = await size(field(page, "Hidden currency").host);
-  expect((await size(currency.host)).height).toBe(reference.height);
+  expect((await size(currency.host)).height).toBe((await size(currency.input)).height);
   await expect(currency.input).toHaveAccessibleName("Inside currency");
   const toggle = page.getByRole("switch", { name: "Inside toggle" });
   expect((await size(toggle)).width).toBe(36);
@@ -213,14 +213,38 @@ test("a table row with a hidden label is as tall as the field alone", async ({ p
   const input = await size(groceries.input);
   expect((await size(rent.input)).height).toBe(input.height);
   const grid = page.locator(".spar-grid");
-  // Each row is one field without its label, the height of the same field on its own, and the
-  // rows are one gap of 8 apart.
-  const alone = (await size(field(page, "Hidden currency").host)).height;
-  expect((await size(groceries.host)).height).toBe(alone);
-  expect((await size(grid)).height).toBe(alone * 2 + 8);
+  // Each row is its input, the control height, and the rows are one gap of 8 apart.
+  const controlHeight = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--spar-control-height")));
+  expect(controlHeight).toBe(32);
+  expect(input.height).toBe(controlHeight);
+  expect((await size(groceries.host)).height).toBe(controlHeight);
+  expect((await size(grid)).height).toBe(controlHeight * 2 + 8);
   // The category text and its field share the row.
   const text = await page.locator(".spar-grid :not(label):text-is(\"Groceries\")").boundingBox();
   const box = await groceries.input.boundingBox();
   expect(Math.abs((text?.y ?? 0) + (text?.height ?? 0) / 2 - ((box?.y ?? 0) + (box?.height ?? 0) / 2))).toBeLessThan(input.height / 2);
   await expect(groceries.input).toHaveAccessibleName("Groceries");
+});
+
+test("a hidden-label field grows to show a message, and a labeled one is unchanged", async ({ page }) => {
+  const gone = field(page, "Hidden currency");
+  const visible = field(page, "Shown currency");
+  const before = (await size(gone.host)).height;
+  const labeled = (await size(visible.host)).height;
+  const gap = await gone.host.evaluate((element) => parseFloat(getComputedStyle(element).rowGap));
+  for (const host of [gone.host, visible.host]) {
+    await host.evaluate((element) => element.setAttribute("message", "Enter an amount"));
+  }
+  const message = gone.host.locator(".spar-field-message");
+  await expect(message).toBeVisible();
+  await expect(message).toHaveText("Enter an amount");
+  const line = (await size(message)).height;
+  expect(line).toBeGreaterThan(8);
+  expect((await size(gone.host)).height).toBe(before + gap + line);
+  // The labeled field already had the line, so a message changes nothing about its height.
+  expect((await size(visible.host)).height).toBe(labeled);
+  // Taking the message away returns the hidden-label field to its input.
+  await gone.host.evaluate((element) => element.removeAttribute("message"));
+  await expect(message).toBeHidden();
+  expect((await size(gone.host)).height).toBe(before);
 });

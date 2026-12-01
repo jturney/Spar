@@ -114,7 +114,8 @@ A field formats and parses for the user's locale: in the browser, the page's lan
 - `Form` collects each field's current error, as a field appears, changes and leaves, and writes `isValid` after the update in which validity changed, never while views render.
 - `.labelsHidden()` on a field, or on a view that holds fields, hides each field's label: it is clipped to a point and leaves the field's layout, so a field in a table row is its input and its message line, and nothing more.
 - The hidden label is still the `label` element tied to the input, so it stays the input's accessible name.
-- The message line stays, so the height of a field with its label hidden is its input, one gap and the message line.
+- A field with its label hidden does not reserve its message line, nor the gap above it, so with no message it is exactly its input's height, and a row of a table holding one is the control height.
+- When a message appears the line and its gap appear too and the field grows to show it; this layout shift is accepted for hidden-label fields only, and a field with its label showing keeps reserving the line.
 
 ## The renderer
 

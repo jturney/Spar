@@ -183,6 +183,7 @@ No op is new: this is runtime-internal.
 A forms field's `label` element and a `Stepper`'s title are clipped to a point and taken out of the flow, which leaves them in the accessibility tree; a `display: none` label would drop out of it.
 A `Toggle`'s title is the text of its button, so the class sets the button's `font-size` and `gap` to zero: the text stays in the button, still its name, and the switch or box is drawn from sizes in tokens that do not depend on the font.
 A `TextField`, `SecureField`, `SearchField` and `TextEditor` draw only their prompt, a `Slider` and a `Picker` draw their titles nowhere (the title is the `aria-label`, or for a menu picker part of the button's name), so the class changes nothing on them.
+A forms field under it also gives up the empty message line it otherwise reserves, and the gap above it (`display: none` on an empty `.spar-field-message`), so the field is its input alone until a message appears, when the field grows to show it.
 Because it is a class with descendant rules, one on a container covers every control inside it.
 
 Some built-in modifiers change what a control is rather than how it looks, so a class cannot carry them.
