@@ -150,6 +150,8 @@ The geometry and formatting are in `Renderer/src/charts/`, tested on their own i
 - "Show data" swaps the plot for the table inside the chart's own box; it doesn't add to it.
   The chart keeps the height its frame, or the space it's offered, gives it, so the views after it never move or get drawn over.
   The table takes the plot's place, under the legend and above the button, and scrolls inside that space when it has more rows than fit; with no fixed height the space is simply whatever the chart is offered, as for the plot, so there is no separate bound to learn.
+  The table spans the chart's width: the first, category column takes its content's width and the value columns share the rest.
+  Numbers align to the end of their cells and so do their headers; a text column, such as the rules' labels, and its header align to the start, as the category column does.
   The button stays below it, reads "Hide data" while the table shows, and keeps the keyboard focus it had, with `aria-expanded` and `aria-controls` pointing at the table.
   Its header row stays at the top of the scrolling box, on the page's background, with its divider; the caption scrolls away above it, since the region's name already says what the table is.
   The scrolling table is a focusable region named "<title> data", so the keyboard can scroll it; "Hide data" brings the plot back and removes the region from the tab order.

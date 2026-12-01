@@ -1763,6 +1763,8 @@ spar-charts-chart.spar-chart-proportion {
 }
 
 .spar-chart-table {
+  /* Fills the chart's width: the first column keeps its content's width and the rest share what is left. */
+  width: 100%;
   /* Separate, so a sticky header keeps its divider while the rows scroll under it. */
   border-collapse: separate;
   border-spacing: 0;
@@ -1790,8 +1792,15 @@ spar-charts-chart.spar-chart-proportion {
 }
 
 .spar-chart-table th[scope="row"],
-.spar-chart-table thead th:first-child {
+.spar-chart-table thead th:first-child,
+.spar-chart-table .spar-chart-table-text {
   text-align: start;
+}
+
+/* One percent with no wrapping is as narrow as the content allows; the other columns take the rest. */
+.spar-chart-table :is(th[scope="row"], thead th:first-child) {
+  width: 1%;
+  white-space: nowrap;
 }
 
 /* Read by assistive technology, not shown: the table until "Show data", and the keyboard's

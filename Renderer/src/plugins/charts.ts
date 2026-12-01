@@ -260,10 +260,12 @@ class Chart extends SparElement {
     for (const name of unmatchedTableColumns(spec)) {
       warnOnce(`a chart's tableColumns names "${name}", which is no column's heading; ignoring it`);
     }
-    for (const label of [spec.x.label, ...columns.map((column) => column.heading)]) {
+    for (const [index, label] of [spec.x.label, ...columns.map((column) => column.heading)].entries()) {
       const cell = document.createElement("th");
       cell.scope = "col";
       cell.textContent = label;
+      // A text column, like the first, reads from the start; numbers read from the end.
+      cell.classList.toggle("spar-chart-table-text", index > 0 && columns[index - 1]?.value === "text");
       headRow.append(cell);
     }
     head.append(headRow);
@@ -277,7 +279,9 @@ class Chart extends SparElement {
       for (const [index, each] of row.values.entries()) {
         const td = document.createElement("td");
         // A rule's label is text, not a value.
-        td.textContent = each === null ? "" : columns[index]?.value === "text" ? each : value(each);
+        const isText = columns[index]?.value === "text";
+        td.textContent = each === null ? "" : isText ? each : value(each);
+        td.classList.toggle("spar-chart-table-text", isText);
         tr.append(td);
       }
       body.append(tr);

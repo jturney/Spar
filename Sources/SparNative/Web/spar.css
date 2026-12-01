@@ -1889,6 +1889,7 @@ spar-charts-chart.spar-chart-proportion {
   outline-offset: var(--spar-focus-ring-offset);
 }
 .spar-chart-table {
+  width: 100%;
   border-collapse: separate;
   border-spacing: 0;
   font-size: var(--spar-font-size-caption);
@@ -1910,8 +1911,13 @@ spar-charts-chart.spar-chart-proportion {
   background-color: var(--spar-color-bg);
 }
 .spar-chart-table th[scope=row],
-.spar-chart-table thead th:first-child {
+.spar-chart-table thead th:first-child,
+.spar-chart-table .spar-chart-table-text {
   text-align: start;
+}
+.spar-chart-table :is(th[scope=row], thead th:first-child) {
+  width: 1%;
+  white-space: nowrap;
 }
 .spar-chart-hidden {
   position: absolute;

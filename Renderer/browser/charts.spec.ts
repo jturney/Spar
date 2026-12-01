@@ -374,6 +374,31 @@ test("rules mark events over a line, their labels above the plot in rows that do
   expect(problems).toEqual([]);
 });
 
+test("the shown table fills the chart's width, text columns and their headers start-aligned and numbers end-aligned", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  await browserPage.locator("#events").getByRole("button", { name: "Show data" }).click();
+  const shown = await browserPage.locator("#events .spar-chart-table").evaluate((table) => {
+    const holder = table.parentElement!;
+    const align = (cell: Element) => getComputedStyle(cell).textAlign;
+    const headers = [...table.querySelectorAll("thead th")];
+    const row = [...table.querySelectorAll("tbody tr")].find((each) => each.lastElementChild?.textContent === "Alpha launch")!;
+    return {
+      table: table.getBoundingClientRect().width,
+      holder: holder.getBoundingClientRect().width,
+      first: headers[0]!.getBoundingClientRect().width,
+      headers: headers.map(align),
+      cells: [...row.children].map(align),
+    };
+  });
+  expect(Math.abs(shown.table - shown.holder)).toBeLessThanOrEqual(1);
+  // The category column keeps its content's width; the others take the rest.
+  expect(shown.first).toBeLessThan(shown.holder / 4);
+  // Year, Balance, Event: the category and the text column start, the number ends.
+  expect(shown.headers).toEqual(["start", "end", "start"]);
+  expect(shown.cells).toEqual(["start", "end", "start"]);
+  expect(problems).toEqual([]);
+});
+
 test("no rule's line crosses another rule's label, however many crowd together", async ({ page: browserPage }) => {
   const problems = await open(browserPage);
   const crossings = await browserPage.evaluate(() => {
