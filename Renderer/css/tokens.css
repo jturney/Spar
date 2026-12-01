@@ -80,6 +80,8 @@
   --spar-line-height-body: 20px;
   --spar-font-size-caption: 12px;
   --spar-line-height-caption: 16px;
+  /* Text that takes no room, for a label that is hidden but still names its control. */
+  --spar-font-size-hidden: 0px;
 
   /* Spacing, on a 4 px grid. */
   --spar-space-1: 4px;

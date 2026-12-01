@@ -165,6 +165,7 @@ No op is new: this is runtime-internal.
 | `.tint(_:)` | `spar-tint-<accent, destructive>`, which remap the accent family for the subtree; of two tints on one element the one closer to the content wins |
 | `.background(_ style:)` | `spar-bg-<surface, elevated, control, selection, accent, destructive>`: the background color and the text color that goes with it |
 | `.controlSize(_:)` | `spar-control-size-<small, regular, large>`, which redefine `--spar-control-height` and `--spar-control-padding` for the subtree; small also takes the caption size. Of two sizes on one element the one closer to the content wins, and `regular` returns to the default inside a larger or smaller one |
+| `.labelsHidden()` | `spar-labels-hidden`, which visually hides the label of every control below it with the clip pattern of `spar-visually-hidden`, so the label takes no room and stays the control's accessible name; see below |
 | `.lineLimit(_:)` | `spar-line-limited` (and `spar-line-limit-one` for a limit of 1) with the style `--spar-line-limit`; `nil` sends `spar-line-unlimited`, which lifts a limit from further out. The limit is inherited by every `Text` below, the nearest wins; a limit of zero or less warns and sends nothing |
 | `.multilineTextAlignment(_:)` | `spar-text-align-<leading, center, trailing>`; inherited by every `Text` below, and visible only when text wraps |
 
@@ -177,6 +178,12 @@ No op is new: this is runtime-internal.
 | `.help(_:)` | `data-spar-help`, which the renderer shows as a tooltip ("Tooltips" in `docs/protocol.md`), and `aria-description` with the same text unless `.accessibilityHint` is on the same element, which wins whichever modifier is further out. Touch has no hover, so the description is a touch user's route to the text |
 | `.accessibilityValue(_:)` | `aria-valuetext`, only on `slider`, `progressbar`, `meter` and `spinbutton` (and a focusable `separator`); elsewhere a warning and nothing sent |
 | `.accessibilityHidden(_:)` | `aria-hidden="true"`; a warning on an element that takes focus. `false` sends nothing |
+
+`.labelsHidden()` acts on the labels a control draws, and keeps each one as the control's name.
+A forms field's `label` element and a `Stepper`'s title are clipped to a point and taken out of the flow, which leaves them in the accessibility tree; a `display: none` label would drop out of it.
+A `Toggle`'s title is the text of its button, so the class sets the button's `font-size` and `gap` to zero: the text stays in the button, still its name, and the switch or box is drawn from sizes in tokens that do not depend on the font.
+A `TextField`, `SecureField`, `SearchField` and `TextEditor` draw only their prompt, a `Slider` and a `Picker` draw their titles nowhere (the title is the `aria-label`, or for a menu picker part of the button's name), so the class changes nothing on them.
+Because it is a class with descendant rules, one on a container covers every control inside it.
 
 Some built-in modifiers change what a control is rather than how it looks, so a class cannot carry them.
 `.toggleStyle(_:)`, `.progressViewStyle(_:)` and `.pickerStyle(_:)` pass their style down the graph's context, like `.disabled`, and the nearest one wins.

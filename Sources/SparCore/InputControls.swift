@@ -89,6 +89,43 @@ extension View {
     }
 }
 
+/// Hides the drawn labels of the controls in the modified view. Apply it with
+/// ``View/labelsHidden()``.
+public struct LabelsHiddenModifier: ViewModifier, Equatable {
+    package init() {}
+
+    /// Built-in modifiers have no body.
+    public func body(content: Content) -> Never { primitiveBody(of: Self.self) }
+}
+
+extension View {
+    /// Hides the label of every labeled control in this view, and keeps it as the control's
+    /// accessible name.
+    ///
+    /// ```swift
+    /// Grid {
+    ///     GridRow {
+    ///         Text(category.name)
+    ///         CurrencyField(category.name, value: $category.budget, currency: "USD")
+    ///             .labelsHidden()
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// The label is not drawn and takes no room, so a row of a table is as tall as the control
+    /// alone. It stays the control's name, so a screen reader still announces "Groceries" for the
+    /// field. The labels it hides are the ones a control draws: those of a `Toggle` and a
+    /// `Stepper`, and of the fields in `SparForms`. A `TextField`, `SecureField`, `SearchField`
+    /// or `TextEditor` draws only its prompt, which stays, and a `Picker` and a `Slider` draw
+    /// their titles nowhere, so for these the modifier changes nothing on screen.
+    ///
+    /// The modifier reaches every control inside the view, so one on a container covers a whole
+    /// form.
+    public func labelsHidden() -> ModifiedContent<Self, LabelsHiddenModifier> {
+        modifier(LabelsHiddenModifier())
+    }
+}
+
 // MARK: Stepper
 
 /// A pair of buttons that step a number down and up, with its title beside them.
@@ -279,4 +316,5 @@ package struct ProgressPart: View {
 
 extension ToggleStyleModifier: BuiltinModifier {}
 extension ControlSizeModifier: BuiltinModifier {}
+extension LabelsHiddenModifier: BuiltinModifier {}
 extension ProgressViewStyleModifier: BuiltinModifier {}

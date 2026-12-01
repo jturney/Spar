@@ -112,6 +112,9 @@ A field formats and parses for the user's locale: in the browser, the page's lan
 - The message is the input's accessible description (`aria-describedby`), and the input is marked `aria-invalid` while it has one.
 - Each field keeps a line for its message below it, empty when there's none, so a message appearing never moves what's below it, such as the button the user is pressing.
 - `Form` collects each field's current error, as a field appears, changes and leaves, and writes `isValid` after the update in which validity changed, never while views render.
+- `.labelsHidden()` on a field, or on a view that holds fields, hides each field's label: it is clipped to a point and leaves the field's layout, so a field in a table row is its input and its message line, and nothing more.
+- The hidden label is still the `label` element tied to the input, so it stays the input's accessible name.
+- The message line stays, so the height of a field with its label hidden is its input, one gap and the message line.
 
 ## The renderer
 

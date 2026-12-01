@@ -601,6 +601,9 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     if let size = modifier as? ControlSizeModifier {
         return ModifierEffect(classes: ["spar-control-size-\(size.size.name)"])
     }
+    if modifier is LabelsHiddenModifier {
+        return ModifierEffect(classes: ["spar-labels-hidden"])
+    }
     if let font = modifier as? FontModifier {
         let style = kebabCase(font.font.style.rawValue)
         return ModifierEffect(

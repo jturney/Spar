@@ -94,8 +94,11 @@
   align-items: center;
 }
 
-/* Out of sight but still read by assistive technology: not display: none, which removes it. */
-.spar-visually-hidden {
+/* Out of sight but still read by assistive technology: not display: none, which removes it.
+   `.labelsHidden()` does the same to the labels of the controls it covers. */
+.spar-visually-hidden,
+.spar-labels-hidden .spar-field-label,
+.spar-labels-hidden .spar-stepper-title {
   position: absolute;
   width: var(--spar-border-width);
   height: var(--spar-border-width);
@@ -1365,6 +1368,14 @@ spar-forms-date {
   font-size: var(--spar-font-size-caption);
   font-weight: var(--spar-font-weight-medium);
   line-height: var(--spar-line-height-caption);
+}
+
+/* A toggle's title is its own text, so it is shrunk out of sight rather than clipped: the text
+   stays in the button, which is still named by it, and the switch is a fixed size. */
+.spar-labels-hidden .spar-toggle,
+.spar-toggle.spar-labels-hidden {
+  gap: 0;
+  font-size: var(--spar-font-size-hidden);
 }
 
 /* Every field is the token's width, whatever the engine's natural width for its kind of input

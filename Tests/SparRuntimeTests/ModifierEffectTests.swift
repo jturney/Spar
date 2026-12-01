@@ -459,4 +459,63 @@ private struct Fragment<Content: View>: View {
                 "setProp 2 \"aria-description\"=\"two\"", "setProp 2 \"data-spar-help\"=\"two\"",
             ])
     }
+
+    // MARK: Labels hidden
+
+    @Test func labelsHiddenIsAClassOnTheControlItModifies() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Toggle("Alerts", isOn: .constant(true)).labelsHidden()
+                Toggle("Digest", isOn: .constant(true))
+            })
+        let toggles = host.findAll { $0.classes.contains("spar-toggle") }
+        #expect(toggles.count == 2)
+        #expect(toggles[0].classes.contains("spar-labels-hidden"))
+        #expect(!toggles[1].classes.contains("spar-labels-hidden"))
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func labelsHiddenOnAContainerIsOnTheContainerAndNotTheControls() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Stepper("Copies", value: .constant(1), in: 0...9)
+                TextField("Name", text: .constant(""))
+            }.labelsHidden())
+        let marked = host.findAll { $0.classes.contains("spar-labels-hidden") }
+        #expect(marked.count == 1)
+        #expect(marked.first?.kind == "div")
+        let inside = host.findAll { $0.classes.contains("spar-stepper-title") }
+        #expect(inside.count == 1)
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func aHiddenLabelStaysTheControlsName() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Toggle("Alerts", isOn: .constant(true))
+                TextField("Name", text: .constant(""))
+                Slider("Volume", value: .constant(0.5), in: 0...1)
+                Stepper("Copies", value: .constant(1), in: 0...9)
+            }.labelsHidden())
+        // The toggle's title is its text, which the class shrinks out of sight and keeps.
+        #expect(host.find(role: "switch") != nil)
+        #expect(host.find(text: "Alerts") != nil)
+        #expect(host.find(kind: "input")?.attributes["aria-label"]?.description == "Name")
+        let slider = host.findAll { $0.attributes["type"]?.description == "range" }.first
+        #expect(slider?.attributes["aria-label"]?.description == "Volume")
+        let stepper = host.findAll { $0.classes.contains("spar-stepper") }.first
+        #expect(stepper?.attributes["aria-label"]?.description == "Copies")
+    }
+
+    @Test func changingLabelsHiddenSendsOnlyAClass() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            Toggle("Alerts", isOn: .constant(true)).modifier(LabelsHiddenModifier(), when: false))
+        try host.update(
+            Toggle("Alerts", isOn: .constant(true)).modifier(LabelsHiddenModifier(), when: true))
+        #expect(host.lastOps == ["setClass 2 \"spar-toggle spar-labels-hidden\""])
+    }
 }

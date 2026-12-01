@@ -366,4 +366,24 @@ private struct QuantityForm: View {
         let field = try #require(fields(host).first)
         #expect(field.attributes["step"] == nil)
     }
+
+    @Test func labelsHiddenMarksTheFieldAndKeepsItsLabel() throws {
+        struct Hidden: View {
+            @State var amount: Decimal?
+            var body: some View {
+                VStack {
+                    CurrencyField("Groceries", value: $amount, currency: "USD").labelsHidden()
+                    NumberField("Other", value: $amount)
+                }
+            }
+        }
+        let host = HeadlessHost(plugins: [FormsPlugin.self])
+        try host.mount(Hidden())
+        let fields = fields(host)
+        #expect(fields.count == 2)
+        #expect(fields[0].classes.contains("spar-labels-hidden"))
+        #expect(!fields[1].classes.contains("spar-labels-hidden"))
+        #expect(fields[0].attributes["label"] == .string("Groceries"))
+        #expect(host.warnings.isEmpty)
+    }
 }

@@ -69,6 +69,7 @@
   --spar-line-height-body: 20px;
   --spar-font-size-caption: 12px;
   --spar-line-height-caption: 16px;
+  --spar-font-size-hidden: 0px;
   --spar-space-1: 4px;
   --spar-space-2: 8px;
   --spar-space-3: 12px;
@@ -562,7 +563,9 @@
   display: inline-flex;
   align-items: center;
 }
-.spar-visually-hidden {
+.spar-visually-hidden,
+.spar-labels-hidden .spar-field-label,
+.spar-labels-hidden .spar-stepper-title {
   position: absolute;
   width: var(--spar-border-width);
   height: var(--spar-border-width);
@@ -1573,6 +1576,11 @@ spar-forms-date {
   font-size: var(--spar-font-size-caption);
   font-weight: var(--spar-font-weight-medium);
   line-height: var(--spar-line-height-caption);
+}
+.spar-labels-hidden .spar-toggle,
+.spar-toggle.spar-labels-hidden {
+  gap: 0;
+  font-size: var(--spar-font-size-hidden);
 }
 :is(spar-forms-number, spar-forms-date) .spar-field-input {
   width: var(--spar-field-min-width);
