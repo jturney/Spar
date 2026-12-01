@@ -58,7 +58,10 @@ jobs:
   native-linux:
     name: Native (Ubuntu, with the GTK host)
     runs-on: ubuntu-24.04
-    container: swift:6.4.2-noble
+    container:
+      image: swift:6.4.2-noble
+      # lldb attaches to a hung test to record where it stalled (scripts/gtk-test-step.sh).
+      options: --cap-add=SYS_PTRACE
     timeout-minutes: 30
     env:
       # The container has no bubblewrap or GPU: WebKit's sandbox and accelerated drawing are off.
@@ -85,43 +88,51 @@ jobs:
       - name: Build
         run: swift build --build-tests -Xswiftc -warnings-as-errors
 
-      # Each GTK test runs as its own step, finishing in seconds, with a limit that stops a hang
-      # in time to name it; stdbuf keeps the runner's output flowing through a kill.
+      # Each GTK test runs as its own step, finishing in seconds. scripts/gtk-test-step.sh stops
+      # a hang after 45 s, recording its stacks first, and keeps the output flowing through the
+      # kill; the outer timeout is a backstop.
       - name: "GTK: a page renders and answers clicks"
         timeout-minutes: 3
-        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter aPageRendersItsViewAndAnswersClicks
+        run: timeout 150 sh scripts/gtk-test-step.sh 45 aPageRendersItsViewAndAnswersClicks
 
       - name: "GTK: the page navigates nowhere else"
         timeout-minutes: 3
-        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter thePageNavigatesNowhereElse
+        run: timeout 150 sh scripts/gtk-test-step.sh 45 thePageNavigatesNowhereElse
 
       - name: "GTK: a form takes typing, toggles, lists, sheets and its plugin's fields"
         timeout-minutes: 3
-        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter aFormTakesTypingTogglesListsSheetsAndItsPluginsFields
+        run: timeout 150 sh scripts/gtk-test-step.sh 45 aFormTakesTypingTogglesListsSheetsAndItsPluginsFields
 
       - name: "GTK: the Counter app runs on GTK's main loop"
         timeout-minutes: 3
-        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter theCounterAppRunsOnGTKsMainLoop
+        run: timeout 150 sh scripts/gtk-test-step.sh 45 theCounterAppRunsOnGTKsMainLoop
 
       - name: "GTK: the menu bar"
         timeout-minutes: 3
-        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkMenuTests
+        run: timeout 150 sh scripts/gtk-test-step.sh 45 GtkMenuTests
 
       - name: "GTK: windows"
         timeout-minutes: 3
-        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkWindowTests
+        run: timeout 150 sh scripts/gtk-test-step.sh 45 GtkWindowTests
 
       - name: "GTK: an extension sealed with the publisher's key"
         timeout-minutes: 3
-        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkExtensionTests
+        run: timeout 150 sh scripts/gtk-test-step.sh 45 GtkExtensionTests
 
       - name: "GTK: a desktop app whose page comes from a Spar server"
         timeout-minutes: 3
-        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkRemoteTests
+        run: timeout 150 sh scripts/gtk-test-step.sh 45 GtkRemoteTests
 
       - name: "GTK: screenshots of the examples"
         timeout-minutes: 5
         run: timeout 240 xvfb-run -a -s "-screen 0 1280x860x24 -br" dbus-run-session -- sh scripts/linux-screenshots.sh linux-screenshots
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: gtk-hang-stacks
+          path: gtk-hang-stacks/*.txt
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
