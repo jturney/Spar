@@ -153,6 +153,14 @@ const textPairs: [string, string][] = [
   ["text-accent", "elevated"],
   ["text-accent", "selection"],
   ["overlay-label-text", "overlay-label"],
+  // A foreground style colors the label of a bordered or borderless button, on the control color
+  // or, while hovered or pressed, the control hover color.
+  ...["text-secondary", "text-positive", "text-negative", "text-accent", "text-destructive"].flatMap(
+    (text): [string, string][] => [
+      [text, "control"],
+      [text, "control-hover"],
+    ],
+  ),
 ];
 
 /** A control's boundary or state against what is next to it: WCAG 1.4.11, 3:1. */
