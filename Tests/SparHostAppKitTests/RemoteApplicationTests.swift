@@ -204,18 +204,19 @@
             }
             remote.load()
             try await waitForText("Signed in as anonymous", in: remote)
-            for target in ["https://docs.example/help", "file:///etc/passwd"] {
-                _ = try await remote.webView.callAsyncJavaScript(
-                    "location.href = '\(target)';", arguments: [:], in: nil, contentWorld: .page)
-            }
+            // Each navigation is decided before the next starts, so none replaces another.
+            _ = try await remote.webView.callAsyncJavaScript(
+                "location.href = 'https://docs.example/help';", arguments: [:], in: nil,
+                contentWorld: .page)
+            try await wait(for: "the help page to open") { opened.count == 1 }
+            _ = try await remote.webView.callAsyncJavaScript(
+                "location.href = 'file:///etc/passwd';", arguments: [:], in: nil,
+                contentWorld: .page)
             // A link that would open a window goes the same way.
             _ = try await remote.webView.callAsyncJavaScript(
                 "window.open('https://news.example/');", arguments: [:], in: nil,
                 contentWorld: .page)
-            for _ in 0..<200 where opened.count < 2 {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            // Each opens on its own; the order they're decided in is WebKit's.
+            try await wait(for: "the news page to open") { opened.count == 2 }
             #expect(
                 opened.map(\.absoluteString).sorted() == [
                     "https://docs.example/help", "https://news.example/",
