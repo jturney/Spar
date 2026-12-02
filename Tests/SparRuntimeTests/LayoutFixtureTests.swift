@@ -719,7 +719,8 @@ private func longLayoutPicker() -> some View {
         "Status", selection: .constant("a"),
         options: ["a", "b"]
     ) {
-        PickerOption($0 == "a" ? "Archived: kept for reference elsewhere, with its full history" : "Open")
+        PickerOption(
+            $0 == "a" ? "Archived: kept for reference elsewhere, with its full history" : "Open")
     }
 }
 
