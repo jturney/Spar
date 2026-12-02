@@ -6,9 +6,12 @@
 //       [--message-size <bytes>] [--file-rate <bytes>] [--open-files <n>]
 //       [--reauthenticate <s>] [--signed-out <file>]
 //       [--allowed-origin <origin>] [--extensions <folder>] [--open]
+//       [--trusted-proxy <address or range>]... [--forwarded-header <name>]
+//       [--require-address <address>]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
+// `--require-address` makes the hook refuse a client whose resolved address is another.
 //
 // For a desktop app showing it (Renderer/browser/server-desktop.spec.ts), it has a Fixture menu
 // whose commands change a model every window shares and follow the frontmost window, and a group
@@ -130,6 +133,7 @@ struct FixtureView: View {
             Text("Signed in as \(session?.user.name ?? session?.user.id ?? "nobody")")
             Text("Session \(ServerSession.current?.id ?? "none")")
             Text("Client \(session?.client.rawValue ?? "none")")
+            Text("Address \(session?.remoteAddress ?? "none")")
             Button("Count \(count)") { count += 1 }
             Button("Sign out") {
                 if let session { session.endSessions(of: session.user.id) }
@@ -178,8 +182,10 @@ limits.fileBytesPerSecond = number("--file-rate") ?? limits.fileBytesPerSecond
 limits.openFiles = number("--open-files") ?? limits.openFiles
 
 let signedOut = value("--signed-out")
+let requiredAddress = value("--require-address")
 let authenticate: SparServer.Authenticate = { request in
     guard let id = request.cookies["fixture-user"], !id.isEmpty else { return nil }
+    if let requiredAddress, request.remoteAddress != requiredAddress { return nil }
     if let signedOut,
         let list = try? String(contentsOfFile: signedOut, encoding: .utf8),
         list.split(separator: "\n").contains(Substring(id))
@@ -196,12 +202,21 @@ let extensions = value("--extensions").map { path in
     return ServerExtensions(folder: folder, publicKey: key ?? "")
 }
 
+let trustedProxies = arguments.indices.compactMap { index in
+    arguments[index] == "--trusted-proxy" && arguments.indices.contains(index + 1)
+        ? arguments[index + 1] : nil
+}
+let forwardedHeader: SparServer.ForwardedHeader =
+    value("--forwarded-header")?.lowercased() == "forwarded" ? .forwarded : .xForwardedFor
+
 SparServer.run(
     FixtureApp.self,
     configuration: .init(
         port: number("--port") ?? 8090,
         reconnectWindow: .seconds(number("--reconnect-window") ?? 60),
         allowedOrigins: value("--allowed-origin").map { [$0] } ?? [],
+        trustedProxies: trustedProxies,
+        forwardedHeader: forwardedHeader,
         authenticate: arguments.contains("--open") ? nil : authenticate,
         reauthenticateEvery: number("--reauthenticate").map { .seconds($0) },
         limits: limits,

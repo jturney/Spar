@@ -81,6 +81,7 @@ A server's images are fixed for the life of the process; add or change one and r
 ## Who the server admits
 
 `authenticate` in `SparServer.Configuration` decides who each client is, from the request that opens its WebSocket: its headers, cookies, path and address.
+The request's `remoteAddress` is the client's address as the server resolved it, and `peerAddress` is the connection's own (see "The client's address").
 It returns a `ServerUser` (an `id`, and a `name` to show) to admit the client, or `nil` to refuse it.
 It runs in the supervisor, for every connection: a new session, and every reconnect, which must be the same user, so a session's token alone gets no one in.
 Signing in is the app's, or a single-sign-on proxy's in front of the server; the hook reads the cookie or header that sign-in leaves.
@@ -102,9 +103,9 @@ SparServer.run(
 Authentication is per connection, not per message: the page can only act on what its session rendered, since a message names a handler the session gave it, and the session ignores any other.
 What a user may do is the app's: build each screen from what `serverSession.user` may see, and check the user again in the server-only code that reads data, so a mistake in a view isn't a leak.
 
-`@Environment(\.serverSession)` gives a view its `ServerSession`: its `id` (for logs; it's not a secret), its `user`, and its `client` (a browser, or later a desktop app).
+`@Environment(\.serverSession)` gives a view its `ServerSession`: its `id` (for logs; it's not a secret), its `user`, its `client` (a browser, or later a desktop app), and its `remoteAddress`.
 Models read `ServerSession.current`, since a session process serves one client.
-Both are `nil` in the Wasm build and on the desktop.
+Both are `nil` in the Wasm build and on the desktop, so `ServerSession.current?.remoteAddress` is `nil` there too.
 
 A session ends early when:
 - **The user signs out or loses access:** `serverSession.endSessions(of: user.id)` in the app's code, or `SparServer.endSessions(of:)` in the supervisor's, ends every session of that user.
@@ -115,6 +116,60 @@ The server admits pages from its own origin, and from `allowedOrigins`; anything
 A request that names no origin isn't from a browser, and only the authentication hook can admit it.
 
 A client turned away gets a reason, which the page shows in place of "Reconnecting…", and stops: `You're not signed in.`, `You've been signed out.`, or the limit it met.
+
+## The client's address
+
+The server works out each client's address once per WebSocket, before the authentication hook runs, so the hook and the session see the same value.
+`ServerRequest.remoteAddress` is that address in the hook, with `peerAddress` beside it for the connection's own, and `ServerSession.remoteAddress` is it in the app: `@Environment(\.serverSession)?.remoteAddress` in a view, `ServerSession.current?.remoteAddress` in a model.
+It is only the address, with no port and no brackets; IPv6 is in its compressed lowercase form, and an IPv4-mapped IPv6 address is written as the IPv4 address, so equal addresses are equal text.
+It is `nil` when the connection has no IP address, on the desktop and in Wasm.
+
+Behind a reverse proxy, every connection is the proxy's, so the server must be told which proxies to believe:
+
+```swift
+SparServer.run(
+    WorkspaceApp.self,
+    configuration: .init(
+        port: 8080,
+        trustedProxies: ["127.0.0.1", "::1"],
+        forwardedHeader: .xForwardedFor))
+```
+
+- **`trustedProxies`** lists the proxies' addresses and CIDR ranges, such as `"10.0.0.0/8"` or `"fd00::/8"`.
+  It is empty by default, so no header is trusted unless the app says so.
+  The documented deployment has the proxy on the same machine, so `["127.0.0.1", "::1"]` is the whole opt-in.
+  An entry that isn't an address or a range, and a range with a prefix of 0 (which would trust every client), stop the server at startup with a message.
+- **`forwardedHeader`** is the one header the proxies write the client's address in: `.xForwardedFor` (the default) or `.forwarded` (RFC 7239, read through its `for` parameters).
+  The other is never read, so a client can't pass a header the proxy doesn't set.
+- A connection from an address that isn't trusted is the client, whatever headers it sends.
+- From a trusted proxy, the header is read from its right.
+  Each entry is what the proxy before it says it received the connection from, so the walk starts at the connection's address, takes the rightmost entry, and goes on left past each entry that is itself a trusted proxy.
+  The first entry that isn't trusted is the client; if every entry is trusted, the leftmost is.
+  What is left of that entry is never read, since a client can write anything there.
+  Several lines of the header are one chain, in order.
+  The walk takes at most 32 entries.
+- An entry is an address, or `address:port`, or a bracketed IPv6 address with an optional port; ports and zones are dropped.
+  An address with a prefix, a name, `unknown`, an obfuscated `Forwarded` identifier, an entry over 80 bytes, or anything else that isn't an address is not usable.
+- When a trusted proxy's header has an entry that can't be used, the walk stops and the address is the last one a trusted proxy vouched for: at worst the proxy's own, never one the client chose.
+  The server writes one warning to standard error per session start, naming the session and the header, and never its value.
+
+The proxy must set the header the server reads: a proxy that doesn't passes a client's own header through unchanged, and a trusted proxy's address then isn't a reason to believe it.
+The server can't see that mistake, nor a trusted range that contains clients, nor a `forwardedHeader` that isn't the one the proxy sets.
+After setting it up, open the page through the proxy and check that the app shows your address, not `127.0.0.1`.
+
+`ServerSession.remoteAddress` is observable: it is the address of the client's latest connection, so when a client comes back from another address (a phone moving from Wi-Fi to cellular), a view or model that read it is updated, as for an `@Observable` model.
+The supervisor tells the session process at start, in the JSON in `SPAR_SERVER_SESSION`, and again with an `info` record, `{"remoteAddress":"<address>"}` (or `null`), when a reconnect comes from a different address; a reconnect from the same one sends nothing.
+A session with several windows has one address, the latest connection's.
+Read it where something is recorded, so the record carries the address in force at that moment.
+A reconnect from a new address doesn't end the session; an app that wants that reads the address and calls `endSessions`.
+
+**The address is for logs and audit, not for access control.**
+Don't allow or refuse a user by it: an allow-list by address belongs in the proxy or a firewall.
+
+**The address is personal data** in many jurisdictions.
+The server never writes it anywhere: not to standard error, not in its warnings.
+The app owns what happens to it.
+Before putting it in a log that can't be edited, decide whether to keep it at all, or a truncated form (for IPv4 the last octet zeroed, for IPv6 the last 80 bits), or a keyed hash, and for how long.
 
 ## Limits
 
@@ -230,12 +285,27 @@ location / {
     proxy_set_header Host $host;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_read_timeout 1h;
 }
 ```
 
 `$connection_upgrade` comes from the usual `map $http_upgrade $connection_upgrade { default upgrade; '' close; }` in the `http` block.
 The proxy must pass the `Host` header on, since the origin check compares the page's origin with it; or list the public origin in `allowedOrigins`.
+
+For the app to see the client's address and not the proxy's, the server must trust the proxy and the proxy must set the header the server reads (see "The client's address"):
+
+```swift
+configuration: .init(port: 8080, trustedProxies: ["127.0.0.1", "::1"])
+```
+
+- **Caddy**'s `reverse_proxy` sets `X-Forwarded-For` (and `X-Forwarded-Proto` and `X-Forwarded-Host`) itself, and by default ignores the values a client sent, so the Caddyfile above needs no change.
+  A client Caddy trusts, by `trusted_proxies` on the proxy or, as Caddy recommends, in the global `servers` options, keeps its own values, and Caddy augments the header; when Caddy sits behind another proxy, set that there, and list the other proxy in the server's `trustedProxies` too.
+  Caddy doesn't touch a `Forwarded` header, so leave `forwardedHeader` at its default.
+- **nginx** sets neither header unless told to, and `proxy_set_header` in a location replaces the headers of the levels above it.
+  `proxy_set_header X-Forwarded-For $remote_addr;`, as above, replaces whatever the client sent with the address nginx accepted the connection from.
+  With another proxy in front of nginx, use `$proxy_add_x_forwarded_for` instead, which appends `$remote_addr` to the incoming header, and list every proxy in `trustedProxies`, so the server walks past them to the client.
+  Without that directive, the header a client sends reaches the server as it is.
 
 A systemd unit for it:
 
@@ -279,7 +349,7 @@ Each also checks the session's menus and windows: the macOS and Linux tests agai
 `browser/server-extensions.spec.ts` opens Atlas on `AtlasServer`, whose Stamps card comes from a helper on the server, and stamps it, before and after a dropped connection.
 `browser/server-assets.spec.ts` checks, in Chromium and WebKit, that an `Image("fixture-mark.png")` loads from `/assets/` at its header's size, and (Chromium) that a remote image is blocked by the policy.
 `PageAssetsTests` covers the table, and `server-test/security.test.ts` asks the fixture server for the images and for paths that climb out of `/assets/`, with the path exactly as written.
-`server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, joining a window the session never opened or another user's, messages that aren't the renderer's, binary and oversized messages, floods, read answers nobody asked for and floods of them, too many sessions, idle and oversized sessions, signing out, and reauthentication; and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
+`server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, joining a window the session never opened or another user's, messages that aren't the renderer's, binary and oversized messages, floods, read answers nobody asked for and floods of them, too many sessions, idle and oversized sessions, signing out, and reauthentication; the client's address, with `X-Forwarded-For` and `Forwarded` sent from the loopback client to fixture servers that trust it or don't (`--trusted-proxy`, `--forwarded-header`, `--require-address`), including spoofed chains, garbage and huge headers, several header lines, and a reconnect from another address (`ClientAddressTests` and `SessionAddressTests` cover the parser, the resolver and the session's side); and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
 Build the servers first, with `swift build --product <Server>` for `WorkspaceServer`, `AtlasServer` and `ServerFixture`, and the signed Stamps bundle with `scripts/server-extensions.sh .build/server-extensions Stamps=stamps:card`; `SPAR_SERVER_EXTENSIONS` names another folder of them.
 `SPAR_SERVER_BIN` names the folder the servers are in, by default the debug build's.
 CI's Server job runs it against a debug build from the Linux job, with Swift's runtime linked in, on a machine with no GTK or WebKitGTK.

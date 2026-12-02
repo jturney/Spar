@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { request as httpRequest } from "node:http";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import type { Socket } from "node:net";
+import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { before, describe, test } from "node:test";
@@ -70,9 +70,15 @@ class Client {
 
   constructor(
     port: number,
-    options: { user?: string; origin?: string | null; query?: string; userAgent?: string } = {},
+    options: {
+      user?: string;
+      origin?: string | null;
+      query?: string;
+      userAgent?: string;
+      headers?: Record<string, string>;
+    } = {},
   ) {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...options.headers };
     if (options.userAgent !== undefined) {
       headers["User-Agent"] = options.userAgent;
     }
@@ -221,7 +227,11 @@ class Client {
 }
 
 /** A signed-in client whose page has rendered. */
-async function signIn(port: number, user: string, options: { origin?: string | null } = {}): Promise<Client> {
+async function signIn(
+  port: number,
+  user: string,
+  options: { origin?: string | null; headers?: Record<string, string> } = {},
+): Promise<Client> {
   const client = new Client(port, { user, ...options });
   await client.hello();
   await client.shows(`Signed in as ${user[0]?.toUpperCase()}${user.slice(1)}`);
@@ -666,5 +676,188 @@ describe("the app's images on a server", () => {
     // A path that climbs out is the page's own file or nothing, never an asset's name read as a path.
     const climbed = await rawGet(port, "/assets/../../../../etc/passwd");
     assert.equal(climbed.status, 404);
+  });
+});
+
+/** What the server tells a raw WebSocket client first, once it has upgraded, as text. */
+function rawUpgrade(port: number, headerLines: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1");
+    let received = Buffer.alloc(0);
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error(`no answer: ${received.toString("latin1")}`));
+    }, 5000);
+    socket.on("connect", () => {
+      socket.write(
+        [
+          "GET /session HTTP/1.1",
+          `Host: 127.0.0.1:${port}`,
+          `Origin: http://127.0.0.1:${port}`,
+          "Upgrade: websocket",
+          "Connection: Upgrade",
+          "Sec-WebSocket-Version: 13",
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+          "Cookie: fixture-user=ada",
+          ...headerLines,
+          "",
+          "",
+        ].join("\r\n"),
+      );
+    });
+    socket.on("data", (chunk: Buffer) => {
+      received = Buffer.concat([received, chunk]);
+      const text = received.toString("latin1");
+      // The session's token, or the refusal, is the first text message.
+      if (text.includes('"session"') || text.includes('"refused"')) {
+        clearTimeout(timer);
+        socket.destroy();
+        resolve(text);
+      }
+    });
+    socket.on("error", reject);
+  });
+}
+
+describe("the client's address behind a trusted proxy", () => {
+  let trusting = 0;
+  let notTrusting = 0;
+  let forwarded = 0;
+  let requiring = 0;
+  before(async () => {
+    // Every test client connects from 127.0.0.1, so a server that trusts it treats the client
+    // as the proxy, and the headers it sends as what a proxy wrote.
+    ({ port: trusting } = await startServer(["--trusted-proxy", "127.0.0.1", "--trusted-proxy", "::1"]));
+    ({ port: notTrusting } = await startServer(["--trusted-proxy", "10.0.0.0/8"]));
+    ({ port: forwarded } = await startServer(["--trusted-proxy", "127.0.0.1", "--forwarded-header", "Forwarded"]));
+    ({ port: requiring } = await startServer(["--trusted-proxy", "127.0.0.1", "--require-address", "203.0.113.7"]));
+  });
+
+  test("without a proxy header, the address is the connection's", async () => {
+    const ada = await signIn(trusting, "ada");
+    await ada.shows("Address 127.0.0.1");
+    await ada.close();
+  });
+
+  test("a trusted proxy's header is the client's address", async () => {
+    const ada = await signIn(trusting, "ada", { headers: { "X-Forwarded-For": "203.0.113.7" } });
+    await ada.shows("Address 203.0.113.7");
+    await ada.close();
+    const v6 = await signIn(trusting, "ada", { headers: { "X-Forwarded-For": "[2001:DB8::7]:5000" } });
+    await v6.shows("Address 2001:db8::7");
+    await v6.close();
+  });
+
+  test("a header from anyone else is ignored", async () => {
+    const ada = await signIn(notTrusting, "ada", { headers: { "X-Forwarded-For": "203.0.113.7" } });
+    await ada.shows("Address 127.0.0.1");
+    await ada.close();
+  });
+
+  test("a client can't write the left of the chain", async () => {
+    const ada = await signIn(trusting, "ada", { headers: { "X-Forwarded-For": "198.51.100.1, 203.0.113.7" } });
+    await ada.shows("Address 203.0.113.7");
+    await ada.close();
+  });
+
+  test("only the configured header is read", async () => {
+    const xff = await signIn(forwarded, "ada", { headers: { "X-Forwarded-For": "198.51.100.1" } });
+    await xff.shows("Address 127.0.0.1");
+    await xff.close();
+    const both = await signIn(forwarded, "ada", {
+      headers: { "X-Forwarded-For": "198.51.100.1", Forwarded: "for=203.0.113.7;proto=https" },
+    });
+    await both.shows("Address 203.0.113.7");
+    await both.close();
+    const other = await signIn(trusting, "ada", { headers: { Forwarded: "for=198.51.100.1" } });
+    await other.shows("Address 127.0.0.1");
+    await other.close();
+  });
+
+  test("a page sees its address change when it comes back from another one", async () => {
+    const ada = await signIn(trusting, "ada", { headers: { "X-Forwarded-For": "203.0.113.7" } });
+    await ada.shows("Address 203.0.113.7");
+    const frames = ada.frames;
+    await ada.close(4000);
+
+    // From the same address, nothing changes, so nothing is sent.
+    const same = new Client(trusting, {
+      user: "ada",
+      query: `?session=${ada.token}&received=${frames}`,
+      headers: { "X-Forwarded-For": "203.0.113.7" },
+    });
+    await same.until(() => same.controls.some((control) => "resume" in control), "the resume");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(same.frames, 0);
+    await same.close(4000);
+
+    // From another, the next frame shows it, with no click.
+    const moved = new Client(trusting, {
+      user: "ada",
+      query: `?session=${ada.token}&received=${frames}`,
+      headers: { "X-Forwarded-For": "198.51.100.2" },
+    });
+    await moved.shows("Address 198.51.100.2");
+    await moved.close();
+  });
+
+  test("the authentication hook sees the same address", async () => {
+    const admitted = await signIn(requiring, "ada", { headers: { "X-Forwarded-For": "203.0.113.7" } });
+    await admitted.shows("Address 203.0.113.7");
+    for (const headers of [{ "X-Forwarded-For": "198.51.100.1" }, {}, { "X-Forwarded-For": "garbage" }]) {
+      const refused = new Client(requiring, { user: "ada", headers });
+      await refused.hello();
+      assert.equal(await refused.refusal(), "You're not signed in.", JSON.stringify(headers));
+    }
+    // A reconnect is checked too, with its own address.
+    await admitted.close(4000);
+    const moved = new Client(requiring, {
+      user: "ada",
+      query: `?session=${admitted.token}&received=${admitted.frames}`,
+      headers: { "X-Forwarded-For": "198.51.100.1" },
+    });
+    assert.equal(await moved.refusal(), "You're not signed in.");
+  });
+
+  test("hostile headers don't disturb the session", async () => {
+    const hostile = [
+      "garbage",
+      "unknown",
+      ",,,,",
+      "203.0.113.7:99999",
+      "1.2.3.4%eth0",
+      "x".repeat(8000),
+      "9.9.9.9, ".repeat(1000) + "not-an-address",
+      Array.from({ length: 200 }, (_, index) => String.fromCharCode(33 + (index % 90))).join(""),
+      "[::1",
+    ];
+    for (const value of hostile) {
+      const ada = await signIn(trusting, "ada", { headers: { "X-Forwarded-For": value } });
+      await ada.shows("Address 127.0.0.1");
+      ada.click("Count");
+      await ada.shows("Count 1");
+      await ada.close();
+    }
+  });
+
+  test("lines of the header are one chain, in order", async () => {
+    // The hook refuses any address but 203.0.113.7: the first request's last line names it,
+    // the second's doesn't.
+    const admitted = await rawUpgrade(requiring, ["X-Forwarded-For: 198.51.100.1", "X-Forwarded-For: 203.0.113.7"]);
+    assert.ok(admitted.includes('"session"'), admitted);
+    const refused = await rawUpgrade(requiring, ["X-Forwarded-For: 203.0.113.7", "X-Forwarded-For: 198.51.100.1"]);
+    assert.ok(refused.includes('"refused"'), refused);
+  });
+});
+
+describe("a server's trusted proxies are checked when it starts", () => {
+  test("an entry that isn't an address or a range, or that covers every address, stops it", async () => {
+    for (const entry of ["localhost", "10.0.0.0/33", "0.0.0.0/0", "::/0"]) {
+      await assert.rejects(
+        startServer(["--trusted-proxy", entry]),
+        (error: Error) => error.message.includes("trustedProxies entry") && error.message.includes("(1)"),
+        entry,
+      );
+    }
   });
 });
