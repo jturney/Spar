@@ -103,9 +103,6 @@ struct GridLayout: Equatable {
 struct ElementRendering {
     var description: ElementDescription
     var actions: [String: EventAction] = [:]
-    /// The handlers built-in modifiers above it add, by event, closest modifier first; the
-    /// graph fills these in from its context.
-    var modifierActions: [String: [EventAction]] = [:]
     var content: (any View)?
     var layout: LayoutRule = .fixed([])
     /// Whether this element takes the focus binding from the context, so views inside it don't.

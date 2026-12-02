@@ -642,18 +642,21 @@ final class ViewGraph: DependencyReader {
 
     /// An element's shape, with the styles and attributes from the modifiers above it.
     private func elementShape(_ rendering: ElementRendering, in context: Context) -> Shape {
-        let takesAttributes = rendering.attributeTarget == .element
-        var applied = applyingModifierEffects(
+        let applied = applyingModifierEffects(
             to: rendering, styles: context.styles,
-            attributes: takesAttributes ? context.attributes : [:])
+            attributes: rendering.attributeTarget == .element ? context.attributes : [:])
         for warning in rendering.warnings + applied.warnings
         where warnedRenderings.insert(warning).inserted {
             warn(warning)
         }
-        if takesAttributes {
-            applied.rendering.modifierActions = context.actions
-        }
         return .element(withTransition(applied.rendering, context.transition))
+    }
+
+    /// The handlers the modifiers above an element add to it: they go where the attributes go.
+    private func modifierActions(
+        for rendering: ElementRendering, in context: Context
+    ) -> [String: [EventAction]] {
+        rendering.attributeTarget == .element ? context.actions : [:]
     }
 
     /// A list of more rows than this with no fixed row height is reported in development.
@@ -776,12 +779,11 @@ final class ViewGraph: DependencyReader {
                     content: content, effect: ModifierEffect(),
                     disables: isActive && disabled.isDisabled)
             }
-            if let added = dragEffect(for: modifier, session: drags, node: ref(to: index)) {
-                return .builtinModifier(
-                    content: content, effect: isActive ? added : ModifierEffect())
-            }
             if modifier is any BuiltinModifier {
-                guard let added = SparRuntime.effect(for: modifier) else {
+                guard
+                    let added = SparRuntime.effect(for: modifier)
+                        ?? dragEffect(for: modifier, session: drags, node: ref(to: index))
+                else {
                     warn("built-in modifier \(type(of: modifier)) has no rendering; ignoring it")
                     return .builtinModifier(content: content, effect: ModifierEffect())
                 }
@@ -839,53 +841,7 @@ final class ViewGraph: DependencyReader {
         }
         switch shape {
         case .element(let rendering):
-            let host = nextNode()
-            var element = Element(
-                host: host, description: rendering.description, layout: rendering.layout)
-            element.shortcut = rendering.shortcut
-            if rendering.shortcut != nil {
-                shortcutsChanged = true
-            }
-            builder.create(host, kind: rendering.description.kind)
-            warnIfSecretWasSet(from: nil, to: element.description)
-            emitInitialProperties(of: &element)
-            set(index, kind: .element(element))
-            hostIndex[host] = index
-            bindActions(rendering.actions, modifierActions: rendering.modifierActions, to: index)
-            if let content = rendering.content {
-                let inner = innerContext(context, host: host, rendering: rendering)
-                let child = mount(content, parent: index, in: inner, before: .null)
-                nodes[index.raw]?.children = [child]
-                if rendering.description.classes.contains("spar-popover-anchor") {
-                    warnIfPopoverHasSeveralAnchors(child)
-                }
-            }
-            // The classes go last, once the children are known, so a new element's
-            // flexibility is in its first class list.
-            if case .element(var mounted) = nodes[index.raw]?.kind {
-                mounted.fill = fill(of: index, rule: mounted.layout)
-                if !mounted.wireClasses.isEmpty {
-                    builder.setClass(host, classes: mounted.wireClasses)
-                }
-                set(index, kind: .element(mounted))
-                if case .grid = mounted.layout {
-                    // Its tracks and cell placement are sent with the frame's layout.
-                    layoutDirty.insert(host)
-                }
-            }
-            builder.insert(host, into: context.hostParent, before: before)
-            layoutDirty.insert(context.hostParent)
-            if rendering.description.kind == "dialog" {
-                openingDialogs.append(host)
-                openDialogs.append(index)
-                shortcutsChanged = true
-            } else if rendering.description.isPopover {
-                openingPopovers.append(host)
-                openPopovers.append(index)
-            }
-            if rendering.description.wantsFocus {
-                focusCalls.append((host, "focus"))
-            }
+            mountElement(rendering, at: index, in: context, before: before)
         case .composite:
             set(index, kind: .composite)
             let body = evaluateBody(of: view, at: index)
@@ -1013,6 +969,63 @@ final class ViewGraph: DependencyReader {
         return index
     }
 
+    /// Mounts a primitive's element and its content, apart from `mount`, whose frame every
+    /// level of the tree adds to the stack: a debug build gives every local of every case of
+    /// its switch a slot of its own, so the element's locals live here instead.
+    private func mountElement(
+        _ rendering: ElementRendering, at index: NodeIndex, in context: Context, before: NodeID
+    ) {
+        let host = nextNode()
+        var element = Element(
+            host: host, description: rendering.description, layout: rendering.layout)
+        element.shortcut = rendering.shortcut
+        if rendering.shortcut != nil {
+            shortcutsChanged = true
+        }
+        builder.create(host, kind: rendering.description.kind)
+        warnIfSecretWasSet(from: nil, to: element.description)
+        emitInitialProperties(of: &element)
+        set(index, kind: .element(element))
+        hostIndex[host] = index
+        bindActions(
+            rendering.actions, modifierActions: modifierActions(for: rendering, in: context),
+            to: index)
+        if let content = rendering.content {
+            let inner = innerContext(context, host: host, rendering: rendering)
+            let child = mount(content, parent: index, in: inner, before: .null)
+            nodes[index.raw]?.children = [child]
+            if rendering.description.classes.contains("spar-popover-anchor") {
+                warnIfPopoverHasSeveralAnchors(child)
+            }
+        }
+        // The classes go last, once the children are known, so a new element's
+        // flexibility is in its first class list.
+        if case .element(var mounted) = nodes[index.raw]?.kind {
+            mounted.fill = fill(of: index, rule: mounted.layout)
+            if !mounted.wireClasses.isEmpty {
+                builder.setClass(host, classes: mounted.wireClasses)
+            }
+            set(index, kind: .element(mounted))
+            if case .grid = mounted.layout {
+                // Its tracks and cell placement are sent with the frame's layout.
+                layoutDirty.insert(host)
+            }
+        }
+        builder.insert(host, into: context.hostParent, before: before)
+        layoutDirty.insert(context.hostParent)
+        if rendering.description.kind == "dialog" {
+            openingDialogs.append(host)
+            openDialogs.append(index)
+            shortcutsChanged = true
+        } else if rendering.description.isPopover {
+            openingPopovers.append(host)
+            openPopovers.append(index)
+        }
+        if rendering.description.wantsFocus {
+            focusCalls.append((host, "focus"))
+        }
+    }
+
     /// Warns, once for each field, when the app puts text into a secure field's binding, which
     /// the page never shows. The warning names the field's prompt, not its text.
     private func warnIfSecretWasSet(from old: ElementDescription?, to new: ElementDescription) {
@@ -1138,7 +1151,9 @@ final class ViewGraph: DependencyReader {
                 layoutDirty.insert(element.host)
             }
             set(index, kind: .element(element))
-            bindActions(rendering.actions, modifierActions: rendering.modifierActions, to: index)
+            bindActions(
+                rendering.actions, modifierActions: modifierActions(for: rendering, in: context),
+                to: index)
             let inner = innerContext(context, host: element.host, rendering: rendering)
             updateSingleChild(of: index, with: rendering.content, in: inner)
         case .composite:
