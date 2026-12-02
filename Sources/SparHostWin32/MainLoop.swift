@@ -33,6 +33,20 @@
             }
         }
 
+        /// Waits up to `limit` for a window message or main-queue work, then handles what's
+        /// waiting, once; for a loop nested in a window message, such as the user's session
+        /// ending. Returns the exit code if the app was asked to quit.
+        package static func pumpOnce(waitingAtMost limit: Duration) -> Int32? {
+            let (seconds, attoseconds) = limit.components
+            let milliseconds = UInt32(
+                clamping: seconds * 1000 + attoseconds / 1_000_000_000_000_000)
+            if spar_win_wait(dispatchMainQueueHandle(), milliseconds) == 0 {
+                dispatchMainQueueCallback(nil)
+            }
+            var code: Int32 = 0
+            return spar_win_pump(&code) != 0 ? code : nil
+        }
+
         /// Handles the window messages waiting on this thread, without waiting for more; for
         /// tests, whose runner drains the main queue itself while they await.
         package static func pumpMessages() {

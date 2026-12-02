@@ -19,6 +19,97 @@
             try await run("the-desktop-cookie-goes-with-the-page-and-its-websocket")
         }
 
+        @Test func aClosureAppStartsFailsTriesAgainAndRestarts() async throws {
+            try await run("a-closure-app-starts-fails-tries-again-and-restarts")
+        }
+
+        /// SIGTERM runs the quit handler, after which the app exits 0; a second launch while it
+        /// runs brings its window forward and starts no second server.
+        @Test func sigtermRunsTheQuitHandlerAndASecondLaunchStartsNoServer() async throws {
+            let first = try launchApp(quitting: "sigterm")
+            defer { try? FileManager.default.removeItem(at: first.log) }
+            try await waitFor("the server's closure", in: first.log, "[scenario] started")
+            let second = try launchApp(quitting: "sigterm")
+            defer { try? FileManager.default.removeItem(at: second.log) }
+            try await waitToExit(second.process, seconds: 30)
+            #expect(second.process.terminationStatus == 0)
+            #expect(
+                !Self.text(second.log).contains("[scenario] started"), "\(Self.text(second.log))")
+            first.process.terminate()
+            try await waitToExit(first.process, seconds: 30)
+            let said = Self.text(first.log)
+            #expect(first.process.terminationStatus == 0, "it said:\n\(said)")
+            #expect(said.components(separatedBy: "[scenario] started").count == 2, "\(said)")
+            #expect(
+                said.components(separatedBy: "[scenario] quit handler ran").count == 2, "\(said)")
+        }
+
+        @Test func closingTheLastWindowRunsTheQuitHandler() async throws {
+            try await quits("last-window")
+        }
+
+        @Test func quitRunsTheQuitHandler() async throws {
+            try await quits("quit")
+        }
+
+        private func quits(_ how: String) async throws {
+            let app = try launchApp(quitting: how)
+            defer { try? FileManager.default.removeItem(at: app.log) }
+            try await waitToExit(app.process, seconds: 60)
+            let said = Self.text(app.log)
+            #expect(app.process.terminationStatus == 0, "it said:\n\(said)")
+            #expect(
+                said.components(separatedBy: "[scenario] quit handler ran").count == 2, "\(said)")
+        }
+
+        private func launchApp(quitting how: String) throws -> (process: Process, log: URL) {
+            let folder = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+            let process = Process()
+            process.executableURL = folder.appendingPathComponent("SparGtkScenarios")
+            process.arguments = ["a-remote-app-runs-its-quit-handler", how]
+            let log = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-gtk-quit-\(UUID().uuidString).log")
+            _ = FileManager.default.createFile(atPath: log.path, contents: nil)
+            let output = try FileHandle(forWritingTo: log)
+            process.standardOutput = output
+            process.standardError = output
+            try process.run()
+            try output.close()
+            return (process, log)
+        }
+
+        private static func text(_ log: URL) -> String {
+            (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        }
+
+        private func waitFor(
+            _ what: String, in log: URL, _ line: String,
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) async throws {
+            let deadline = Date().addingTimeInterval(60)
+            while Date() < deadline {
+                if Self.text(log).contains(line) { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            Issue.record(
+                "timed out waiting for \(what); it said:\n\(Self.text(log))",
+                sourceLocation: sourceLocation)
+        }
+
+        private func waitToExit(
+            _ process: Process, seconds: Double, sourceLocation: SourceLocation = #_sourceLocation
+        ) async throws {
+            let deadline = Date().addingTimeInterval(seconds)
+            while process.isRunning, Date() < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            if process.isRunning {
+                process.terminate()
+                Issue.record("the app didn't exit", sourceLocation: sourceLocation)
+                process.waitUntilExit()
+            }
+        }
+
         private func run(_ scenario: String) async throws {
             let folder = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
             for product in ["SparGtkScenarios", "ServerFixture"] {

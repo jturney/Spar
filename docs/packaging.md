@@ -202,6 +202,21 @@ It waits for the page to be ready and fails if the app quits, its window lacks t
 
 CI's "Package (Linux)" job installs Flatpak and Flathub's flatpak-builder on Ubuntu, packages Workspace and Atlas, with its Stamps extension, checks both, and keeps their bundles and icons as the `linux-apps` artifact.
 
+## A desktop app with its own server
+
+A desktop app that shows a Spar server's app can start that server itself, with `RemoteApp.run`'s `server` closure (`docs/server.md`, "A server the app starts").
+The package scripts package the app's executable, not a second one, so an app that ships its server beside it adds the server's executable, and SparNative's resource bundle and the `Assets` folder it needs (`scripts/package-server.sh` makes the folder), to its own package:
+
+- **macOS**: in `Contents/Resources` or `Contents/Helpers`, signed with the app, from the inside out, under the hardened runtime.
+- **Linux**: in `/app/bin` or `/app/lib/<Product>`, beside the app's executable.
+- **Windows**: in the app's folder.
+  SparServer doesn't run on Windows, so a Windows app's local server is another program.
+
+The closure finds the server beside its own executable (`Bundle.main`), starts it with a pipe on its standard input that carries the secret, bound to `127.0.0.1` and port 0, reads the port it reports, and returns its address once it answers; `exitWithParent` then ends the server when the app ends, however it ends.
+
+In a Flatpak, a server the app starts runs in the app's own sandbox, so the two share its network namespace.
+Without `--network`, that namespace is the sandbox's own, which should still have a loopback interface the app can reach the server on; this hasn't been checked, and if it isn't so, the app needs `--network`.
+
 ## Servers
 
 `scripts/package-server.sh <Server>` makes a folder to copy to the machine that runs a server (`.build/server/<Server>` unless a folder is given): the release executable (on Linux with Swift's runtime linked in), SparNative's resource bundle beside it, and the app's `Assets` folder, copied from the target's source folder with links followed.

@@ -293,9 +293,173 @@
                     "return document.cookie;", arguments: [:], in: nil, contentWorld: .page)
                 as? String
             #expect(visible?.contains("spar-desktop") == false)
-            await remote.removeCookie(host: cookie.host)
+            await remote.removeCookie(cookie)
             let left = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
             #expect(!left.contains { $0.name == DesktopCookie.name })
+        }
+
+        private struct NoServer: LocalizedError {
+            var errorDescription: String? { "no server address is set" }
+        }
+
+        /// What happened, in order, for tests that watch a quit.
+        @MainActor
+        private final class Journal {
+            var entries: [String] = []
+        }
+
+        @Test func aClosureAppShowsItsStartingPageThenTheServersApp() async throws {
+            let port = freePort()
+            try await startServer(port: port)
+            var runs = 0
+            let journal = Journal()
+            let launch = RemoteLaunch(
+                .closure { _ in
+                    runs += 1
+                    while !journal.entries.contains("released") {
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                    return URL(string: "http://127.0.0.1:\(port)/")!
+                })
+            let remote = RemoteApplication(name: "Fixture", launch: launch)
+            remote.start()
+            try await waitForText("Starting Fixture…", in: remote)
+            #expect(remote.webView.url?.absoluteString == "about:blank")
+            journal.entries.append("released")
+            try await waitForText("Signed in as anonymous", in: remote)
+            #expect(runs == 1)
+            // The bridge came with the address: the session's menus arrive.
+            try await wait(for: "the session's menus") { titles(remote.menu).contains("Add One") }
+        }
+
+        @Test func aClosureThatThrowsSaysWhyAndTryAgainRunsItAgain() async throws {
+            let port = freePort()
+            try await startServer(port: port)
+            var runs = 0
+            let launch = RemoteLaunch(
+                .closure { _ in
+                    runs += 1
+                    if runs == 1 { throw NoServer() }
+                    return URL(string: "http://127.0.0.1:\(port)/")!
+                })
+            let remote = RemoteApplication(name: "Fixture", launch: launch)
+            remote.start()
+            try await waitForText("Can't start Fixture", in: remote)
+            try await waitForText("no server address is set", in: remote)
+            // Try Again, as a person would.
+            _ = try await remote.webView.callAsyncJavaScript(
+                "document.querySelector('a.spar-button').click();", arguments: [:], in: nil,
+                contentWorld: .page)
+            try await waitForText("Signed in as anonymous", in: remote)
+            #expect(runs == 2)
+            // The server's page can't follow the app's own link.
+            _ = try await remote.webView.callAsyncJavaScript(
+                "location.href = 'spar-remote:retry';", arguments: [:], in: nil,
+                contentWorld: .page)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(runs == 2)
+            try await waitForText("Signed in as anonymous", in: remote)
+        }
+
+        @Test func restartingRunsTheClosureAgainAndStartsTheWindowsOver() async throws {
+            let port = freePort()
+            try await startServer(port: port)
+            var runs = 0
+            let launch = RemoteLaunch(
+                .closure { _ in
+                    runs += 1
+                    return URL(string: "http://127.0.0.1:\(port)/")!
+                })
+            let remote = RemoteApplication(name: "Fixture", launch: launch)
+            remote.start()
+            try await waitForText("Shared 0", in: remote)
+            try await click("Count", in: remote.webView)
+            try await waitForText("Count 1", in: remote)
+            try await click("Open note 1", in: remote.webView)
+            try await wait(for: "the note's window") { remote.windows.windows.count == 2 }
+
+            // What RemoteConnection.restart() calls.
+            let restart = try #require(launch.restart)
+            restart()
+            try await wait(for: "the session's windows to close") {
+                remote.windows.windows.count == 1
+            }
+            // A new session: the count starts again.
+            try await waitForText("Count 0", in: remote)
+            #expect(runs == 2)
+            #expect(remote.firstWindow.identity == .first)
+        }
+
+        @Test func theClosuresSecretGoesToItsServerAsTheDesktopCookie() async throws {
+            let (log, server) = try await startProbe()
+            defer { try? FileManager.default.removeItem(at: log) }
+            var secrets: [String] = []
+            let launch = RemoteLaunch(
+                .closure { secret in
+                    secrets.append(secret)
+                    return server
+                })
+            let remote = RemoteApplication(name: "Probe", launch: launch)
+            remote.start()
+            try await wait(for: "the page's WebSocket") { remote.window.title == "Socket open" }
+            let secret = try #require(secrets.first)
+            let upgrade = Self.probeLog(log).first { $0["path"] as? String == "/session" }
+            #expect(
+                (upgrade?["cookie"] as? String)?.contains("spar-desktop=\(secret)") == true,
+                "the upgrade carried \(upgrade?["cookie"] ?? "nothing")")
+            if let cookie = launch.cookie {
+                await remote.removeCookie(cookie)
+            }
+        }
+
+        @Test func quittingLetsThePagesLeaveThenRunsTheHandlerOnceThenAnswers() async throws {
+            let port = freePort()
+            try await startServer(port: port)
+            let journal = Journal()
+            let remote = RemoteApplication(
+                name: "Fixture",
+                launch: RemoteLaunch(.fixed(URL(string: "http://127.0.0.1:\(port)/")!)),
+                quitHandlers: [
+                    QuitHandler(timeout: .seconds(3)) {
+                        try? await Task.sleep(for: .milliseconds(100))
+                        journal.entries.append("handler")
+                    }
+                ])
+            remote.replyToTerminate = { journal.entries.append("reply \($0)") }
+            remote.load()
+            try await waitForText("Signed in as anonymous", in: remote)
+            let reply = remote.delegate.applicationShouldTerminate(NSApplication.shared)
+            #expect(reply == .terminateLater)
+            // Asking again while it quits changes nothing.
+            #expect(
+                remote.delegate.applicationShouldTerminate(NSApplication.shared)
+                    == .terminateLater)
+            try await wait(for: "the reply") { journal.entries.contains("reply true") }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(journal.entries == ["handler", "reply true"])
+            // The page was told it's leaving before the handler ran: it's no longer the app's.
+            #expect(remote.quitCoordinator.hasFinished)
+        }
+
+        @Test func sigtermQuitsAsQuitDoes() async throws {
+            let journal = Journal()
+            let remote = RemoteApplication(
+                name: "Fixture",
+                launch: RemoteLaunch(.fixed(URL(string: "http://127.0.0.1:1/")!)),
+                quitHandlers: [
+                    QuitHandler(timeout: .seconds(3)) { journal.entries.append("handler") }
+                ]
+            )
+            remote.replyToTerminate = { journal.entries.append("reply \($0)") }
+            remote.terminate = {
+                journal.entries.append("terminate")
+                _ = remote.delegate.applicationShouldTerminate(NSApplication.shared)
+            }
+            remote.handleSignals()
+            defer { remote.stopHandlingSignals() }
+            kill(getpid(), SIGTERM)
+            try await wait(for: "the reply") { journal.entries.contains("reply true") }
+            #expect(journal.entries == ["terminate", "handler", "reply true"])
         }
 
         @Test func aServerThatDoesntAnswerIsShownAsSuchUntilItDoes() async throws {

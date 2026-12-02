@@ -86,6 +86,7 @@ It returns a `ServerUser` (an `id`, and a `name` to show) to admit the client, o
 It runs in the supervisor, for every connection: a new session, and every reconnect, which must be the same user, so a session's token alone gets no one in.
 Signing in is the app's, or a single-sign-on proxy's in front of the server; the hook reads the cookie or header that sign-in leaves.
 Without a hook, the server admits everyone as `ServerUser.anonymous`, which is for development only.
+A server a desktop app starts for itself checks the app's secret first, with `desktopSecret` (see "The desktop secret").
 
 ```swift
 SparServer.run(
@@ -239,6 +240,75 @@ It's a desktop app like any other, packaged the same way (`docs/packaging.md`), 
 - **When the server can't be reached**, the window says so, in Spar's styles, with the server's name and a Try Again button.
 - Each window takes its page's title.
 
+### A server the app starts
+
+An app that starts its own server, or finds it, before it knows the address gives `RemoteApp.run` a closure instead of a URL:
+
+```swift
+RemoteApp.run(
+    name: "Library",
+    server: { secret in try await LocalServer.start(secret: secret) },
+    onQuit: { await LocalServer.stop() })
+```
+
+- **The window opens at once** and runs the closure on the main actor.
+  While it runs, the window shows a starting page, "Starting <name>…" under the indeterminate circular `ProgressView`, which fades in only after a quarter of a second, so a server that's up at once never flashes it.
+- **When the closure returns the server's address**, the window loads its page, as with a fixed address.
+  The closure's contract is to return once the server accepts connections; Spar doesn't retry the first load, so one that returns early shows the unreachable page, whose Try Again works a moment later.
+- **When the closure throws**, the window shows "Can't start <name>", that the app couldn't start its server, the error's description, and Try Again.
+  Spar sets no timeout on the closure: the closure knows what ready means, bounds its own wait, and throws an error that says what went wrong.
+- **Try Again runs the closure again**, from the can't-start page and from the unreachable page alike, since the old address may be gone.
+  The pages the app makes link to `spar-remote:retry`, which each host intercepts in its navigation delegate, and only from a page it made itself; a server's page that tries it is refused, as any scheme the app doesn't know is.
+  With a fixed address, Try Again loads the address again, as before.
+- **`RemoteApp.connection`** is a `RemoteConnection`, observable, whose `state` is `starting`, `ready(URL)` or `failed(String)`, and whose `restart()` runs the closure again, as when the server's address has changed or the app has seen its server stop.
+  A restart tells every page it's leaving, closes the windows the session opened, as when a session ends, and starts the first window over: the starting page, then the new server's page.
+  `ready` means the closure returned, not that the server answers.
+  `@Environment(\.remoteConnection)` gives a view the same connection, in a process that runs a `RemoteApp`, and `nil` elsewhere.
+- On Linux, the closure runs in the first instance only: launching the app again brings its window forward and starts no second server.
+
+### The desktop secret
+
+Every process on the machine can reach a server on loopback, so a server the app starts must refuse sessions that aren't the app's own.
+Each time the closure runs, Spar makes a new secret, 32 bytes from the system's random generator as 64 hexadecimal digits, and hands it to the closure.
+When the address the closure returns is on this machine (`localhost`, `127.0.0.0/8` or `::1`), the app sets a cookie in its web views' store before the page loads: `spar-desktop`, whose value is the secret, for exactly that host (no `Domain`), path `/`, `HttpOnly`, `SameSite=Strict`, and no expiry, so it lasts only as long as the app.
+It goes with the page's request, its fetches and the WebSocket's upgrade; the page's own script can't read it.
+For a server elsewhere, the app sets no cookie, and the server signs its users in as usual.
+
+The server checks it with `desktopSecret` in its configuration, which compares the cookie in constant time before the authentication hook runs, for every connection, reconnect and reauthentication:
+
+```swift
+SparServer.run(LibraryApp.self, configuration: .init(port: 0, desktopSecret: secret))
+```
+
+Without a hook, a client with the secret is admitted as anonymous; with one, the hook then decides.
+A client without it is refused as one nobody signed in, and what it presented is never written anywhere.
+The app quits with the cookie removed, as best it can; a new secret replaces it on a restart, and a page still open with the old one is refused until the restart reloads it.
+
+What the app and its server must do:
+
+- **Hand over the secret privately**: through a pipe on the server's standard input or its environment, which only the same user can read, and never on its command line, which every user can (`ps`, `/proc/<pid>/cmdline`).
+  The server mustn't print it.
+- **Bind to loopback and port 0**, and report the port it got: the address defaults to `127.0.0.1`, and a fixed port can be taken first by another process, which would then receive the page's request and its cookie.
+- **Don't list another loopback origin in `allowedNavigation`**: cookies aren't tied to a port, so a server on another port of the same host would get the secret too.
+
+The cookie is set through each platform's web view: `WKHTTPCookieStore` on macOS, the default network session's `WebKitCookieManager` on Linux, and the profile's `ICoreWebView2CookieManager` on Windows, where a cookie set before the web view is ready is set before its first navigation.
+Each host's tests check that it reaches the page request, a fetch and the WebSocket's upgrade on a loopback server, and that the store keeps it as a session cookie.
+
+### Quitting
+
+A desktop app's quit is the same on every host, whatever starts it: the Quit or Exit command, the last window closing, SIGTERM or SIGINT on macOS and Linux, or the user's session ending.
+
+1. Every window's page tells its session it's leaving, in parallel, for up to a second, so the server's sessions end cleanly before anything is stopped.
+2. `onQuit` runs on the main actor, and the app waits for it, up to `quitTimeout` (3 seconds by default); then it's cancelled and abandoned.
+   It runs once, and it can't stop the quit.
+3. The app ends.
+
+A second SIGTERM or SIGINT while the quit runs ends the app at once.
+A handler that blocks the main actor stops its own timeout from running, so a watchdog on another thread ends the app a second after `quitTimeout`, writing `[Spar] warning: onQuit overran its deadline`; blocking work belongs off the main actor.
+When the user's Windows session ends, the app quits within 2 seconds at most, since Windows gives an app 5 before it offers to end it (`docs/desktop.md`, "Quitting").
+Nothing runs when the app crashes or is killed, so a server it started should watch for that itself: with `exitWithParent` in its configuration, the server exits when its standard input closes, which happens when the app that started it with a pipe on its standard input quits or dies, even by `SIGKILL`; its sessions end with it.
+On Windows, a job object that kills its processes when its handle closes does the same from the app's side.
+
 ### Menus and windows
 
 The server's pages, and no others, get a bridge to the desktop app, `window.sparDesktop`, through which the page tells its session it's in a desktop app (`docs/protocol.md`, "Transports").
@@ -261,6 +331,7 @@ WebKitGTK and WebView2 don't say which frame posted to the bridge, so the Linux 
 macOS checks the frame and its origin as well.
 
 The menus and windows are tested against the fixture server by `Renderer/browser/server-desktop.spec.ts`, which stands in for the bridge, and on each platform: offscreen on macOS, in a GTK scenario, and on Windows against a static page, since SparServer doesn't run there.
+The closure, its starting and can't-start pages, Try Again and a restart are tested on each platform the same way, and the quit by Quit, the last window closing and SIGTERM on Linux, by `applicationShouldTerminate` and SIGTERM in the test process on macOS, and by the last window closing and the session ending on Windows.
 
 ## Deploying
 
@@ -350,6 +421,8 @@ Each also checks the session's menus and windows: the macOS and Linux tests agai
 `browser/server-assets.spec.ts` checks, in Chromium and WebKit, that an `Image("fixture-mark.png")` loads from `/assets/` at its header's size, and (Chromium) that a remote image is blocked by the policy.
 `PageAssetsTests` covers the table, and `server-test/security.test.ts` asks the fixture server for the images and for paths that climb out of `/assets/`, with the path exactly as written.
 `server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, joining a window the session never opened or another user's, messages that aren't the renderer's, binary and oversized messages, floods, read answers nobody asked for and floods of them, too many sessions, idle and oversized sessions, signing out, and reauthentication; the client's address, with `X-Forwarded-For` and `Forwarded` sent from the loopback client to fixture servers that trust it or don't (`--trusted-proxy`, `--forwarded-header`, `--require-address`), including spoofed chains, garbage and huge headers, several header lines, and a reconnect from another address (`ClientAddressTests` and `SessionAddressTests` cover the parser, the resolver and the session's side); and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
+It also checks a desktop app's secret: no cookie, an empty one, one a character short, long or wrong, and the secret under another name are all refused, on a new connection and a reconnect, with or without a hook, and nothing presented reaches the server's log; and a server with `exitWithParent` exits when its standard input closes, ending its sessions.
+`AdmissionTests` covers the comparison.
 Build the servers first, with `swift build --product <Server>` for `WorkspaceServer`, `AtlasServer` and `ServerFixture`, and the signed Stamps bundle with `scripts/server-extensions.sh .build/server-extensions Stamps=stamps:card`; `SPAR_SERVER_EXTENSIONS` names another folder of them.
 `SPAR_SERVER_BIN` names the folder the servers are in, by default the debug build's.
 CI's Server job runs it against a debug build from the Linux job, with Swift's runtime linked in, on a machine with no GTK or WebKitGTK.

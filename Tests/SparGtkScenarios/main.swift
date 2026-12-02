@@ -18,6 +18,10 @@
     import SparNative
     import SparRuntime
 
+    #if canImport(FoundationNetworking)
+        import FoundationNetworking
+    #endif
+
     /// Writes a line to standard error, which isn't buffered, so nothing is lost if the scenario
     /// is killed.
     func say(_ line: String) {
@@ -134,9 +138,126 @@
             "a-remote-app-shows-the-servers-app": remoteAppShowsTheServersApp,
             "a-remote-app-draws-the-sessions-menus-and-windows": remoteAppDrawsMenusAndWindows,
             "the-desktop-cookie-goes-with-the-page-and-its-websocket": desktopCookieGoesWithThePage,
+            "a-closure-app-starts-fails-tries-again-and-restarts": closureAppStartsAndRestarts,
             "a-toolbar-sits-below-the-safe-area-and-its-buttons-reach-swift":
                 toolbarSitsBelowTheSafeArea,
         ]
+
+        /// Runs a remote app as `RemoteApp.run` does, whose server's closure says when it has
+        /// started and whose quit handler says when it ran, and quits it `how`: `sigterm` waits
+        /// for the test to send SIGTERM, `last-window` closes its window, and `quit` chooses
+        /// Quit. Doesn't return.
+        static func runRemoteApp(quitting how: String) -> Never {
+            let launch = RemoteLaunch(
+                .closure { _ in
+                    say("[scenario] started")
+                    switch how {
+                    case "last-window":
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1))
+                            GtkRemoteApplication.current?.firstWindow.close()
+                        }
+                    case "quit":
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1))
+                            _ = GtkRemoteApplication.current?.menuBar?.performStandard?(.quit)
+                        }
+                    default:
+                        break
+                    }
+                    // Nothing answers here, so the window says so; the quit doesn't care.
+                    return URL(string: "http://127.0.0.1:9/") ?? URL(fileURLWithPath: "/")
+                })
+            GtkRemoteApplication.run(
+                name: "Spar Quit Scenario \(how)", launch: launch,
+                quitHandlers: [
+                    QuitHandler(timeout: .seconds(3)) {
+                        try? await Task.sleep(for: .milliseconds(200))
+                        say("[scenario] quit handler ran")
+                    }
+                ])
+        }
+
+        /// A remote app whose server comes from a closure: it says it's starting, says why when
+        /// the closure throws, runs the closure again on Try Again, which the server's page can't
+        /// follow, and starts over on a restart.
+        static func closureAppStartsAndRestarts(
+            _ check: Check, _ application: UnsafeMutableRawPointer
+        ) async {
+            guard let products = Bundle.main.executableURL?.deletingLastPathComponent() else {
+                return check.expect(false, "no executable folder")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let server = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let fixture = Process()
+            fixture.executableURL = products.appendingPathComponent("ServerFixture")
+            fixture.arguments = ["--port", "\(port)", "--open"]
+            do {
+                try fixture.run()
+            } catch {
+                return check.expect(false, "the fixture server didn't start: \(error)")
+            }
+            defer { fixture.terminate() }
+            struct NoServer: LocalizedError {
+                var errorDescription: String? { "no server address is set" }
+            }
+            @MainActor final class Runs {
+                var count = 0
+            }
+            let runs = Runs()
+            let launch = RemoteLaunch(
+                .closure { _ in
+                    runs.count += 1
+                    if runs.count == 1 { throw NoServer() }
+                    // The server answers before the closure returns, as its contract says.
+                    for _ in 0..<200 {
+                        if (try? await URLSession.shared.data(from: server)) != nil { break }
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                    return server
+                })
+            let remote = GtkRemoteApplication(
+                name: "Fixture", launch: launch, application: application)
+            let text = { () async -> String in
+                await withCheckedContinuation { done in
+                    remote.evaluate("document.body ? document.body.innerText : ''") {
+                        done.resume(returning: $0 ?? "")
+                    }
+                }
+            }
+            let run = { (script: String) async in
+                _ = await withCheckedContinuation { done in
+                    remote.evaluate(script) { done.resume(returning: $0) }
+                }
+            }
+            remote.show()
+            await check.waitFor("the can't-start page") {
+                await text().contains("Can't start Fixture")
+            }
+            check.expect(
+                await text().contains("no server address is set"), "the page says \(await text())")
+            await run("document.querySelector('a.spar-button').click(); 'ok'")
+            await check.waitFor("the server's app") {
+                await text().contains("Signed in as anonymous")
+            }
+            check.expect(runs.count == 2, "the closure ran \(runs.count) times")
+
+            // The server's page can't follow the app's own link.
+            await run("location.href = 'spar-remote:retry'; 'ok'")
+            try? await Task.sleep(for: .milliseconds(300))
+            check.expect(runs.count == 2, "the server's page reran the closure")
+
+            await run(
+                "[...document.querySelectorAll('button')].find((b) => b.innerText.startsWith('Count')).click(); 'ok'"
+            )
+            await check.waitFor("the count") { await text().contains("Count 1") }
+            launch.restart?()
+            await check.waitFor("a new session") { await text().contains("Count 0") }
+            check.expect(runs.count == 3, "the closure ran \(runs.count) times")
+            remote.close()
+        }
 
         static func toolbarSitsBelowTheSafeArea(
             _ check: Check, _ application: UnsafeMutableRawPointer
@@ -276,7 +397,7 @@
                 remote.evaluate("document.cookie") { done.resume(returning: $0 ?? "") }
             }
             check.expect(!visible.contains("spar-desktop"), "the page reads \(visible)")
-            await remote.removeCookie(host: cookie.host)
+            await remote.removeCookie(cookie)
             let left = await remote.cookies(for: server)
             check.expect(!left.contains("spar-desktop"), "the cookie stayed: \(left)")
             remote.close()
@@ -507,6 +628,12 @@
     }
 
     let arguments = CommandLine.arguments.dropFirst()
+    // A remote app that runs as an app does, with its own GtkApplication, until it quits.
+    if arguments.first == "a-remote-app-runs-its-quit-handler",
+        let how = arguments.dropFirst().first
+    {
+        MainActor.assumeIsolated { Scenarios.runRemoteApp(quitting: how) }
+    }
     guard let name = arguments.first, let scenario = Scenarios.all[name] else {
         print("usage: SparGtkScenarios <\(Scenarios.all.keys.sorted().joined(separator: "|"))>")
         exit(2)

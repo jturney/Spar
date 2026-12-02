@@ -29,7 +29,7 @@
             MainLoop.runMainQueueInGTK()
             let identifier = ApplicationID.forApp(named: name)
             let status = spar_application_run(
-                identifier, unsafeBitCast(activate, to: GCallback.self))
+                identifier, unsafeBitCast(activate, to: GCallback.self), nil)
             exit(status)
         }
 

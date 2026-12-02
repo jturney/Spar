@@ -45,6 +45,14 @@
             return ["http", "https", "mailto"].contains(scheme) ? .openOutside : .refuse
         }
 
+        /// What becomes of a navigation under `policy`, or, before the server's address is
+        /// known, under none: only a page the shell made itself (`about:blank`, `data:`) loads.
+        package static func decide(_ url: URL?, under policy: RemotePolicy?) -> Decision {
+            if let policy { return policy.decide(url) }
+            guard let url, let scheme = url.scheme?.lowercased() else { return .refuse }
+            return url.absoluteString == "about:blank" || scheme == "data" ? .allow : .refuse
+        }
+
         /// A URL's origin, as `https://host[:port]`, lowercased, without a default port.
         static func origin(of url: URL) -> String? {
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
@@ -63,25 +71,92 @@
         /// is in a desktop app; the server uses it only to describe the session.
         package static let userAgentToken = "SparDesktop/1"
 
+        /// The link the pages a shell makes use for Try Again when the server comes from a
+        /// closure: the shell runs the closure again rather than loading an address.
+        package static let retryLink = "spar-remote:retry"
+
+        /// A link only the shell's own pages may follow.
+        package enum HostLink: Equatable, Sendable {
+            /// Run the server's closure again.
+            case retry
+        }
+
+        /// The shell's own link `url` is, if it's one and the page that followed it is one the
+        /// shell made (`fromShellPage`); a server's page can't follow one, and ``decide(_:)``
+        /// refuses it there as it does any scheme it doesn't know.
+        package static func hostLink(_ url: URL?, fromShellPage: Bool) -> HostLink? {
+            guard fromShellPage, let url, url.absoluteString == retryLink else { return nil }
+            return .retry
+        }
+
         /// The page a shell shows when the server can't be reached: what happened, and a button
-        /// that tries again, in Spar's own styles.
-        package static func unreachablePage(app name: String, server: URL, problem: String)
-            -> String
-        {
+        /// that tries again, in Spar's own styles. Try Again loads `server` again, or, when
+        /// `retriesClosure`, follows ``retryLink`` so the shell runs its closure again.
+        package static func unreachablePage(
+            app name: String, server: URL, problem: String, retriesClosure: Bool = false
+        ) -> String {
+            let host = escaped(
+                server.host.map { host in server.port.map { "\(host):\($0)" } ?? host }
+                    ?? server.absoluteString)
+            let retry = escaped(retriesClosure ? retryLink : server.absoluteString)
+            return shellPage(
+                title: name,
+                body: """
+                    <main class="spar-unreachable">
+                    <h1>Can't reach \(escaped(name))</h1>
+                    <p>\(escaped(name)) runs on \(host), which didn't answer. Check your connection, then try again.</p>
+                    <p class="spar-unreachable-detail">\(escaped(problem))</p>
+                    <a class="spar-button" href="\(retry)">Try Again</a>
+                    </main>
+                    """)
+        }
+
+        /// The page a shell shows while its closure starts the server: a spinner and the app's
+        /// name, which fade in only after a quarter of a second, so a server that's up at once
+        /// never flashes it.
+        package static func startingPage(app name: String) -> String {
+            shellPage(
+                title: name,
+                body: """
+                    <main class="spar-unreachable spar-starting">
+                    <div class="spar-progress spar-progress-circular spar-progress-indeterminate" role="progressbar" aria-label="Starting">
+                    <svg class="spar-progress-circle" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle class="spar-progress-circle-track" cx="12" cy="12" r="10"/>
+                    <circle class="spar-progress-circle-fill" cx="12" cy="12" r="10" pathLength="100"/>
+                    </svg>
+                    </div>
+                    <h1>Starting \(escaped(name))…</h1>
+                    </main>
+                    """)
+        }
+
+        /// The page a shell shows when its closure threw: why, and a button that runs the
+        /// closure again.
+        package static func cantStartPage(app name: String, problem: String) -> String {
+            shellPage(
+                title: name,
+                body: """
+                    <main class="spar-unreachable">
+                    <h1>Can't start \(escaped(name))</h1>
+                    <p>\(escaped(name)) couldn't start its server.</p>
+                    <p class="spar-unreachable-detail">\(escaped(problem))</p>
+                    <a class="spar-button" href="\(escaped(retryLink))">Try Again</a>
+                    </main>
+                    """)
+        }
+
+        /// A page of the shell's own, in Spar's styles, which read only the theme's tokens.
+        private static func shellPage(title: String, body: String) -> String {
             let styles =
                 WebAssets.folder.flatMap {
                     try? String(contentsOf: $0.appendingPathComponent("spar.css"), encoding: .utf8)
                 } ?? ""
-            let address = escaped(server.absoluteString)
-            let host = escaped(
-                server.host.map { host in server.port.map { "\(host):\($0)" } ?? host }
-                    ?? server.absoluteString)
             return """
                 <!doctype html>
                 <html lang="en">
                 <head>
                 <meta charset="utf-8">
-                <title>\(escaped(name))</title>
+                <title>\(escaped(title))</title>
                 <style>\(styles)
                 body { margin: 0; background-color: var(--spar-color-bg); color: var(--spar-color-text);
                   font-family: var(--spar-font-family); font-size: var(--spar-font-size-body);
@@ -95,15 +170,13 @@
                 .spar-unreachable .spar-unreachable-detail { font-size: var(--spar-font-size-caption);
                   line-height: var(--spar-line-height-caption); }
                 .spar-unreachable a.spar-button { text-decoration: none; margin-top: var(--spar-space-2); }
+                .spar-starting { opacity: 0;
+                  animation: spar-starting-in var(--spar-duration-fast) var(--spar-easing-standard) 250ms forwards; }
+                @keyframes spar-starting-in { to { opacity: 1; } }
                 </style>
                 </head>
                 <body>
-                <main class="spar-unreachable">
-                <h1>Can't reach \(escaped(name))</h1>
-                <p>\(escaped(name)) runs on \(host), which didn't answer. Check your connection, then try again.</p>
-                <p class="spar-unreachable-detail">\(escaped(problem))</p>
-                <a class="spar-button" href="\(address)">Try Again</a>
-                </main>
+                \(body)
                 </body>
                 </html>
                 """

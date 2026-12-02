@@ -252,6 +252,16 @@ jobs:
         timeout-minutes: 4
         run: swift test --skip-build --filter theDesktopCookieGoesWithThePageAndItsWebSocket
 
+      - name: "WebView2: a desktop app whose server comes from a closure"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: swift test --skip-build --filter aClosureAppStartsFailsTriesAgainAndRestarts
+
+      - name: "WebView2: a desktop app's quit runs its handler"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: swift test --skip-build --filter "closingTheLastWindowRunsTheQuitHandler|theSessionEndingRunsTheQuitHandlerWithinTheCap"
+
       - name: "WebView2: open and save dialogs answer the view that asked"
         if: ${{ !cancelled() }}
         timeout-minutes: 4

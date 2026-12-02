@@ -522,6 +522,9 @@
             "a-remote-app-shows-the-servers-page": remoteAppShowsTheServersPage,
             "a-remote-app-opens-the-windows-its-page-asks-for": remoteAppOpensWindows,
             "the-desktop-cookie-goes-with-the-page-and-its-websocket": desktopCookieGoesWithThePage,
+            "a-closure-app-starts-fails-tries-again-and-restarts": closureAppStartsAndRestarts,
+            "closing-the-last-window-runs-the-quit-handler": lastWindowRunsTheQuitHandler,
+            "the-session-ending-runs-the-quit-handler-within-the-cap": sessionEndRunsTheQuitHandler,
         ]
 
         private static let placementsFile = FileManager.default.temporaryDirectory
@@ -1238,6 +1241,192 @@
             remote.close()
         }
 
+        /// Python on `PATH`, which serves the remote scenarios' pages.
+        private static var python: URL? {
+            // Windows names it `Path`, in any case.
+            (ProcessInfo.processInfo.environment.first {
+                $0.key.caseInsensitiveCompare("PATH") == .orderedSame
+            }?.value ?? "")
+            .split(separator: ";").map {
+                URL(fileURLWithPath: String($0)).appendingPathComponent("python.exe")
+            }
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+        }
+
+        /// A remote app whose server comes from a closure: it says why when the closure throws,
+        /// runs the closure again on Try Again, which the server's page can't follow, and starts
+        /// over on a restart.
+        static func closureAppStartsAndRestarts(_ check: Check) async {
+            guard let python else {
+                return check.expect(false, "Python isn't on PATH to serve the page")
+            }
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-remote-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            do {
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true)
+                try Data(
+                    """
+                    <!doctype html><html><head><meta charset="utf-8"><title>Remote test</title></head>
+                    <body><p>Hello from the server</p></body></html>
+                    """.utf8
+                ).write(to: folder.appendingPathComponent("index.html"))
+            } catch {
+                return check.expect(false, "couldn't write the page: \(error)")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let address = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let server = Process()
+            server.executableURL = python
+            server.arguments = [
+                "-m", "http.server", "\(port)", "--bind", "127.0.0.1", "--directory", folder.path,
+            ]
+            do {
+                try server.run()
+            } catch {
+                return check.expect(false, "the page's server didn't start: \(error)")
+            }
+            defer { server.terminate() }
+            struct NoServer: LocalizedError {
+                var errorDescription: String? { "no server address is set" }
+            }
+            @MainActor final class Runs {
+                var count = 0
+            }
+            let runs = Runs()
+            let launch = RemoteLaunch(
+                .closure { _ in
+                    runs.count += 1
+                    if runs.count == 1 { throw NoServer() }
+                    // The server answers before the closure returns, as its contract says.
+                    for _ in 0..<200 {
+                        if (try? await URLSession.shared.data(from: address)) != nil { break }
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                    return address
+                })
+            let remote = Win32RemoteApplication(
+                name: "Fixture", launch: launch,
+                userData: FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "spar-remote-profile-\(UUID().uuidString)", isDirectory: true))
+            let run = { (script: String) async -> String? in
+                await withCheckedContinuation { done in
+                    remote.evaluate(script) { done.resume(returning: $0) }
+                }
+            }
+            let text = { await run("document.body ? document.body.innerText : ''") ?? "" }
+            remote.show()
+            await check.waitFor("the can't-start page", seconds: 90) {
+                await text().contains("Can't start Fixture")
+            }
+            check.expect(
+                await text().contains("no server address is set"), "the page says \(await text())")
+            _ = await run("document.querySelector('a.spar-button').click(); 'ok'")
+            await check.waitFor("the server's page") {
+                await text().contains("Hello from the server")
+            }
+            check.expect(runs.count == 2, "the closure ran \(runs.count) times")
+
+            // The server's page can't follow the app's own link.
+            _ = await run("location.href = 'spar-remote:retry'; 'ok'")
+            try? await Task.sleep(for: .milliseconds(300))
+            check.expect(runs.count == 2, "the server's page reran the closure")
+
+            launch.restart?()
+            await check.waitFor("the closure to run again") { runs.count == 3 }
+            await check.waitFor("the server's page again") {
+                await text().contains("Hello from the server")
+            }
+            remote.close()
+        }
+
+        /// What a quit did, in order.
+        @MainActor
+        private final class Journal {
+            var entries: [String] = []
+        }
+
+        /// A remote app whose quit ends the process records it instead, so the scenario goes on.
+        private static func quittingApp(
+            _ journal: Journal, handler: @escaping @MainActor () async -> Void,
+            timeout: Duration = .seconds(3)
+        ) -> Win32RemoteApplication {
+            let remote = Win32RemoteApplication(
+                name: "Fixture",
+                // Nothing answers on port 9, so the window shows the unreachable page.
+                launch: RemoteLaunch(
+                    .fixed(URL(string: "http://127.0.0.1:9/") ?? URL(fileURLWithPath: "/"))),
+                quitHandlers: [QuitHandler(timeout: timeout, action: handler)],
+                userData: FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "spar-remote-profile-\(UUID().uuidString)", isDirectory: true))
+            remote.quitCoordinator.quit = { journal.entries.append("quit") }
+            remote.quitsWhenLastWindowCloses = true
+            return remote
+        }
+
+        static func lastWindowRunsTheQuitHandler(_ check: Check) async {
+            let journal = Journal()
+            let remote = quittingApp(journal) {
+                try? await Task.sleep(for: .milliseconds(200))
+                journal.entries.append("handler")
+            }
+            remote.show()
+            await check.waitFor("the web view", seconds: 90) { remote.isReady != nil }
+            remote.firstWindow.close()
+            await check.waitFor("the quit") { journal.entries.contains("quit") }
+            check.expect(
+                journal.entries == ["handler", "quit"], "the quit went \(journal.entries)")
+        }
+
+        /// Windows asks whether the session may end, then says it's ending, and may end the
+        /// process once the window answers: the quit runs before it does, within the cap.
+        static func sessionEndRunsTheQuitHandler(_ check: Check) async {
+            let journal = Journal()
+            let remote = quittingApp(journal) {
+                try? await Task.sleep(for: .milliseconds(300))
+                journal.entries.append("handler")
+            }
+            remote.show()
+            await check.waitFor("the web view", seconds: 90) { remote.isReady != nil }
+            let handle = remote.firstWindow.handle
+            check.expect(
+                spar_win_send(handle, UInt32(SPAR_WM_QUERYENDSESSION), 0, 0) == 1,
+                "the app held the session open")
+            check.expect(journal.entries.isEmpty, "the quit started before the session ended")
+            var started = ContinuousClock.now
+            // ENDSESSION_LOGOFF.
+            _ = spar_win_send(handle, UInt32(SPAR_WM_ENDSESSION), 1, Int(bitPattern: 0x8000_0000))
+            var took = ContinuousClock.now - started
+            check.expect(
+                journal.entries == ["handler", "quit"],
+                "by the answer, the quit went \(journal.entries)")
+            check.expect(took < .milliseconds(2500), "the quit took \(took)")
+
+            // A handler that takes longer than the cap is left behind when the cap passes.
+            let slow = Journal()
+            let stuck = quittingApp(
+                slow,
+                handler: {
+                    try? await Task.sleep(for: .seconds(20))
+                    slow.entries.append("handler")
+                }, timeout: .seconds(30))
+            stuck.show()
+            await check.waitFor("the web view", seconds: 90) { stuck.isReady != nil }
+            started = ContinuousClock.now
+            _ = spar_win_send(
+                stuck.firstWindow.handle, UInt32(SPAR_WM_ENDSESSION), 1,
+                Int(bitPattern: 0x8000_0000))
+            took = ContinuousClock.now - started
+            check.expect(took >= .milliseconds(1900), "the cap was \(took)")
+            check.expect(took < .milliseconds(3000), "the cap was \(took)")
+            check.expect(slow.entries.isEmpty, "the quit went \(slow.entries)")
+            remote.close()
+            stuck.close()
+        }
+
         /// The `spar-desktop` cookie, set in the profile every window shares before the first
         /// window loads, goes with the page's request, its fetches and its WebSocket's upgrade to
         /// a loopback server (`Tests/CookieProbe/cookie-probe.py`, which logs each request's
@@ -1318,7 +1507,7 @@
                 remote.evaluate("document.cookie") { done.resume(returning: $0 ?? "") }
             }
             check.expect(!visible.contains("spar-desktop"), "the page reads \(visible)")
-            remote.removeCookie(host: cookie.host)
+            remote.removeCookie(cookie)
             await check.waitFor("the cookie to go") {
                 !(await remote.cookies(for: server)).contains("spar-desktop")
             }

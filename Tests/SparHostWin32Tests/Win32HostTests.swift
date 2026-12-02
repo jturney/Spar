@@ -126,6 +126,18 @@
             try await run("the-desktop-cookie-goes-with-the-page-and-its-websocket")
         }
 
+        @Test func aClosureAppStartsFailsTriesAgainAndRestarts() async throws {
+            try await run("a-closure-app-starts-fails-tries-again-and-restarts")
+        }
+
+        @Test func closingTheLastWindowRunsTheQuitHandler() async throws {
+            try await run("closing-the-last-window-runs-the-quit-handler")
+        }
+
+        @Test func theSessionEndingRunsTheQuitHandlerWithinTheCap() async throws {
+            try await run("the-session-ending-runs-the-quit-handler-within-the-cap")
+        }
+
         @Test func openAndSaveDialogsAnswerTheViewThatAsked() async throws {
             try await run("dialogs-answer-the-view-that-asked")
         }

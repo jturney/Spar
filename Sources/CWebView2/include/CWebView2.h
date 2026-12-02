@@ -154,7 +154,12 @@ enum {
     SPAR_WM_CLOSE = 0x0010,
     SPAR_WM_DESTROY = 0x0002,
     SPAR_WM_SETTINGCHANGE = 0x001A,
+    SPAR_WM_QUERYENDSESSION = 0x0011,
+    SPAR_WM_ENDSESSION = 0x0016,
 };
+
+/// Sends a window a message and returns its result, as Windows or another app would; for tests.
+intptr_t spar_win_send(void *window, uint32_t message, uintptr_t wparam, intptr_t lparam);
 
 // MARK: The About box
 

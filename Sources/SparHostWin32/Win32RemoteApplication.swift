@@ -23,7 +23,14 @@
         private static var running: Win32RemoteApplication?
 
         package let name: String
-        package let policy: RemotePolicy
+        /// Where the server is, and whether that's known yet.
+        package let launch: RemoteLaunch
+        /// Where the web views may go; `nil` until the server's address is known.
+        package var policy: RemotePolicy? { launch.policy }
+        /// How the app quits: by default, it ends the message loop once the handlers have run.
+        package let quitCoordinator: QuitCoordinator
+        /// Whether closing the last window quits the app, through ``quitCoordinator``.
+        package var quitsWhenLastWindowCloses = false
         /// The folder every window's WebView2 keeps its profile in, so they share sign-ins.
         package let userData: URL
         package let windows: RemoteWindows<Win32RemoteWindow>
@@ -35,15 +42,29 @@
                 }
             }
         }
-        /// Called once the last window is gone.
-        package var onDestroy: (@MainActor () -> Void)?
+        /// An app on the server at a fixed address.
+        package convenience init(name: String, policy: RemotePolicy, userData: URL) {
+            self.init(
+                name: name,
+                launch: RemoteLaunch(.fixed(policy.server), allowedOrigins: policy.allowedOrigins),
+                userData: userData)
+        }
 
-        package init(name: String, policy: RemotePolicy, userData: URL) {
+        package init(
+            name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler] = [], userData: URL
+        ) {
             self.name = name
-            self.policy = policy
+            self.launch = launch
             self.userData = userData
             // The windows' callbacks reach the app through a box, set once the app exists.
             let owner = Win32RemoteOwner()
+            quitCoordinator = QuitCoordinator(
+                handlers: quitHandlers,
+                leave: { done in
+                    guard let app = owner.application else { return done() }
+                    app.leaveForQuit(then: done)
+                },
+                quit: { spar_win_quit(0) })
             windows = RemoteWindows(
                 makeWindow: { identity, group, title in
                     guard let app = owner.application else { return nil }
@@ -57,14 +78,18 @@
                 perform: { command, window in owner.application?.perform(command, in: window) })
             owner.application = self
             windows.add(Win32RemoteWindow(app: self, join: nil, group: nil, title: name))
+            launch.restart = { owner.application?.restart() }
+            launch.observe { state in owner.application?.launchChanged(state) }
         }
 
         /// Runs the app until the user quits. Doesn't return.
-        package static func run(name: String, policy: RemotePolicy) -> Never {
+        package static func run(
+            name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler]
+        ) -> Never {
             let remote = Win32RemoteApplication(
-                name: name, policy: policy,
+                name: name, launch: launch, quitHandlers: quitHandlers,
                 userData: Win32AppWindow.userDataFolder(appName: name))
-            remote.onDestroy = { spar_win_quit(0) }
+            remote.quitsWhenLastWindowCloses = true
             running = remote
             remote.show()
             exit(MainLoop.run())
@@ -76,9 +101,100 @@
         /// Whether WebView2 made the first window's web view; `nil` until it answers.
         package var isReady: Bool? { firstWindow.isReady }
 
-        /// Shows the first window, and loads the server's page in it.
+        /// Shows the first window, and starts the server or loads its fixed address: the window
+        /// shows the starting page while the server's closure runs, then the server's page, or
+        /// why it couldn't start.
         package func show() {
-            firstWindow.show()
+            firstWindow.present()
+            launch.start()
+        }
+
+        /// Starts again, as Try Again or ``RemoteLaunch/restart`` asks: every page leaves, the
+        /// windows the session opened close, as when a session ends, and the first window starts
+        /// over.
+        package func restart() {
+            guard !quitCoordinator.isQuitting else { return }
+            leaveAll { [self] in
+                guard !quitCoordinator.isQuitting, let first = windows.windows.first else { return }
+                for window in windows.windows where window !== first {
+                    window.close()
+                }
+                first.identity = .first
+                launch.start()
+            }
+        }
+
+        private func launchChanged(_ state: RemoteLaunch.State) {
+            // A closure that returns once the app is quitting, or its windows are gone, changes
+            // nothing.
+            guard !quitCoordinator.isQuitting, let first = windows.windows.first else { return }
+            switch state {
+            case .starting:
+                first.showShellPage(RemotePolicy.startingPage(app: name))
+            case .failed(let problem):
+                first.showShellPage(RemotePolicy.cantStartPage(app: name, problem: problem))
+            case .ready:
+                // Set before the page loads, so its first request carries it.
+                if let cookie = launch.cookie {
+                    setCookie(cookie)
+                }
+                first.installBridge()
+                first.load()
+            }
+        }
+
+        // MARK: Quitting
+
+        /// The quit's first step: every page leaves, and the secret's cookie goes, best effort.
+        private func leaveForQuit(then done: @escaping @MainActor () -> Void) {
+            if let cookie = launch.cookie {
+                removeCookie(cookie)
+            }
+            leaveAll(then: done)
+        }
+
+        /// Tells every window's page it's leaving, so the session ends at once rather than
+        /// waiting for pages that might come back, then runs `done`.
+        private func leaveAll(then done: @escaping @MainActor () -> Void) {
+            let open = windows.windows
+            var remaining = open.count
+            var isDone = false
+            let finish = {
+                guard !isDone else { return }
+                isDone = true
+                done()
+            }
+            guard remaining > 0 else { return finish() }
+            for window in open {
+                window.leave {
+                    remaining -= 1
+                    if remaining == 0 { finish() }
+                }
+            }
+            // A page that doesn't answer doesn't hold the app open.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                finish()
+            }
+        }
+
+        /// How long the app may take over its quit when the user's session ends: Windows shows
+        /// the user which apps hold the session open after 5 seconds, so the app takes less.
+        package static let sessionEndCap: Duration = .seconds(2)
+
+        /// The user's session is ending, and Windows may end the process as soon as this
+        /// returns: the quit runs here, pumping messages and the main queue, for at most the
+        /// handlers' timeout or ``sessionEndCap``, whichever is shorter.
+        fileprivate func sessionEnding() {
+            quitCoordinator.requestQuit()
+            let longest = min(
+                quitCoordinator.longestTimeout + .seconds(1), Self.sessionEndCap)
+            let deadline = ContinuousClock.now + longest
+            while !quitCoordinator.hasFinished, ContinuousClock.now < deadline {
+                if let code = MainLoop.pumpOnce(waitingAtMost: .milliseconds(10)) {
+                    exit(code)
+                }
+            }
         }
 
         /// Loads the server's page in the first window.
@@ -107,24 +223,24 @@
         /// it goes with every request to its host, the WebSocket's upgrade included. Set before
         /// the first window loads, it's there for its first request.
         package func setCookie(_ cookie: DesktopCookie) {
-            firstWindow.setCookie(cookie)
+            windows.windows.first?.setCookie(cookie)
         }
 
-        /// Removes the `spar-desktop` cookie for `host` from the shared profile.
-        package func removeCookie(host: String) {
-            firstWindow.removeCookie(host: host)
+        /// Removes `cookie` from the shared profile.
+        package func removeCookie(_ cookie: DesktopCookie) {
+            windows.windows.first?.removeCookie(cookie)
         }
 
         /// The cookies the shared profile would send to `url`, a line each, as
         /// `name=value domain=<host> httponly=<0|1> session=<0|1> samesite=<0|1|2>`; for tests.
         package func cookies(for url: URL) async -> String {
-            await firstWindow.cookies(for: url)
+            await windows.windows.first?.cookies(for: url) ?? ""
         }
 
         fileprivate func didClose(_ window: Win32RemoteWindow) {
             windows.remove(window)
-            if windows.windows.isEmpty {
-                onDestroy?()
+            if windows.windows.isEmpty, quitsWhenLastWindowCloses {
+                quitCoordinator.requestQuit()
             }
         }
 
@@ -139,9 +255,7 @@
             case .paste: window.edit("paste")
             case .selectAll: window.edit("selectAll")
             case .quit:
-                for open in windows.windows {
-                    open.close()
-                }
+                quitCoordinator.requestQuit()
             case .close:
                 window.close()
             case .about:
@@ -180,6 +294,9 @@
         private var isClosed = false
         /// Whether the page has been told it's leaving, so the window may close.
         private var hasLeft = false
+        /// Whether it shows a page the app made itself, whose links to the app's own actions it
+        /// follows; the server's pages can't.
+        private var showsShellPage = false
         /// Whether WebView2 made the web view; `nil` until it answers.
         package private(set) var isReady: Bool?
 
@@ -223,25 +340,49 @@
             guard let page else { return }
             // The server describes the session as a desktop app's by it.
             spar_wv2_add_user_agent(page, RemotePolicy.userAgentToken)
-            // The server's pages get the bridge, which posts through WebView2's message channel.
-            let bridge = app.policy.bridgeScript(
-                platform: "windows", nativeMenus: false, join: join,
-                post: "(message) => window.chrome.webview.postMessage(message)")
-            withCStrings([bridge]) { pointers in
-                spar_wv2_set_scripts(page, pointers, 1)
-            }
+            installBridge()
         }
 
         /// Shows the window, and loads the server's page in it.
         package func show() {
-            spar_win_show(handle, 0)
+            present()
             load()
         }
 
-        /// Loads the server's page.
+        /// Shows the window.
+        fileprivate func present() {
+            spar_win_show(handle, 0)
+        }
+
+        /// Loads the server's page, once its address is known.
         package func load() {
-            if let page {
-                spar_wv2_navigate(page, app.policy.server.absoluteString)
+            guard let page, let policy = app.policy else { return }
+            hasLeft = false
+            showsShellPage = false
+            spar_wv2_navigate(page, policy.server.absoluteString)
+        }
+
+        /// Shows a page the app made itself, such as the starting page.
+        fileprivate func showShellPage(_ html: String) {
+            guard let page else { return }
+            showsShellPage = true
+            spar_wv2_navigate_to_string(page, html)
+        }
+
+        /// Gives the server's pages the bridge, once the server's address is known; it posts
+        /// through WebView2's message channel.
+        fileprivate func installBridge() {
+            guard let page else { return }
+            guard let policy = app.policy else {
+                spar_wv2_set_scripts(page, nil, 0)
+                return
+            }
+            let bridge = policy.bridgeScript(
+                platform: "windows", nativeMenus: false,
+                join: identity == .first ? nil : identity,
+                post: "(message) => window.chrome.webview.postMessage(message)")
+            withCStrings([bridge]) { pointers in
+                spar_wv2_set_scripts(page, pointers, 1)
             }
         }
 
@@ -273,9 +414,9 @@
             spar_wv2_set_cookie(page, DesktopCookie.name, cookie.value, cookie.host)
         }
 
-        fileprivate func removeCookie(host: String) {
+        fileprivate func removeCookie(_ cookie: DesktopCookie) {
             guard let page else { return }
-            spar_wv2_delete_cookie(page, DesktopCookie.name, host)
+            spar_wv2_delete_cookie(page, DesktopCookie.name, cookie.host)
         }
 
         fileprivate func cookies(for url: URL) async -> String {
@@ -302,7 +443,8 @@
         // MARK: RemoteShellWindow
 
         package func deliver(_ message: [String: Any]) {
-            guard app.policy.isServerPage(address), let script = RemotePolicy.deliverScript(message)
+            guard app.policy?.isServerPage(address) == true,
+                let script = RemotePolicy.deliverScript(message)
             else { return }
             evaluate(script) { _ in }
         }
@@ -336,8 +478,8 @@
         }
 
         /// Tells the page it's leaving, then runs `done`.
-        private func leave(then done: @escaping @MainActor () -> Void) {
-            guard !hasLeft, app.policy.isServerPage(address),
+        fileprivate func leave(then done: @escaping @MainActor () -> Void) {
+            guard !hasLeft, app.policy?.isServerPage(address) == true,
                 let script = RemotePolicy.deliverScript(["leaving": true])
             else {
                 hasLeft = true
@@ -351,8 +493,16 @@
 
         /// Whether the web view may load `url`; a page it may not opens outside, if it's one.
         private func decide(_ url: URL?) -> Bool {
-            switch app.policy.decide(url) {
+            if RemotePolicy.hostLink(url, fromShellPage: showsShellPage) == .retry {
+                app.restart()
+                return false
+            }
+            switch RemotePolicy.decide(url, under: app.policy) {
             case .allow:
+                // A web page replaces the app's own.
+                if let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    showsShellPage = false
+                }
                 return true
             case .openOutside:
                 if let url { app.openOutside(url) }
@@ -404,7 +554,7 @@
                         // the server's own document is heard; the server's page has no frames,
                         // and the bridge is only ever in the top frame.
                         guard let window = windows[number],
-                            window.app.policy.isServerPage(window.address),
+                            window.app.policy?.isServerPage(window.address) == true,
                             let message = RemoteBridgeMessage(json: posted)
                         else { return }
                         window.app.windows.received(message, from: window)
@@ -450,12 +600,16 @@
             @convention(c) (UnsafeMutableRawPointer?, Int32) -> Void = { context, status in
                 let number = Int(bitPattern: context)
                 MainActor.assumeIsolated {
-                    guard let window = windows[number], let page = window.page else { return }
-                    spar_wv2_navigate_to_string(
-                        page,
+                    guard let window = windows[number], let policy = window.app.policy else {
+                        return
+                    }
+                    let retriesClosure =
+                        if case .closure = window.app.launch.source { true } else { false }
+                    window.showShellPage(
                         RemotePolicy.unreachablePage(
-                            app: window.app.name, server: window.app.policy.server,
-                            problem: Win32RemoteApplication.describe(status)))
+                            app: window.app.name, server: policy.server,
+                            problem: Win32RemoteApplication.describe(status),
+                            retriesClosure: retriesClosure))
                 }
             }
 
@@ -489,9 +643,19 @@
             ) -> Int = { context, _, message, wparam, _, handled in
                 // Every message also goes on to Windows' default handling, unless it's handled.
                 let number = Int(bitPattern: context)
-                let isHandled = MainActor.assumeIsolated { () -> Bool in
-                    guard let window = windows[number] else { return false }
+                let answer = MainActor.assumeIsolated { () -> Int? in
+                    guard let window = windows[number] else { return nil }
                     switch message {
+                    case UInt32(SPAR_WM_QUERYENDSESSION):
+                        // The app never holds the session open; it quits on WM_ENDSESSION.
+                        return 1
+                    case UInt32(SPAR_WM_ENDSESSION):
+                        // wParam is TRUE when the session is ending, and FALSE when another app
+                        // kept it open.
+                        if wparam != 0 {
+                            window.app.sessionEnding()
+                        }
+                        return 0
                     case UInt32(SPAR_WM_SIZE):
                         if let page = window.page { spar_wv2_fit(page) }
                     case UInt32(SPAR_WM_SETFOCUS):
@@ -508,18 +672,19 @@
                             guard let window else { return }
                             spar_win_destroy(window.handle)
                         }
-                        return true
+                        return 0
                     case UInt32(SPAR_WM_DESTROY):
                         window.finish()
                     default:
                         break
                     }
-                    return false
+                    return nil
                 }
-                if isHandled {
-                    handled?.pointee = 1
-                }
-                return 0
+                // A message Swift answers carries its result; any other goes on to Windows'
+                // default handling.
+                guard let answer else { return 0 }
+                handled?.pointee = 1
+                return answer
             }
     }
 

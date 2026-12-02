@@ -87,6 +87,26 @@ let paths = await openPanel(types: ["json"], allowsMultiple: false)
 They return paths, for apps that run on the user's own machine; `openFiles` and `saveFile` open and save the files themselves, a chunk at a time, and are meant to work wherever the app runs (`docs/files.md`).
 The browser and a server's sessions don't support the panels, whose paths would be on another machine than the user's: they report a warning and return nothing.
 
+## Quitting
+
+A desktop app that shows a server's app quits the same way on every host (`docs/server.md`, "Quitting"): every window's page tells its session it's leaving, then the app's `onQuit` handler runs against its deadline, then the app ends, once, whatever asked.
+Each host reaches that sequence its own way:
+
+| What asks | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Quit or Exit | `applicationShouldTerminate` starts it and answers `.terminateLater`, replying once it's done | The Quit command starts it | The page's Exit starts it |
+| The last window closes | AppKit asks to terminate, so the same | The app holds its `GtkApplication`, so GTK doesn't quit first, and starts it when its last window is destroyed | It starts when the last window is destroyed |
+| SIGTERM, SIGINT | A Dispatch signal source, with the signals ignored otherwise, asks AppKit to terminate | GLib's signal source starts it on the main loop | Not used by GUI apps |
+| The user's session ends | AppKit's terminate path, which logging out waits for | The session manager sends SIGTERM | `WM_QUERYENDSESSION` answers that the session may end; `WM_ENDSESSION` runs the quit inside the window procedure, pumping messages and the main queue, for at most 2 seconds |
+
+A second SIGTERM or SIGINT while the quit runs ends the app at once.
+Nothing runs when the app crashes or is killed.
+
+Windows ends a process as soon as every app has returned from `WM_ENDSESSION`, so the quit can't be started and left to finish later.
+Microsoft documents 5 seconds for each of `WM_QUERYENDSESSION` and `WM_ENDSESSION`, after which Windows shows the user the apps holding the session open, and ends an app without a visible window ("Shutdown Changes for Windows Vista" and the two messages' pages, checked on 2026-12-02); the 2-second cap stays well inside that.
+
+Apps of the ordinary hosts run no code at quit yet.
+
 ## Development variables
 
 These environment variables help scripts and debugging on every desktop host; an app never needs them.
@@ -246,12 +266,17 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 
 - a slider dragged over real IPC, with the host delaying each answer, is never pulled from where the user held it, and `onEditingChanged` hears one begin and one end.
 
+- a remote app's quit: `applicationShouldTerminate` answers `.terminateLater`, the handler runs once, then the reply; SIGTERM, sent to the test process with the app's signal sources installed, quits the same way.
+
+`QuitCoordinatorTests` in SparNative checks the sequence every host shares, with no toolkit: pages first, handlers together and once, a handler past its deadline cancelled while the quit goes on, the watchdog firing while a handler blocks the main actor, and a second signal ending the process.
+
 Removing the renderer's `seq` rule fails the typing test every time, and removing the rule that drops `setInputValue` while a slider report is held fails the slider test, so this is where the rules are guarded against real latency.
 
 `Tests/SparHostGTKTests` drives WebKitGTK in GTK windows under a virtual display in CI, each suite in a step of its own with a time limit, and a GLib critical fails the test:
 
 - a page renders and answers clicks, navigates nowhere else, and takes typing, toggles, lists, sheets and a plugin's fields;
 - the Counter app, started as its own process, becomes ready on GTK's main loop and quits on SIGTERM;
+- a remote app, started as its own process, runs its quit handler and exits 0 on SIGTERM, on its last window closing and on Quit, and a second launch while it runs starts no second server;
 - the menus follow Linux's conventions, enabled states and checkmarks follow the model, actions run the commands, and shortcuts become accelerators;
 - groups open windows, a value finds its window, views open and close windows through their environment, a window opens at its group's default size, a group's first window reopens at its size, and the title and the Go menu follow the stack;
 - the open and save dialogs answer the view that asked, driven through GTK's chooser: choosing a file, cancelling, and saving under a new name;
@@ -265,6 +290,7 @@ Each runs in a CI step of its own with a time limit:
 
 - a page renders and answers clicks, navigates nowhere else (`window.open` included), and takes typing, toggles, lists, sheets and a plugin's fields;
 - the Counter app, started as its own process, becomes ready on the message loop;
+- a remote app runs its quit handler when its last window closes, and when the scenario sends its window `WM_QUERYENDSESSION` and `WM_ENDSESSION`, before the window procedure returns and within the 2-second cap, which a slower handler meets;
 - groups open windows, a value finds its window, views open and close windows through their environment, a group's first window reopens where it was, and the title and the Go menu follow the stack;
 - the page's menu bar follows Windows' conventions and the model, with Alt and F10, choosing an item runs its command, and a command's shortcut works, while the page keeps Ctrl+C;
 - the Edit menu's Select All, Cut, Paste, Undo and Redo, chosen from the page's bar, act on the text field the user was in, with the binding following;

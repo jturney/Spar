@@ -1423,6 +1423,10 @@ void spar_win_destroy(void *window) { DestroyWindow(window); }
 
 void spar_win_close(void *window) { SendMessageW(window, WM_CLOSE, 0, 0); }
 
+intptr_t spar_win_send(void *window, uint32_t message, uintptr_t wparam, intptr_t lparam) {
+    return (intptr_t)SendMessageW(window, message, (WPARAM)wparam, (LPARAM)lparam);
+}
+
 void spar_win_set_title(void *window, const char *title) {
     WCHAR *text = wide(title);
     SetWindowTextW(window, text);

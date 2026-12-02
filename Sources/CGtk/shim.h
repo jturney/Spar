@@ -265,14 +265,36 @@ static inline void spar_window_set_default_size(gpointer window, int width, int 
     gtk_window_set_default_size(GTK_WINDOW(window), width, height);
 }
 
-static gboolean spar_quit_on_signal(gpointer application) {
-    g_application_quit(G_APPLICATION(application));
+/// What a signal does: quit the application, or tell Swift, which quits it in its own time.
+typedef struct SparSignal {
+    GApplication *application;
+    void (*received)(int number);
+    int number;
+} SparSignal;
+
+static gboolean spar_quit_on_signal(gpointer data) {
+    SparSignal *handler = data;
+    if (handler->received) {
+        handler->received(handler->number);
+    } else {
+        g_application_quit(handler->application);
+    }
     return G_SOURCE_CONTINUE;
 }
 
+static inline void spar_handle_signal(GApplication *application, int number, void (*received)(int)) {
+    SparSignal *handler = g_new0(SparSignal, 1);
+    handler->application = application;
+    handler->received = received;
+    handler->number = number;
+    g_unix_signal_add_full(G_PRIORITY_DEFAULT, number, spar_quit_on_signal, handler, g_free);
+}
+
 /// Runs a GtkApplication whose "activate" signal calls `activate`, and returns its exit status.
-/// SIGTERM and SIGINT quit it through its main loop, as a desktop session ending or ^C asks.
-static inline int spar_application_run(const char *identifier, GCallback activate) {
+/// SIGTERM and SIGINT quit it through its main loop, as a desktop session ending or ^C asks; with
+/// `received`, they call it with the signal's number instead, on the main loop.
+static inline int spar_application_run(
+    const char *identifier, GCallback activate, void (*received)(int number)) {
     GtkApplication *application = gtk_application_new(identifier, G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect_data(application, "activate", activate, NULL, NULL, (GConnectFlags)0);
     // A process inherits its parent's signal mask, and a launcher may have left these blocked,
@@ -283,8 +305,8 @@ static inline int spar_application_run(const char *identifier, GCallback activat
     sigaddset(&quitting, SIGINT);
     sigaddset(&quitting, SIGQUIT);
     pthread_sigmask(SIG_UNBLOCK, &quitting, NULL);
-    g_unix_signal_add(SIGTERM, spar_quit_on_signal, application);
-    g_unix_signal_add(SIGINT, spar_quit_on_signal, application);
+    spar_handle_signal(G_APPLICATION(application), SIGTERM, received);
+    spar_handle_signal(G_APPLICATION(application), SIGINT, received);
     int status = g_application_run(G_APPLICATION(application), 0, NULL);
     g_object_unref(application);
     return status;
@@ -321,11 +343,13 @@ static inline gboolean spar_cookie_add_finish(gpointer manager, gpointer result)
         WEBKIT_COOKIE_MANAGER(manager), G_ASYNC_RESULT(result), NULL);
 }
 
-/// Removes the cookie named `name` for exactly `host` and path "/" from the shared store; `done`
-/// gets `data` once it's gone, and finishes with spar_cookie_delete_finish.
+/// Removes the cookie named `name` with `value`, for exactly `host` and path "/", from the shared
+/// store (libsoup matches a cookie to delete by its value too); `done` gets `data` once it's
+/// gone, and finishes with spar_cookie_delete_finish.
 static inline void spar_cookie_delete(
-    const char *name, const char *host, GAsyncReadyCallback done, gpointer data) {
-    SoupCookie *cookie = spar_cookie_new(name, "", host);
+    const char *name, const char *value, const char *host, GAsyncReadyCallback done,
+    gpointer data) {
+    SoupCookie *cookie = spar_cookie_new(name, value, host);
     webkit_cookie_manager_delete_cookie(spar_cookie_manager(), cookie, NULL, done, data);
     soup_cookie_free(cookie);
 }
@@ -472,6 +496,12 @@ static inline void spar_set_application_name(const char *name, const char *progr
 
 static inline void spar_application_quit(gpointer application) {
     g_application_quit(G_APPLICATION(application));
+}
+
+/// Keeps the application running when its last window goes, until spar_application_quit; the
+/// app then quits in its own time.
+static inline void spar_application_hold(gpointer application) {
+    g_application_hold(G_APPLICATION(application));
 }
 
 static inline gpointer spar_application_active_window(gpointer application) {

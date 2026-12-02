@@ -16,13 +16,30 @@
     /// app, `window.sparDesktop`, through which the session sends the menu bar, which the app
     /// draws natively, and asks for more windows, each of which joins the session; the app tells
     /// the session which window is key and which command the user chose.
+    ///
+    /// The server's address is fixed, or comes from a closure, while the first window shows a
+    /// starting page (``RemoteLaunch``). Quitting tells every page it's leaving, then runs the
+    /// app's quit handlers, then ends (``QuitCoordinator``); SIGTERM and SIGINT quit the same way.
     @MainActor
     package final class RemoteApplication {
         /// The running app, kept alive for as long as it runs.
         private static var running: RemoteApplication?
 
         package let name: String
-        package let policy: RemotePolicy
+        /// Where the server is, and whether that's known yet.
+        package let launch: RemoteLaunch
+        /// Where the web views may go; `nil` until the server's address is known.
+        package var policy: RemotePolicy? { launch.policy }
+        /// How the app quits.
+        package let quitCoordinator: QuitCoordinator
+        /// Answers AppKit's question whether to terminate, once the quit has run; tests watch it
+        /// instead.
+        package var replyToTerminate: @MainActor (Bool) -> Void = {
+            NSApplication.shared.reply(toApplicationShouldTerminate: $0)
+        }
+        /// Asks AppKit to quit, as a signal does; tests watch it instead.
+        package var terminate: @MainActor () -> Void = { NSApplication.shared.terminate(nil) }
+        private var signalSources: [DispatchSourceSignal] = []
         /// Whether windows appear on screen; tests keep them offscreen.
         package let showsWindows: Bool
         package let windows: RemoteWindows<RemoteWindow>
@@ -34,7 +51,7 @@
         package private(set) var menu: NSMenu?
         /// Opens a page outside the app; tests watch it instead.
         package var openOutside: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
-        private let delegate = RemoteApplicationDelegate()
+        package let delegate = RemoteApplicationDelegate()
 
         /// The window the app starts with.
         package var firstWindow: RemoteWindow { windows.windows[0] }
@@ -42,13 +59,31 @@
         package var window: NSWindow { firstWindow.window }
         package var webView: WKWebView { firstWindow.webView }
 
-        package init(name: String, policy: RemotePolicy, showsWindows: Bool = false) {
+        /// An app on the server at a fixed address.
+        package convenience init(name: String, policy: RemotePolicy, showsWindows: Bool = false) {
+            self.init(
+                name: name,
+                launch: RemoteLaunch(.fixed(policy.server), allowedOrigins: policy.allowedOrigins),
+                showsWindows: showsWindows)
+        }
+
+        package init(
+            name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler] = [],
+            showsWindows: Bool = false
+        ) {
             self.name = name
-            self.policy = policy
+            self.launch = launch
             self.showsWindows = showsWindows
             standardMenus = MenuBar(appName: name, commandSources: [])
             // The windows' callbacks reach the app through a box, set once the app exists.
             let owner = Owner()
+            quitCoordinator = QuitCoordinator(
+                handlers: quitHandlers,
+                leave: { done in
+                    guard let application = owner.application else { return done() }
+                    application.leaveForQuit(then: done)
+                },
+                quit: { owner.application?.replyToTerminate(true) })
             windows = RemoteWindows(
                 makeWindow: { identity, group, title in
                     guard let application = owner.application else { return nil }
@@ -66,17 +101,23 @@
             owner.application = self
             windows.add(RemoteWindow(application: self, join: nil, group: nil, title: name))
             delegate.application = self
+            launch.restart = { owner.application?.restart() }
+            launch.observe { state in owner.application?.launchChanged(state) }
         }
 
         /// Runs the app until the user quits. Doesn't return.
-        package static func run(name: String, policy: RemotePolicy) -> Never {
+        package static func run(
+            name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler]
+        ) -> Never {
             let application = NSApplication.shared
             application.setActivationPolicy(.regular)
-            let remote = RemoteApplication(name: name, policy: policy, showsWindows: true)
+            let remote = RemoteApplication(
+                name: name, launch: launch, quitHandlers: quitHandlers, showsWindows: true)
             running = remote
             application.delegate = remote.delegate
             remote.standardMenus.install(in: application)
-            remote.load()
+            remote.handleSignals()
+            remote.start()
             remote.window.makeKeyAndOrderFront(nil)
             application.activate()
             application.run()
@@ -86,6 +127,78 @@
         /// Loads the server's page in the first window.
         package func load() {
             firstWindow.load()
+        }
+
+        /// Starts the server, or loads its fixed address: the first window shows the starting
+        /// page while the server's closure runs, then the server's page, or why it couldn't
+        /// start.
+        package func start() {
+            launch.start()
+        }
+
+        /// Starts again, as Try Again or ``RemoteLaunch/restart`` asks: every page leaves, the
+        /// windows the session opened close, as when a session ends, and the first window starts
+        /// over.
+        package func restart() {
+            guard !quitCoordinator.isQuitting else { return }
+            leaveAll { [self] in
+                guard !quitCoordinator.isQuitting, let first = windows.windows.first else { return }
+                for window in windows.windows where window !== first {
+                    window.close()
+                }
+                first.identity = .first
+                launch.start()
+            }
+        }
+
+        private func launchChanged(_ state: RemoteLaunch.State) {
+            // A closure that returns once the app is quitting, or its windows are gone, changes
+            // nothing.
+            guard !quitCoordinator.isQuitting, let first = windows.windows.first else { return }
+            switch state {
+            case .starting:
+                first.showShellPage(RemotePolicy.startingPage(app: name))
+            case .failed(let problem):
+                first.showShellPage(RemotePolicy.cantStartPage(app: name, problem: problem))
+            case .ready:
+                let cookie = launch.cookie
+                Task { @MainActor in
+                    if let cookie { await setCookie(cookie) }
+                    // A restart while the cookie was being set has moved on.
+                    guard launch.state == state, !quitCoordinator.isQuitting else { return }
+                    first.installBridge()
+                    first.load()
+                }
+            }
+        }
+
+        // MARK: Signals
+
+        /// Quits on SIGTERM and SIGINT as Quit does, through ``terminate``; a second one while
+        /// the quit runs ends the app at once.
+        package func handleSignals() {
+            for number in [SIGTERM, SIGINT] {
+                signal(number, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+                source.setEventHandler { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.quitCoordinator.signalled(number) { [weak self] in self?.terminate() }
+                    }
+                }
+                source.resume()
+                signalSources.append(source)
+            }
+        }
+
+        /// Stops handling SIGTERM and SIGINT, which end the process again; for tests.
+        package func stopHandlingSignals() {
+            for source in signalSources {
+                source.cancel()
+            }
+            signalSources = []
+            signal(SIGTERM, SIG_DFL)
+            signal(SIGINT, SIG_DFL)
         }
 
         // MARK: The desktop cookie
@@ -111,12 +224,12 @@
             await Self.cookieStore.setCookie(made)
         }
 
-        /// Removes the `spar-desktop` cookie for `host` from the store, if it's there.
-        package func removeCookie(host: String) async {
+        /// Removes `cookie` from the store, if it's there.
+        package func removeCookie(_ cookie: DesktopCookie) async {
             let store = Self.cookieStore
-            for cookie in await store.allCookies()
-            where cookie.name == DesktopCookie.name && cookie.domain == host {
-                await store.deleteCookie(cookie)
+            for stored in await store.allCookies()
+            where stored.name == DesktopCookie.name && stored.domain == cookie.host {
+                await store.deleteCookie(stored)
             }
         }
 
@@ -197,8 +310,16 @@
 
         // MARK: Quitting
 
+        /// The quit's first step: every page leaves, and the secret's cookie goes, best effort.
+        private func leaveForQuit(then done: @escaping @MainActor () -> Void) {
+            if let cookie = launch.cookie {
+                Task { @MainActor in await removeCookie(cookie) }
+            }
+            leaveAll(then: done)
+        }
+
         /// Tells every window's page it's leaving, so the session ends at once rather than
-        /// waiting for pages that might come back, then lets the app quit.
+        /// waiting for pages that might come back, then runs `done`.
         fileprivate func leaveAll(then done: @escaping @MainActor () -> Void) {
             let open = windows.windows
             var remaining = open.count
@@ -247,6 +368,9 @@
         private var titleObservation: NSKeyValueObservation?
         /// Whether the page has been told it's leaving, so the window may close.
         private var hasLeft = false
+        /// Whether it shows a page the app made itself, whose links to the app's own actions it
+        /// follows; the server's pages can't.
+        private var showsShellPage = false
 
         /// - Parameters:
         ///   - join: The session's window it is, for one the session opened; `nil` for the first.
@@ -263,14 +387,6 @@
             // The server describes the session as a desktop app's by it.
             configuration.applicationNameForUserAgent = RemotePolicy.userAgentToken
             let content = configuration.userContentController
-            content.addUserScript(
-                WKUserScript(
-                    source: application.policy.bridgeScript(
-                        platform: "macOS", nativeMenus: true, join: join,
-                        post:
-                            "(message) => window.webkit.messageHandlers.sparDesktop.postMessage(message)"
-                    ),
-                    injectionTime: .atDocumentStart, forMainFrameOnly: true))
             webView = WKWebView(frame: .zero, configuration: configuration)
             #if DEBUG
                 webView.isInspectable = true
@@ -282,6 +398,7 @@
                 backing: .buffered, defer: false)
             super.init()
             content.add(WeakMessageHandler(self), name: "sparDesktop")
+            installBridge()
             window.title = title
             window.isReleasedWhenClosed = false
             window.contentView = webView
@@ -303,17 +420,43 @@
             }
         }
 
-        /// Loads the server's page.
+        /// Loads the server's page, once its address is known.
         package func load() {
-            webView.load(URLRequest(url: application.policy.server))
+            guard let policy = application.policy else { return }
+            hasLeft = false
+            showsShellPage = false
+            webView.load(URLRequest(url: policy.server))
+        }
+
+        /// Shows a page the app made itself, such as the starting page.
+        fileprivate func showShellPage(_ html: String) {
+            showsShellPage = true
+            webView.loadHTMLString(html, baseURL: nil)
+        }
+
+        /// Gives the server's pages the bridge, once the server's address is known: the script
+        /// runs at the start of each of its pages, before the page's own.
+        fileprivate func installBridge() {
+            let content = webView.configuration.userContentController
+            content.removeAllUserScripts()
+            guard let policy = application.policy else { return }
+            content.addUserScript(
+                WKUserScript(
+                    source: policy.bridgeScript(
+                        platform: "macOS", nativeMenus: true,
+                        join: identity == .first ? nil : identity,
+                        post:
+                            "(message) => window.webkit.messageHandlers.sparDesktop.postMessage(message)"
+                    ),
+                    injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
 
         // MARK: The page's bridge
 
         fileprivate func received(_ message: WKScriptMessage) {
             // Only the server's own page, in the top frame, speaks for the session.
-            guard message.frameInfo.isMainFrame,
-                Self.isServer(message.frameInfo.securityOrigin, application.policy),
+            guard message.frameInfo.isMainFrame, let policy = application.policy,
+                Self.isServer(message.frameInfo.securityOrigin, policy),
                 let text = message.body as? String,
                 let parsed = RemoteBridgeMessage(json: text)
             else { return }
@@ -331,7 +474,7 @@
         }
 
         package func deliver(_ message: [String: Any]) {
-            guard application.policy.isServerPage(webView.url),
+            guard application.policy?.isServerPage(webView.url) == true,
                 let script = RemotePolicy.deliverScript(message)
             else { return }
             webView.evaluateJavaScript(script, in: nil, in: .page) { _ in }
@@ -359,7 +502,7 @@
 
         /// Tells the page it's leaving, then runs `done`.
         fileprivate func leave(then done: @escaping @MainActor () -> Void) {
-            guard application.policy.isServerPage(webView.url),
+            guard application.policy?.isServerPage(webView.url) == true,
                 let script = RemotePolicy.deliverScript(["leaving": true])
             else {
                 hasLeft = true
@@ -417,8 +560,16 @@
 
         /// Whether the web view may load `url`; a page it may not opens outside, if it's one.
         private func decide(_ url: URL?) -> Bool {
-            switch application.policy.decide(url) {
+            if RemotePolicy.hostLink(url, fromShellPage: showsShellPage) == .retry {
+                application.restart()
+                return false
+            }
+            switch RemotePolicy.decide(url, under: application.policy) {
             case .allow:
+                // A web page replaces the app's own.
+                if let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    showsShellPage = false
+                }
                 return true
             case .openOutside:
                 if let url { application.openOutside(url) }
@@ -447,11 +598,13 @@
             let error = error as NSError
             if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
             if error.domain == "WebKitErrorDomain", error.code == 102 { return }
-            webView.loadHTMLString(
+            guard let policy = application.policy else { return }
+            let retriesClosure =
+                if case .closure = application.launch.source { true } else { false }
+            showShellPage(
                 RemotePolicy.unreachablePage(
-                    app: application.name, server: application.policy.server,
-                    problem: error.localizedDescription),
-                baseURL: nil)
+                    app: application.name, server: policy.server,
+                    problem: error.localizedDescription, retriesClosure: retriesClosure))
         }
     }
 
@@ -488,16 +641,21 @@
 
     /// Quits the app when its last window closes, after telling every page it's leaving.
     @MainActor
-    private final class RemoteApplicationDelegate: NSObject, NSApplicationDelegate {
+    package final class RemoteApplicationDelegate: NSObject, NSApplicationDelegate {
         weak var application: RemoteApplication?
 
-        func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        package func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication)
+            -> Bool
+        {
             true
         }
 
-        func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        /// Starts the quit, which answers once the pages have left and the handlers have run.
+        package func applicationShouldTerminate(_ sender: NSApplication)
+            -> NSApplication.TerminateReply
+        {
             guard let application else { return .terminateNow }
-            application.leaveAll { sender.reply(toApplicationShouldTerminate: true) }
+            application.quitCoordinator.requestQuit()
             return .terminateLater
         }
     }

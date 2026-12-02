@@ -51,5 +51,92 @@
             #expect(page.contains("the connection was refused"))
             #expect(page.contains("--spar-color-bg"), "it has Spar's styles")
         }
+
+        @Test func aClosureAppsUnreachablePageRunsTheClosureAgain() {
+            let page = RemotePolicy.unreachablePage(
+                app: "Library", server: URL(string: "http://127.0.0.1:5123/")!,
+                problem: "the connection was refused", retriesClosure: true)
+            #expect(
+                page.contains(#"<a class="spar-button" href="spar-remote:retry">Try Again</a>"#))
+            #expect(!page.contains(#"href="http://127.0.0.1:5123/""#))
+        }
+
+        @Test func theStartingPageShowsTheSpinnerAndFadesIn() {
+            let page = RemotePolicy.startingPage(app: "Field <Stations>")
+            #expect(page.contains("Starting Field &lt;Stations&gt;…"))
+            #expect(!page.contains("<Stations>"))
+            #expect(
+                page.contains(
+                    #"class="spar-progress spar-progress-circular spar-progress-indeterminate""#))
+            #expect(page.contains(#"<circle class="spar-progress-circle-fill""#))
+            #expect(page.contains("--spar-color-bg"), "it has Spar's styles")
+            // It fades in only after a quarter of a second, at the theme's pace.
+            #expect(page.contains("var(--spar-duration-fast) var(--spar-easing-standard) 250ms"))
+            #expect(!page.contains("<a "), "it has no buttons")
+        }
+
+        @Test func theCantStartPageSaysWhyAndTriesAgainThroughTheShell() {
+            let page = RemotePolicy.cantStartPage(
+                app: "Field <Stations>", problem: "port \"5123\" is <taken>")
+            #expect(page.contains("Can't start Field &lt;Stations&gt;"))
+            #expect(page.contains("Field &lt;Stations&gt; couldn't start its server."))
+            #expect(
+                page.contains(
+                    #"<p class="spar-unreachable-detail">port &quot;5123&quot; is &lt;taken&gt;</p>"#
+                ))
+            #expect(
+                page.contains(#"<a class="spar-button" href="spar-remote:retry">Try Again</a>"#))
+            #expect(page.contains("--spar-color-bg"), "it has Spar's styles")
+        }
+
+        @Test func theShellsOwnLinkIsFollowedOnlyFromItsOwnPages() {
+            let retry = URL(string: "spar-remote:retry")
+            #expect(RemotePolicy.hostLink(retry, fromShellPage: true) == .retry)
+            // A server's page can't follow it: the policy refuses it as any unknown scheme.
+            #expect(RemotePolicy.hostLink(retry, fromShellPage: false) == nil)
+            #expect(policy.decide(retry) == .refuse)
+            #expect(
+                RemotePolicy.hostLink(URL(string: "spar-remote:settings"), fromShellPage: true)
+                    == nil)
+            #expect(
+                RemotePolicy.hostLink(URL(string: "https://stations.example/"), fromShellPage: true)
+                    == nil)
+            #expect(RemotePolicy.hostLink(nil, fromShellPage: true) == nil)
+        }
+
+        @Test func beforeTheServerIsKnownOnlyTheShellsOwnPagesLoad() {
+            #expect(RemotePolicy.decide(URL(string: "about:blank"), under: nil) == .allow)
+            #expect(RemotePolicy.decide(URL(string: "data:text/html,hi"), under: nil) == .allow)
+            #expect(
+                RemotePolicy.decide(URL(string: "https://docs.example/"), under: nil) == .refuse)
+            #expect(RemotePolicy.decide(URL(string: "spar-remote:retry"), under: nil) == .refuse)
+            #expect(RemotePolicy.decide(nil, under: nil) == .refuse)
+            #expect(
+                RemotePolicy.decide(URL(string: "https://stations.example/"), under: policy)
+                    == .allow)
+        }
+
+        @Test func theDesktopCookieIsOnlyForAServerOnThisMachine() {
+            for address in [
+                "http://127.0.0.1:5123/", "http://localhost:80/", "https://127.9.0.1/",
+                "http://[::1]:8080/", "HTTP://LOCALHOST/",
+            ] {
+                let cookie = DesktopCookie(secret: "s", for: URL(string: address)!)
+                #expect(cookie != nil, "\(address)")
+            }
+            #expect(
+                DesktopCookie(secret: "s", for: URL(string: "http://[::1]:8080/")!)?.host == "::1")
+            #expect(
+                DesktopCookie(secret: "s", for: URL(string: "http://LocalHost/")!)?.host
+                    == "localhost")
+            for address in [
+                "https://stations.example/", "http://128.0.0.1/", "http://127.0.0.1.example/",
+                "http://localhost.example/", "http://10.0.0.1/", "ws://127.0.0.1/",
+                "file:///tmp/x", "http://127.0.0.256/", "http://127.1/",
+            ] {
+                #expect(
+                    DesktopCookie(secret: "s", for: URL(string: address)!) == nil, "\(address)")
+            }
+        }
     }
 #endif
