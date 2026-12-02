@@ -681,6 +681,154 @@ extension LayoutCase {
                 Rect("spar-picker-button", 0, 0, 150, 32),
             ]),
         LayoutCase(
+            name: "menu-picker-compresses-in-a-row",
+            description:
+                "A menu Picker beside a fixed box in a row narrower than both gives up width, so the row fits: it takes what the box and the spacing leave.",
+            view: {
+                HStack {
+                    box(42, 20)
+                    longLayoutPicker()
+                }
+                .frame(width: 200)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 32),
+                Rect("spar-hstack", 0, 0, 200, 32),
+                Rect("spar-frame", 0, 6, 42, 20),
+                Rect("spar-picker-button", 50, 0, 150, 32),
+            ]),
+        LayoutCase(
+            name: "menu-picker-stops-at-its-chrome",
+            description:
+                "A menu Picker alone in a row narrower than its chrome (border, padding, gap and chevron) stops at the chrome's 46 px, and the row overflows its frame equally on both sides.",
+            view: {
+                HStack { longLayoutPicker() }.frame(width: 30)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 30, 32),
+                Rect("spar-hstack", -8, 0, 46, 32),
+                Rect("spar-picker-button", -8, 0, 46, 32),
+            ]),
+        LayoutCase(
+            name: "text-compresses-beside-a-spacer-and-a-box",
+            description:
+                "A Text with no line limit, in a row whose children don't fit, gives up width and wraps: it takes what the box, the Spacer's minimum and the spacing leave, and the box ends at the row's trailing edge.",
+            view: {
+                HStack(alignment: .top) {
+                    Text(rowSentence)
+                    Spacer()
+                    box(60, 80)
+                }
+                .frame(width: 200)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 80),
+                Rect("spar-hstack", 0, 0, 200, 80),
+                Rect("spar-spacer", 124, 0, 8, 0),
+                Rect("spar-frame", 140, 0, 60, 80),
+            ]),
+        LayoutCase(
+            name: "stack-of-text-compresses-in-a-row",
+            description:
+                "A VStack holding a Text is compressible too: in a row whose children don't fit it takes what its siblings leave, and the Text in it wraps to that width.",
+            view: {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading) {
+                        box(80, 20)
+                        Text(rowSentence).frame(height: 60, alignment: .topLeading)
+                    }
+                    Spacer()
+                    box(60, 20)
+                }
+                .frame(width: 200)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 88),
+                Rect("spar-hstack", 0, 0, 200, 88),
+                Rect("spar-vstack", 0, 0, 116, 88),
+                Rect("spar-frame", 0, 0, 80, 20),
+                Rect("spar-frame", 0, 28, 116, 60),
+                Rect("spar-spacer", 124, 0, 8, 0),
+                Rect("spar-frame", 140, 0, 60, 20),
+            ]),
+        LayoutCase(
+            name: "compression-stops-at-the-narrowest-width",
+            description:
+                "A compressible VStack gives up width only down to its narrowest width, here its 150 px box; what still doesn't fit overflows the frame equally on both sides.",
+            view: {
+                HStack {
+                    VStack {
+                        box(150, 20)
+                        Text(rowSentence).frame(height: 40, alignment: .topLeading)
+                    }
+                    box(100, 20)
+                }
+                .frame(width: 200)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 68),
+                Rect("spar-hstack", -29, 0, 258, 68),
+                Rect("spar-vstack", -29, 0, 150, 68),
+                Rect("spar-frame", -29, 0, 150, 20),
+                Rect("spar-frame", -29, 28, 150, 40),
+                Rect("spar-frame", 129, 24, 100, 20),
+            ]),
+        LayoutCase(
+            name: "fixed-frame-blocks-compression",
+            description:
+                "A frame that gives a Text a width keeps it, so the row's children don't give way and overflow the frame equally on both sides.",
+            view: {
+                HStack {
+                    Text(rowSentence).frame(width: 150, height: 40)
+                    box(100, 20)
+                }
+                .frame(width: 200)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 40),
+                Rect("spar-hstack", -29, 0, 258, 40),
+                Rect("spar-frame", -29, 0, 150, 40),
+                Rect("spar-frame", 129, 10, 100, 20),
+            ]),
+        LayoutCase(
+            name: "context-menu-and-popover-content-in-a-row",
+            description:
+                "A context menu's or a popover's anchor takes no box, so its content is laid out as if it were in the row itself: a Text under one compresses as any Text does, and a fixed box under one keeps its size and overflows.",
+            view: {
+                VStack(alignment: .leading) {
+                    HStack(alignment: .top) {
+                        Text(rowSentence).contextMenu { Button("Copy") {} }
+                        Spacer()
+                        box(60, 80)
+                    }
+                    HStack(alignment: .top) {
+                        Text(rowSentence).popover(isPresented: .constant(false)) {
+                            Text("Details")
+                        }
+                        Spacer()
+                        box(60, 80)
+                    }
+                    HStack {
+                        box(150, 20).contextMenu { Button("Copy") {} }
+                        box(100, 20)
+                    }
+                }
+                .frame(width: 200)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 196),
+                Rect("spar-vstack", 0, 0, 200, 196),
+                Rect("spar-hstack", 0, 0, 200, 80),
+                Rect("spar-spacer", 124, 0, 8, 0),
+                Rect("spar-frame", 140, 0, 60, 80),
+                Rect("spar-hstack", 0, 88, 200, 80),
+                Rect("spar-spacer", 124, 88, 8, 0),
+                Rect("spar-frame", 140, 88, 60, 80),
+                Rect("spar-hstack", 0, 176, 258, 20),
+                Rect("spar-frame", 0, 176, 150, 20),
+                Rect("spar-frame", 158, 176, 100, 20),
+            ]),
+        LayoutCase(
             name: "progress-bar-fits-a-narrow-row",
             description:
                 "A linear ProgressView is flexible and has no minimum width, so in a row narrower than 200 px it takes the row's width rather than spilling.",
@@ -711,6 +859,10 @@ extension LayoutCase {
             ]),
     ]
 }
+
+/// A sentence wider on one line than the rows the compression cases put it in, whose longest word
+/// is far narrower than any width they give it, so it wraps to the width it is left.
+private let rowSentence = "A sentence too long for the row it is in"
 
 /// A menu picker whose widest option is far wider than any column the cases use.
 @MainActor

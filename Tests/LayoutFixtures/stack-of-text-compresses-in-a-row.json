@@ -1,0 +1,13 @@
+{
+  "description": "A VStack holding a Text is compressible too: in a row whose children don't fit it takes what its siblings leave, and the Text in it wraps to that width.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 200, "height": 88 },
+    { "element": "spar-hstack", "x": 0, "y": 0, "width": 200, "height": 88 },
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 116, "height": 88 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 80, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 28, "width": 116, "height": 60 },
+    { "element": "spar-spacer", "x": 124, "y": 0, "width": 8, "height": 0 },
+    { "element": "spar-frame", "x": 140, "y": 0, "width": 60, "height": 20 }
+  ]
+}

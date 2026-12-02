@@ -50,8 +50,33 @@ When a change makes an element gain or lose flexibility, the runtime updates tha
 - In a flexible `HStack`, the space its other children and spacing leave is shared equally among its children that are flexible along the line, whatever their content, as in SwiftUI.
   A flexible child is never narrower than its content's narrowest width: its fixed-width content, or its longest word, so text in it wraps to its share rather than widening it to the text's width on one line.
 - A stack that has leftover space and no flexible child to give it to centers its children.
-- Otherwise children never shrink, with two exceptions: a `Text` with a line limit (see "Text" below) is compressible along a row, and a `ScrollView` (see "ScrollView" below) shrinks along its scroll axes.
-  Children that don't fit overflow the stack.
+- A row whose children fit is laid out by the rules above: each child that isn't flexible keeps its width.
+  Spar does not copy SwiftUI's equal shares when there is room, so a text beside a text field keeps its line.
+- When a row's children (their widths, the spacing and each `Spacer`'s minimum) are wider than the row, the children that can give up width do so, sharing the deficit in proportion to their widths, each down to its own minimum:
+  - a `ScrollView` along its axis, and the containers around it marked `spar-shrink-h` (see "ScrollView" below), to zero;
+  - a `Text` with a line limit (see "Text" below) to zero, cut with an ellipsis;
+  - any other **compressible** child (see the table below) to its narrowest width: its longest word or its fixed content, whichever is wider.
+- A flexible child is unchanged: it starts from zero and is never narrower than its narrowest width, so it is already at its minimum when a row overflows.
+- Otherwise children never shrink: a `Button`, a `Toggle` and the other controls keep their width, and a `Spacer` keeps its minimum.
+  What still doesn't fit overflows the stack, centered.
+- In a column, a child that isn't flexible is never wider than the column, down to its narrowest width: a `Text` wraps to the column, and a menu `Picker` is cut.
+
+A view is compressible along a row when it can be narrower than its content on one line:
+
+| View | Compressible along a row |
+| --- | --- |
+| `Text` | yes |
+| `Picker`, menu style | yes, down to its chrome; one with too many options to size by keeps its width (see "Frame") |
+| `HStack`, `VStack`, `ZStack`, `.padding`, `Section`, `GroupBox`, `.overlay` and `.background` (the base), `.contextMenu`, `.popover` | if a child is |
+| `Grid` | if a cell is; its columns give up width toward their narrowest cells |
+| `.frame(width:)` | no |
+| `.frame(minWidth:maxWidth:)` | if its content is; a minimum width wins over its content's narrowest width, so the frame can compress to that minimum and its content then overflows it |
+| `Button`, `Toggle`, `Menu`, `Picker` segmented or radio group | no |
+| `Image`, `Spacer`, `Divider`, `ProgressView` circular | no |
+
+The runtime works compressibility out as it does flexibility and sends it as the class `spar-compress-h`.
+A view that is both flexible and compressible follows the flexible rules.
+The layout fixtures `text-compresses-beside-a-spacer-and-a-box`, `stack-of-text-compresses-in-a-row`, `compression-stops-at-the-narrowest-width`, `fixed-frame-blocks-compression` and `context-menu-and-popover-content-in-a-row` cover the rule, and `Renderer/browser/rows.spec.ts` the cases that depend on the font.
 
 ## ScrollView
 
@@ -63,7 +88,8 @@ Its content is laid out like the root: a column with the default spacing, at the
 - It is the one view that shrinks below its content, and only along its scroll axes.
   Its basis is its content's size, so where the parent is as large as its content (a sheet's column, a root with no height) it is as large as its content and nothing scrolls.
   Where the parent has a size, the view takes the space left after the siblings that do not shrink, and scrolls the rest.
-  Every container between the view and the first frame that fixes that size gives way the same way: they are marked `spar-shrink-h` or `spar-shrink-v`, and their other children keep their size.
+  Every container between the view and the first frame that fixes that size gives way the same way: they are marked `spar-shrink-h` or `spar-shrink-v`, and their other children that are not compressible keep their size.
+  Along a row, a scroll view and its containers share a deficit with their compressible siblings (see "Stacks").
 - Across a scroll axis the content is laid out at the view's width (vertical) or height (horizontal); what is wider is clipped, not scrolled.
 - Along a scroll axis the content is unbounded: a `Spacer` or `.frame(maxHeight: .infinity)` in a vertical scroll view is as large as its minimum, not the view's size, and the content's element is not flexible along that axis.
 - The region takes keyboard focus (`tabindex="0"`), because WebKit and Gecko do not focus a scroller on their own, and the arrow, page and space keys then scroll it.
@@ -193,7 +219,8 @@ A `Grid` lines up the cells of its `GridRow`s in columns.
 - A menu `Picker` with options to size by is as wide as its widest option when there is room, and is never wider than its column, with or without a flexible frame around it: its narrowest width is its chrome (padding, gap and chevron), and a title wider than the button is cut at the end with an ellipsis.
   Its accessible name keeps the full title, and its menu lists every title.
   The layout fixtures `menu-picker-fits-its-column` and `menu-picker-fills-a-narrower-flexible-frame` cover it.
-  In a row it does not compress: it keeps its width and overflows as any child of a row does.
+  In a row it is compressible (see "Stacks"): when the row's children don't fit it gives up width, down to its chrome, 46 px with the default tokens.
+  The layout fixtures `menu-picker-compresses-in-a-row` and `menu-picker-stops-at-its-chrome` cover it.
 - A linear `ProgressView` has no minimum of its own: it is as narrow as its title, and a frame, a stack or a grid cell gives it the width it offers.
 - Outside such a frame the other controls keep their 200 px as a minimum: a flexible one in a row or column narrower than that is no narrower than its content's narrowest width (see "Stacks").
 - A size or minimum that is negative, infinite or NaN, a maximum that is negative or NaN, or a minimum above the maximum, is reported as a warning, and that axis is left unconstrained.
@@ -218,16 +245,15 @@ To center content, give it `.frame(maxWidth: .infinity, maxHeight: .infinity)`.
 
 ## Text
 
-An unlimited `Text` is as wide as its line and never shrinks, so one that is too long for a row overflows it.
-It wraps only where a container offers it a width: a flexible child of a stack, or a frame.
+An unlimited `Text` is as wide as its line where there is room.
+It wraps where a container offers it less: a flexible child of a stack, a frame, a column narrower than its line, or a row whose children don't fit, where it is compressible down to its longest word (see "Stacks").
 
 `.lineLimit(_:)` changes this for the `Text` it reaches, which is every `Text` below the view it is applied to (the nearest limit wins, and `lineLimit(nil)` lifts one):
 
-- A limited `Text` is **compressible** along a row.
+- A limited `Text` compresses along a row down to zero rather than to its longest word.
   It is as wide as its content when there is room.
-  When the row's children overflow, compressible children, and only they, give up width, down to zero, sharing the deficit in proportion to their widths.
-  A compressible `Text` is never flexible: it does not take leftover space.
-- Everything else still never shrinks.
+  When the row's children overflow, it gives up width with the other compressible children, sharing the deficit in proportion to their widths.
+  A `Text` is never flexible: it does not take leftover space.
 - In a column, a limited `Text` is never wider than the column.
   It wraps to the width the column is offered and ends in an ellipsis at its limit; a limit of 1 keeps one line and cuts it at a character.
 - A limited `Text` is cut to the width its parent has, and a limit of 1 does not wrap, so its whole line counts as its narrowest width when a stack's size is worked out from its content.
@@ -246,7 +272,7 @@ No CSS can correct it for every text.
 
 ## Not yet specified
 
-Truncation from the head or the middle, and stack priorities beyond equal sharing.
+Truncation from the head or the middle, stack priorities (`.layoutPriority`), `.fixedSize`, and a `Button` that compresses by cutting its label.
 
 ## Tests
 

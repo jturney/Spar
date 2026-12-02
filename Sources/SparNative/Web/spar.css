@@ -224,14 +224,21 @@
 .spar-hstack {
   flex-direction: row;
 }
-:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > * {
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > *,
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > * {
   flex-shrink: 0;
 }
 :is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > .spar-menu-anchor > :is(.spar-menu-button, .spar-picker-button) {
   flex-shrink: 0;
 }
-.spar-hstack > .spar-text {
-  flex-shrink: var(--spar-line-shrink, 0);
+.spar-hstack > .spar-compress-h,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-compress-h,
+.spar-hstack > .spar-menu-anchor.spar-compress-h > .spar-picker-button:not(.spar-picker-wide) {
+  flex-shrink: 1;
+  min-width: min-content;
+}
+.spar-hstack > .spar-text.spar-compress-h,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text.spar-compress-h {
   min-width: var(--spar-line-min-width, auto);
 }
 :is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-text {
@@ -366,7 +373,8 @@
   flex-shrink: 1;
   min-height: 0;
 }
-.spar-hstack > .spar-shrink-h {
+.spar-hstack > .spar-shrink-h,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-shrink-h {
   flex-shrink: 1;
   min-width: 0;
 }
@@ -596,7 +604,6 @@
   --spar-line-wrap: normal;
   --spar-line-overflow: hidden;
   --spar-line-clamp: var(--spar-line-limit);
-  --spar-line-shrink: 1;
   --spar-line-min-width: 0;
   --spar-line-max-width: 100%;
   --spar-line-pad: 1lh;
@@ -612,7 +619,6 @@
   --spar-line-wrap: normal;
   --spar-line-overflow: visible;
   --spar-line-clamp: none;
-  --spar-line-shrink: 0;
   --spar-line-min-width: auto;
   --spar-line-max-width: none;
   --spar-line-pad: 0lh;

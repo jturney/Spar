@@ -1,0 +1,9 @@
+{
+  "description": "A menu Picker alone in a row narrower than its chrome (border, padding, gap and chevron) stops at the chrome's 46 px, and the row overflows its frame equally on both sides.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 30, "height": 32 },
+    { "element": "spar-hstack", "x": -8, "y": 0, "width": 46, "height": 32 },
+    { "element": "spar-picker-button", "x": -8, "y": 0, "width": 46, "height": 32 }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "A Text with no line limit, in a row whose children don't fit, gives up width and wraps: it takes what the box, the Spacer's minimum and the spacing leave, and the box ends at the row's trailing edge.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 200, "height": 80 },
+    { "element": "spar-hstack", "x": 0, "y": 0, "width": 200, "height": 80 },
+    { "element": "spar-spacer", "x": 124, "y": 0, "width": 8, "height": 0 },
+    { "element": "spar-frame", "x": 140, "y": 0, "width": 60, "height": 80 }
+  ]
+}

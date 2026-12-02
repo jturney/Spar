@@ -38,8 +38,11 @@
   flex-direction: row;
 }
 
-/* Children keep their size; content that doesn't fit overflows. */
-:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > * {
+/* Children keep their size; content that doesn't fit overflows. The anchor of a context menu
+   or a popover takes no box, so its content sits in the stack in the anchor's place, and keeps
+   its size there too. */
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > *,
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > * {
   flex-shrink: 0;
 }
 
@@ -49,10 +52,23 @@
   flex-shrink: 0;
 }
 
-/* An exception to that: a Text with a line limit above it is compressible along a row. Its limit sets --spar-line-shrink and --spar-line-min-width (see
-   components.css), so only these texts give up width, in proportion to their widths. */
-.spar-hstack > .spar-text {
-  flex-shrink: var(--spar-line-shrink, 0);
+/* The exception: a compressible child gives up width when a row's children don't fit, in
+   proportion to its width, down to its narrowest width (its longest word or its fixed content).
+   The runtime marks it, and each container around it, with spar-compress-h. A menu Picker's
+   class is on its anchor, so the rule reaches through to the button; one with too many options
+   to size by keeps its field width. Content under a context menu or popover anchor is reached
+   the same way. */
+.spar-hstack > .spar-compress-h,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-compress-h,
+.spar-hstack > .spar-menu-anchor.spar-compress-h > .spar-picker-button:not(.spar-picker-wide) {
+  flex-shrink: 1;
+  min-width: min-content;
+}
+
+/* A Text with a line limit above it goes down to zero, cut with an ellipsis: its limit sets
+   --spar-line-min-width (see components.css). */
+.spar-hstack > .spar-text.spar-compress-h,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text.spar-compress-h {
   min-width: var(--spar-line-min-width, auto);
 }
 
@@ -248,7 +264,8 @@
   min-height: 0;
 }
 
-.spar-hstack > .spar-shrink-h {
+.spar-hstack > .spar-shrink-h,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-shrink-h {
   flex-shrink: 1;
   min-width: 0;
 }

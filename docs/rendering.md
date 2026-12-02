@@ -139,6 +139,7 @@ Submenus (a `Menu` among the items) are not read, as in `Menu`.
 The renderer opens, moves through and closes menus itself; "Menus" in `docs/protocol.md` is the contract.
 Every element that is flexible also has `spar-fill-h`, `spar-fill-v` or both, after its other classes; `docs/layout.md` gives the rules.
 An element with a scroll view inside it, up to a frame that fixes the size, also has `spar-shrink-h` or `spar-shrink-v` along the scroll view's axes, which lets it give up size to its siblings.
+A compressible element (a `Text`, a menu `Picker`'s anchor, or a container with one inside, up to a frame that gives a width or a control that blocks it) also has `spar-compress-h`, which lets it give up width in a row whose children don't fit; "Stacks" in `docs/layout.md` gives the rule.
 An element's first `setClass` comes after its children are created, so it already holds the flexibility classes.
 
 Lengths are CSS pixels, written without a trailing `.0`.

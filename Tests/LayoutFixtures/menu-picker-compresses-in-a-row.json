@@ -1,0 +1,10 @@
+{
+  "description": "A menu Picker beside a fixed box in a row narrower than both gives up width, so the row fits: it takes what the box and the spacing leave.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 200, "height": 32 },
+    { "element": "spar-hstack", "x": 0, "y": 0, "width": 200, "height": 32 },
+    { "element": "spar-frame", "x": 0, "y": 6, "width": 42, "height": 20 },
+    { "element": "spar-picker-button", "x": 50, "y": 0, "width": 150, "height": 32 }
+  ]
+}

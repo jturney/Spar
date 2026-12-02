@@ -661,6 +661,84 @@ private struct TextFixture: View {
     }
 }
 
+/// Rows whose children don't fit, in a 300 px column: a secondary text beside a Spacer and a
+/// bordered button in a group box, two texts that share what they must give up, a menu picker
+/// beside a label, a grid, a scroll view and a text under a context menu; then rows that fit.
+private struct RowsFixture: View {
+    static let long =
+        "A line of text that is far too long to fit beside the other children of its row on one line"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Beside a button").font(.headline)
+            GroupBox("Status") {
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text("Updated 2026-12-01 by a long-named reviewer")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Publish") {}.buttonStyle(.bordered)
+                    }
+                }
+            }
+            Text("Two texts").font(.headline)
+            HStack(alignment: .top) {
+                Text("A shorter text, which also wraps")
+                Text(Self.long)
+            }
+            Text("A picker").font(.headline)
+            HStack {
+                Text("Scope")
+                Picker("Scope", selection: .constant("a"), options: ["a", "b"]) {
+                    PickerOption(
+                        $0 == "a"
+                            ? "Archived: kept for reference elsewhere, with its full history"
+                            : "Open")
+                }
+            }
+            Text("A grid").font(.headline)
+            HStack(alignment: .top) {
+                Grid(alignment: .leading) {
+                    GridRow {
+                        Text("The first column of the grid")
+                        Text("The second column, which is the wider of the two")
+                    }
+                }
+                Button("Open") {}
+            }
+            Text("A scroll view").font(.headline)
+            HStack(alignment: .top) {
+                Text(Self.long)
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(1...6, id: \.self) { tile in
+                            Text("Tile \(tile)").padding().border(.field)
+                        }
+                    }
+                }
+            }
+            Text("A context menu").font(.headline)
+            HStack {
+                Text(Self.long).contextMenu { Button("Copy") {} }
+                Spacer()
+                Button("Open") {}
+            }
+            Text("Rows that fit").font(.headline)
+            HStack {
+                Text("Short")
+                Spacer()
+                Button("Publish") {}
+            }
+            HStack {
+                Text("Name")
+                TextField("Name", text: .constant(""))
+            }
+        }
+        .frame(width: 300)
+        .padding()
+    }
+}
+
 /// Scroll views: a bounded column of buttons that scrolls, with a fixed header and footer around
 /// it, and a row of tiles that scrolls sideways.
 private struct ScrollFixture: View {
@@ -1102,6 +1180,7 @@ private struct SplitPlainFixture: View {
         case "split-plain": SplitPlainFixture()
         case "labels": LabelsFixture()
         case "text": TextFixture()
+        case "rows": RowsFixture()
         case "scroll", "scroll-grown": ScrollFixture()
         case "scroll-unbounded": ScrollUnboundedFixture()
         case "scroll-navigation": ScrollNavigationFixture()
@@ -1115,7 +1194,7 @@ private struct SplitPlainFixture: View {
 
     @Test(arguments: [
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
-        "securefields", "searchfields", "labels", "text", "scroll",
+        "securefields", "searchfields", "labels", "text", "rows", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
         "scroll-to", "scroll-to-call", "images", "pickers", "radios", "contextmenu", "lists",
         "lists-sidebar",
