@@ -370,6 +370,8 @@ The payload never crosses the wire: the runtime reads it when the drag starts an
   When the frame that answers a keyboard drop or cancel takes the focus away (the element was removed or moved), the renderer puts it back: on the element, if it is still in the page; else on a draggable element of the same token and text that the frame added, one inside the destination first, which is the item in its new place; else on the destination, which has `tabindex="-1"` while it has the focus.
   It waits for that answer for up to 10 seconds, and stops once the focus is somewhere other than the page's body.
 - A draggable element that is itself a control (a button, a field, a link, or an element with a control's role) keeps Space and Enter for its own action, so the keyboard does not pick it up.
+  The keyboard path is for other content.
+  An app that wants every move reachable without dragging also offers the move as a command, such as a "Move to…" menu or button, as WCAG 2.2's success criterion 2.5.7 (Dragging Movements) asks and native apps do.
 
 **Lists.** The renderer looks after the keyboard, the focus and the clicks of a selectable list, so an arrow key never waits on Swift.
 A selectable list is `div.spar-list[role="listbox"]` of rows `div.spar-list-row[role="option"]`, each with `aria-selected`; `aria-multiselectable="true"` lets it select several.

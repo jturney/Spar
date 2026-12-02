@@ -15,6 +15,12 @@ extension View {
     /// named by its ``View/accessibilityLabel(_:)``, or else its text, so give a drop
     /// destination a label when its text doesn't say what it is.
     ///
+    /// The keyboard path is for other content: a draggable control (a button, a field, a link,
+    /// or a view with a control's role) keeps Space and Enter for its own action, so the
+    /// keyboard can't pick it up. An app that wants every move reachable without dragging should
+    /// also offer the move as a command, such as a "Move to…" menu or button. That is what
+    /// WCAG 2.2's success criterion 2.5.7, Dragging Movements, asks for, and what native apps do.
+    ///
     /// The view must render exactly one element.
     public func draggable<Payload>(
         _ payload: @autoclosure @escaping @MainActor () -> Payload
