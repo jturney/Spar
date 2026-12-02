@@ -612,6 +612,59 @@ describe("a server a desktop app started", () => {
     assert.equal(await exited, 0);
     await client.until(() => client.closedWith !== undefined, "the session to end");
   });
+
+  /** Starts the fixture with a pipe on its standard input, collecting what it writes to standard error. */
+  async function startWithParent(args: string[]) {
+    const port = nextPort++;
+    const server = spawn(join(bin, "ServerFixture"), ["--port", String(port), "--open", "--exit-with-parent", ...args], {
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    servers.push(server);
+    const log = { text: "" };
+    const exited = new Promise<number | null>((resolve) => server.on("exit", (code) => resolve(code)));
+    await new Promise<void>((resolve, reject) => {
+      server.stderr?.on("data", (chunk: Buffer) => {
+        log.text += chunk.toString();
+        if (log.text.includes("[Spar] serving")) {
+          resolve();
+        }
+      });
+      server.on("exit", (code) => reject(new Error(`the fixture server exited (${code}): ${log.text}`)));
+    });
+    return { server, exited, log };
+  }
+
+  test("onParentExit runs when the standard input closes, before the server exits", async () => {
+    const { server, exited, log } = await startWithParent(["--parent-exit-hook"]);
+    server.stdin?.end();
+    assert.equal(await exited, 0);
+    assert.match(log.text, /hook ran\n/);
+  });
+
+  test("an onParentExit that overruns is cut off after 5 seconds, with a warning", async () => {
+    const { server, exited, log } = await startWithParent(["--parent-exit-hook-slow"]);
+    const started = Date.now();
+    server.stdin?.end();
+    assert.equal(await exited, 0);
+    const took = Date.now() - started;
+    assert.ok(took >= 4500 && took < 10000, `the server took ${took} ms to exit`);
+    assert.match(log.text, /hook started\n/);
+    assert.match(log.text, /\[Spar\] warning: onParentExit overran its 5 seconds\n/);
+    assert.doesNotMatch(log.text, /hook finished/);
+  });
+
+  test("onParentExit without exitWithParent stops the server at startup", async () => {
+    const port = nextPort++;
+    const server = spawn(join(bin, "ServerFixture"), ["--port", String(port), "--open", "--parent-exit-hook"], {
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    servers.push(server);
+    let output = "";
+    server.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => server.on("exit", (c) => resolve(c)));
+    assert.equal(code, 1);
+    assert.match(output, /onParentExit needs exitWithParent/);
+  });
 });
 
 describe("extensions on a server", () => {

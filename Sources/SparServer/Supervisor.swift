@@ -26,8 +26,11 @@
             if configuration.desktopSecret?.isEmpty == true {
                 fail("the desktop secret is empty")
             }
+            if configuration.onParentExit != nil && !configuration.exitWithParent {
+                fail("onParentExit needs exitWithParent")
+            }
             if configuration.exitWithParent {
-                exitWhenStandardInputCloses()
+                exitWhenStandardInputCloses(running: configuration.onParentExit)
             }
             let assets: PageAssets
             do {
@@ -100,13 +103,31 @@
             exit(0)
         }
 
+        /// How long `onParentExit` gets before the server exits without it.
+        static let parentExitLimit = 5
+
         /// Exits once standard input reaches its end: the app that started the server closed
-        /// its end of the pipe, or ended. What it sends is read and dropped.
-        private static func exitWhenStandardInputCloses() {
+        /// its end of the pipe, or ended. What it sends is read and dropped. The handler is
+        /// removed before `hook` runs, so it can't run twice, and the wait happens on the
+        /// handler's own queue, so it needs neither the main thread nor the session tasks.
+        private static func exitWhenStandardInputCloses(
+            running hook: (@Sendable () async -> Void)?
+        ) {
             FileHandle.standardInput.readabilityHandler = { handle in
-                if handle.availableData.isEmpty {
-                    exit(0)
+                guard handle.availableData.isEmpty else { return }
+                handle.readabilityHandler = nil
+                if let hook {
+                    let done = DispatchSemaphore(value: 0)
+                    Task.detached {
+                        await hook()
+                        done.signal()
+                    }
+                    if done.wait(timeout: .now() + .seconds(parentExitLimit)) == .timedOut {
+                        FileHandle.standardError.write(
+                            Data("[Spar] warning: onParentExit overran its 5 seconds\n".utf8))
+                    }
                 }
+                exit(0)
             }
         }
 

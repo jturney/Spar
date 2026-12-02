@@ -212,7 +212,7 @@ The package scripts package the app's executable, not a second one, so an app th
 - **Windows**: in the app's folder.
   SparServer doesn't run on Windows, so a Windows app's local server is another program.
 
-The closure finds the server beside its own executable (`Bundle.main`), starts it with a pipe on its standard input that carries the secret, bound to `127.0.0.1` and port 0, reads the port it reports, and returns its address once it answers; `exitWithParent` then ends the server when the app ends, however it ends.
+The closure finds the server beside its own executable (`Bundle.main`), starts it with a pipe on its standard input that carries the secret, bound to `127.0.0.1` and port 0, reads the port it reports, and returns its address once it answers; `exitWithParent` then ends the server when the app ends, however it ends, and `onParentExit` lets the server stop anything it started first.
 
 In a Flatpak, a server the app starts runs in the app's own sandbox, so the two share its network namespace.
 Without `--network`, that namespace is the sandbox's own, which should still have a loopback interface the app can reach the server on; this hasn't been checked, and if it isn't so, the app needs `--network`.

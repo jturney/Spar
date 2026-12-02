@@ -90,6 +90,19 @@
             /// Its sessions end with it. `false` by default; a server whose standard input isn't
             /// a pipe its parent holds, such as one a service manager starts, would exit at once.
             public var exitWithParent: Bool
+            /// Work to finish before the server exits because its standard input closed, such as
+            /// stopping something it started that would otherwise outlive it.
+            ///
+            /// It runs once, when standard input reaches its end with ``exitWithParent`` on, and
+            /// then the server exits with status 0. It gets at most 5 seconds, a fixed limit: if
+            /// it hasn't returned by then, the server writes
+            /// `[Spar] warning: onParentExit overran its 5 seconds` to standard error and exits
+            /// anyway. Sessions are still running while it runs, and end when the server exits.
+            ///
+            /// It needs ``exitWithParent``: setting it without that stops the server at startup.
+            /// It doesn't run when the server itself is killed by `SIGKILL`, or when the server
+            /// exits any other way, such as a signal it handles or a failure at startup.
+            public var onParentExit: (@Sendable () async -> Void)?
 
             /// Creates a configuration.
             public init(
@@ -103,10 +116,12 @@
                 limits: Limits = Limits(),
                 extensions: ServerExtensions? = nil,
                 desktopSecret: String? = nil,
-                exitWithParent: Bool = false
+                exitWithParent: Bool = false,
+                onParentExit: (@Sendable () async -> Void)? = nil
             ) {
                 self.desktopSecret = desktopSecret
                 self.exitWithParent = exitWithParent
+                self.onParentExit = onParentExit
                 self.host = host
                 self.port = port
                 self.reconnectWindow = reconnectWindow

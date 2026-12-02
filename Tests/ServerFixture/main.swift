@@ -211,6 +211,22 @@ let trustedProxies = arguments.indices.compactMap { index in
 let forwardedHeader: SparServer.ForwardedHeader =
     value("--forwarded-header")?.lowercased() == "forwarded" ? .forwarded : .xForwardedFor
 
+// `--parent-exit-hook` writes a marker to standard error; `--parent-exit-hook-slow` sleeps
+// well past the 5 seconds the server allows.
+func writeToStandardError(_ line: String) {
+    FileHandle.standardError.write(Data((line + "\n").utf8))
+}
+
+let parentExitHook: (@Sendable () async -> Void)? =
+    arguments.contains("--parent-exit-hook-slow")
+    ? { @Sendable in
+        writeToStandardError("hook started")
+        try? await Task.sleep(for: .seconds(30))
+        writeToStandardError("hook finished")
+    }
+    : arguments.contains("--parent-exit-hook")
+        ? { @Sendable in writeToStandardError("hook ran") } : nil
+
 SparServer.run(
     FixtureApp.self,
     configuration: .init(
@@ -224,4 +240,5 @@ SparServer.run(
         limits: limits,
         extensions: extensions,
         desktopSecret: value("--desktop-secret"),
-        exitWithParent: arguments.contains("--exit-with-parent")))
+        exitWithParent: arguments.contains("--exit-with-parent"),
+        onParentExit: parentExitHook))
