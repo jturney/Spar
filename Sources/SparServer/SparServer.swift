@@ -73,6 +73,23 @@
             /// The extensions the server runs for its pages, as helper processes beside each
             /// session; `nil` runs none, and an extension's slot fails, saying why.
             public var extensions: ServerExtensions?
+            /// A secret every session must present as the `spar-desktop` cookie, compared in
+            /// constant time. A desktop app that starts this server on its own machine gives it
+            /// the secret its `RemoteApp` `server` closure received, and the app's web views send
+            /// it; no other process on the machine has it. `nil` by default: only
+            /// ``authenticate`` decides.
+            ///
+            /// It's checked before ``authenticate``, for every connection, reconnect and
+            /// reauthentication. Without a hook, a client that presents it is admitted as
+            /// ``ServerUser/anonymous``; with one, the hook then decides. A client that doesn't
+            /// present it is refused as one nobody signed in, and what it presented is never
+            /// written anywhere. An empty secret stops the server at startup.
+            public var desktopSecret: String?
+            /// Whether the server exits when its standard input closes: as the desktop app that
+            /// started it with a pipe on its standard input quits, or dies, even by `SIGKILL`.
+            /// Its sessions end with it. `false` by default; a server whose standard input isn't
+            /// a pipe its parent holds, such as one a service manager starts, would exit at once.
+            public var exitWithParent: Bool
 
             /// Creates a configuration.
             public init(
@@ -84,8 +101,12 @@
                 authenticate: Authenticate? = nil,
                 reauthenticateEvery: Duration? = nil,
                 limits: Limits = Limits(),
-                extensions: ServerExtensions? = nil
+                extensions: ServerExtensions? = nil,
+                desktopSecret: String? = nil,
+                exitWithParent: Bool = false
             ) {
+                self.desktopSecret = desktopSecret
+                self.exitWithParent = exitWithParent
                 self.host = host
                 self.port = port
                 self.reconnectWindow = reconnectWindow

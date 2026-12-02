@@ -59,10 +59,29 @@
             return "\(originHost)\(port)".lowercased() == host.lowercased()
         }
 
-        /// Who the request is, by the authentication hook; anonymous without one.
+        /// Who the request is: nobody without the desktop secret, when the server has one; then
+        /// whoever the authentication hook says, or anonymous without one.
         func authenticate(_ request: ServerRequest) async -> ServerUser? {
+            if let secret = configuration.desktopSecret {
+                guard let presented = request.cookies[DesktopCookie.name],
+                    Self.isSecret(presented, secret)
+                else { return nil }
+            }
             guard let authenticate = configuration.authenticate else { return .anonymous }
             return await authenticate(request)
+        }
+
+        /// Whether `presented` is `secret`, in time that depends only on their lengths, so how
+        /// long a refusal takes tells nothing of how much of a guess was right.
+        static func isSecret(_ presented: String, _ secret: String) -> Bool {
+            let presented = Array(presented.utf8)
+            let secret = Array(secret.utf8)
+            guard presented.count == secret.count, !secret.isEmpty else { return false }
+            var difference: UInt8 = 0
+            for index in secret.indices {
+                difference |= presented[index] ^ secret[index]
+            }
+            return difference == 0
         }
 
         /// Starts a session for a new client, attached to its WebSocket; or why it can't.

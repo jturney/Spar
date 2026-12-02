@@ -45,6 +45,62 @@
             #expect(await refusing.authenticate(request) == nil)
         }
 
+        private func registry(desktopSecret: String, authenticate: SparServer.Authenticate? = nil)
+            -> SessionRegistry
+        {
+            SessionRegistry(
+                launcher: SessionLauncher(
+                    executable: URL(fileURLWithPath: "/bin/false"), arguments: []),
+                configuration: .init(authenticate: authenticate, desktopSecret: desktopSecret),
+                replayLimit: 1 << 20)
+        }
+
+        private func request(cookie: String?) -> ServerRequest {
+            ServerRequest(
+                uri: "/session", headers: cookie.map { [("Cookie", $0)] } ?? [],
+                remoteAddress: "127.0.0.1")
+        }
+
+        @Test func aDesktopSecretAdmitsOnlyTheClientThatPresentsIt() async {
+            let secret = String(repeating: "3f", count: 32)
+            let open = registry(desktopSecret: secret)
+            #expect(await open.authenticate(request(cookie: nil)) == nil)
+            #expect(await open.authenticate(request(cookie: "spar-desktop=")) == nil)
+            #expect(
+                await open.authenticate(
+                    request(cookie: "spar-desktop=\(String(secret.dropLast()))"))
+                    == nil)
+            #expect(
+                await open.authenticate(
+                    request(cookie: "spar-desktop=\(String(secret.dropLast()))0")) == nil)
+            #expect(await open.authenticate(request(cookie: "spar-desktop=\(secret)x")) == nil)
+            #expect(await open.authenticate(request(cookie: "other=\(secret)")) == nil)
+            #expect(
+                await open.authenticate(request(cookie: "theme=dark; spar-desktop=\(secret)"))
+                    == .anonymous)
+
+            // With a hook, the secret comes first, and then the hook decides.
+            let hooked = registry(desktopSecret: secret) { request in
+                request.cookies["user"].map { ServerUser(id: $0, name: $0) }
+            }
+            #expect(await hooked.authenticate(request(cookie: "user=ada")) == nil)
+            #expect(
+                await hooked.authenticate(request(cookie: "spar-desktop=\(secret)")) == nil)
+            #expect(
+                await hooked.authenticate(request(cookie: "spar-desktop=\(secret); user=ada"))
+                    == ServerUser(id: "ada", name: "ada"))
+        }
+
+        @Test func theSecretIsComparedByteForByteAndNeverEmpty() {
+            #expect(SessionRegistry.isSecret("abc", "abc"))
+            #expect(!SessionRegistry.isSecret("abd", "abc"))
+            #expect(!SessionRegistry.isSecret("ab", "abc"))
+            #expect(!SessionRegistry.isSecret("abcd", "abc"))
+            #expect(!SessionRegistry.isSecret("", ""))
+            #expect(SessionRegistry.isSecret("é", "é"))
+            #expect(!SessionRegistry.isSecret("e\u{301}", "é"))
+        }
+
         @Test func cookiesAreReadFromEveryCookieHeaderTheFirstOfANameWinning() {
             let request = ServerRequest(
                 uri: "/session",

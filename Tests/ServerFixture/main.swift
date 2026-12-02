@@ -7,11 +7,13 @@
 //       [--reauthenticate <s>] [--signed-out <file>]
 //       [--allowed-origin <origin>] [--extensions <folder>] [--open]
 //       [--trusted-proxy <address or range>]... [--forwarded-header <name>]
-//       [--require-address <address>]
+//       [--require-address <address>] [--desktop-secret <secret>] [--exit-with-parent]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
 // `--require-address` makes the hook refuse a client whose resolved address is another.
+// `--desktop-secret` and `--exit-with-parent` set the configuration's fields of those names, as a
+// desktop app that starts its own server does; a real app never puts the secret on a command line.
 //
 // For a desktop app showing it (Renderer/browser/server-desktop.spec.ts), it has a Fixture menu
 // whose commands change a model every window shares and follow the frontmost window, and a group
@@ -220,4 +222,6 @@ SparServer.run(
         authenticate: arguments.contains("--open") ? nil : authenticate,
         reauthenticateEvery: number("--reauthenticate").map { .seconds($0) },
         limits: limits,
-        extensions: extensions))
+        extensions: extensions,
+        desktopSecret: value("--desktop-secret"),
+        exitWithParent: arguments.contains("--exit-with-parent")))

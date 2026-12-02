@@ -23,6 +23,12 @@
             } catch {
                 fail("\(error)")
             }
+            if configuration.desktopSecret?.isEmpty == true {
+                fail("the desktop secret is empty")
+            }
+            if configuration.exitWithParent {
+                exitWhenStandardInputCloses()
+            }
             let assets: PageAssets
             do {
                 assets = try PageAssets()
@@ -92,6 +98,16 @@
                 )
             }
             exit(0)
+        }
+
+        /// Exits once standard input reaches its end: the app that started the server closed
+        /// its end of the pipe, or ended. What it sends is read and dropped.
+        private static func exitWhenStandardInputCloses() {
+            FileHandle.standardInput.readabilityHandler = { handle in
+                if handle.availableData.isEmpty {
+                    exit(0)
+                }
+            }
         }
 
         static func fail(_ message: String) -> Never {

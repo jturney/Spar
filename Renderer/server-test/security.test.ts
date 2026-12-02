@@ -512,6 +512,108 @@ describe("signing out", () => {
   });
 });
 
+describe("a desktop app's secret", () => {
+  const secret = "5ec2e7".padEnd(64, "a");
+
+  /** A client of `port` that presents `cookie`, and says hello. */
+  async function present(port: number, cookie: string | undefined): Promise<Client> {
+    const client = new Client(port, cookie === undefined ? {} : { headers: { Cookie: cookie } });
+    await client.hello();
+    return client;
+  }
+
+  test("only a client with the secret is admitted, however close a guess, and nothing presented is logged", async () => {
+    const server = await startServer(["--open", "--desktop-secret", secret]);
+    let errors = "";
+    server.process.stderr?.on("data", (chunk: Buffer) => {
+      errors += chunk.toString();
+    });
+    const guesses = [
+      undefined,
+      "spar-desktop=",
+      `spar-desktop=${secret.slice(0, -1)}`,
+      `spar-desktop=${secret.slice(0, -1)}b`,
+      `spar-desktop=${secret}a`,
+      `other=${secret}`,
+      `spar-desktop=${"0".repeat(64)}`,
+    ];
+    for (const cookie of guesses) {
+      const client = await present(server.port, cookie);
+      assert.equal(await client.refusal(), "You're not signed in.", cookie);
+      assert.equal(client.frames, 0);
+    }
+    const app = await present(server.port, `theme=dark; spar-desktop=${secret}`);
+    await app.shows("Signed in as anonymous");
+
+    // A reconnect must present it too.
+    await app.close(4000);
+    const query = `?session=${app.token}&received=${app.frames}`;
+    const without = new Client(server.port, { query });
+    assert.equal(await without.refusal(), "You're not signed in.");
+    const back = new Client(server.port, { query, headers: { Cookie: `spar-desktop=${secret}` } });
+    await back.until(() => back.controls.length > 0, "an answer");
+    assert.ok("resume" in (back.controls[0] ?? {}), JSON.stringify(back.controls));
+    await back.close();
+
+    assert.ok(!errors.includes(secret.slice(0, -1)), errors);
+    assert.ok(!errors.includes("0".repeat(64)), errors);
+  });
+
+  test("with an authentication hook, the secret comes first and then the hook decides", async () => {
+    const { port } = await startServer(["--desktop-secret", secret]);
+    const nobody = await present(port, `spar-desktop=${secret}`);
+    assert.equal(await nobody.refusal(), "You're not signed in.");
+    const guessed = await present(port, `fixture-user=ada; spar-desktop=${secret.slice(0, -1)}b`);
+    assert.equal(await guessed.refusal(), "You're not signed in.");
+    const ada = await present(port, `fixture-user=ada; spar-desktop=${secret}`);
+    await ada.shows("Signed in as Ada");
+    await ada.close();
+  });
+
+  test("reauthenticating checks the secret again, with the request the connection opened with", async () => {
+    const { port } = await startServer(["--open", "--desktop-secret", secret, "--reauthenticate", "1"]);
+    const app = await present(port, `spar-desktop=${secret}`);
+    await app.shows("Signed in as anonymous");
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    app.click("Count");
+    await app.shows("Count 1");
+    await app.close();
+  });
+
+  test("an empty secret stops the server at startup", async () => {
+    await assert.rejects(startServer(["--open", "--desktop-secret", ""]), /the desktop secret is empty/);
+  });
+});
+
+describe("a server a desktop app started", () => {
+  test("with exitWithParent, the server exits when its standard input closes, and its sessions with it", async () => {
+    const port = nextPort++;
+    const server = spawn(join(bin, "ServerFixture"), ["--port", String(port), "--open", "--exit-with-parent"], {
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    servers.push(server);
+    const exited = new Promise<number | null>((resolve) => server.on("exit", (code) => resolve(code)));
+    await new Promise<void>((resolve, reject) => {
+      let output = "";
+      server.stderr?.on("data", (chunk: Buffer) => {
+        output += chunk.toString();
+        if (output.includes("[Spar] serving")) {
+          resolve();
+        }
+      });
+      server.on("exit", (code) => reject(new Error(`the fixture server exited (${code}): ${output}`)));
+    });
+    // What the app writes is ignored, and the server keeps running.
+    server.stdin?.write("anything\n");
+    const client = new Client(port);
+    await client.hello();
+    await client.shows("Signed in as anonymous");
+    server.stdin?.end();
+    assert.equal(await exited, 0);
+    await client.until(() => client.closedWith !== undefined, "the session to end");
+  });
+});
+
 describe("extensions on a server", () => {
   let port = 0;
   let folder = "";
