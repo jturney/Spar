@@ -110,9 +110,22 @@ function Shoot([string]$App, [string]$Scheme) {
     # The first frames are fetched; give the page time to paint and any motion to settle.
     Start-Sleep -Seconds 2
     $process.Refresh()
+    if ($process.HasExited) {
+        Get-Content $log | Write-Host
+        throw "$App exited with code $($process.ExitCode) before its screenshot"
+    }
     $path = Join-Path (Resolve-Path $Out) "$App-$Scheme.png"
     [SparWindowShot]::Save($process.MainWindowHandle, $path)
-    Stop-Process -Id $process.Id -Force
+    if ($process.HasExited) {
+        Get-Content $log | Write-Host
+        throw "$App exited with code $($process.ExitCode) while its screenshot was taken"
+    }
+    try {
+        Stop-Process -Id $process.Id -Force
+    } catch {
+        Get-Content $log | Write-Host
+        throw "$App exited by itself before it was stopped: $_"
+    }
     $process.WaitForExit(10000) | Out-Null
     Get-Content $log | Where-Object { $_ -notmatch '\[Spar\] (ready|trace)' } | Write-Host
     Remove-Scratch $log, $state
