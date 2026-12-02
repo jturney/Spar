@@ -140,8 +140,8 @@
             process.executableURL = launcher.executable
             process.arguments = launcher.arguments
             var environment = ProcessInfo.processInfo.environment
-            environment[SparServer.sessionVariable] = String(
-                decoding: try JSONEncoder().encode(description), as: UTF8.self)
+            environment[SparServer.sessionVariable] =
+                SessionStart(session: description, remoteAddress: request.remoteAddress).json
             process.environment = environment
             let input = Pipe()
             let output = Pipe()
@@ -256,6 +256,7 @@
         func reattach(
             _ channel: any Channel, window: String, received: Int, request: ServerRequest
         ) -> Bool {
+            var changedAddress = false
             let (attached, previous) = state.withLockedValue {
                 state -> (Bool, (any Channel)?) in
                 guard !state.hasEnded, let link = state.windows[window],
@@ -265,6 +266,8 @@
                 }
                 state.windows[window]?.channel = channel
                 state.windows[window]?.attachments += 1
+                // The client may come back from another address; its session is told if so.
+                changedAddress = state.request.remoteAddress != request.remoteAddress
                 state.request = request
                 state.lastActive = .now()
                 Self.write(control: ["resume": ["received": link.received]], to: channel)
@@ -276,10 +279,14 @@
             previous?.close(promise: nil)
             if attached {
                 // Read answers aren't replayed: the session asks again for those still missing.
-                let record = HelperRecord.info(#"{"windowReturned":"\#(window)"}"#).encoded
+                var records = Data()
+                if changedAddress {
+                    records += HelperRecord.info(AddressNotice.json(request.remoteAddress)).encoded
+                }
+                records += HelperRecord.info(#"{"windowReturned":"\#(window)"}"#).encoded
                 let input = self.input
-                writes.async {
-                    try? input.write(contentsOf: record)
+                writes.async { [records] in
+                    try? input.write(contentsOf: records)
                 }
             }
             return attached

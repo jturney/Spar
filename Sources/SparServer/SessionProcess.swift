@@ -47,15 +47,14 @@
             #if DEBUG
                 DevTools.enable()
             #endif
-            guard
-                let session = try? JSONDecoder().decode(
-                    ServerSession.self, from: Data(session.utf8))
-            else {
+            guard let start = SessionStart(json: session) else {
                 FileHandle.standardError.write(
                     Data("[Spar] error: the server started a session it didn't describe\n".utf8))
                 exit(1)
             }
+            let session = start.session
             ServerSession.current = session
+            ServerSession.connection.address = start.remoteAddress
             // The pictures the app names are served by the supervisor; the session reads their
             // sizes from the same folder, so a page lays out before they load.
             AppAssets.discover()?.installCatalog()
@@ -164,11 +163,15 @@
         /// A notice from the supervisor: a window's page has come back, so the reads whose
         /// answers it may have lost are asked for again; or it has gone for good, closed or not
         /// back in time, so its runtime and its extension instances end.
-        private static func supervisorSays(_ text: String) {
+        static func supervisorSays(_ text: String) {
             guard
                 let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8)))
                     as? [String: Any]
             else { return }
+            if let address = AddressNotice.address(in: object) {
+                ServerSession.connection.address = address
+                return
+            }
             if let window = object["windowReturned"] as? String {
                 connections[window]?.runtime?.files.askAgain()
                 return

@@ -52,6 +52,27 @@ public struct ServerSession: Sendable, Hashable, Codable {
     /// client, so it has one session.
     @MainActor public package(set) static var current: ServerSession?
 
+    /// The client's address, as the server resolved it: the connection's, or, behind a
+    /// trusted reverse proxy, the address the proxy reports (see
+    /// ``SparServer/Configuration/trustedProxies``). `nil` outside a server, and when the
+    /// connection has no address.
+    ///
+    /// It is the address of the client's latest connection: when the client reconnects from
+    /// another address, this changes, and a view or model that read it is updated, as it
+    /// is for an `@Observable` model. Read it where you record something, so the entry
+    /// carries the address in force at that moment.
+    ///
+    /// An address is personal data, and it is not a credential: don't use it to decide what
+    /// a user may do.
+    ///
+    /// A session process serves one client, so every ``ServerSession`` value reports the same
+    /// address.
+    @MainActor public var remoteAddress: String? { Self.connection.address }
+
+    /// The state of the session's connection that changes while the session runs, which
+    /// ``remoteAddress`` reads so that what read it is told of a change.
+    @MainActor package static let connection = ServerConnection()
+
     /// Asks the server to end every session of a user, this one included if it's theirs, as
     /// when they sign out or lose access; their pages start over, and the server's
     /// authentication hook decides whether they're let back in. Does nothing outside a server.
@@ -61,6 +82,15 @@ public struct ServerSession: Sendable, Hashable, Codable {
 
     /// How a session process passes ``endSessions(of:)`` to its server.
     @MainActor package static var endSessionsOf: ((ServerUser.ID) -> Void)?
+}
+
+/// What changes in a session's connection while it runs: the client's address, as an
+/// observable value, since ``ServerSession`` itself is an immutable value.
+@MainActor @Observable
+package final class ServerConnection {
+    package var address: String?
+
+    package init() {}
 }
 
 extension ServerUser: Identifiable {}
