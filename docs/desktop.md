@@ -167,6 +167,10 @@ WebView2 is a COM API; `CWebView2` is a small C shim over it and Win32, whose he
 The shim implements the COM objects WebView2 calls back: one handler object for every event and completion, the environment options, and the scheme's registration.
 `WebView2Loader.dll` is loaded at run time, from beside the app's executable, where a packaged app keeps it, or from the SDK `scripts/fetch-webview2.ps1` fetches, for development; nothing is linked from the SDK, so Spar stays usable as a package dependency.
 
+The runtime runs on the main thread, whose stack Windows reserves at 1 MB unless the executable says otherwise, and a debug build of a deep screen overflows that.
+`CWebView2` carries a `/STACK:8388608` linker directive (`#pragma comment(linker)`) in its object, so every executable that links it reserves 8 MB, as the main threads on macOS and Linux have, and an app sets no linker flag.
+`scripts/check-stack.ps1` reads the reserve from the packaged executables' headers, and the Windows package job runs it.
+
 Swift's main actor runs on the Win32 message loop, which waits on Dispatch's main-queue event and the window messages together, and drains the queue when the event is signalled.
 WebView2 needs a thread in COM's single-threaded apartment that pumps its messages, which an app's main thread is.
 
