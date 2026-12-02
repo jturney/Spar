@@ -517,7 +517,10 @@
             let remote = GtkRemoteApplication(
                 name: "Fixture", policy: RemotePolicy(server: server), application: application)
             var opened: [URL] = []
-            remote.openOutside = { opened.append($0) }
+            remote.openURL.launch = {
+                opened.append($0)
+                return true
+            }
             let text = { () async -> String in
                 await withCheckedContinuation { done in
                     remote.evaluate("document.body ? document.body.innerText : ''") {
@@ -572,6 +575,29 @@
             check.expect(
                 remote.address?.host == "127.0.0.1",
                 "the window went to \(String(describing: remote.address))")
+            // The app's own openURL crosses the page and the bridge to the desktop app, which
+            // hands what its policy allows to the system (here, the seam) and answers.
+            let click = { (label: String) async in
+                await run(
+                    "[...document.querySelectorAll('button')].find((b) => b.innerText.startsWith('\(label)')).click(); 'ok'"
+                )
+            }
+            opened = []
+            await click("Open help link")
+            await check.waitFor("the app's link to open") {
+                await text().contains("https://docs.example/help opened: true")
+            }
+            await click("Open file link")
+            await check.waitFor("a file link to be refused") {
+                await text().contains("file:///etc/hosts opened: false")
+            }
+            await click("Open custom link")
+            await check.waitFor("a custom scheme to be refused") {
+                await text().contains("slack://open opened: false")
+            }
+            check.expect(
+                opened.map(\.absoluteString) == ["https://docs.example/help"],
+                "the app's links opened \(opened)")
             await run(
                 "[...document.querySelectorAll('button')].find((b) => b.innerText.startsWith('Count')).click(); 'ok'"
             )

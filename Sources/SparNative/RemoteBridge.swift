@@ -36,6 +36,8 @@
         case ended
         /// One of the app's file calls, which the desktop app runs with its own panels.
         case files(RemoteFileCall)
+        /// A request to open a URL in the user's default app, which the desktop app answers.
+        case openURL(id: Int, url: URL)
 
         package init?(json: String) {
             guard
@@ -48,7 +50,8 @@
             case "ended" where value as? Bool == true:
                 self = .ended
             case "menus":
-                guard let data = try? JSONSerialization.data(withJSONObject: value),
+                guard JSONSerialization.isValidJSONObject(value),
+                    let data = try? JSONSerialization.data(withJSONObject: value),
                     let bar = try? JSONDecoder().decode(RemoteMenuBar.self, from: data)
                 else { return nil }
                 self = .menus(bar)
@@ -66,11 +69,23 @@
                 guard let window = value as? String, Self.isWindow(window) else { return nil }
                 self = .closeWindow(window)
             case "files":
-                guard let data = try? JSONSerialization.data(withJSONObject: value),
+                guard JSONSerialization.isValidJSONObject(value),
+                    let data = try? JSONSerialization.data(withJSONObject: value),
                     let call = try? JSONDecoder().decode(RemoteFileCall.self, from: data),
                     call.isValid
                 else { return nil }
                 self = .files(call)
+            case "openURL":
+                struct Request: Decodable {
+                    var id: Int
+                    var url: String
+                }
+                guard let fields = value as? [String: Any],
+                    let data = try? JSONSerialization.data(withJSONObject: fields),
+                    let request = try? JSONDecoder().decode(Request.self, from: data),
+                    let url = URL(string: request.url)
+                else { return nil }
+                self = .openURL(id: request.id, url: url)
             case "perform":
                 guard let name = value as? String, let command = StandardCommand(rawValue: name)
                 else { return nil }
@@ -177,6 +192,8 @@
         package private(set) var key: Window?
         /// The files each window's page opened and is saving, made when it first asks.
         private var files: [ObjectIdentifier: RemoteFiles] = [:]
+        /// Opens the URLs a page asks the desktop app to.
+        private let openURL: OpenURLService
 
         /// Makes and shows a window that joins the session as `identity`.
         private let makeWindow:
@@ -188,10 +205,12 @@
         private let perform: @MainActor (StandardCommand, Window) -> Void
 
         package init(
+            openURL: OpenURLService = OpenURLService { _ in false },
             makeWindow: @escaping @MainActor (RemoteWindowIdentity, String, String) -> Window?,
             showMenus: @escaping @MainActor (RemoteMenuBar) -> Void,
             perform: @escaping @MainActor (StandardCommand, Window) -> Void
         ) {
+            self.openURL = openURL
             self.makeWindow = makeWindow
             self.showMenus = showMenus
             self.perform = perform
@@ -267,6 +286,13 @@
                 perform(command, window)
             case .files(let call):
                 self.files(for: window).run(call)
+            case .openURL(let id, let url):
+                // A server's app names files on the server's machine, not this one's.
+                let service = openURL
+                Task { [weak window] in
+                    let opened = await service.open(url, allowsFiles: false)
+                    window?.deliver(["urlAnswer": ["id": id, "opened": opened]])
+                }
             case .ended:
                 // The session has gone: the windows it opened close, and the first starts
                 // afresh, as its page reloads.

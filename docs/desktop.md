@@ -87,6 +87,29 @@ let paths = await openPanel(types: ["json"], allowsMultiple: false)
 They return paths, for apps that run on the user's own machine; `openFiles` and `saveFile` open and save the files themselves, a chunk at a time, and are meant to work wherever the app runs (`docs/files.md`).
 The browser and a server's sessions don't support the panels, whose paths would be on another machine than the user's: they report a warning and return nothing.
 
+## Opening a URL
+
+`@Environment(\.openURL)` opens a URL in the user's default app for it, and says whether it was handed over:
+
+```swift
+@Environment(\.openURL) private var openURL
+...
+Button("Help") { Task { await openURL(helpAddress) } }
+```
+
+It is `async` and returns a `Bool`, which `@discardableResult` lets a simple call ignore; `Task { await openURL(url) }` replaces SwiftUI's synchronous call.
+One `OpenURLService` in SparNative does it for every host, and the three remote shells' links that open outside the app too:
+
+- `http`, `https` and `mailto` always open; a `file` URL opens only in an app running on the user's machine, and only for a file that exists; any other scheme is refused and answers `false`, so an app can't start an arbitrary handler.
+  The remote shells' own `RemotePolicy` still decides which links a page may open outside, and never lets a `file` through.
+- macOS uses `NSWorkspace.shared.open`, and answers its result.
+- Linux uses `g_app_info_launch_default_for_uri_async`, answering whether it succeeded and writing GIO's error to the standard error output when it didn't.
+  GIO falls back to the OpenURI portal in a sandbox, which is not yet verified in a Flatpak.
+- Windows uses `ShellExecuteW` and answers true only for a result above 32, writing the code to the standard error output otherwise.
+- In the browser a new tab opens only while the user's click or key press is fresh, and a server's session or a page in a desktop app goes through the page and the desktop bridge (`docs/protocol.md`, "Opening a URL").
+
+Tests replace the service's `launch` so nothing opens: `OpenURLServiceTests` checks the scheme policy, `DesktopWindowTests` a view's call on macOS, each remote shell's tests the links a page opens and a session's requests through the bridge, and `Renderer/browser/openurl.spec.ts` the new tab and the activation rule in Chromium and WebKit.
+
 ## Quitting
 
 A desktop app that shows a server's app quits the same way on every host (`docs/server.md`, "Quitting"): every window's page tells its session it's leaving, then the app's `onQuit` handler runs against its deadline, then the app ends, once, whatever asked.

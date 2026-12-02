@@ -204,9 +204,24 @@ static inline gboolean spar_error_is_cancellation(gpointer error) {
             error, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE);
 }
 
-/// Opens a URI in the user's default app for it, such as their browser.
-static inline void spar_open_uri(const char *uri) {
-    g_app_info_launch_default_for_uri(uri, NULL, NULL);
+/// Opens a URI in the user's default app for it, such as their browser. The async variant gives
+/// extended error information for sandboxed applications; `done` gets `data` once GIO has
+/// answered, and finishes with spar_open_uri_finish.
+static inline void spar_open_uri_async(const char *uri, GAsyncReadyCallback done, gpointer data) {
+    g_app_info_launch_default_for_uri_async(uri, NULL, NULL, done, data);
+}
+
+/// NULL when the URI was opened; otherwise the reason, which the caller frees with g_free.
+static inline char *spar_open_uri_finish(gpointer result) {
+    GError *error = NULL;
+    if (g_app_info_launch_default_for_uri_finish(G_ASYNC_RESULT(result), &error)) {
+        return NULL;
+    }
+    char *message = g_strdup(error && error->message ? error->message : "the launch failed");
+    if (error) {
+        g_error_free(error);
+    }
+    return message;
 }
 
 /// Allows or refuses a policy decision.

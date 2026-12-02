@@ -124,6 +124,27 @@
         }
     }
 
+    private struct LinksView: View {
+        @Environment(\.openURL) private var openURL
+        @State private var result = "none"
+
+        var body: some View {
+            VStack {
+                Text("links \(result)")
+                Button("Open help") { open("https://docs.example/help") }
+                Button("Open mail") { open("mailto:help@docs.example") }
+                Button("Open custom") { open("slack://open") }
+                Button("Open missing file") {
+                    open("file:///spar-no-such-file-\(UUID().uuidString)")
+                }
+            }
+        }
+
+        private func open(_ address: String) {
+            Task { result = "\(await openURL(URL(string: address)!))" }
+        }
+    }
+
     private struct RecordView: View {
         let id: Int
         @Environment(\.dismissWindow) private var dismissWindow
@@ -141,6 +162,12 @@
             WindowGroup("Main", id: "spar-test-main") { MainView() }
             WindowGroup("Record", id: "spar-test-record", for: Int.self) { id in RecordView(id: id)
             }
+        }
+    }
+
+    private struct LinksScene: Scene {
+        var body: some Scene {
+            WindowGroup("Links", id: "spar-test-links") { LinksView() }
         }
     }
 
@@ -252,6 +279,29 @@
                 try await Task.sleep(for: .milliseconds(10))
             }
             #expect(app.windows.map(\.groupID) == ["spar-test-main"])
+        }
+
+        @Test func viewsOpenURLsThroughTheSystemUnderTheSchemePolicy() async throws {
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: LinksScene())
+            var opened: [URL] = []
+            app.openURL.launch = {
+                opened.append($0)
+                return true
+            }
+            let main = try #require(app.openInitialWindow())
+            try await waitFor(main.host, shows("links none"))
+            try await click(main.host, "Open help")
+            try await waitFor(main.host, shows("links true"))
+            try await click(main.host, "Open custom")
+            try await waitFor(main.host, shows("links false"))
+            try await click(main.host, "Open mail")
+            try await waitFor(main.host, shows("links true"))
+            try await click(main.host, "Open missing file")
+            try await waitFor(main.host, shows("links false"))
+            #expect(
+                opened.map(\.absoluteString) == [
+                    "https://docs.example/help", "mailto:help@docs.example",
+                ])
         }
 
         @Test func aGroupsWindowReopensWhereItWas() throws {

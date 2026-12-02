@@ -77,6 +77,8 @@
         package let placements: WindowPlacements
         /// The extensions every window's page can use, one helper each for the whole app.
         package let extensions: DesktopExtensions
+        /// Opens the URLs the app's views ask for; tests replace its `launch` to watch it instead.
+        package let openURL = OpenURLService.system()
         /// The `GtkApplication`, registered.
         private let application: UnsafeMutableRawPointer
 
@@ -199,7 +201,7 @@
                 extensions: application.extensions,
                 size: (autosaves ? application.placements[groupID] : nil)
                     ?? SavedWindowPlacement(application.scenes.defaultSize(for: groupID)),
-                root: withWindowEnvironment(content, actions.values))
+                root: withWindowEnvironment(content, actions.values, openURL: application.openURL))
             self.window = window
             actions.bind(to: self, application: application)
 
@@ -462,7 +464,8 @@
     @MainActor
     private func withWindowEnvironment(
         _ content: any View,
-        _ actions: (OpenWindowAction, DismissWindowAction, OpenPanelAction, SavePanelAction)
+        _ actions: (OpenWindowAction, DismissWindowAction, OpenPanelAction, SavePanelAction),
+        openURL: OpenURLService
     ) -> any View {
         // The panels choose files, which are read and written on this machine.
         let files = LocalFiles.actions(openPanel: actions.2, savePanel: actions.3)
@@ -474,6 +477,7 @@
                 .environment(\.savePanel, actions.3)
                 .environment(\.openFiles, files.0)
                 .environment(\.saveFile, files.1)
+                .environment(\.openURL, openURL.action)
         }
         return wrap(content)
     }

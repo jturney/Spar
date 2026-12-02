@@ -39,10 +39,9 @@
         package let windows: RemoteWindows<GtkRemoteWindow>
         /// The application's menu bar: the standard menus, then the session's.
         package let menuBar: GtkMenuBar?
-        /// Opens a page outside the app; tests watch it instead.
-        package var openOutside: @MainActor (URL) -> Void = { url in
-            spar_open_uri(url.absoluteString)
-        }
+        /// Opens the links a page opens outside the app, and the URLs its session asks for; tests
+        /// replace its `launch` to watch it instead.
+        package let openURL = OpenURLService.system()
 
         /// An app on the server at a fixed address.
         package convenience init(
@@ -78,6 +77,7 @@
                     }
                 })
             windows = RemoteWindows(
+                openURL: openURL,
                 makeWindow: { identity, group, title in
                     guard let app = owner.application else { return nil }
                     let window = GtkRemoteWindow(
@@ -722,7 +722,10 @@
                 }
                 return true
             case .openOutside:
-                if let url { app.openOutside(url) }
+                if let url {
+                    let service = app.openURL
+                    Task { _ = await service.open(url, allowsFiles: false) }
+                }
                 return false
             case .refuse:
                 return false

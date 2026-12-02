@@ -34,14 +34,10 @@
         /// The folder every window's WebView2 keeps its profile in, so they share sign-ins.
         package let userData: URL
         package let windows: RemoteWindows<Win32RemoteWindow>
-        /// Opens a page outside the app; tests watch it instead.
-        package var openOutside: @MainActor (URL) -> Void = { url in
-            _ = url.absoluteString.withCString(encodedAs: UTF16.self) { address in
-                "open".withCString(encodedAs: UTF16.self) { verb in
-                    ShellExecuteW(nil, verb, address, nil, nil, SW_SHOWNORMAL)
-                }
-            }
-        }
+        /// Opens the links a page opens outside the app, and the URLs its session asks for; tests
+        /// replace its `launch` to watch it instead.
+        package let openURL = OpenURLService.system()
+
         /// An app on the server at a fixed address.
         package convenience init(name: String, policy: RemotePolicy, userData: URL) {
             self.init(
@@ -66,6 +62,7 @@
                 },
                 quit: { spar_win_quit(0) })
             windows = RemoteWindows(
+                openURL: openURL,
                 makeWindow: { identity, group, title in
                     guard let app = owner.application else { return nil }
                     let window = Win32RemoteWindow(
@@ -511,7 +508,10 @@
                 }
                 return true
             case .openOutside:
-                if let url { app.openOutside(url) }
+                if let url {
+                    let service = app.openURL
+                    Task { _ = await service.open(url, allowsFiles: false) }
+                }
                 return false
             case .refuse:
                 return false

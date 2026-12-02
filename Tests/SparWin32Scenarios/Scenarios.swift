@@ -1185,7 +1185,10 @@
                 userData: FileManager.default.temporaryDirectory.appendingPathComponent(
                     "spar-remote-profile-\(UUID().uuidString)", isDirectory: true))
             var opened: [URL] = []
-            remote.openOutside = { opened.append($0) }
+            remote.openURL.launch = {
+                opened.append($0)
+                return true
+            }
             let text = { () async -> String in
                 await withCheckedContinuation { done in
                     remote.evaluate("document.body ? document.body.innerText : ''") {
@@ -1239,6 +1242,31 @@
                 ], "opened \(opened)")
             check.expect(
                 await text().contains("Hello from the server"), "the window left the server's page")
+
+            // A page asks the desktop app to open URLs through the bridge, as a session's app does
+            // with openURL: what the policy allows reaches the system (here, the seam), and each
+            // request is answered.
+            opened = []
+            _ = await run(
+                """
+                window.answers = [];
+                window.sparDesktop.receive = (message) => window.answers.push(message.urlAnswer);
+                for (const [id, url] of [[1, 'https://docs.example/help'], [2, 'file:///C:/Windows/win.ini'], [3, 'slack://open']]) {
+                  window.sparDesktop.post(JSON.stringify({ openURL: { id, url } }));
+                }
+                'ok'
+                """)
+            await check.waitFor("the three answers") {
+                (await run("window.answers.length"))?.contains("3") == true
+            }
+            let answers = await run(
+                "window.answers.map((a) => a.id + ':' + a.opened).sort().join(',')")
+            check.expect(
+                answers?.contains("1:true,2:false,3:false") == true,
+                "the answers were \(answers ?? "none")")
+            check.expect(
+                opened.map(\.absoluteString) == ["https://docs.example/help"],
+                "the page's URLs opened \(opened)")
             remote.close()
         }
 

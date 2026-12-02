@@ -44,6 +44,24 @@
             #expect(fileAnswers.count >= count, "waiting for \(count) file answers")
         }
 
+        /// The answers to its page's URL requests, as `(id, opened)`, in order.
+        var urlAnswers: [(id: Int, opened: Bool)] {
+            delivered.compactMap { message in
+                guard let answer = message["urlAnswer"] as? [String: Any],
+                    let id = answer["id"] as? Int, let opened = answer["opened"] as? Bool
+                else { return nil }
+                return (id, opened)
+            }
+        }
+
+        /// Waits until its page has had `count` URL answers.
+        func waitForURLAnswers(_ count: Int) async {
+            for _ in 0..<2000 where urlAnswers.count < count {
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+            #expect(urlAnswers.count >= count, "waiting for \(count) URL answers")
+        }
+
         /// What the window's page was told, as JSON text, for comparing.
         var told: [String] {
             delivered.map {
@@ -65,9 +83,16 @@
             var performed: [StandardCommand] = []
             var windows: RemoteWindows<FakeWindow>!
             let first = FakeWindow(.first)
+            /// The URLs the desktop app handed to the system, and what the system answers.
+            var launched: [String] = []
+            var launchAnswer = true
 
             init() {
                 windows = RemoteWindows(
+                    openURL: OpenURLService { [unowned self] url in
+                        launched.append(url.absoluteString)
+                        return launchAnswer
+                    },
                     makeWindow: { [unowned self] identity, _, _ in
                         let window = FakeWindow(identity)
                         made.append(window)
@@ -104,6 +129,17 @@
             #expect(
                 try message(#"{"menus":{"version":2,"menus":[{"title":"File","items":[]}]}}"#)
                     == .menus(RemoteMenuBar(version: 2, menus: [.init(title: "File", items: [])])))
+            #expect(
+                try message(#"{"openURL":{"id":4,"url":"https://docs.example/help"}}"#)
+                    == .openURL(id: 4, url: URL(string: "https://docs.example/help")!))
+            for json in [
+                #"{"openURL":{"id":"4","url":"https://docs.example/"}}"#,
+                #"{"openURL":{"id":true,"url":"https://docs.example/"}}"#,
+                #"{"openURL":{"id":4}}"#, #"{"openURL":{"url":"https://docs.example/"}}"#,
+                #"{"openURL":"https://docs.example/"}"#, #"{"openURL":{"id":4,"url":7}}"#,
+            ] {
+                #expect(RemoteBridgeMessage(json: json) == nil, "\(json)")
+            }
             for json in [
                 "not json", "[]", #"{"ready":false}"#, #"{"perform":"launch"}"#,
                 #"{"closeWindow":"../1"}"#,
@@ -112,7 +148,7 @@
                 #"{"ready":true,"ended":true}"#,
                 #"{"files":{"method":"readFile","args":[1,2,3]}}"#,
                 #"{"files":{"method":"writeFile","args":[1,2,0,[1,2]]}}"#,
-                #"{"files":{"method":"launch","args":[]}}"#,
+                #"{"files":{"method":"launch","args":[]}}"#, #"{"files":"x"}"#, #"{"menus":5}"#,
             ] {
                 #expect(RemoteBridgeMessage(json: json) == nil, "\(json)")
             }
@@ -194,6 +230,32 @@
             -> RemoteBridgeMessage
         {
             .files(RemoteFileCall(method: method, args: args))
+        }
+
+        @Test func aPageAsksTheDesktopAppToOpenAURLAndIsToldWhetherItDid() async throws {
+            let shell = Shell()
+            let ask = { (id: Int, address: String) in
+                shell.windows.received(
+                    .openURL(id: id, url: URL(string: address)!), from: shell.first)
+            }
+            ask(1, "https://docs.example/help")
+            ask(2, "mailto:help@docs.example")
+            // A server's app names files on the server's machine, and custom schemes start
+            // arbitrary handlers: neither reaches the system.
+            ask(3, "file:///etc/hosts")
+            ask(4, "slack://open")
+            await shell.first.waitForURLAnswers(4)
+            #expect(shell.launched == ["https://docs.example/help", "mailto:help@docs.example"])
+            let answers = shell.first.urlAnswers.sorted { $0.id < $1.id }
+            #expect(answers.map(\.id) == [1, 2, 3, 4])
+            #expect(answers.map(\.opened) == [true, true, false, false])
+
+            // The system's own refusal is passed on.
+            shell.launchAnswer = false
+            ask(5, "https://docs.example/")
+            await shell.first.waitForURLAnswers(5)
+            #expect(shell.first.urlAnswers.last?.id == 5)
+            #expect(shell.first.urlAnswers.last?.opened == false)
         }
 
         @Test func aPageReadsAFileItsUserChoseInThePanelASliceAtATime() async throws {

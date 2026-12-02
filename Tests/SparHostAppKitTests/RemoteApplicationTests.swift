@@ -198,7 +198,10 @@
             try await startServer(port: port)
             let remote = remote(port: port, allowing: ["https://login.example"])
             var opened: [URL] = []
-            remote.openOutside = { opened.append($0) }
+            remote.openURL.launch = {
+                opened.append($0)
+                return true
+            }
             remote.load()
             try await waitForText("Signed in as anonymous", in: remote)
             for target in ["https://docs.example/help", "file:///etc/passwd"] {
@@ -219,6 +222,39 @@
                 ])
             #expect(remote.webView.url?.host == "127.0.0.1")
             try await waitForText("Signed in as anonymous", in: remote)
+        }
+
+        @Test func theSessionsAppOpensURLsThroughTheDesktopAppAndLearnsWhetherItDid() async throws {
+            let port = freePort()
+            try await startServer(port: port)
+            let remote = remote(port: port)
+            var opened: [URL] = []
+            remote.openURL.launch = {
+                opened.append($0)
+                return true
+            }
+            remote.load()
+            try await waitForText("Signed in as anonymous", in: remote)
+
+            // The app's call crosses the page and the bridge, and the answer comes back.
+            try await click("Open help link", in: remote.webView)
+            try await waitForText("https://docs.example/help opened: true", in: remote)
+            try await click("Open mail link", in: remote.webView)
+            try await waitForText("mailto:help@docs.example opened: true", in: remote)
+            // A file would be on the server's machine, and a custom scheme starts any handler.
+            try await click("Open file link", in: remote.webView)
+            try await waitForText("file:///etc/hosts opened: false", in: remote)
+            try await click("Open custom link", in: remote.webView)
+            try await waitForText("slack://open opened: false", in: remote)
+            #expect(
+                opened.map(\.absoluteString) == [
+                    "https://docs.example/help", "mailto:help@docs.example",
+                ])
+
+            // The system saying no is passed on.
+            remote.openURL.launch = { _ in false }
+            try await click("Open help link", in: remote.webView)
+            try await waitForText("https://docs.example/help opened: false", in: remote)
         }
 
         /// Starts `Tests/CookieProbe/cookie-probe.py`, which logs the cookies each request

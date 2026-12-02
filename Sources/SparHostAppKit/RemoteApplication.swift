@@ -49,8 +49,9 @@
         private var commands: [RemoteCommand] = []
         /// The menu bar drawn last.
         package private(set) var menu: NSMenu?
-        /// Opens a page outside the app; tests watch it instead.
-        package var openOutside: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
+        /// Opens the links a page opens outside the app, and the URLs its session asks for; tests
+        /// replace its `launch` to watch it instead.
+        package let openURL = OpenURLService.system()
         package let delegate = RemoteApplicationDelegate()
 
         /// The window the app starts with.
@@ -85,6 +86,7 @@
                 },
                 quit: { owner.application?.replyToTerminate(true) })
             windows = RemoteWindows(
+                openURL: openURL,
                 makeWindow: { identity, group, title in
                     guard let application = owner.application else { return nil }
                     let window = RemoteWindow(
@@ -588,7 +590,10 @@
                 }
                 return true
             case .openOutside:
-                if let url { application.openOutside(url) }
+                if let url {
+                    let service = application.openURL
+                    Task { _ = await service.open(url, allowsFiles: false) }
+                }
                 return false
             case .refuse:
                 return false

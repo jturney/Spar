@@ -42,7 +42,7 @@
             {
                 return .allow
             }
-            return ["http", "https", "mailto"].contains(scheme) ? .openOutside : .refuse
+            return OpenURLService.webSchemes.contains(scheme) ? .openOutside : .refuse
         }
 
         /// What becomes of a navigation under `policy`, or, before the server's address is
