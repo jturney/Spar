@@ -49,6 +49,17 @@
             /// WebSocket; a request that names none isn't from a browser, and is admitted only
             /// by ``authenticate``.
             public var allowedOrigins: [String]
+            /// The addresses of the reverse proxies in front of the server: IPv4 and IPv6
+            /// addresses, and CIDR ranges such as `"10.0.0.0/8"`. Empty by default.
+            ///
+            /// A connection from one of these may carry the client's address in
+            /// ``forwardedHeader``, and the server reads it; a connection from anywhere else is
+            /// the client, whatever headers it sends. An entry that isn't an address or a range,
+            /// or a range that covers every address, stops the server at startup.
+            public var trustedProxies: [String]
+            /// The header the trusted proxies write the client's address in. `.xForwardedFor`
+            /// by default. The other header is never read.
+            public var forwardedHeader: ForwardedHeader
             /// Who the server admits. It runs for every connection, new or reconnecting, and a
             /// reconnect must be the same user. Without it, everyone is admitted as
             /// ``ServerUser/anonymous``: for development only.
@@ -68,6 +79,8 @@
                 host: String = "127.0.0.1", port: Int = 8080,
                 reconnectWindow: Duration = .seconds(60),
                 allowedOrigins: [String] = [],
+                trustedProxies: [String] = [],
+                forwardedHeader: ForwardedHeader = .xForwardedFor,
                 authenticate: Authenticate? = nil,
                 reauthenticateEvery: Duration? = nil,
                 limits: Limits = Limits(),
@@ -77,11 +90,24 @@
                 self.port = port
                 self.reconnectWindow = reconnectWindow
                 self.allowedOrigins = allowedOrigins
+                self.trustedProxies = trustedProxies
+                self.forwardedHeader = forwardedHeader
                 self.authenticate = authenticate
                 self.reauthenticateEvery = reauthenticateEvery
                 self.limits = limits
                 self.extensions = extensions
             }
+        }
+
+        /// The header a trusted proxy writes the client's address in.
+        ///
+        /// Only the named header is read, so a client can't pass a header the proxy doesn't set.
+        public enum ForwardedHeader: Sendable, Hashable {
+            /// `X-Forwarded-For`, a comma-separated list of addresses, the client's first.
+            /// What Caddy's `reverse_proxy` and nginx's `$proxy_add_x_forwarded_for` write.
+            case xForwardedFor
+            /// RFC 7239 `Forwarded`, read through its `for` parameters.
+            case forwarded
         }
 
         /// What a client may use. A client past one of them is refused, or its session ends.
@@ -137,7 +163,7 @@
         }
 
         /// The environment variable that starts the executable as a session process, with the
-        /// session's description as JSON.
+        /// session's description and its client's address as JSON (``SessionStart``).
         nonisolated static let sessionVariable = "SPAR_SERVER_SESSION"
 
         /// Runs the app's server until the process is stopped, or, started by the server, one
@@ -190,16 +216,23 @@
         public var uri: String
         /// The request's headers, in order; a name can appear more than once.
         public var headers: [(name: String, value: String)]
-        /// The client's address, or the proxy's in front of it.
+        /// The client's address: the connection's address, or, when it came from one of
+        /// ``SparServer/Configuration/trustedProxies``, the address the proxy says it came
+        /// from. Without trusted proxies, the same as ``peerAddress``. Only the address, with no
+        /// port; IPv6 in its compressed lowercase form. Personal data: see the server guide.
         public var remoteAddress: String?
+        /// The connection's own address: the client's, or the proxy's in front of it.
+        public var peerAddress: String?
 
-        /// Creates a request.
+        /// Creates a request. `peerAddress` is `remoteAddress` unless given.
         public init(
-            uri: String, headers: [(name: String, value: String)], remoteAddress: String?
+            uri: String, headers: [(name: String, value: String)], remoteAddress: String?,
+            peerAddress: String? = nil
         ) {
             self.uri = uri
             self.headers = headers
             self.remoteAddress = remoteAddress
+            self.peerAddress = peerAddress ?? remoteAddress
         }
 
         /// The first value of a header, by its name in any case.

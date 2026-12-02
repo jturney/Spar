@@ -21,6 +21,7 @@
         private let configuration: SparServer.Configuration
         private let replayLimit: Int
         private let sessions = NIOLockedValueBox<[String: ClientSession]>([:])
+        private let trustedProxies: TrustedProxies
 
         init(
             launcher: SessionLauncher, configuration: SparServer.Configuration, replayLimit: Int
@@ -28,6 +29,18 @@
             self.launcher = launcher
             self.configuration = configuration
             self.replayLimit = replayLimit
+            // The supervisor refuses a configuration whose entries aren't valid before it gets
+            // here; trusting nothing is the safe answer to one that does.
+            trustedProxies = (try? TrustedProxies(configuration.trustedProxies)) ?? TrustedProxies()
+        }
+
+        /// The client's address, from the connection's and the request's headers.
+        func resolveAddress(
+            peer: String?, headers: [(name: String, value: String)]
+        ) -> ClientAddress.Resolution {
+            ClientAddress.resolve(
+                peer: peer, headers: headers, trusted: trustedProxies,
+                header: configuration.forwardedHeader)
         }
 
         // MARK: Admitting clients
@@ -54,7 +67,8 @@
 
         /// Starts a session for a new client, attached to its WebSocket; or why it can't.
         func start(
-            for user: ServerUser, request: ServerRequest, on channel: any Channel
+            for user: ServerUser, request: ServerRequest, on channel: any Channel,
+            forwardingWasMalformed: Bool = false
         ) -> Result<ClientSession, Refusal> {
             let open = sessions.withLockedValue { Array($0.values) }
             guard open.count < configuration.limits.sessions else {
@@ -76,6 +90,15 @@
             let description = ServerSession(
                 id: String(Self.newToken().prefix(16)), user: user,
                 client: isDesktop ? .desktop : .browser)
+            if forwardingWasMalformed {
+                // The header's value is the client's text, so it isn't written; nor is an address.
+                FileHandle.standardError.write(
+                    Data(
+                        ("[Spar] warning: session \(description.id): a trusted proxy sent a "
+                            + "\(configuration.forwardedHeader.name) header with an entry that "
+                            + "isn't an address; using the last address a trusted proxy vouched "
+                            + "for\n").utf8))
+            }
             let session: ClientSession
             do {
                 session = try ClientSession(
@@ -294,6 +317,8 @@
         /// session to wait for.
         private var waiting: [String]? = []
         private var isLeaving = false
+        /// Whether a trusted proxy's forwarding header had an entry that couldn't be used.
+        private var forwardingWasMalformed = false
         /// Whether the server has sent its close frame, and waits for the page's.
         private var isClosing = false
 
@@ -312,9 +337,13 @@
                 refuse("This page can't open a session on this server.", on: channel)
                 return
             }
+            let headers = head.headers.map { (name: $0.name, value: $0.value) }
+            let resolution = registry.resolveAddress(
+                peer: channel.remoteAddress?.ipAddress, headers: headers)
+            forwardingWasMalformed = resolution.isMalformed
             let request = ServerRequest(
-                uri: head.uri, headers: head.headers.map { ($0.name, $0.value) },
-                remoteAddress: channel.remoteAddress?.ipAddress)
+                uri: head.uri, headers: headers, remoteAddress: resolution.address,
+                peerAddress: resolution.peer)
             let kind = SessionRequest(uri: head.uri)
             let registry = self.registry
             let promise = channel.eventLoop.makePromise(of: ServerUser?.self)
@@ -338,7 +367,9 @@
             let result: Result<ClientSession, Refusal>?
             switch kind {
             case .new:
-                result = registry.start(for: user, request: request, on: channel)
+                result = registry.start(
+                    for: user, request: request, on: channel,
+                    forwardingWasMalformed: forwardingWasMalformed)
             case .resume(let token, let window, let received):
                 self.window = window
                 result = registry.resume(

@@ -18,6 +18,11 @@
         nonisolated(unsafe) static var registry: SessionRegistry?
 
         static func run(_ configuration: SparServer.Configuration) -> Never {
+            do {
+                _ = try TrustedProxies(configuration.trustedProxies)
+            } catch {
+                fail("\(error)")
+            }
             let assets: PageAssets
             do {
                 assets = try PageAssets()
