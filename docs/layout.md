@@ -20,6 +20,7 @@ Flexibility comes from a few views and spreads outward through every container, 
 | `Button` | if its label is | if its label is |
 | `.frame(width:height:)` | no, when it gives a width; otherwise if its content is | the same, for the height |
 | `.frame(minWidth:maxWidth:...)` | yes, when it gives a maximum width; otherwise if its content is | the same, for the height |
+| `.fixedSize()` | no, when it fixes the width; otherwise if its content is | no, when it fixes the height; otherwise if its content is |
 | `Divider` | in a `VStack`, as the stack is flexible across | in an `HStack`, likewise |
 | `ZStack` | if a child is | if a child is |
 | `Grid` | if a column has a cell that spans one column and is | if a row has a cell that is |
@@ -70,6 +71,8 @@ A view is compressible along a row when it can be narrower than its content on o
 | `HStack`, `VStack`, `ZStack`, `.padding`, `Section`, `GroupBox`, `.overlay` and `.background` (the base), `.contextMenu`, `.popover` | if a child is |
 | `Grid` | if a cell is; its columns give up width toward their narrowest cells |
 | `.frame(width:)` | no |
+| `.fixedSize()`, horizontally | no |
+| `.fixedSize()`, vertically only | if its content is |
 | `.frame(minWidth:maxWidth:)` | if its content is; a minimum width wins over its content's narrowest width, so the frame can compress to that minimum and its content then overflows it |
 | `Button`, `Toggle`, `Menu`, `Picker` segmented or radio group | no |
 | `Image`, `Spacer`, `Divider`, `ProgressView` circular | no |
@@ -225,6 +228,21 @@ A `Grid` lines up the cells of its `GridRow`s in columns.
 - Outside such a frame the other controls keep their 200 px as a minimum: a flexible one in a row or column narrower than that is no narrower than its content's narrowest width (see "Stacks").
 - A size or minimum that is negative, infinite or NaN, a maximum that is negative or NaN, or a minimum above the maximum, is reported as a warning, and that axis is left unconstrained.
 
+## Fixed size
+
+- `.fixedSize()` makes the view its ideal size on both axes, whatever it is offered, and `.fixedSize(horizontal:vertical:)` on the axes that are `true`.
+  Like a frame it is a wrapper element, `spar-fixed-size`, with `spar-fixed-h` and `spar-fixed-v` for the axes it fixes.
+- Horizontally the wrapper is as wide as its content on one line (`width: max-content`), so a `Text` stays on its line and a menu `Picker` keeps its widest option.
+  Vertically it is as tall as its content (`height: max-content`), so a `Text` keeps every line it wraps to at the width it is offered.
+- On a fixed axis the wrapper blocks flexibility, so a `Spacer`, a `TextField` or a flexible frame inside is as large as its ideal size and the wrapper does not fill its parent.
+  Horizontally it also blocks compression, so a row whose children don't fit does not take width from it, and a scroll view inside does not give way.
+  An axis that is not fixed passes both through as without the modifier, so `.fixedSize(horizontal: false, vertical: true)` on a text lets it compress in a row.
+- Its siblings absorb the difference.
+  When the view does not fit, it overflows its parent, centered as any overflow is, and is not clipped.
+- Unlike SwiftUI, a `Button` and the other controls beside a fixed view do not give up width: in SwiftUI `Text(long).fixedSize()` in a row beside a `Button` keeps its line and the button is narrowed, where in Spar the button keeps its width and the row overflows.
+  A `Button` that compresses is not yet specified.
+- The layout fixtures `fixed-size-keeps-a-row-at-its-ideal-width`, `fixed-size-keeps-a-column-at-its-ideal-height`, `fixed-size-vertical-leaves-the-row-flexible`, `fixed-size-horizontal-leaves-the-column-flexible` and `fixed-size-blocks-a-text-field-from-a-narrower-frame` cover the rules that don't depend on the font, and `Renderer/browser/fixedsize.spec.ts` the text and picker cases.
+
 ## SizeReader
 
 A `SizeReader` is flexible along both axes, and its size never depends on its content: it is exactly the space it's offered, as if it were empty, and content larger than that overflows it.
@@ -272,7 +290,7 @@ No CSS can correct it for every text.
 
 ## Not yet specified
 
-Truncation from the head or the middle, stack priorities (`.layoutPriority`), `.fixedSize`, and a `Button` that compresses by cutting its label.
+Truncation from the head or the middle, stack priorities (`.layoutPriority`), and a `Button` that compresses by cutting its label.
 
 ## Tests
 

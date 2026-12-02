@@ -1,0 +1,12 @@
+{
+  "description": "A VStack made flexible by its Spacer fills a frame's height, but with fixedSize on the vertical axis it is as tall as its children and the Spacer's minimum, and the frame centers it.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 100, "height": 100 },
+    { "element": "spar-fixed-size", "x": 30, "y": 18, "width": 40, "height": 64 },
+    { "element": "spar-vstack", "x": 30, "y": 18, "width": 40, "height": 64 },
+    { "element": "spar-frame", "x": 30, "y": 18, "width": 40, "height": 20 },
+    { "element": "spar-spacer", "x": 30, "y": 46, "width": 0, "height": 8 },
+    { "element": "spar-frame", "x": 30, "y": 62, "width": 40, "height": 20 }
+  ]
+}

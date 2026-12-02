@@ -1,0 +1,11 @@
+{
+  "description": "fixedSize on the horizontal axis alone leaves the column flexible vertically, so the VStack still fills the frame's height, while its width is its children's.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 200, "height": 100 },
+    { "element": "spar-fixed-size", "x": 80, "y": 0, "width": 40, "height": 100 },
+    { "element": "spar-vstack", "x": 80, "y": 0, "width": 40, "height": 100 },
+    { "element": "spar-frame", "x": 80, "y": 0, "width": 40, "height": 20 },
+    { "element": "spar-spacer", "x": 80, "y": 28, "width": 0, "height": 72 }
+  ]
+}

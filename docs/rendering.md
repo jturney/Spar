@@ -73,6 +73,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `.padding` | `div`, holding the content | `spar-padding` | `padding-block-start`, `padding-inline-end`, `padding-block-end`, `padding-inline-start` for the chosen edges, as a length or `var(--spar-space-4)` | none |
 | `.foregroundStyle` | none: a class on the content's elements | `spar-foreground-<primary, secondary, positive, negative, accent or destructive>` | none | none |
 | `.frame` | `div`, holding the content | `spar-frame spar-frame-<alignment>`, plus `spar-sized-h` for a width, and `spar-capped-h` or `spar-capped-v` for a finite maximum | `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height` as given; an infinite maximum sends none | none |
+| `.fixedSize` | `div`, holding the content | `spar-fixed-size`, plus `spar-fixed-h` when the width is fixed and `spar-fixed-v` when the height is; `spar-fill-*` and, horizontally, `spar-compress-h` are not sent for a fixed axis | none; the stylesheet gives the element `width: max-content` or `height: max-content` | none |
 
 **Images.** `Image(data:type:label:)`, `Image(decorative:type:)`, `Image("name", label:)` and `Image(decorative: "name")` are the only initializers, so an image always has a label or is declared decorative.
 For bytes, they become a `data:` URL, which every target's content security policy already allows (`img-src app: data:` on the desktop hosts, `img-src 'self' data:` from the server); remote images stay blocked, and nothing about images is a protocol change.
@@ -147,7 +148,7 @@ A `nil` spacing sends no `gap`, so the stack's class supplies the design system'
 
 ## Fragments
 
-Tuples, conditionals, optionals, `ForEach`, `EmptyView`, composite views and modifiers other than `.padding` and `.frame` own no element.
+Tuples, conditionals, optionals, `ForEach`, `EmptyView`, composite views and modifiers other than `.padding`, `.frame` and `.fixedSize` own no element.
 Their elements are the elements of their descendants, inserted into the nearest element above them in order.
 
 ## Modifiers
@@ -221,7 +222,7 @@ There is no `.if { }` helper: its two branches would be different views, so swit
 
 - **Built-in modifiers** add their classes while active and none while not; turning one on or off sends only `setClass` ops.
 - **Environment overrides** apply while active; turning one on or off re-renders the views below it that read the key and see no closer override.
-- **Layout modifiers** (`.padding`, `.frame`) keep their element while inactive, with no sizes and centered alignment, so it has no effect on layout.
+- **Layout modifiers** (`.padding`, `.frame`, `.fixedSize`) keep their element while inactive, with no sizes and centered alignment, so it has no effect on layout.
 - **Custom modifiers** render their body while active and the content directly while not.
   When one turns on, the content's existing node moves into the body, where the first `content` placeholder is, and its elements are moved with `insert` rather than created again.
   When it turns off, the content's elements are moved out before the body is removed.

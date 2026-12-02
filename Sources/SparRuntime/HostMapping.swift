@@ -474,6 +474,24 @@ func layoutRendering(
         }
         return rendering
     }
+    if let fixed = modifier as? FixedSizeModifier {
+        var description = ElementDescription(
+            kind: "div", classes: ["spar-fixed-size"] + extraClasses)
+        var blocks: Fill = []
+        if isActive {
+            if fixed.horizontal {
+                description.classes.append("spar-fixed-h")
+                blocks.formUnion([.horizontal, .compressesHorizontally])
+            }
+            if fixed.vertical {
+                description.classes.append("spar-fixed-v")
+                blocks.insert(.vertical)
+            }
+        }
+        return ElementRendering(
+            description: description, content: content,
+            layout: .wrapper(forces: [], blocks: blocks))
+    }
     return nil
 }
 

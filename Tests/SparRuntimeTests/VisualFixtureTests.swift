@@ -739,6 +739,51 @@ private struct RowsFixture: View {
     }
 }
 
+/// Views at their ideal size in a 300 px column: a long text beside a Spacer and a button, a text
+/// fixed on one axis, and a menu picker in a column narrower than its widest option beside the
+/// same picker unfixed.
+private struct FixedSizeFixture: View {
+    static let long =
+        "A line of text that is far too long to fit beside the other children of its row on one line"
+
+    private func picker() -> some View {
+        Picker("Scope", selection: .constant("a"), options: ["a", "b"]) {
+            PickerOption($0 == "a" ? "Archived: kept for reference" : "Open")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Fixed in a row").font(.headline)
+            HStack {
+                Text(Self.long).fixedSize()
+                Spacer()
+                Button("Publish") {}
+            }
+            Text("Compressing in a row").font(.headline)
+            HStack {
+                Text(Self.long)
+                Spacer()
+                Button("Publish") {}
+            }
+            Text("Horizontal only").font(.headline)
+            HStack(alignment: .top) {
+                Text(Self.long).fixedSize(horizontal: true, vertical: false)
+                Spacer()
+            }
+            Text("Vertical only").font(.headline)
+            Text(Self.long).fixedSize(horizontal: false, vertical: true)
+                .frame(width: 150, height: 20)
+            Text("A fixed picker").font(.headline)
+            picker().fixedSize().frame(width: 150, alignment: .leading)
+            Text("An unfixed picker").font(.headline)
+            picker().frame(width: 150, alignment: .leading)
+        }
+        .frame(width: 300)
+        .padding()
+    }
+}
+
 /// Scroll views: a bounded column of buttons that scrolls, with a fixed header and footer around
 /// it, and a row of tiles that scrolls sideways.
 private struct ScrollFixture: View {
@@ -1181,6 +1226,7 @@ private struct SplitPlainFixture: View {
         case "labels": LabelsFixture()
         case "text": TextFixture()
         case "rows": RowsFixture()
+        case "fixedsize": FixedSizeFixture()
         case "scroll", "scroll-grown": ScrollFixture()
         case "scroll-unbounded": ScrollUnboundedFixture()
         case "scroll-navigation": ScrollNavigationFixture()
@@ -1194,7 +1240,7 @@ private struct SplitPlainFixture: View {
 
     @Test(arguments: [
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
-        "securefields", "searchfields", "labels", "text", "rows", "scroll",
+        "securefields", "searchfields", "labels", "text", "rows", "fixedsize", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
         "scroll-to", "scroll-to-call", "images", "pickers", "radios", "contextmenu", "lists",
         "lists-sidebar",

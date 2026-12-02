@@ -1,0 +1,11 @@
+{
+  "description": "fixedSize on the vertical axis alone leaves the row flexible horizontally, so the HStack still fills the frame's width, while its height is its children's.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 200, "height": 100 },
+    { "element": "spar-fixed-size", "x": 0, "y": 40, "width": 200, "height": 20 },
+    { "element": "spar-hstack", "x": 0, "y": 40, "width": 200, "height": 20 },
+    { "element": "spar-frame", "x": 0, "y": 40, "width": 60, "height": 20 },
+    { "element": "spar-spacer", "x": 68, "y": 50, "width": 132, "height": 0 }
+  ]
+}

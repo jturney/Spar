@@ -47,7 +47,7 @@ struct LayoutCase: CustomTestStringConvertible, Sendable {
         "spar-vstack", "spar-hstack", "spar-spacer", "spar-padding", "spar-frame",
         "spar-measured", "spar-scroll", "spar-scroll-content", "spar-zstack", "spar-layers",
         "spar-layer", "spar-grid", "spar-progress", "spar-slider", "spar-textfield",
-        "spar-picker-button", "spar-search",
+        "spar-picker-button", "spar-search", "spar-fixed-size",
     ]
 
     var json: String {
@@ -856,6 +856,94 @@ extension LayoutCase {
                 Rect("spar-frame", 0, 0, 60, 20),
                 Rect("spar-progress", 68, 6, 162, 8),
                 Rect("spar-progress", 238, 6, 162, 8),
+            ]),
+        LayoutCase(
+            name: "fixed-size-keeps-a-row-at-its-ideal-width",
+            description:
+                "An HStack made flexible by its Spacer fills a frame, but with fixedSize it is as wide as its children and the Spacer's minimum, and the frame centers it.",
+            view: {
+                HStack {
+                    box(60, 20); Spacer(); box(60, 20)
+                }
+                .fixedSize()
+                .frame(width: 300)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 300, 20),
+                Rect("spar-fixed-size", 78, 0, 144, 20),
+                Rect("spar-hstack", 78, 0, 144, 20),
+                Rect("spar-frame", 78, 0, 60, 20),
+                Rect("spar-spacer", 146, 10, 8, 0),
+                Rect("spar-frame", 162, 0, 60, 20),
+            ]),
+        LayoutCase(
+            name: "fixed-size-keeps-a-column-at-its-ideal-height",
+            description:
+                "A VStack made flexible by its Spacer fills a frame's height, but with fixedSize on the vertical axis it is as tall as its children and the Spacer's minimum, and the frame centers it.",
+            view: {
+                VStack(alignment: .leading) {
+                    box(40, 20); Spacer(); box(40, 20)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 100, height: 100)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 100, 100),
+                Rect("spar-fixed-size", 30, 18, 40, 64),
+                Rect("spar-vstack", 30, 18, 40, 64),
+                Rect("spar-frame", 30, 18, 40, 20),
+                Rect("spar-spacer", 30, 46, 0, 8),
+                Rect("spar-frame", 30, 62, 40, 20),
+            ]),
+        LayoutCase(
+            name: "fixed-size-vertical-leaves-the-row-flexible",
+            description:
+                "fixedSize on the vertical axis alone leaves the row flexible horizontally, so the HStack still fills the frame's width, while its height is its children's.",
+            view: {
+                HStack {
+                    box(60, 20); Spacer()
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 200, height: 100)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 100),
+                Rect("spar-fixed-size", 0, 40, 200, 20),
+                Rect("spar-hstack", 0, 40, 200, 20),
+                Rect("spar-frame", 0, 40, 60, 20),
+                Rect("spar-spacer", 68, 50, 132, 0),
+            ]),
+        LayoutCase(
+            name: "fixed-size-horizontal-leaves-the-column-flexible",
+            description:
+                "fixedSize on the horizontal axis alone leaves the column flexible vertically, so the VStack still fills the frame's height, while its width is its children's.",
+            view: {
+                VStack(alignment: .leading) {
+                    box(40, 20); Spacer()
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(width: 200, height: 100)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 200, 100),
+                Rect("spar-fixed-size", 80, 0, 40, 100),
+                Rect("spar-vstack", 80, 0, 40, 100),
+                Rect("spar-frame", 80, 0, 40, 20),
+                Rect("spar-spacer", 80, 28, 0, 72),
+            ]),
+        LayoutCase(
+            name: "fixed-size-blocks-a-text-field-from-a-narrower-frame",
+            description:
+                "A TextField is never wider than a frame that gives it a width, but with fixedSize it keeps its ideal 200 px width, which overflows the frame equally on both sides.",
+            view: {
+                TextField("Name", text: .constant(""))
+                    .fixedSize()
+                    .frame(width: 100)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 100, 32),
+                Rect("spar-fixed-size", -50, 0, 200, 32),
+                Rect("spar-textfield", -50, 0, 200, 32),
             ]),
     ]
 }

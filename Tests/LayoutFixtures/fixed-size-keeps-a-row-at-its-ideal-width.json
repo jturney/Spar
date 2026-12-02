@@ -1,0 +1,12 @@
+{
+  "description": "An HStack made flexible by its Spacer fills a frame, but with fixedSize it is as wide as its children and the Spacer's minimum, and the frame centers it.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 300, "height": 20 },
+    { "element": "spar-fixed-size", "x": 78, "y": 0, "width": 144, "height": 20 },
+    { "element": "spar-hstack", "x": 78, "y": 0, "width": 144, "height": 20 },
+    { "element": "spar-frame", "x": 78, "y": 0, "width": 60, "height": 20 },
+    { "element": "spar-spacer", "x": 146, "y": 10, "width": 8, "height": 0 },
+    { "element": "spar-frame", "x": 162, "y": 0, "width": 60, "height": 20 }
+  ]
+}

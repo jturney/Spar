@@ -10,7 +10,7 @@
 .spar-root,
 .spar-vstack,
 .spar-hstack,
-.spar-padding,
+.spar-padding, .spar-fixed-size,
 .spar-layers,
 .spar-frame,
 .spar-split-sidebar,
@@ -24,7 +24,7 @@
 
 .spar-root,
 .spar-vstack,
-.spar-padding,
+.spar-padding, .spar-fixed-size,
 .spar-layers,
 .spar-frame,
 .spar-split-sidebar,
@@ -41,14 +41,14 @@
 /* Children keep their size; content that doesn't fit overflows. The anchor of a context menu
    or a popover takes no box, so its content sits in the stack in the anchor's place, and keeps
    its size there too. */
-:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > *,
-:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > * {
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > *,
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > * {
   flex-shrink: 0;
 }
 
 /* The anchor of a Menu or a menu Picker takes no box, so that rule lands on the anchor and not
    on the button inside it; this one names the button. */
-:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > .spar-menu-anchor > :is(.spar-menu-button, .spar-picker-button) {
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > .spar-menu-anchor > :is(.spar-menu-button, .spar-picker-button) {
   flex-shrink: 0;
 }
 
@@ -74,7 +74,7 @@
 
 /* In a column the same text is never wider than the column: a nowrap text would otherwise ask
    for its whole line. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-text {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-text {
   max-width: var(--spar-line-max-width, none);
 }
 
@@ -110,7 +110,7 @@
 
 /* The root, padding, split columns and size readers place content at the top leading corner. */
 .spar-root,
-.spar-padding,
+.spar-padding, .spar-fixed-size,
 .spar-layers,
 .spar-split-sidebar,
 .spar-split-detail,
@@ -164,12 +164,12 @@
 }
 
 /* Flexible children: grow along a row or column, fill across it. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-v,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-v,
 .spar-hstack > .spar-fill-h {
   flex-grow: 1;
 }
 
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-h,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-h,
 .spar-hstack > .spar-fill-v {
   align-self: stretch;
 }
@@ -182,7 +182,7 @@
 }
 
 /* A frame with a finite maximum fills up to it, then the parent's alignment places it. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-capped-h {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-capped-h {
   align-self: auto;
   width: 100%;
 }
@@ -206,7 +206,7 @@
 /* In a parent of a fixed height the split gives up height to it, so each column scrolls on its
    own and a toolbar at the top of one stays in view; in a parent as tall as its content nothing
    shrinks. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-frame, .spar-measured, .spar-scroll-content) > .spar-split {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-frame, .spar-measured, .spar-scroll-content) > .spar-split {
   flex-shrink: 1;
 }
 
@@ -259,7 +259,7 @@
    and in one with room it takes what its siblings leave. The runtime marks the scroll view, and
    each container around it up to a frame that fixes the size, with spar-shrink-h or -v, so the
    whole chain gives way and the siblings of each keep their size. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-shrink-v {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-shrink-v {
   flex-shrink: 1;
   min-height: 0;
 }
@@ -275,6 +275,23 @@
   display: none;
 }
 
+/* A fixed size is its content's ideal size on the axes it names, whatever it is offered: the
+   content's width on one line, and its height at that width. The runtime blocks flexibility and
+   compression on those axes, so the element is never offered more or less than its content. */
+.spar-fixed-size.spar-fixed-h {
+  width: max-content;
+}
+
+.spar-fixed-size.spar-fixed-v {
+  height: max-content;
+}
+
+/* A control whose ideal width is the field minimum is that wide, rather than the browser's own
+   idea of an input's width, which differs between engines. */
+.spar-fixed-h > :is(.spar-slider, .spar-textfield, .spar-securefield, .spar-search) {
+  width: var(--spar-field-min-width);
+}
+
 /* Dividers: a line across the stack they're in. */
 .spar-divider {
   flex: 0 0 auto;
@@ -282,7 +299,7 @@
 }
 
 .spar-vstack > .spar-divider,
-:is(.spar-root, .spar-padding, .spar-layers, .spar-frame) > .spar-divider {
+:is(.spar-root, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame) > .spar-divider {
   height: var(--spar-border-width);
 }
 
@@ -305,7 +322,7 @@
   height: auto;
 }
 
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content, .spar-hstack) > .spar-image-resizable {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content, .spar-hstack) > .spar-image-resizable {
   flex-shrink: 1;
   min-width: 0;
   min-height: 0;
@@ -336,6 +353,16 @@
 .spar-vstack > .spar-spacer,
 .spar-hstack > .spar-spacer {
   flex: 1 0 var(--spar-min-length, var(--spar-space-2));
+}
+
+/* The minimum is also a minimum size, so that a stack sized by its content (under a fixed size)
+   counts it in every engine. */
+.spar-hstack > .spar-spacer {
+  min-width: var(--spar-min-length, var(--spar-space-2));
+}
+
+.spar-vstack > .spar-spacer {
+  min-height: var(--spar-min-length, var(--spar-space-2));
 }
 
 /* A section that follows another has extra space above it, on top of its parent's gap. This is

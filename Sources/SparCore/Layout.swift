@@ -125,6 +125,23 @@ public struct FrameModifier: ViewModifier, Equatable {
     public func body(content: Content) -> Never { primitiveBody(of: Self.self) }
 }
 
+/// Makes the modified view its ideal size along the chosen axes, whatever it is offered. Apply
+/// it with ``View/fixedSize()`` or ``View/fixedSize(horizontal:vertical:)``.
+public struct FixedSizeModifier: ViewModifier, Equatable {
+    /// Whether the view is its ideal width.
+    package let horizontal: Bool
+    /// Whether the view is its ideal height.
+    package let vertical: Bool
+
+    package init(horizontal: Bool, vertical: Bool) {
+        self.horizontal = horizontal
+        self.vertical = vertical
+    }
+
+    /// Built-in modifiers have no body.
+    public func body(content: Content) -> Never { primitiveBody(of: Self.self) }
+}
+
 extension View {
     /// Adds the design system's default space on every edge.
     public func padding() -> ModifiedContent<Self, PaddingModifier> {
@@ -175,5 +192,35 @@ extension View {
             FrameModifier(
                 minWidth: minWidth, maxWidth: maxWidth, minHeight: minHeight,
                 maxHeight: maxHeight, alignment: alignment))
+    }
+
+    /// Makes the view its ideal size on both axes, whatever it is offered.
+    ///
+    /// A `Text` stays on its one line and keeps its full height; a view that would give up width
+    /// in a row that is too narrow, or fill the space it is offered, does neither. Its siblings
+    /// absorb the difference, and if it doesn't fit it overflows, as content larger than a frame
+    /// does. Unlike SwiftUI, a `Button` beside it keeps its own width instead of giving some up,
+    /// so a row that is too narrow overflows.
+    ///
+    /// ```swift
+    /// HStack {
+    ///     Text(status).fixedSize()
+    ///     Text(note)
+    /// }
+    /// ```
+    public func fixedSize() -> ModifiedContent<Self, FixedSizeModifier> {
+        modifier(FixedSizeModifier(horizontal: true, vertical: true))
+    }
+
+    /// Makes the view its ideal size on the chosen axes, whatever it is offered.
+    ///
+    /// An axis left `false` is laid out as without the modifier: `fixedSize(horizontal: true,
+    /// vertical: false)` keeps a `Text` on one line and lets it be as tall as its line needs,
+    /// and `fixedSize(horizontal: false, vertical: true)` lets it wrap to the width it is offered
+    /// and keeps all of its lines however short the space.
+    public func fixedSize(
+        horizontal: Bool, vertical: Bool
+    ) -> ModifiedContent<Self, FixedSizeModifier> {
+        modifier(FixedSizeModifier(horizontal: horizontal, vertical: vertical))
     }
 }

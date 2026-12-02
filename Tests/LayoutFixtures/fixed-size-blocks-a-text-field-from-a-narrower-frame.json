@@ -1,0 +1,9 @@
+{
+  "description": "A TextField is never wider than a frame that gives it a width, but with fixedSize it keeps its ideal 200 px width, which overflows the frame equally on both sides.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 100, "height": 32 },
+    { "element": "spar-fixed-size", "x": -50, "y": 0, "width": 200, "height": 32 },
+    { "element": "spar-textfield", "x": -50, "y": 0, "width": 200, "height": 32 }
+  ]
+}
