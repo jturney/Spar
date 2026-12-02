@@ -16,11 +16,15 @@ public struct EventPayload: Hashable, Sendable {
     public var mods: [String]
     /// The element's content-box size, for a `resize` report.
     public var size: Size?
+    /// The horizontal position of a `spar-drop`, in CSS pixels from the target's left edge.
+    public var x: Double?
+    /// The vertical position of a `spar-drop`, in CSS pixels from the target's top edge.
+    public var y: Double?
 
     /// Creates an event payload.
     public init(
         kind: String, value: String? = nil, seq: UInt64? = nil, key: String? = nil,
-        mods: [String] = [], size: Size? = nil
+        mods: [String] = [], size: Size? = nil, x: Double? = nil, y: Double? = nil
     ) {
         self.kind = kind
         self.value = value
@@ -28,5 +32,7 @@ public struct EventPayload: Hashable, Sendable {
         self.key = key
         self.mods = mods
         self.size = size
+        self.x = x
+        self.y = y
     }
 }

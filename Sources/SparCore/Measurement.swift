@@ -17,6 +17,26 @@ public struct Size: Hashable, Sendable {
     }
 }
 
+/// A position, in points (CSS pixels), measured from a view's top-leading corner.
+///
+/// A drop's position in ``View/dropDestination(for:action:isTargeted:)`` is one: `x` grows to
+/// the right and `y` downward, from the top-left corner of the view that took the drop.
+public struct Point: Hashable, Sendable {
+    /// The horizontal distance.
+    public var x: Double
+    /// The vertical distance.
+    public var y: Double
+
+    /// The corner itself.
+    public static let zero = Point(x: 0, y: 0)
+
+    /// Creates a point.
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
 /// A view built from its own size: the space it's offered, measured by the page.
 ///
 /// ```swift

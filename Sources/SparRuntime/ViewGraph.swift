@@ -31,6 +31,8 @@ final class ViewGraph: DependencyReader {
         var textNode: NodeID?
         var handlers: [String: HandlerID] = [:]
         var actions: [String: EventAction] = [:]
+        /// The handlers built-in modifiers above the element add, by event, closest first.
+        var modifierActions: [String: [EventAction]] = [:]
         /// The last `seq` the renderer reported for this input.
         var inputSeq: UInt64 = 0
         /// Whether the page last said this element has focus.
@@ -95,6 +97,9 @@ final class ViewGraph: DependencyReader {
         var styles: [String: PatchBatchBuilder.Value] = [:]
         /// Attributes from built-in modifiers, for the next elements down.
         var attributes: [String: PatchBatchBuilder.Value] = [:]
+        /// Event handlers from built-in modifiers, for the next element down, by event, the
+        /// closest modifier first. They go where the attributes go.
+        var actions: [String: [EventAction]] = [:]
         /// Whether a ``DisabledModifier`` above turned controls off.
         var isDisabled = false
         /// The toggle and progress styles that change an element's structure.
@@ -125,6 +130,11 @@ final class ViewGraph: DependencyReader {
             styles.merge(effect.styles) { outer, _ in outer }
             if includingAttributes {
                 attributes.merge(effect.attributes) { outer, _ in outer }
+                // Every modifier's handler runs, so none replaces another; a modifier further
+                // in is added later and goes first.
+                for (event, action) in effect.actions {
+                    actions[event, default: []].insert(action, at: 0)
+                }
             }
         }
     }
@@ -308,6 +318,8 @@ final class ViewGraph: DependencyReader {
 
     var builder = PatchBatchBuilder()
     let warn: @MainActor (String) -> Void
+    /// The window's drag in progress, which `.draggable` and `.dropDestination` report to.
+    let drags: DragSession
     let diagnostics: RuntimeDiagnostics
     /// Where `.focusedSceneValue` publishes, for the host's menus; `nil` where there are none.
     let focusedValues: FocusedValueStore?
@@ -328,6 +340,7 @@ final class ViewGraph: DependencyReader {
         self.diagnostics = diagnostics
         self.focusedValues = focusedValues
         self.warn = warn
+        self.drags = DragSession(diagnostics: diagnostics, warn: warn)
     }
 
     var hasPendingUpdates: Bool { !dirty.isEmpty || !deferred.isEmpty }
@@ -357,7 +370,8 @@ final class ViewGraph: DependencyReader {
             return
         }
         guard let target = handlers[handler], var node = nodes[target.node.raw],
-            case .element(var element) = node.kind, let action = element.actions[target.event]
+            case .element(var element) = node.kind,
+            element.actions[target.event] != nil || element.modifierActions[target.event] != nil
         else {
             warn("event \(event.kind) for handler \(handler.rawValue), which no longer exists")
             return
@@ -388,7 +402,11 @@ final class ViewGraph: DependencyReader {
             node.kind = .element(element)
             nodes[target.node.raw] = node
         }
-        action(event)
+        // The element's own handler first, then those its modifiers added, closest first.
+        element.actions[target.event]?(event)
+        for action in element.modifierActions[target.event] ?? [] {
+            action(event)
+        }
         if event.kind == "input", element.description.correctsEdits,
             let ref = ref(to: target.node)
         {
@@ -624,12 +642,16 @@ final class ViewGraph: DependencyReader {
 
     /// An element's shape, with the styles and attributes from the modifiers above it.
     private func elementShape(_ rendering: ElementRendering, in context: Context) -> Shape {
-        let applied = applyingModifierEffects(
+        let takesAttributes = rendering.attributeTarget == .element
+        var applied = applyingModifierEffects(
             to: rendering, styles: context.styles,
-            attributes: rendering.attributeTarget == .element ? context.attributes : [:])
+            attributes: takesAttributes ? context.attributes : [:])
         for warning in rendering.warnings + applied.warnings
         where warnedRenderings.insert(warning).inserted {
             warn(warning)
+        }
+        if takesAttributes {
+            applied.rendering.modifierActions = context.actions
         }
         return .element(withTransition(applied.rendering, context.transition))
     }
@@ -754,6 +776,10 @@ final class ViewGraph: DependencyReader {
                     content: content, effect: ModifierEffect(),
                     disables: isActive && disabled.isDisabled)
             }
+            if let added = dragEffect(for: modifier, session: drags, node: ref(to: index)) {
+                return .builtinModifier(
+                    content: content, effect: isActive ? added : ModifierEffect())
+            }
             if modifier is any BuiltinModifier {
                 guard let added = SparRuntime.effect(for: modifier) else {
                     warn("built-in modifier \(type(of: modifier)) has no rendering; ignoring it")
@@ -825,7 +851,7 @@ final class ViewGraph: DependencyReader {
             emitInitialProperties(of: &element)
             set(index, kind: .element(element))
             hostIndex[host] = index
-            bindActions(rendering.actions, to: index)
+            bindActions(rendering.actions, modifierActions: rendering.modifierActions, to: index)
             if let content = rendering.content {
                 let inner = innerContext(context, host: host, rendering: rendering)
                 let child = mount(content, parent: index, in: inner, before: .null)
@@ -892,8 +918,10 @@ final class ViewGraph: DependencyReader {
             inner.shortcut = shortcut ?? inner.shortcut
             let child = mount(content, parent: index, in: inner, before: before)
             nodes[index.raw]?.children = [child]
-            if !effect.attributes.isEmpty, hosts(of: index).count > 1 {
+            if effect.needsOneElement, hosts(of: index).count > 1 {
                 rejectAttributes(of: effect, at: index)
+            } else if effect.attributes["data-spar-drop"] != nil {
+                warnIfUnnamed(dropDestination: index)
             }
         case .environmentModifier(let content, let writer):
             set(index, kind: .environment(writer))
@@ -1021,17 +1049,22 @@ final class ViewGraph: DependencyReader {
         }
     }
 
-    /// Registers handlers for the element's events, keeping existing handler ids, and listens
-    /// for new events or stops listening for ones it no longer handles.
-    private func bindActions(_ actions: [String: EventAction], to index: NodeIndex) {
+    /// Registers handlers for the element's events, its own and those its modifiers add,
+    /// keeping existing handler ids, and listens for new events or stops listening for ones it
+    /// no longer handles.
+    private func bindActions(
+        _ actions: [String: EventAction], modifierActions: [String: [EventAction]],
+        to index: NodeIndex
+    ) {
         guard var node = nodes[index.raw], case .element(var element) = node.kind else { return }
-        for event in element.handlers.keys.sorted() where actions[event] == nil {
+        let events = Set(actions.keys).union(modifierActions.keys)
+        for event in element.handlers.keys.sorted() where !events.contains(event) {
             if let handler = element.handlers.removeValue(forKey: event) {
                 handlers[handler] = nil
             }
             builder.unlisten(element.host, event: event)
         }
-        for event in actions.keys.sorted() where element.handlers[event] == nil {
+        for event in events.sorted() where element.handlers[event] == nil {
             let handler = HandlerID(nextHandlerID)
             nextHandlerID += 1
             element.handlers[event] = handler
@@ -1039,6 +1072,7 @@ final class ViewGraph: DependencyReader {
             builder.listen(element.host, event: event, handler: handler)
         }
         element.actions = actions
+        element.modifierActions = modifierActions
         node.kind = .element(element)
         nodes[index.raw] = node
     }
@@ -1067,6 +1101,9 @@ final class ViewGraph: DependencyReader {
         if case .composite = node.kind, !isDirty, context.modifierContents.isEmpty,
             node.context.classes == context.classes, node.context.styles == context.styles,
             node.context.attributes == context.attributes,
+            // Handlers can't be compared, so a composite under a modifier that adds them is
+            // always rendered again, to pass the new ones down.
+            node.context.actions.isEmpty, context.actions.isEmpty,
             node.context.isDisabled == context.isDisabled,
             node.context.controlStyles == context.controlStyles, context.focus == nil,
             node.context.shortcut == context.shortcut, valuesEqual(node.view, view)
@@ -1101,7 +1138,7 @@ final class ViewGraph: DependencyReader {
                 layoutDirty.insert(element.host)
             }
             set(index, kind: .element(element))
-            bindActions(rendering.actions, to: index)
+            bindActions(rendering.actions, modifierActions: rendering.modifierActions, to: index)
             let inner = innerContext(context, host: element.host, rendering: rendering)
             updateSingleChild(of: index, with: rendering.content, in: inner)
         case .composite:
@@ -1132,7 +1169,7 @@ final class ViewGraph: DependencyReader {
             inner.focus = focus ?? inner.focus
             inner.shortcut = shortcut ?? inner.shortcut
             updateSingleChild(of: index, with: content, in: inner)
-            if !effect.attributes.isEmpty {
+            if effect.needsOneElement {
                 let shared = hosts(of: index).count > 1
                 if shared && !rejected {
                     rejectAttributes(of: effect, at: index)
@@ -1416,6 +1453,7 @@ final class ViewGraph: DependencyReader {
         inner.classes = []
         inner.styles = [:]
         inner.attributes = rendering.attributeTarget == .content ? context.attributes : [:]
+        inner.actions = rendering.attributeTarget == .content ? context.actions : [:]
         inner.transition = nil
         if rendering.takesFocus {
             inner.focus = nil
@@ -2323,12 +2361,41 @@ final class ViewGraph: DependencyReader {
         }
     }
 
-    /// Takes a modifier's attributes off its content, which renders more than one element: an
-    /// attribute such as a label on several siblings would be wrong.
+    /// Warns, in development, about a drop destination that has neither an accessibility label
+    /// nor any text: the keyboard's drag announces each place by one or the other.
+    private func warnIfUnnamed(dropDestination index: NodeIndex) {
+        guard diagnostics == .development, let host = hosts(of: index).first,
+            let element = hostIndex[host],
+            case .element(let rendered)? = nodes[element.raw]?.kind,
+            rendered.description.attributes["aria-label"] == nil, !hasText(element)
+        else { return }
+        let message =
+            "dropDestination has no accessibility label and no text, so the keyboard can't name it; give it accessibilityLabel(_:)"
+        if warnedRenderings.insert(message).inserted {
+            warn(message)
+        }
+    }
+
+    /// Whether any element of a subtree shows text.
+    private func hasText(_ index: NodeIndex) -> Bool {
+        guard let node = nodes[index.raw] else { return false }
+        if case .element(let element) = node.kind, let text = element.description.text,
+            !text.isEmpty
+        {
+            return true
+        }
+        return node.children.contains { hasText($0) }
+    }
+
+    /// Takes a modifier's attributes and handlers off its content, which renders more than one
+    /// element: an attribute such as a label on several siblings would be wrong, and so would a
+    /// drag that could start from any of them.
     private func rejectAttributes(of effect: ModifierEffect, at index: NodeIndex) {
         let names = effect.attributes.keys.sorted()
+        // A modifier that adds only handlers is named by the events it listens for.
+        let named = names.isEmpty ? effect.actions.keys.sorted() : names
         let message =
-            "\(names.joined(separator: ", ")) needs content that renders one element; ignoring it. Wrap the content in a stack"
+            "\(named.joined(separator: ", ")) needs content that renders one element; ignoring it. Wrap the content in a stack"
         if warnedRenderings.insert(message).inserted {
             warn(message)
         }
@@ -2354,6 +2421,13 @@ final class ViewGraph: DependencyReader {
                 builder.setProp(host, key: name, value: .null)
             }
             set(elementIndex, kind: .element(element))
+            if !effect.actions.isEmpty {
+                var kept = element.modifierActions
+                for event in effect.actions.keys {
+                    kept[event] = nil
+                }
+                bindActions(element.actions, modifierActions: kept, to: elementIndex)
+            }
         }
     }
 

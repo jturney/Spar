@@ -575,20 +575,28 @@ private func validated(
 
 /// What a built-in modifier adds to the elements below it.
 ///
-/// Classes, styles and attributes are all applied to the first elements below the modifier and
-/// used up there, like the classes alone were before.
-struct ModifierEffect: Equatable {
+/// Classes, styles, attributes and actions are all applied to the first elements below the
+/// modifier and used up there, like the classes alone were before. Attributes and actions need
+/// content that renders one element.
+struct ModifierEffect {
     var classes: [String] = []
     var styles: [String: PatchBatchBuilder.Value] = [:]
     var attributes: [String: PatchBatchBuilder.Value] = [:]
+    /// Handlers for events of the element, by event name, which run beside any handler the
+    /// element has for the same event.
+    var actions: [String: EventAction] = [:]
     /// Structural styles of controls, which travel down the graph rather than onto an element.
     var controlStyles = ControlStyleChange()
     /// Problems with the modifier itself, which the graph reports once each.
     var warnings: [String] = []
 
     var isEmpty: Bool {
-        classes.isEmpty && styles.isEmpty && attributes.isEmpty && controlStyles.isEmpty
+        classes.isEmpty && styles.isEmpty && attributes.isEmpty && actions.isEmpty
+            && controlStyles.isEmpty
     }
+
+    /// Whether the effect needs content that renders one element.
+    var needsOneElement: Bool { !attributes.isEmpty || !actions.isEmpty }
 }
 
 /// The effect of a built-in modifier, or `nil` if it is not one the runtime knows.
@@ -776,7 +784,7 @@ func isAllowedModifierStyle(name: String, value: PatchBatchBuilder.Value) -> Boo
 /// The attributes a built-in modifier may send.
 let modifierAttributeNames: Set<String> = [
     "aria-label", "aria-description", "aria-valuetext", "aria-hidden",
-    "data-spar-help",
+    "data-spar-help", "data-spar-drag", "data-spar-drop",
 ]
 
 /// The roles on which `aria-valuetext` is meaningful.
