@@ -36,7 +36,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("the layout fixtures are all here", () => {
-  expect(names.length).toBe(32);
+  expect(names.length).toBe(34);
 });
 
 for (const name of names) {

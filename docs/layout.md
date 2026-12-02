@@ -190,6 +190,10 @@ A `Grid` lines up the cells of its `GridRow`s in columns.
   In a frame of 200 px or more it keeps its 200 px, and a control that is flexible fills the frame.
   A `Picker` or a forms field is not flexible, so a wider frame leaves it 200 px wide and its alignment places it.
   Only a frame that holds the control directly bounds it; the layout fixtures `slider-fills-a-narrower-or-wider-frame` and its siblings cover each control.
+- A menu `Picker` with options to size by is as wide as its widest option when there is room, and is never wider than its column, with or without a flexible frame around it: its narrowest width is its chrome (padding, gap and chevron), and a title wider than the button is cut at the end with an ellipsis.
+  Its accessible name keeps the full title, and its menu lists every title.
+  The layout fixtures `menu-picker-fits-its-column` and `menu-picker-fills-a-narrower-flexible-frame` cover it.
+  In a row it does not compress: it keeps its width and overflows as any child of a row does.
 - A linear `ProgressView` has no minimum of its own: it is as narrow as its title, and a frame, a stack or a grid cell gives it the width it offers.
 - Outside such a frame the other controls keep their 200 px as a minimum: a flexible one in a row or column narrower than that is no narrower than its content's narrowest width (see "Stacks").
 - A size or minimum that is negative, infinite or NaN, a maximum that is negative or NaN, or a minimum above the maximum, is reported as a warning, and that axis is left unconstrained.

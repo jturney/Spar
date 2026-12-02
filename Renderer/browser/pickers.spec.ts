@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fixture, openRenderer } from "./harness.ts";
+import { applyFrame, fixture, openRenderer } from "./harness.ts";
 
 /**
  * Pickers in the menu style, from `Tests/VisualFixtures/pickers.bin`: screenshots closed, open
@@ -193,5 +193,35 @@ test.describe("behavior", () => {
       return { actual: getComputedStyle(placeholder).color, expected };
     });
     expect(colors.actual).toBe(colors.expected);
+  });
+});
+
+test.describe("a title wider than the button", () => {
+  test.use({ colorScheme: "light", viewport: { width: 520, height: 520 } });
+
+  test("is cut with an ellipsis, keeps its full name, and the menu lists the full title", async ({ page }) => {
+    const title = "Archived: kept for reference elsewhere, with its full history";
+    await openRenderer(page);
+    await applyFrame(page, fixture("LayoutFixtures/menu-picker-fits-its-column.bin"), { width: 400, height: 300 });
+    await page.evaluate(() => document.fonts.ready);
+
+    const button = page.getByRole("button", { name: `Status: ${title}` });
+    await expect(button).toHaveCount(1);
+    const cut = await button.evaluate((element) => {
+      const value = element.querySelector(".spar-picker-value") as HTMLElement;
+      return {
+        width: element.getBoundingClientRect().width,
+        ellipsis: getComputedStyle(value).textOverflow,
+        overflowing: value.scrollWidth > value.clientWidth,
+        text: value.textContent,
+      };
+    });
+    expect(cut.width).toBe(284);
+    expect(cut.ellipsis).toBe("ellipsis");
+    expect(cut.overflowing).toBe(true);
+    expect(cut.text).toBe(title);
+
+    await button.click();
+    await expect(page.getByRole("menuitemradio", { name: title })).toBeVisible();
   });
 });

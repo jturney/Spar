@@ -1050,14 +1050,20 @@
 }
 
 /* The value and an invisible copy of every title share one cell, so the button is as wide as
-   the widest title and choosing does not move what is beside it. */
+   the widest title and choosing does not move what is beside it. The cell is as narrow as
+   nothing and as wide as the widest title: the button's narrowest width is its chrome, so a
+   column can bound it, and a title wider than the button is cut with an ellipsis. */
 .spar-picker-label {
   display: inline-grid;
+  grid-template-columns: minmax(0, max-content);
+  min-width: 0;
 }
 
 .spar-picker-label > * {
   grid-area: 1 / 1;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .spar-picker-sizer {

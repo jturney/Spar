@@ -43,6 +43,12 @@
   flex-shrink: 0;
 }
 
+/* The anchors of menus, context menus and popovers take no box, so that rule lands on the
+   anchor and not on the button inside it; this one names the button. */
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > :is(.spar-menu-anchor, .spar-contextmenu-anchor, .spar-popover-anchor) > * {
+  flex-shrink: 0;
+}
+
 /* An exception to that: a Text with a line limit above it is compressible along a row. Its limit sets --spar-line-shrink and --spar-line-min-width (see
    components.css), so only these texts give up width, in proportion to their widths. */
 .spar-hstack > .spar-text {

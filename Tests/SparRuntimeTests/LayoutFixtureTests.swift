@@ -650,6 +650,37 @@ extension LayoutCase {
                 Rect("spar-picker-button", 50, 42, 200, 32),
             ]),
         LayoutCase(
+            name: "menu-picker-fits-its-column",
+            description:
+                "A menu Picker whose widest option is wider than its column is exactly the column's width, not the width of its widest option, which is the width of the field beside it.",
+            view: {
+                VStack(alignment: .leading, spacing: 10) {
+                    longLayoutPicker()
+                    TextField("Name", text: .constant(""))
+                }.frame(width: 284)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 284, 74),
+                Rect("spar-vstack", 0, 0, 284, 74),
+                Rect("spar-picker-button", 0, 0, 284, 32),
+                Rect("spar-textfield", 0, 42, 284, 32),
+            ]),
+        LayoutCase(
+            name: "menu-picker-fills-a-narrower-flexible-frame",
+            description:
+                "A menu Picker in a frame with an infinite maximum width, in a column narrower than its widest option, is the column's width and sits at the frame's leading edge.",
+            view: {
+                VStack(alignment: .leading) {
+                    longLayoutPicker().frame(maxWidth: .infinity)
+                }.frame(width: 150)
+            },
+            rects: [
+                Rect("spar-frame", 0, 0, 150, 32),
+                Rect("spar-vstack", 0, 0, 150, 32),
+                Rect("spar-frame", 0, 0, 150, 32),
+                Rect("spar-picker-button", 0, 0, 150, 32),
+            ]),
+        LayoutCase(
             name: "progress-bar-fits-a-narrow-row",
             description:
                 "A linear ProgressView is flexible and has no minimum width, so in a row narrower than 200 px it takes the row's width rather than spilling.",
@@ -679,6 +710,17 @@ extension LayoutCase {
                 Rect("spar-progress", 238, 6, 162, 8),
             ]),
     ]
+}
+
+/// A menu picker whose widest option is far wider than any column the cases use.
+@MainActor
+private func longLayoutPicker() -> some View {
+    Picker(
+        "Status", selection: .constant("a"),
+        options: ["a", "b"]
+    ) {
+        PickerOption($0 == "a" ? "Archived: kept for reference elsewhere, with its full history" : "Open")
+    }
 }
 
 /// A picker with more options than are sized by, so it is the token's width.

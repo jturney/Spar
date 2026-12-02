@@ -227,6 +227,9 @@
 :is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > * {
   flex-shrink: 0;
 }
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > :is(.spar-menu-anchor, .spar-contextmenu-anchor, .spar-popover-anchor) > * {
+  flex-shrink: 0;
+}
 .spar-hstack > .spar-text {
   flex-shrink: var(--spar-line-shrink, 0);
   min-width: var(--spar-line-min-width, auto);
@@ -1330,10 +1333,14 @@
 }
 .spar-picker-label {
   display: inline-grid;
+  grid-template-columns: minmax(0, max-content);
+  min-width: 0;
 }
 .spar-picker-label > * {
   grid-area: 1 / 1;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .spar-picker-sizer {
   visibility: hidden;

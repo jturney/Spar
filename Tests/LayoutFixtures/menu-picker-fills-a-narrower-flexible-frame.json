@@ -1,0 +1,10 @@
+{
+  "description": "A menu Picker in a frame with an infinite maximum width, in a column narrower than its widest option, is the column's width and sits at the frame's leading edge.",
+  "container": { "width": 400, "height": 300 },
+  "rects": [
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 150, "height": 32 },
+    { "element": "spar-vstack", "x": 0, "y": 0, "width": 150, "height": 32 },
+    { "element": "spar-frame", "x": 0, "y": 0, "width": 150, "height": 32 },
+    { "element": "spar-picker-button", "x": 0, "y": 0, "width": 150, "height": 32 }
+  ]
+}
