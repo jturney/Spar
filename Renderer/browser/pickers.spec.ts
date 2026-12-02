@@ -224,4 +224,42 @@ test.describe("a title wider than the button", () => {
     await button.click();
     await expect(page.getByRole("menuitemradio", { name: title })).toBeVisible();
   });
+
+  const title = "Archived: kept for reference elsewhere, with its full history";
+
+  async function openCut(page: Page) {
+    await openRenderer(page);
+    await applyFrame(page, fixture("LayoutFixtures/menu-picker-fits-its-column.bin"), { width: 400, height: 300 });
+    await page.evaluate(() => document.fonts.ready);
+    return page.getByRole("button", { name: `Status: ${title}` });
+  }
+
+  test("shows its full title in the tooltip on hover", async ({ page }) => {
+    const button = await openCut(page);
+    await button.hover();
+    const tip = page.locator(".spar-tooltip");
+    await expect(tip).toBeVisible();
+    await expect(tip).toHaveText(title);
+  });
+
+  test("shows its own help rather than the title", async ({ page }) => {
+    const button = await openCut(page);
+    await button.evaluate((element) => element.setAttribute("data-spar-help", "Where the item stands"));
+    await button.hover();
+    await expect(page.locator(".spar-tooltip")).toHaveText("Where the item stands");
+  });
+
+  test("whose title is not cut shows no tooltip", async ({ page }) => {
+    await open(page);
+    const button = page.getByRole("button", { name: "Plan: Team" });
+    const overflowing = await button.evaluate((element) => {
+      const value = element.querySelector(".spar-picker-value") as HTMLElement;
+      return value.scrollWidth > value.clientWidth;
+    });
+    expect(overflowing).toBe(false);
+    await button.hover();
+    // Past the tooltip's delay, which is 500ms.
+    await page.waitForTimeout(900);
+    await expect(page.locator(".spar-tooltip")).toBeHidden();
+  });
 });

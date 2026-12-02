@@ -2165,6 +2165,8 @@ var Toolbars = class {
 
 // src/tooltips.ts
 var TARGET = "[data-spar-help]";
+var PICKER_BUTTON = ".spar-picker-button";
+var PICKER_VALUE = ".spar-picker-value";
 var DEFAULT_DELAY = 500;
 var DEFAULT_OFFSET = 8;
 var WARM_WINDOW = 300;
@@ -2178,7 +2180,21 @@ function isElement9(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function targetOf(target) {
-  return isElement9(target) ? target.closest(TARGET) : null;
+  if (!isElement9(target)) {
+    return null;
+  }
+  return target.closest(TARGET) ?? target.closest(PICKER_BUTTON);
+}
+function tipText(target) {
+  const help = target.getAttribute("data-spar-help");
+  if (help !== null) {
+    return help;
+  }
+  if (!target.matches(PICKER_BUTTON)) {
+    return "";
+  }
+  const value = target.querySelector(PICKER_VALUE);
+  return value !== null && value.scrollWidth > value.clientWidth ? value.textContent ?? "" : "";
 }
 function parseToken(text, unit) {
   const match = /^\s*(-?\d*\.?\d+)\s*(ms|s|px)?\s*$/.exec(text);
@@ -2322,7 +2338,7 @@ var Tooltips = class {
   show() {
     this.showTimer = null;
     const target = this.target;
-    const text = target?.getAttribute("data-spar-help") ?? "";
+    const text = target === null ? "" : tipText(target);
     if (target === null || text === "" || !this.root.contains(target)) {
       this.hide();
       return;
@@ -2359,7 +2375,7 @@ var Tooltips = class {
       return;
     }
     this.observer = new MutationObserver(() => {
-      const text = target.getAttribute("data-spar-help") ?? "";
+      const text = tipText(target);
       if (!this.root.contains(target) || text === "") {
         this.hide();
       } else if (this.tip !== null && this.tip.textContent !== text) {
@@ -2371,6 +2387,7 @@ var Tooltips = class {
       attributes: true,
       attributeFilter: ["data-spar-help"],
       childList: true,
+      characterData: true,
       subtree: true
     });
   }

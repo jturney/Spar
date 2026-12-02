@@ -10,11 +10,18 @@
  * - It sits below the element, above it when there is no room below, inside the window.
  * - The text is also the element's `aria-description`, which Swift sets, so the tooltip itself
  *   is hidden from assistive technology.
+ * - A menu picker's button with no `.help` of its own shows its full title when, and only when,
+ *   the title it shows is cut with an ellipsis; that is decided when the tooltip is about to show.
+ *   The button's `aria-label` already names the full title, so nothing is added for assistive
+ *   technology.
  */
 
 import { placeFixed } from "./placement.ts";
 
 const TARGET = "[data-spar-help]";
+/** A menu picker's button, whose title may be cut: its tooltip is the full title. */
+const PICKER_BUTTON = ".spar-picker-button";
+const PICKER_VALUE = ".spar-picker-value";
 const DEFAULT_DELAY = 500;
 const DEFAULT_OFFSET = 8;
 /** How soon after one tooltip hides the next shows with no delay. */
@@ -42,9 +49,31 @@ function isElement(target: unknown): target is Element {
   return typeof target === "object" && target !== null && (target as Node).nodeType === 1;
 }
 
-/** The nearest element at or above `target` that has a tooltip. */
+/**
+ * The nearest element at or above `target` that has a tooltip: one with `.help`, or else a menu
+ * picker's button, which has one only while its title is cut.
+ */
 function targetOf(target: EventTarget | null): HTMLElement | null {
-  return isElement(target) ? (target.closest(TARGET) as HTMLElement | null) : null;
+  if (!isElement(target)) {
+    return null;
+  }
+  return (target.closest(TARGET) ?? target.closest(PICKER_BUTTON)) as HTMLElement | null;
+}
+
+/**
+ * What the tooltip for `target` says: its `.help`, or for a menu picker's button the full title
+ * when the visible title is cut, and nothing otherwise.
+ */
+function tipText(target: HTMLElement): string {
+  const help = target.getAttribute("data-spar-help");
+  if (help !== null) {
+    return help;
+  }
+  if (!target.matches(PICKER_BUTTON)) {
+    return "";
+  }
+  const value = target.querySelector<HTMLElement>(PICKER_VALUE);
+  return value !== null && value.scrollWidth > value.clientWidth ? (value.textContent ?? "") : "";
 }
 
 /** A length token in milliseconds or pixels, from a computed custom property's text. */
@@ -210,7 +239,7 @@ export class Tooltips {
   private show(): void {
     this.showTimer = null;
     const target = this.target;
-    const text = target?.getAttribute("data-spar-help") ?? "";
+    const text = target === null ? "" : tipText(target);
     if (target === null || text === "" || !this.root.contains(target)) {
       this.hide();
       return;
@@ -251,7 +280,7 @@ export class Tooltips {
       return;
     }
     this.observer = new MutationObserver(() => {
-      const text = target.getAttribute("data-spar-help") ?? "";
+      const text = tipText(target);
       if (!this.root.contains(target) || text === "") {
         this.hide();
       } else if (this.tip !== null && this.tip.textContent !== text) {
@@ -263,6 +292,7 @@ export class Tooltips {
       attributes: true,
       attributeFilter: ["data-spar-help"],
       childList: true,
+      characterData: true,
       subtree: true,
     });
   }

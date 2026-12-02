@@ -311,7 +311,7 @@ A popover is not modal: the rest of the page stays live and its shortcuts keep w
 - A popover whose anchor is not rendered (an ancestor has `display: none`, as a hidden navigation screen does), when it opens or later, is closed and dismissed as above.
 - A popover with no anchor (no element before it) opens, but is not placed.
 
-- One element, `div.spar-tooltip[popover=manual][role=tooltip][aria-hidden=true]`, is made on first use and shared by every element with the attribute.
+- One element, `div.spar-tooltip[popover=manual][role=tooltip][aria-hidden=true]`, is made on first use and shared by every element with the attribute, and by a menu picker whose title is cut.
   It is hidden from assistive technology because the text is already the target's description.
   It is in the top layer, so it shows above a sheet, and showing it closes no menu or popover.
 - After `--spar-tooltip-delay` (500ms) with the pointer over an element that has the attribute, or one of its descendants, it shows the text below the element, above it when there is no room below, inside the window, `--spar-popover-offset` away.
@@ -322,6 +322,9 @@ A popover is not modal: the rest of the page stays live and its shortcuts keep w
   It hides 150ms after the pointer leaves both the element and the tooltip, at once when the element loses focus, on a press, on any scroll, and on Escape.
   Escape hides it only when it shows, and then ends there: the key goes no further and the focus does not move, so a dialog under it stays open.
 - A change to the attribute while the tooltip shows changes its text; removing the attribute or the element hides it.
+- A menu picker's button (`.spar-picker-button`) with no `data-spar-help` of its own or on an ancestor has a tooltip while its title is cut: when the tooltip is about to show, the renderer compares the `scrollWidth` and `clientWidth` of its `span.spar-picker-value`, and shows the value's full text if it is wider, and nothing if it fits.
+  Swift sends nothing for it, so it adds no field; the button's `aria-label` already names the full title.
+  A `.help` on the picker, or on a view around it, is shown instead, as for any element.
 
 **Sliders.** The renderer looks after every `input` element whose `type` is `range`: the page owns the thumb, and the renderer decides what Swift hears of it.
 
