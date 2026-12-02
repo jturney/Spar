@@ -1459,8 +1459,12 @@
             let shown = await text()
             check.expect(shown.contains("no server address is set"), "the page says \(shown)")
             _ = await run("document.querySelector('a.spar-button').click(); 'ok'")
-            await check.waitFor("the server's page") {
+            let loaded = await check.waitFor("the server's page") {
                 await text().contains("Hello from the server")
+            }
+            if !loaded {
+                let address = await run("location.href") ?? "nothing"
+                print("[scenario] the window shows \(address): \(await text())")
             }
             check.expect(runs.count == 2, "the closure ran \(runs.count) times")
 
@@ -1471,8 +1475,12 @@
 
             launch.restart?()
             await check.waitFor("the closure to run again") { runs.count == 3 }
-            await check.waitFor("the server's page again") {
+            let loadedAgain = await check.waitFor("the server's page again") {
                 await text().contains("Hello from the server")
+            }
+            if !loadedAgain {
+                let address = await run("location.href") ?? "nothing"
+                print("[scenario] the window shows \(address): \(await text())")
             }
             remote.close()
         }

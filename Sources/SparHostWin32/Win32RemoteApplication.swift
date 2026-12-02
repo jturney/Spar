@@ -497,7 +497,11 @@
         /// Whether the web view may load `url`; a page it may not opens outside, if it's one.
         private func decide(_ url: URL?) -> Bool {
             if RemotePolicy.hostLink(url, fromShellPage: showsShellPage) == .retry {
-                app.restart()
+                // The restart navigates, at once for a server that's up, and WebView2 mustn't be
+                // asked to load a page from inside the handler that is cancelling a navigation:
+                // it can drop the new one, leaving the starting page up for good.
+                let app = app
+                Task { @MainActor in app.restart() }
                 return false
             }
             switch RemotePolicy.decide(url, under: app.policy) {
