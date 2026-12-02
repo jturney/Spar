@@ -678,11 +678,18 @@
                 return MainActor.assumeIsolated { () -> gboolean in
                     guard let address, let window = window(windowAt: address), !window.hasLeft
                     else { return 0 }
+                    // GTK ignores a close asked for while it asks this, so a page that has left
+                    // at once, as one that isn't the server's does, lets this close go on.
+                    let leaving = Leaving()
                     window.leave { [weak window] in
-                        guard let window else { return }
-                        spar_window_close(window.window)
+                        guard leaving.isAsking else {
+                            if let window { spar_window_close(window.window) }
+                            return
+                        }
+                        leaving.hasLeft = true
                     }
-                    return 1  // Not yet.
+                    leaving.isAsking = false
+                    return leaving.hasLeft ? 0 : 1  // 1: not yet.
                 }
             }
 
@@ -730,6 +737,13 @@
                     app: app.name, server: policy.server, problem: problem,
                     retriesClosure: retriesClosure))
         }
+    }
+
+    /// Whether a window's page left while GTK was still asking whether the window may close.
+    @MainActor
+    private final class Leaving {
+        var isAsking = true
+        var hasLeft = false
     }
 
     /// A script's completion, kept until WebKit calls back.

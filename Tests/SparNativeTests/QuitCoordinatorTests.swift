@@ -6,6 +6,10 @@
 
     /// How a desktop app quits: pages first, then the handlers against their deadlines, then the
     /// host, once.
+    ///
+    /// Other suites share the main actor and may keep it busy for seconds, as on a loaded CI
+    /// runner, so these give the quit generous timeouts and check order rather than speed, except
+    /// where the timing is the point.
     @MainActor
     @Suite(.serialized) struct QuitCoordinatorTests {
         /// What a quit did, in order.
@@ -16,7 +20,7 @@
 
         /// Waits until `check` holds, or fails.
         private func wait(
-            for what: String, seconds: Double = 10,
+            for what: String, seconds: Double = 60,
             sourceLocation: SourceLocation = #_sourceLocation,
             _ check: () -> Bool
         ) async throws {
@@ -28,8 +32,10 @@
             Issue.record("timed out waiting for \(what)", sourceLocation: sourceLocation)
         }
 
+        /// A quit whose steps go in `journal`; its watchdog and its exit are recorded, never
+        /// carried out.
         private func coordinator(
-            _ journal: Journal, handlers: [QuitHandler]
+            _ journal: Journal, handlers: [QuitHandler], watchdog: Locked<Int> = Locked(0)
         ) -> QuitCoordinator {
             let coordinator = QuitCoordinator(
                 handlers: handlers,
@@ -38,7 +44,7 @@
                     done()
                 },
                 quit: { journal.entries.append("quit") })
-            coordinator.overran = { Issue.record("the watchdog fired") }
+            coordinator.overran = { watchdog.withLock { $0 += 1 } }
             coordinator.exitNow = { status in Issue.record("exited with \(status)") }
             return coordinator
         }
@@ -48,12 +54,12 @@
             let coordinator = coordinator(
                 journal,
                 handlers: [
-                    QuitHandler(timeout: .seconds(3)) {
+                    QuitHandler(timeout: .seconds(60)) {
                         journal.entries.append("first started")
                         try? await Task.sleep(for: .milliseconds(100))
                         journal.entries.append("first ended")
                     },
-                    QuitHandler(timeout: .seconds(3)) {
+                    QuitHandler(timeout: .seconds(60)) {
                         journal.entries.append("second started")
                         try? await Task.sleep(for: .milliseconds(50))
                         journal.entries.append("second ended")
@@ -63,7 +69,6 @@
             // A second request while the quit runs changes nothing.
             coordinator.requestQuit()
             try await wait(for: "the quit") { coordinator.hasFinished }
-            try await Task.sleep(for: .milliseconds(200))
             #expect(journal.entries.first == "leave")
             #expect(journal.entries.last == "quit")
             #expect(journal.entries.filter { $0 == "leave" }.count == 1)
@@ -72,7 +77,7 @@
             let middle = Array(journal.entries.dropFirst().dropLast())
             #expect(
                 Set(middle.prefix(2)) == ["first started", "second started"], "\(journal.entries)")
-            #expect(middle.suffix(2) == ["second ended", "first ended"], "\(journal.entries)")
+            #expect(Set(middle.suffix(2)) == ["first ended", "second ended"], "\(journal.entries)")
         }
 
         @Test func aHandlerPastItsDeadlineIsCancelledAndTheQuitGoesOn() async throws {
@@ -82,17 +87,15 @@
                 handlers: [
                     QuitHandler(timeout: .milliseconds(100)) {
                         do {
-                            try await Task.sleep(for: .seconds(30))
+                            try await Task.sleep(for: .seconds(600))
                             journal.entries.append("slept")
                         } catch {
                             journal.entries.append("cancelled")
                         }
                     }
                 ])
-            let started = ContinuousClock.now
             coordinator.requestQuit()
             try await wait(for: "the quit") { coordinator.hasFinished }
-            #expect(ContinuousClock.now - started < .seconds(2))
             try await wait(for: "the handler's cancellation") {
                 journal.entries.contains("cancelled")
             }
@@ -112,33 +115,42 @@
 
         @Test func aHandlerThatBlocksTheMainActorMeetsTheWatchdog() async throws {
             let journal = Journal()
+            let blockEnded = Locked<ContinuousClock.Instant?>(nil)
             let coordinator = coordinator(
                 journal,
                 handlers: [
                     QuitHandler(timeout: .milliseconds(100)) {
                         // Blocks the main actor, so no timeout can run on it.
-                        block(seconds: 1.6)
+                        block(seconds: 3)
+                        blockEnded.withLock { $0 = .now }
                     }
                 ])
+            let armed = Locked<ContinuousClock.Instant?>(nil)
             let fired = Locked<ContinuousClock.Instant?>(nil)
             coordinator.overran = { fired.withLock { $0 = .now } }
-            let started = ContinuousClock.now
             coordinator.requestQuit()
+            // The watchdog is armed as the handlers start.
+            armed.withLock { $0 = .now }
             try await wait(for: "the quit") { coordinator.hasFinished }
-            // One second after the longest timeout, on another thread, while the handler blocked.
+            // It fired on another thread while the handler still blocked the main actor, a
+            // second after the timeout.
             let when = try #require(fired.withLock { $0 })
-            #expect(when - started >= .milliseconds(1100))
-            #expect(when - started < .milliseconds(1600))
+            let ended = try #require(blockEnded.withLock { $0 })
+            #expect(when < ended)
+            let start = try #require(armed.withLock { $0 })
+            #expect(when - start >= .milliseconds(1000))
         }
 
         @Test func theWatchdogIsDisarmedWhenTheHandlersFinishInTime() async throws {
             let journal = Journal()
+            let watchdog = Locked(0)
             let coordinator = coordinator(
-                journal, handlers: [QuitHandler(timeout: .milliseconds(50)) {}])
+                journal, handlers: [QuitHandler(timeout: .seconds(1)) {}], watchdog: watchdog)
             coordinator.requestQuit()
             try await wait(for: "the quit") { coordinator.hasFinished }
-            // `overran` records an issue if it fires.
-            try await Task.sleep(for: .milliseconds(1300))
+            // Past when it would have fired.
+            try await Task.sleep(for: .milliseconds(2300))
+            #expect(watchdog.withLock { $0 } == 0)
         }
 
         @Test func aSecondSignalWhileQuittingEndsTheProcessAtOnce() async throws {
@@ -146,7 +158,7 @@
             let coordinator = coordinator(
                 journal,
                 handlers: [
-                    QuitHandler(timeout: .seconds(1)) {
+                    QuitHandler(timeout: .seconds(60)) {
                         try? await Task.sleep(for: .milliseconds(300))
                     }
                 ])

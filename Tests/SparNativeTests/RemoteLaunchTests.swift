@@ -99,7 +99,9 @@
             launch.observe { seen.append($0) }
             launch.start()
             launch.start()
-            try await Task.sleep(for: .milliseconds(500))
+            try await wait(for: "the later run") { seen.count == 3 }
+            // The earlier run returns afterwards, and changes nothing.
+            try await Task.sleep(for: .milliseconds(600))
             #expect(seen == [.starting, .starting, .ready(URL(string: "http://127.0.0.1:6002/")!)])
         }
 
