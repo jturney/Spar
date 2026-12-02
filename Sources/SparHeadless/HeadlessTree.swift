@@ -66,6 +66,11 @@ public enum HeadlessError: Error, Hashable, Sendable {
     case malformed(ProtocolError)
     /// The runtime sent ops that could not be encoded.
     case unencodable(PatchEncodingError)
+    /// An event was sent to a node that is `nil`: the lookup that should have found it found
+    /// nothing, as `find(text:)` does for text the page doesn't show.
+    case noNode
+    /// ``HeadlessHost/settle(until:timeout:)`` timed out before its condition held.
+    case conditionNotMet(timeout: Duration)
     /// An op named a node that doesn't exist.
     case unknownNode(NodeID, op: Int)
     /// A create used an id used before.

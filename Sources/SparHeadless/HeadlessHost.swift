@@ -14,6 +14,11 @@ import SparRuntime
 ///
 /// Every frame is encoded and decoded on its way to the tree, so the wire format is exercised
 /// too.
+///
+/// Every headless test runs on the one main actor, so tests that Swift Testing runs in
+/// parallel take turns, and a wall-clock deadline in one test counts the others' work too.
+/// Group view suites under one parent suite marked `.serialized`, or wait with
+/// ``settle(until:timeout:)`` and a generous timeout instead of a tight one.
 @MainActor
 public final class HeadlessHost {
     /// The tree the frames have built.
@@ -152,6 +157,40 @@ public final class HeadlessHost {
         try check()
     }
 
+    /// Settles, then keeps settling until a condition holds, for work that finishes after a
+    /// delay, such as a task that sleeps before it changes state.
+    ///
+    /// The condition is checked after each settle, and between checks the host sleeps for a few
+    /// milliseconds so that the main actor stays free for the work being waited on; it takes
+    /// the host, so it can use the queries, as in
+    /// `host.settle(until: { $0.find(text: "Ready") != nil }, timeout: .seconds(10))`.
+    /// Every test shares the main actor, so give the timeout room for other tests' work; see
+    /// ``HeadlessHost``.
+    ///
+    /// - Parameters:
+    ///   - condition: Whether the tree is as the test needs.
+    ///   - timeout: How long to wait for the condition before giving up.
+    /// - Throws: ``HeadlessError/conditionNotMet(timeout:)`` when the timeout passes first, or
+    ///   whatever ``settle()`` throws.
+    public func settle(
+        until condition: @MainActor (HeadlessHost) -> Bool, timeout: Duration
+    ) async throws(HeadlessError) {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while true {
+            try await settle()
+            if condition(self) { return }
+            guard clock.now < deadline, !Task.isCancelled else {
+                throw .conditionNotMet(timeout: timeout)
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(5))
+            } catch {
+                throw .conditionNotMet(timeout: timeout)
+            }
+        }
+    }
+
     /// The last frame sent, if any.
     public var lastFrame: PatchFrame? { frames.last }
 
@@ -212,7 +251,7 @@ public final class HeadlessHost {
     /// edit's `seq`, as the DOM and the renderer do.
     public func type(_ value: String, into node: HeadlessNode?) throws(HeadlessError) {
         guard let node, tree.nodes[node.id] != nil else {
-            throw .unknownNode(node?.id ?? .null, op: -1)
+            throw node == nil ? .noNode : .unknownNode(node?.id ?? .null, op: -1)
         }
         let seq = tree.recordInput(value, of: node.id)
         try send(EventPayload(kind: "input", value: value, seq: seq), to: node)
@@ -222,7 +261,7 @@ public final class HeadlessHost {
     /// gets `blur` and the new one `focus`.
     public func focus(_ node: HeadlessNode?) throws(HeadlessError) {
         guard let node, tree.nodes[node.id] != nil else {
-            throw .unknownNode(node?.id ?? .null, op: -1)
+            throw node == nil ? .noNode : .unknownNode(node?.id ?? .null, op: -1)
         }
         let previous = tree.focused
         tree.focused = node.id
@@ -302,7 +341,7 @@ public final class HeadlessHost {
     /// DOM events do; clicking a button's label clicks the button.
     public func send(_ event: EventPayload, to node: HeadlessNode?) throws(HeadlessError) {
         guard let node, tree.nodes[node.id] != nil else {
-            throw .unknownNode(node?.id ?? .null, op: -1)
+            throw node == nil ? .noNode : .unknownNode(node?.id ?? .null, op: -1)
         }
         var target = tree.nodes[node.id]
         while let current = target, current.listeners[event.kind] == nil {
