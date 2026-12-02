@@ -221,6 +221,83 @@
             try await waitForText("Signed in as anonymous", in: remote)
         }
 
+        /// Starts `Tests/CookieProbe/cookie-probe.py`, which logs the cookies each request
+        /// carries, and returns its log and its address.
+        private func startProbe() async throws -> (log: URL, server: URL) {
+            let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("CookieProbe/cookie-probe.py")
+            let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+            let python = try #require(
+                (path.split(separator: ":").map(String.init) + ["/usr/bin"])
+                    .map { URL(fileURLWithPath: $0).appendingPathComponent("python3") }
+                    .first { FileManager.default.isExecutableFile(atPath: $0.path) },
+                "python3 isn't on PATH to run the cookie probe")
+            let log = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-cookie-probe-\(UUID().uuidString).log")
+            _ = FileManager.default.createFile(atPath: log.path, contents: nil)
+            let probe = Process()
+            probe.executableURL = python
+            probe.arguments = [script.path, log.path]
+            try probe.run()
+            servers.append(probe)
+            for _ in 0..<400 {
+                if let port = Self.probeLog(log).first?["port"] as? Int {
+                    return (log, try #require(URL(string: "http://127.0.0.1:\(port)/")))
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            throw ProbeDidNotStart()
+        }
+
+        private struct ProbeDidNotStart: Error {}
+
+        /// The probe's log, a record per line.
+        private static func probeLog(_ log: URL) -> [[String: Any]] {
+            ((try? String(contentsOf: log, encoding: .utf8)) ?? "")
+                .split(separator: "\n")
+                .compactMap {
+                    try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+                }
+        }
+
+        @Test func theDesktopCookieGoesWithThePageAndItsWebSocketAndOnlyForTheSession()
+            async throws
+        {
+            let (log, server) = try await startProbe()
+            defer { try? FileManager.default.removeItem(at: log) }
+            let remote = RemoteApplication(name: "Probe", policy: RemotePolicy(server: server))
+            let secret = UUID().uuidString
+            let cookie = try #require(DesktopCookie(secret: secret, for: server))
+            await remote.setCookie(cookie)
+            remote.load()
+            try await wait(for: "the page's WebSocket") { remote.window.title == "Socket open" }
+            let records = Self.probeLog(log)
+            for path in ["/", "/probe.txt", "/session"] {
+                let request = records.first { $0["path"] as? String == path }
+                #expect(request != nil, "no request for \(path): \(records)")
+                #expect(
+                    (request?["cookie"] as? String)?.contains("spar-desktop=\(secret)") == true,
+                    "\(path) carried \(request?["cookie"] ?? "nothing")")
+            }
+            #expect(
+                records.first { $0["path"] as? String == "/session" }?["upgrade"] as? Bool == true)
+            // In the store, it's the session's alone, and the page's script can't read it.
+            let stored = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+                .first { $0.name == DesktopCookie.name && $0.domain == "127.0.0.1" }
+            #expect(stored?.isSessionOnly == true)
+            #expect(stored?.isHTTPOnly == true)
+            #expect(stored?.sameSitePolicy == .sameSiteStrict)
+            #expect(stored?.expiresDate == nil)
+            let visible =
+                try await remote.webView.callAsyncJavaScript(
+                    "return document.cookie;", arguments: [:], in: nil, contentWorld: .page)
+                as? String
+            #expect(visible?.contains("spar-desktop") == false)
+            await remote.removeCookie(host: cookie.host)
+            let left = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+            #expect(!left.contains { $0.name == DesktopCookie.name })
+        }
+
         @Test func aServerThatDoesntAnswerIsShownAsSuchUntilItDoes() async throws {
             let port = freePort()
             let remote = remote(port: port)

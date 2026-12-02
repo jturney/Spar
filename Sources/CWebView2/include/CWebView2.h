@@ -59,6 +59,21 @@ void spar_wv2_navigate_to_string(void *page, const char *html);
 /// Adds `token` to the end of the page's user agent, now or once it's ready.
 void spar_wv2_add_user_agent(void *page, const char *token);
 
+/// Sets a session cookie named `name` for exactly `host` (no domain attribute) and path "/",
+/// HttpOnly and SameSite=Strict, in the profile the page shares with every page of its
+/// user-data folder. Before the web view is ready, it's set as soon as it is, before the page's
+/// first navigation.
+void spar_wv2_set_cookie(void *page, const char *name, const char *value, const char *host);
+
+/// Removes the cookie named `name` for exactly `host` and path "/" from the page's profile.
+void spar_wv2_delete_cookie(void *page, const char *name, const char *host);
+
+/// Hands `done` the cookies the page's profile would send to `uri`, a line each, as
+/// "name=value domain=<domain> httponly=<0|1> session=<0|1> samesite=<0 none|1 lax|2 strict>",
+/// or NULL when they couldn't be read.
+void spar_wv2_cookies(
+    void *page, const char *uri, void (*done)(void *context, const char *text), void *context);
+
 /// Replaces the scripts run at the start of every document, in order.
 void spar_wv2_set_scripts(void *page, const char *const *scripts, int count);
 

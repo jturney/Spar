@@ -15,6 +15,10 @@
             try await run("a-remote-app-draws-the-sessions-menus-and-windows")
         }
 
+        @Test func theDesktopCookieGoesWithThePageAndItsWebSocket() async throws {
+            try await run("the-desktop-cookie-goes-with-the-page-and-its-websocket")
+        }
+
         private func run(_ scenario: String) async throws {
             let folder = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
             for product in ["SparGtkScenarios", "ServerFixture"] {

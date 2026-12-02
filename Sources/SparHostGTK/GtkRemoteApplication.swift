@@ -139,6 +139,58 @@
             windows.remove(window)
         }
 
+        // MARK: The desktop cookie
+
+        /// Puts `cookie` in the store every web view shares, as a session cookie, so it goes
+        /// with every request to its host, the WebSocket's upgrade included.
+        package func setCookie(_ cookie: DesktopCookie) async {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                let box = Unmanaged.passRetained(RemoteEvaluation({ _ in done.resume() }))
+                spar_cookie_add(
+                    DesktopCookie.name, cookie.value, cookie.host,
+                    { source, result, data in
+                        guard let data else { return }
+                        _ = spar_cookie_add_finish(
+                            UnsafeMutableRawPointer(source), UnsafeMutableRawPointer(result))
+                        RemoteEvaluation.finish(data, with: nil)
+                    }, box.toOpaque())
+            }
+        }
+
+        /// Removes the `spar-desktop` cookie for `host` from the shared store.
+        package func removeCookie(host: String) async {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                let box = Unmanaged.passRetained(RemoteEvaluation({ _ in done.resume() }))
+                spar_cookie_delete(
+                    DesktopCookie.name, host,
+                    { source, result, data in
+                        guard let data else { return }
+                        _ = spar_cookie_delete_finish(
+                            UnsafeMutableRawPointer(source), UnsafeMutableRawPointer(result))
+                        RemoteEvaluation.finish(data, with: nil)
+                    }, box.toOpaque())
+            }
+        }
+
+        /// The cookies the shared store would send to `url`, a line each, as
+        /// `name=value domain=<host> httponly=<0|1> session=<0|1> samesite=<0|1|2>`; for tests.
+        package func cookies(for url: URL) async -> String {
+            await withCheckedContinuation { (done: CheckedContinuation<String, Never>) in
+                let box = Unmanaged.passRetained(
+                    RemoteEvaluation({ text in done.resume(returning: text ?? "") }))
+                spar_cookies_get(
+                    url.absoluteString,
+                    { source, result, data in
+                        guard let data else { return }
+                        let raw = spar_cookies_get_finish(
+                            UnsafeMutableRawPointer(source), UnsafeMutableRawPointer(result))
+                        let text = raw.map { String(cString: $0) }
+                        g_free(raw)
+                        RemoteEvaluation.finish(data, with: text)
+                    }, box.toOpaque())
+            }
+        }
+
         /// Carries out a standard command chosen in the menu bar: Quit and Close let the pages
         /// leave first, and the editing commands act in the active window's web view.
         private func perform(_ command: StandardCommand) -> Bool {
@@ -546,6 +598,15 @@
 
         init(_ done: @escaping @MainActor (String?) -> Void) {
             self.done = done
+        }
+
+        /// Hands `text` to the completion `data` holds, on the main actor, and lets it go.
+        static func finish(_ data: UnsafeMutableRawPointer, with text: String?) {
+            let address = UInt(bitPattern: data)
+            MainActor.assumeIsolated {
+                guard let data = UnsafeRawPointer(bitPattern: address) else { return }
+                Unmanaged<RemoteEvaluation>.fromOpaque(data).takeRetainedValue().done(text)
+            }
         }
     }
 #endif

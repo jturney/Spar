@@ -71,13 +71,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install GTK 4, WebKitGTK, a virtual display and a window manager
+      # Python serves the cookie tests' probe page (Tests/CookieProbe).
+      - name: Install GTK 4, WebKitGTK, a virtual display, a window manager and Python
         run: |
           # Ubuntu's mirrors sometimes refuse connections for a few minutes, so each step retries.
           for attempt in 1 2 3 4; do apt-get -o Acquire::Retries=3 update && break; [ "$attempt" = 4 ] && exit 1; sleep 30; done
           DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
             libgtk-4-dev libwebkitgtk-6.0-dev pkg-config xvfb xauth dbus-x11 \
-            at-spi2-core fonts-dejavu-core imagemagick metacity
+            at-spi2-core fonts-dejavu-core imagemagick metacity python3
 
       - name: Check toolchain matches .swift-version
         run: swift --version 2>&1 | tee /dev/stderr | grep -qF "version $(cat .swift-version) ("
@@ -116,8 +117,8 @@ jobs:
         run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkExtensionTests
 
       - name: "GTK: a desktop app whose page comes from a Spar server"
-        timeout-minutes: 3
-        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkRemoteTests
+        timeout-minutes: 5
+        run: timeout 270 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkRemoteTests
 
       - name: "GTK: screenshots of the examples"
         timeout-minutes: 5
@@ -241,10 +242,15 @@ jobs:
         timeout-minutes: 4
         run: swift test --skip-build --filter anExtensionRendersAndTellsTheApp
 
-      - name: "WebView2: a desktop app whose page comes from a server"
+      - name: "WebView2: a desktop app whose page comes from a server, and the windows it asks for"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: swift test --skip-build --filter "aRemoteAppShowsTheServersPage|aRemoteAppOpensTheWindowsItsPageAsksFor"
+
+      - name: "WebView2: a desktop app's cookie goes with its page and WebSocket"
         if: ${{ !cancelled() }}
         timeout-minutes: 4
-        run: swift test --skip-build --filter aRemoteAppShowsTheServersPage
+        run: swift test --skip-build --filter theDesktopCookieGoesWithThePageAndItsWebSocket
 
       - name: "WebView2: open and save dialogs answer the view that asked"
         if: ${{ !cancelled() }}

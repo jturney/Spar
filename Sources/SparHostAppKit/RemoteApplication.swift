@@ -88,6 +88,38 @@
             firstWindow.load()
         }
 
+        // MARK: The desktop cookie
+
+        /// The cookie store every window's web view shares: the default website data store's.
+        private static var cookieStore: WKHTTPCookieStore {
+            WKWebsiteDataStore.default().httpCookieStore
+        }
+
+        /// Puts `cookie` in the store the windows' web views share, as a session cookie, so it
+        /// goes with every request to its host, the WebSocket's upgrade included.
+        package func setCookie(_ cookie: DesktopCookie) async {
+            var properties: [HTTPCookiePropertyKey: Any] = [
+                .name: DesktopCookie.name,
+                .value: cookie.value,
+                .domain: cookie.host,
+                .path: "/",
+                .discard: "TRUE",
+                HTTPCookiePropertyKey("HttpOnly"): "TRUE",
+            ]
+            properties[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteStrict.rawValue
+            guard let made = HTTPCookie(properties: properties) else { return }
+            await Self.cookieStore.setCookie(made)
+        }
+
+        /// Removes the `spar-desktop` cookie for `host` from the store, if it's there.
+        package func removeCookie(host: String) async {
+            let store = Self.cookieStore
+            for cookie in await store.allCookies()
+            where cookie.name == DesktopCookie.name && cookie.domain == host {
+                await store.deleteCookie(cookie)
+            }
+        }
+
         fileprivate func didClose(_ window: RemoteWindow) {
             windows.remove(window)
         }

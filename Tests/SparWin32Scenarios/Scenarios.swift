@@ -521,6 +521,7 @@
             "an-extension-renders-and-tells-the-app": extensionRendersAndTellsTheApp,
             "a-remote-app-shows-the-servers-page": remoteAppShowsTheServersPage,
             "a-remote-app-opens-the-windows-its-page-asks-for": remoteAppOpensWindows,
+            "the-desktop-cookie-goes-with-the-page-and-its-websocket": desktopCookieGoesWithThePage,
         ]
 
         private static let placementsFile = FileManager.default.temporaryDirectory
@@ -1234,6 +1235,93 @@
             _ = await run(
                 second, #"window.sparDesktop.post(JSON.stringify({perform: "close"})); 'ok'"#)
             await check.waitFor("the second window to close") { remote.windows.windows.count == 1 }
+            remote.close()
+        }
+
+        /// The `spar-desktop` cookie, set in the profile every window shares before the first
+        /// window loads, goes with the page's request, its fetches and its WebSocket's upgrade to
+        /// a loopback server (`Tests/CookieProbe/cookie-probe.py`, which logs each request's
+        /// cookies), and is a session cookie that the page's script can't read.
+        static func desktopCookieGoesWithThePage(_ check: Check) async {
+            guard
+                let python =
+                    (ProcessInfo.processInfo.environment.first {
+                        $0.key.caseInsensitiveCompare("PATH") == .orderedSame
+                    }?.value ?? "")
+                    .split(separator: ";").map({
+                        URL(fileURLWithPath: String($0)).appendingPathComponent("python.exe")
+                    })
+                    .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
+            else {
+                return check.expect(false, "Python isn't on PATH to run the cookie probe")
+            }
+            let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("CookieProbe")
+                .appendingPathComponent("cookie-probe.py")
+            let log = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-cookie-probe-\(UUID().uuidString).log")
+            _ = FileManager.default.createFile(atPath: log.path, contents: nil)
+            defer { try? FileManager.default.removeItem(at: log) }
+            let probe = Process()
+            probe.executableURL = python
+            probe.arguments = [script.path, log.path]
+            do {
+                try probe.run()
+            } catch {
+                return check.expect(false, "the cookie probe didn't start: \(error)")
+            }
+            defer { probe.terminate() }
+            let records = { () -> [[String: Any]] in
+                ((try? String(contentsOf: log, encoding: .utf8)) ?? "")
+                    .split(whereSeparator: \.isNewline)
+                    .compactMap {
+                        try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+                    }
+            }
+            await check.waitFor("the probe's port") { records().first?["port"] is Int }
+            guard let port = records().first?["port"] as? Int,
+                let server = URL(string: "http://127.0.0.1:\(port)/")
+            else { return }
+
+            let remote = Win32RemoteApplication(
+                name: "Probe", policy: RemotePolicy(server: server),
+                userData: FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "spar-remote-profile-\(UUID().uuidString)", isDirectory: true))
+            let secret = UUID().uuidString
+            guard let cookie = DesktopCookie(secret: secret, for: server) else {
+                return check.expect(false, "no cookie for \(server)")
+            }
+            // Before the web view is ready, as the app sets it.
+            remote.setCookie(cookie)
+            remote.show()
+            await check.waitFor("the page's WebSocket", seconds: 90) {
+                remote.title == "Socket open"
+            }
+            let seen = records()
+            for path in ["/", "/probe.txt", "/session"] {
+                let request = seen.first { $0["path"] as? String == path }
+                check.expect(
+                    (request?["cookie"] as? String)?.contains("spar-desktop=\(secret)") == true,
+                    "\(path) carried \(String(describing: request?["cookie"])); the probe saw \(seen)"
+                )
+            }
+            check.expect(
+                seen.first { $0["path"] as? String == "/session" }?["upgrade"] as? Bool == true,
+                "/session wasn't a WebSocket upgrade: \(seen)")
+            let stored = await remote.cookies(for: server)
+            print("[scenario] the profile has: \(stored)")
+            check.expect(
+                stored.contains(
+                    "spar-desktop=\(secret) domain=127.0.0.1 httponly=1 session=1 samesite=2"),
+                "the profile has \(stored)")
+            let visible = await withCheckedContinuation { done in
+                remote.evaluate("document.cookie") { done.resume(returning: $0 ?? "") }
+            }
+            check.expect(!visible.contains("spar-desktop"), "the page reads \(visible)")
+            remote.removeCookie(host: cookie.host)
+            await check.waitFor("the cookie to go") {
+                !(await remote.cookies(for: server)).contains("spar-desktop")
+            }
             remote.close()
         }
 

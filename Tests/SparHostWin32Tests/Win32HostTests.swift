@@ -122,6 +122,10 @@
             try await run("a-remote-app-opens-the-windows-its-page-asks-for")
         }
 
+        @Test func theDesktopCookieGoesWithThePageAndItsWebSocket() async throws {
+            try await run("the-desktop-cookie-goes-with-the-page-and-its-websocket")
+        }
+
         @Test func openAndSaveDialogsAnswerTheViewThatAsked() async throws {
             try await run("dialogs-answer-the-view-that-asked")
         }

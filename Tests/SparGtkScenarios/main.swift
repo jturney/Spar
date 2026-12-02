@@ -133,6 +133,7 @@
             "an-extension-renders-and-tells-the-app": extensionRendersAndTellsTheApp,
             "a-remote-app-shows-the-servers-app": remoteAppShowsTheServersApp,
             "a-remote-app-draws-the-sessions-menus-and-windows": remoteAppDrawsMenusAndWindows,
+            "the-desktop-cookie-goes-with-the-page-and-its-websocket": desktopCookieGoesWithThePage,
             "a-toolbar-sits-below-the-safe-area-and-its-buttons-reach-swift":
                 toolbarSitsBelowTheSafeArea,
         ]
@@ -201,6 +202,84 @@
                 spar_object_unref(submenu)
             }
             return items
+        }
+
+        /// The `spar-desktop` cookie, set in the store every web view shares, goes with the page's
+        /// request, its fetches and its WebSocket's upgrade to a loopback server
+        /// (`Tests/CookieProbe/cookie-probe.py`, which logs each request's cookies), and is a
+        /// session cookie that the page's script can't read.
+        static func desktopCookieGoesWithThePage(
+            _ check: Check, _ application: UnsafeMutableRawPointer
+        ) async {
+            let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("CookieProbe/cookie-probe.py")
+            let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+            guard
+                let python = (path.split(separator: ":").map(String.init) + ["/usr/bin"])
+                    .map({ URL(fileURLWithPath: $0).appendingPathComponent("python3") })
+                    .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
+            else {
+                return check.expect(false, "python3 isn't on PATH to run the cookie probe")
+            }
+            let log = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-cookie-probe-\(UUID().uuidString).log")
+            _ = FileManager.default.createFile(atPath: log.path, contents: nil)
+            defer { try? FileManager.default.removeItem(at: log) }
+            let probe = Process()
+            probe.executableURL = python
+            probe.arguments = [script.path, log.path]
+            do {
+                try probe.run()
+            } catch {
+                return check.expect(false, "the cookie probe didn't start: \(error)")
+            }
+            defer { probe.terminate() }
+            let records = { () -> [[String: Any]] in
+                ((try? String(contentsOf: log, encoding: .utf8)) ?? "")
+                    .split(separator: "\n")
+                    .compactMap {
+                        try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+                    }
+            }
+            await check.waitFor("the probe's port") { records().first?["port"] is Int }
+            guard let port = records().first?["port"] as? Int,
+                let server = URL(string: "http://127.0.0.1:\(port)/")
+            else { return }
+
+            let remote = GtkRemoteApplication(
+                name: "Probe", policy: RemotePolicy(server: server), application: application)
+            let secret = UUID().uuidString
+            guard let cookie = DesktopCookie(secret: secret, for: server) else {
+                return check.expect(false, "no cookie for \(server)")
+            }
+            await remote.setCookie(cookie)
+            remote.show()
+            await check.waitFor("the page's WebSocket") { remote.title == "Socket open" }
+            let seen = records()
+            for path in ["/", "/probe.txt", "/session"] {
+                let request = seen.first { $0["path"] as? String == path }
+                check.expect(
+                    (request?["cookie"] as? String)?.contains("spar-desktop=\(secret)") == true,
+                    "\(path) carried \(String(describing: request?["cookie"])); the probe saw \(seen)"
+                )
+            }
+            check.expect(
+                seen.first { $0["path"] as? String == "/session" }?["upgrade"] as? Bool == true,
+                "/session wasn't a WebSocket upgrade: \(seen)")
+            let stored = await remote.cookies(for: server)
+            say("[scenario] the store has: \(stored)")
+            check.expect(
+                stored.contains(
+                    "spar-desktop=\(secret) domain=127.0.0.1 httponly=1 session=1 samesite=2"),
+                "the store has \(stored)")
+            let visible = await withCheckedContinuation { done in
+                remote.evaluate("document.cookie") { done.resume(returning: $0 ?? "") }
+            }
+            check.expect(!visible.contains("spar-desktop"), "the page reads \(visible)")
+            await remote.removeCookie(host: cookie.host)
+            let left = await remote.cookies(for: server)
+            check.expect(!left.contains("spar-desktop"), "the cookie stayed: \(left)")
+            remote.close()
         }
 
         /// A desktop app whose session sends its menu bar, which GTK shows as the application's

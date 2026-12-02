@@ -101,6 +101,26 @@
             }
         }
 
+        // MARK: The desktop cookie
+
+        /// Puts `cookie` in the profile every window's web view shares, as a session cookie, so
+        /// it goes with every request to its host, the WebSocket's upgrade included. Set before
+        /// the first window loads, it's there for its first request.
+        package func setCookie(_ cookie: DesktopCookie) {
+            firstWindow.setCookie(cookie)
+        }
+
+        /// Removes the `spar-desktop` cookie for `host` from the shared profile.
+        package func removeCookie(host: String) {
+            firstWindow.removeCookie(host: host)
+        }
+
+        /// The cookies the shared profile would send to `url`, a line each, as
+        /// `name=value domain=<host> httponly=<0|1> session=<0|1> samesite=<0|1|2>`; for tests.
+        package func cookies(for url: URL) async -> String {
+            await firstWindow.cookies(for: url)
+        }
+
         fileprivate func didClose(_ window: Win32RemoteWindow) {
             windows.remove(window)
             if windows.windows.isEmpty {
@@ -246,6 +266,25 @@
             guard let page, let raw = spar_wv2_source(page) else { return nil }
             defer { spar_free(raw) }
             return URL(string: String(cString: raw))
+        }
+
+        fileprivate func setCookie(_ cookie: DesktopCookie) {
+            guard let page else { return }
+            spar_wv2_set_cookie(page, DesktopCookie.name, cookie.value, cookie.host)
+        }
+
+        fileprivate func removeCookie(host: String) {
+            guard let page else { return }
+            spar_wv2_delete_cookie(page, DesktopCookie.name, host)
+        }
+
+        fileprivate func cookies(for url: URL) async -> String {
+            guard let page else { return "" }
+            return await withCheckedContinuation { (done: CheckedContinuation<String, Never>) in
+                let box = Unmanaged.passRetained(
+                    CompletionBox({ done.resume(returning: $0 ?? "") }, decodesStrings: false))
+                spar_wv2_cookies(page, url.absoluteString, Self.completed, box.toOpaque())
+            }
         }
 
         /// Runs an editing command in the page, as the user's key would.

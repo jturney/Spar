@@ -451,6 +451,11 @@ typedef struct Page {
     char *pending_url;
     char *pending_html;
     char *user_agent_token;
+    // The cookie to set before the first navigation, if one was asked for before the web view
+    // was ready.
+    char *pending_cookie_name;
+    char *pending_cookie_value;
+    char *pending_cookie_host;
     WCHAR **scripts;
     int script_count;
     // The ids of the scripts added for the current set, and which set that is.
@@ -468,6 +473,9 @@ static void page_release(void *data) {
         free(page->pending_url);
         free(page->pending_html);
         free(page->user_agent_token);
+        free(page->pending_cookie_name);
+        free(page->pending_cookie_value);
+        free(page->pending_cookie_host);
         for (int i = 0; i < page->script_count; i++) {
             free(page->scripts[i]);
         }
@@ -731,6 +739,7 @@ static Handler *page_handler(Page *page, const IID *iid, EventFunction event) {
 }
 
 static void apply_scripts(Page *page);
+static void apply_pending_cookie(Page *page);
 
 static HRESULT controller_created(void *data, HRESULT result, void *value) {
     Page *page = data;
@@ -796,6 +805,8 @@ static HRESULT controller_created(void *data, HRESULT result, void *value) {
     controller->lpVtbl->put_IsVisible(controller, TRUE);
     page->ready = 1;
     apply_scripts(page);
+    // Before the first navigation, so the page's first request carries it.
+    apply_pending_cookie(page);
     if (page->pending_url) {
         char *url = page->pending_url;
         page->pending_url = NULL;
@@ -867,6 +878,197 @@ void spar_wv2_add_user_agent(void *raw, const char *token) {
     if (page->ready) {
         apply_user_agent(page);
     }
+}
+
+// MARK: Cookies
+
+/// The cookie manager of the page's profile, which the caller releases, or NULL.
+static ICoreWebView2CookieManager *cookie_manager(Page *page) {
+    ICoreWebView2_2 *view2 = NULL;
+    ICoreWebView2CookieManager *manager = NULL;
+    if (page->view
+        && SUCCEEDED(page->view->lpVtbl->QueryInterface(page->view, &IID_ICoreWebView2_2, (void **)&view2))) {
+        if (FAILED(view2->lpVtbl->get_CookieManager(view2, &manager))) {
+            manager = NULL;
+        }
+    }
+    RELEASE(view2);
+    return manager;
+}
+
+static void add_cookie(Page *page, const char *name, const char *value, const char *host) {
+    ICoreWebView2CookieManager *manager = cookie_manager(page);
+    if (!manager) {
+        return;
+    }
+    WCHAR *wide_name = wide(name);
+    WCHAR *wide_value = wide(value);
+    WCHAR *wide_host = wide(host);
+    ICoreWebView2Cookie *cookie = NULL;
+    // A cookie is a session cookie, with no expiry, unless it's given one.
+    if (SUCCEEDED(manager->lpVtbl->CreateCookie(manager, wide_name, wide_value, wide_host, L"/", &cookie))) {
+        cookie->lpVtbl->put_IsHttpOnly(cookie, TRUE);
+        cookie->lpVtbl->put_SameSite(cookie, COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT);
+        manager->lpVtbl->AddOrUpdateCookie(manager, cookie);
+    }
+    RELEASE(cookie);
+    free(wide_name);
+    free(wide_value);
+    free(wide_host);
+    RELEASE(manager);
+}
+
+static void clear_pending_cookie(Page *page) {
+    free(page->pending_cookie_name);
+    free(page->pending_cookie_value);
+    free(page->pending_cookie_host);
+    page->pending_cookie_name = NULL;
+    page->pending_cookie_value = NULL;
+    page->pending_cookie_host = NULL;
+}
+
+static void apply_pending_cookie(Page *page) {
+    if (page->pending_cookie_name) {
+        add_cookie(page, page->pending_cookie_name, page->pending_cookie_value, page->pending_cookie_host);
+        clear_pending_cookie(page);
+    }
+}
+
+void spar_wv2_set_cookie(void *raw, const char *name, const char *value, const char *host) {
+    Page *page = raw;
+    if (page->closed) {
+        return;
+    }
+    if (!page->ready) {
+        clear_pending_cookie(page);
+        page->pending_cookie_name = _strdup(name);
+        page->pending_cookie_value = _strdup(value);
+        page->pending_cookie_host = _strdup(host);
+        return;
+    }
+    add_cookie(page, name, value, host);
+}
+
+void spar_wv2_delete_cookie(void *raw, const char *name, const char *host) {
+    Page *page = raw;
+    if (page->closed) {
+        return;
+    }
+    if (!page->ready) {
+        clear_pending_cookie(page);
+        return;
+    }
+    ICoreWebView2CookieManager *manager = cookie_manager(page);
+    if (!manager) {
+        return;
+    }
+    WCHAR *wide_name = wide(name);
+    WCHAR *wide_host = wide(host);
+    manager->lpVtbl->DeleteCookiesWithDomainAndPath(manager, wide_name, wide_host, L"/");
+    free(wide_name);
+    free(wide_host);
+    RELEASE(manager);
+}
+
+typedef struct CookieListing {
+    Page *page;
+    void (*done)(void *context, const char *text);
+    void *context;
+} CookieListing;
+
+static void cookie_listing_release(void *data) {
+    CookieListing *listing = data;
+    page_release(listing->page);
+    free(listing);
+}
+
+/// Appends `text` to a growing buffer.
+static void append(char **buffer, size_t *length, const char *text) {
+    size_t more = strlen(text);
+    *buffer = realloc(*buffer, *length + more + 1);
+    memcpy(*buffer + *length, text, more + 1);
+    *length += more;
+}
+
+static HRESULT cookies_listed(void *data, HRESULT result, void *value) {
+    CookieListing *listing = data;
+    ICoreWebView2CookieList *list = value;
+    if (FAILED(result) || !list) {
+        listing->done(listing->context, NULL);
+        return S_OK;
+    }
+    char *text = calloc(1, 1);
+    size_t length = 0;
+    UINT count = 0;
+    list->lpVtbl->get_Count(list, &count);
+    for (UINT i = 0; i < count; i++) {
+        ICoreWebView2Cookie *cookie = NULL;
+        if (FAILED(list->lpVtbl->GetValueAtIndex(list, i, &cookie)) || !cookie) {
+            continue;
+        }
+        LPWSTR name = NULL;
+        LPWSTR cookie_value = NULL;
+        LPWSTR domain = NULL;
+        BOOL http_only = FALSE;
+        BOOL session = FALSE;
+        COREWEBVIEW2_COOKIE_SAME_SITE_KIND same_site = COREWEBVIEW2_COOKIE_SAME_SITE_KIND_NONE;
+        cookie->lpVtbl->get_Name(cookie, &name);
+        cookie->lpVtbl->get_Value(cookie, &cookie_value);
+        cookie->lpVtbl->get_Domain(cookie, &domain);
+        cookie->lpVtbl->get_IsHttpOnly(cookie, &http_only);
+        cookie->lpVtbl->get_IsSession(cookie, &session);
+        cookie->lpVtbl->get_SameSite(cookie, &same_site);
+        char *name8 = narrow(name);
+        char *value8 = narrow(cookie_value);
+        char *domain8 = narrow(domain);
+        char line[64];
+        append(&text, &length, name8 ? name8 : "");
+        append(&text, &length, "=");
+        append(&text, &length, value8 ? value8 : "");
+        append(&text, &length, " domain=");
+        append(&text, &length, domain8 ? domain8 : "");
+        snprintf(
+            line, sizeof line, " httponly=%d session=%d samesite=%d\n", http_only ? 1 : 0,
+            session ? 1 : 0, (int)same_site);
+        append(&text, &length, line);
+        free(name8);
+        free(value8);
+        free(domain8);
+        CoTaskMemFree(name);
+        CoTaskMemFree(cookie_value);
+        CoTaskMemFree(domain);
+        RELEASE(cookie);
+    }
+    listing->done(listing->context, text);
+    free(text);
+    return S_OK;
+}
+
+void spar_wv2_cookies(
+    void *raw, const char *uri, void (*done)(void *context, const char *text), void *context) {
+    Page *page = raw;
+    ICoreWebView2CookieManager *manager = page->closed || !page->ready ? NULL : cookie_manager(page);
+    if (!manager) {
+        done(context, NULL);
+        return;
+    }
+    CookieListing *listing = calloc(1, sizeof(CookieListing));
+    listing->page = page;
+    page_retain(page);
+    listing->done = done;
+    listing->context = context;
+    Handler *handler = handler_new(
+        &IID_ICoreWebView2GetCookiesCompletedHandler, NULL, cookies_listed, listing,
+        cookie_listing_release);
+    WCHAR *address = wide(uri);
+    HRESULT result = manager->lpVtbl->GetCookies(
+        manager, address, (ICoreWebView2GetCookiesCompletedHandler *)handler);
+    free(address);
+    if (FAILED(result)) {
+        cookies_listed(listing, result, NULL);
+    }
+    handler_release(handler);
+    RELEASE(manager);
 }
 
 // MARK: Scripts

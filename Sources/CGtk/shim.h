@@ -290,6 +290,81 @@ static inline int spar_application_run(const char *identifier, GCallback activat
     return status;
 }
 
+// The cookie store every web view shares: the default network session's, which
+// webkit_web_view_new uses.
+
+static inline WebKitCookieManager *spar_cookie_manager(void) {
+    return webkit_network_session_get_cookie_manager(webkit_network_session_get_default());
+}
+
+/// A session cookie (no expiry) for exactly `host` (no domain attribute), path "/", HttpOnly and
+/// SameSite=Strict.
+static inline SoupCookie *spar_cookie_new(const char *name, const char *value, const char *host) {
+    SoupCookie *cookie = soup_cookie_new(name, value, host, "/", -1);
+    soup_cookie_set_http_only(cookie, TRUE);
+    soup_cookie_set_same_site_policy(cookie, SOUP_SAME_SITE_POLICY_STRICT);
+    return cookie;
+}
+
+/// Adds a session cookie to the shared store; `done` gets `data` once it's there, and finishes
+/// with spar_cookie_add_finish.
+static inline void spar_cookie_add(
+    const char *name, const char *value, const char *host, GAsyncReadyCallback done,
+    gpointer data) {
+    SoupCookie *cookie = spar_cookie_new(name, value, host);
+    webkit_cookie_manager_add_cookie(spar_cookie_manager(), cookie, NULL, done, data);
+    soup_cookie_free(cookie);
+}
+
+static inline gboolean spar_cookie_add_finish(gpointer manager, gpointer result) {
+    return webkit_cookie_manager_add_cookie_finish(
+        WEBKIT_COOKIE_MANAGER(manager), G_ASYNC_RESULT(result), NULL);
+}
+
+/// Removes the cookie named `name` for exactly `host` and path "/" from the shared store; `done`
+/// gets `data` once it's gone, and finishes with spar_cookie_delete_finish.
+static inline void spar_cookie_delete(
+    const char *name, const char *host, GAsyncReadyCallback done, gpointer data) {
+    SoupCookie *cookie = spar_cookie_new(name, "", host);
+    webkit_cookie_manager_delete_cookie(spar_cookie_manager(), cookie, NULL, done, data);
+    soup_cookie_free(cookie);
+}
+
+static inline gboolean spar_cookie_delete_finish(gpointer manager, gpointer result) {
+    return webkit_cookie_manager_delete_cookie_finish(
+        WEBKIT_COOKIE_MANAGER(manager), G_ASYNC_RESULT(result), NULL);
+}
+
+/// Asks the shared store for the cookies it would send to `uri`; `done` gets `data`, and
+/// finishes with spar_cookies_get_finish.
+static inline void spar_cookies_get(const char *uri, GAsyncReadyCallback done, gpointer data) {
+    webkit_cookie_manager_get_cookies(spar_cookie_manager(), uri, NULL, done, data);
+}
+
+/// The cookies, a line each, as "name=value domain=<domain> httponly=<0|1> session=<0|1>
+/// samesite=<0 none|1 lax|2 strict>", which the caller frees with g_free; NULL on failure.
+static inline char *spar_cookies_get_finish(gpointer manager, gpointer result) {
+    GError *error = NULL;
+    GList *cookies = webkit_cookie_manager_get_cookies_finish(
+        WEBKIT_COOKIE_MANAGER(manager), G_ASYNC_RESULT(result), &error);
+    if (error) {
+        g_error_free(error);
+        return NULL;
+    }
+    GString *text = g_string_new(NULL);
+    for (GList *each = cookies; each; each = each->next) {
+        SoupCookie *cookie = each->data;
+        g_string_append_printf(
+            text, "%s=%s domain=%s httponly=%d session=%d samesite=%d\n",
+            soup_cookie_get_name(cookie), soup_cookie_get_value(cookie),
+            soup_cookie_get_domain(cookie), soup_cookie_get_http_only(cookie) ? 1 : 0,
+            soup_cookie_get_expires(cookie) == NULL ? 1 : 0,
+            (int)soup_cookie_get_same_site_policy(cookie));
+    }
+    g_list_free_full(cookies, (GDestroyNotify)soup_cookie_free);
+    return g_string_free(text, FALSE);
+}
+
 /// A load event's name, for tracing: "started", "redirected", "committed" or "finished".
 static inline const char *spar_load_event_name(int event) {
     switch (event) {
