@@ -583,15 +583,15 @@
                 )
             }
             opened = []
-            await click("Open help link")
+            await click("Help address")
             await check.waitFor("the app's link to open") {
                 await text().contains("https://docs.example/help opened: true")
             }
-            await click("Open file link")
+            await click("File address")
             await check.waitFor("a file link to be refused") {
                 await text().contains("file:///etc/hosts opened: false")
             }
-            await click("Open custom link")
+            await click("Custom address")
             await check.waitFor("a custom scheme to be refused") {
                 await text().contains("slack://open opened: false")
             }

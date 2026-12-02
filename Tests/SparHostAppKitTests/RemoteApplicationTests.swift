@@ -237,14 +237,14 @@
             try await waitForText("Signed in as anonymous", in: remote)
 
             // The app's call crosses the page and the bridge, and the answer comes back.
-            try await click("Open help link", in: remote.webView)
+            try await click("Help address", in: remote.webView)
             try await waitForText("https://docs.example/help opened: true", in: remote)
-            try await click("Open mail link", in: remote.webView)
+            try await click("Mail address", in: remote.webView)
             try await waitForText("mailto:help@docs.example opened: true", in: remote)
             // A file would be on the server's machine, and a custom scheme starts any handler.
-            try await click("Open file link", in: remote.webView)
+            try await click("File address", in: remote.webView)
             try await waitForText("file:///etc/hosts opened: false", in: remote)
-            try await click("Open custom link", in: remote.webView)
+            try await click("Custom address", in: remote.webView)
             try await waitForText("slack://open opened: false", in: remote)
             #expect(
                 opened.map(\.absoluteString) == [
@@ -253,7 +253,7 @@
 
             // The system saying no is passed on.
             remote.openURL.launch = { _ in false }
-            try await click("Open help link", in: remote.webView)
+            try await click("Help address", in: remote.webView)
             try await waitForText("https://docs.example/help opened: false", in: remote)
         }
 

@@ -130,10 +130,10 @@ struct FixtureLinks: View {
     @State private var result = "No link opened"
 
     private static let links = [
-        ("Open help link", "https://docs.example/help"),
-        ("Open mail link", "mailto:help@docs.example"),
-        ("Open file link", "file:///etc/hosts"),
-        ("Open custom link", "slack://open"),
+        ("Help address", "https://docs.example/help"),
+        ("Mail address", "mailto:help@docs.example"),
+        ("File address", "file:///etc/hosts"),
+        ("Custom address", "slack://open"),
     ]
 
     var body: some View {
