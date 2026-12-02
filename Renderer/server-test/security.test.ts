@@ -661,8 +661,11 @@ describe("a server a desktop app started", () => {
     servers.push(server);
     let output = "";
     server.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString()));
-    const code = await new Promise<number | null>((resolve) => server.on("exit", (c) => resolve(c)));
-    assert.equal(code, 1);
+    const code = await new Promise<number | null | "running">((resolve) => {
+      server.on("exit", (c) => resolve(c));
+      setTimeout(() => resolve("running"), 10000);
+    });
+    assert.equal(code, 1, `the server should have stopped at startup: ${output}`);
     assert.match(output, /onParentExit needs exitWithParent/);
   });
 });
