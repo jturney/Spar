@@ -43,9 +43,9 @@
   flex-shrink: 0;
 }
 
-/* The anchors of menus, context menus and popovers take no box, so that rule lands on the
-   anchor and not on the button inside it; this one names the button. */
-:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > :is(.spar-menu-anchor, .spar-contextmenu-anchor, .spar-popover-anchor) > * {
+/* The anchor of a Menu or a menu Picker takes no box, so that rule lands on the anchor and not
+   on the button inside it; this one names the button. */
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > .spar-menu-anchor > :is(.spar-menu-button, .spar-picker-button) {
   flex-shrink: 0;
 }
 

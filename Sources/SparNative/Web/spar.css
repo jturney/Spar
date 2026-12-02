@@ -227,7 +227,7 @@
 :is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > * {
   flex-shrink: 0;
 }
-:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > :is(.spar-menu-anchor, .spar-contextmenu-anchor, .spar-popover-anchor) > * {
+:is(.spar-root, .spar-vstack, .spar-hstack, .spar-padding, .spar-layers, .spar-frame, .spar-measured, .spar-scroll-content) > .spar-menu-anchor > :is(.spar-menu-button, .spar-picker-button) {
   flex-shrink: 0;
 }
 .spar-hstack > .spar-text {
