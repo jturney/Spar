@@ -32,12 +32,16 @@
     ///    still running then is cancelled and abandoned.
     /// 4. The host ends (`quit`).
     ///
-    /// A handler that blocks the main actor stops the timeouts from running, so a watchdog on
-    /// another thread ends the process one second after the longest timeout, saying so.
+    /// A quit that stalls, whether a page or handler blocks the main actor or the host never
+    /// reaches the handlers, stops the timeouts from running, so a watchdog on another thread,
+    /// armed when the quit starts, ends the process once the pages' leave cap, the longest
+    /// timeout and a second of grace have passed, saying so.
     @MainActor
     package final class QuitCoordinator {
         /// How long after the longest timeout the watchdog ends the process.
         package static let watchdogGrace: Duration = .seconds(1)
+        /// How long the hosts wait for the pages to say they've left.
+        package static let leaveCap: Duration = .seconds(1)
 
         package let handlers: [QuitHandler]
         /// Tells every page it's leaving, then runs its argument.
@@ -76,10 +80,19 @@
             handlers.map(\.timeout).max() ?? .zero
         }
 
+        /// When the watchdog ends the process, counted from the start of the quit: the pages'
+        /// leave cap, the longest handler timeout and the grace.
+        package var watchdogDeadline: Duration {
+            Self.leaveCap + longestTimeout + Self.watchdogGrace
+        }
+
         /// Starts the quit, unless one is running.
         package func requestQuit() {
             guard !isQuitting else { return }
             isQuitting = true
+            // Armed now, not when the handlers start, so a quit that never gets that far ends
+            // too.
+            watchdog = Watchdog(after: watchdogDeadline, fire: overran)
             leave { [self] in
                 Task { @MainActor in
                     await runHandlers()
@@ -105,8 +118,6 @@
 
         private func runHandlers() async {
             guard !handlers.isEmpty else { return }
-            let overran = overran
-            watchdog = Watchdog(after: longestTimeout + Self.watchdogGrace, fire: overran)
             // Each starts before any is awaited, so they run together.
             let runs = handlers.map { handler in Task { @MainActor in await Self.run(handler) } }
             for run in runs {

@@ -153,6 +153,24 @@
             #expect(watchdog.withLock { $0 } == 0)
         }
 
+        @Test func aQuitThatNeverReachesTheHandlersMeetsTheWatchdog() async throws {
+            let fired = Locked<ContinuousClock.Instant?>(nil)
+            // The pages never finish leaving, as when the main queue is stuck behind a callout.
+            let coordinator = QuitCoordinator(
+                handlers: [QuitHandler(timeout: .milliseconds(500)) {}],
+                leave: { _ in }, quit: { Issue.record("quit") })
+            coordinator.overran = { fired.withLock { $0 = .now } }
+            #expect(
+                coordinator.watchdogDeadline
+                    == QuitCoordinator.leaveCap + .milliseconds(500) + QuitCoordinator.watchdogGrace
+            )
+            let start = ContinuousClock.now
+            coordinator.requestQuit()
+            try await wait(for: "the watchdog", seconds: 6) { fired.withLock { $0 } != nil }
+            let when = try #require(fired.withLock { $0 })
+            #expect(when - start >= coordinator.watchdogDeadline)
+        }
+
         @Test func aSecondSignalWhileQuittingEndsTheProcessAtOnce() async throws {
             let journal = Journal()
             let coordinator = coordinator(

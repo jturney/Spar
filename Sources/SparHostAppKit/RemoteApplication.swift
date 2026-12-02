@@ -183,11 +183,27 @@
                 source.setEventHandler { [weak self] in
                     MainActor.assumeIsolated {
                         guard let self else { return }
-                        self.quitCoordinator.signalled(number) { [weak self] in self?.terminate() }
+                        self.quitCoordinator.signalled(number) { [weak self] in
+                            self?.terminateOutsideTheMainQueue()
+                        }
                     }
                 }
                 source.resume()
                 signalSources.append(source)
+            }
+        }
+
+        /// Calls ``terminate`` from the run loop, not from the main queue's callout that the
+        /// signal source's handler runs in. `terminate:` answers `.terminateLater` by running a
+        /// nested loop until the quit replies, and a nested loop can't drain the main queue
+        /// while it is inside one of its callouts: the quit's main-actor work, a second signal
+        /// and everything else on the queue would wait for a loop that is waiting for them.
+        /// A run loop block isn't a main queue callout, so the main queue drains in the nested
+        /// loop; the common modes cover the modal and tracking modes a menu or sheet leaves it
+        /// in.
+        private func terminateOutsideTheMainQueue() {
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated { self?.terminate() }
             }
         }
 

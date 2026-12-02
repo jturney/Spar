@@ -345,6 +345,15 @@ let package = Package(
             name: "SparHostWin32Tests"),
         .testTarget(
             name: "SparUpdatesTests", dependencies: ["SparUpdates", "SparCore", "SparHostAppKit"]),
+        // A macOS app for SparHostAppKitTests to signal, so a quit goes through AppKit's own
+        // terminate path; the tests find it next to themselves. It does nothing elsewhere.
+        .executableTarget(
+            name: "SparQuitFixture",
+            dependencies: [
+                "SparNative",
+                .target(name: "SparHostAppKit", condition: .when(platforms: [.macOS])),
+            ],
+            path: "Tests/SparQuitFixture"),
         .testTarget(
             name: "SparHostAppKitTests",
             dependencies: [

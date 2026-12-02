@@ -304,7 +304,7 @@ A desktop app's quit is the same on every host, whatever starts it: the Quit or 
 3. The app ends.
 
 A second SIGTERM or SIGINT while the quit runs ends the app at once.
-A handler that blocks the main actor stops its own timeout from running, so a watchdog on another thread ends the app a second after `quitTimeout`, writing `[Spar] warning: onQuit overran its deadline`; blocking work belongs off the main actor.
+A handler that blocks the main actor stops its own timeout from running, so a watchdog on another thread, armed when the quit starts, ends the app 2 seconds after `quitTimeout` (the second the pages may take to leave, and a second of grace), writing `[Spar] warning: onQuit overran its deadline`; blocking work belongs off the main actor.
 When the user's Windows session ends, the app quits within 2 seconds at most, since Windows gives an app 5 before it offers to end it (`docs/desktop.md`, "Quitting").
 Nothing runs when the app crashes or is killed, so a server it started should watch for that itself: with `exitWithParent` in its configuration, the server exits when its standard input closes, which happens when the app that started it with a pipe on its standard input quits or dies, even by `SIGKILL`; its sessions end with it.
 On Windows, a job object that kills its processes when its handle closes does the same from the app's side.
