@@ -100,6 +100,10 @@ jobs:
         timeout-minutes: 3
         run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter aFormTakesTypingTogglesListsSheetsAndItsPluginsFields
 
+      - name: "GTK: a drag moves an item between lists, by pointer and by keyboard"
+        timeout-minutes: 3
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter aDragMovesAnItemBetweenListsByPointerAndByKeyboard
+
       - name: "GTK: the Counter app runs on GTK's main loop"
         timeout-minutes: 3
         run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter theCounterAppRunsOnGTKsMainLoop
@@ -201,6 +205,11 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 4
         run: swift test --skip-build --filter aFormTakesTypingTogglesListsSheetsAndItsPluginsFields
+
+      - name: "WebView2: a drag moves an item between lists, by pointer and by keyboard"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: swift test --skip-build --filter aDragMovesAnItemBetweenListsByPointerAndByKeyboard
 
       - name: "WebView2: the Counter app runs on the message loop"
         if: ${{ !cancelled() }}

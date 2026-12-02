@@ -74,6 +74,10 @@
             try await run("context-menus-are-the-pages-to-decide")
         }
 
+        @Test func aDragMovesAnItemBetweenListsByPointerAndByKeyboard() async throws {
+            try await run("a-drag-moves-an-item-between-lists")
+        }
+
         @Test func aToolbarSitsBelowTheSafeAreaAndItsButtonsReachSwift() async throws {
             try await run("a-toolbar-sits-below-the-safe-area-and-its-buttons-reach-swift")
         }

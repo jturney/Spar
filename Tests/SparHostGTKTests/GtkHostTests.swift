@@ -49,6 +49,90 @@
         }
     }
 
+    /// Two lists of items; an item dragged onto the other list moves there.
+    private struct TwoLists: View {
+        @State private var lists: [String: [String]] = [
+            "Left": ["Item A", "Item B"], "Right": ["Item C"],
+        ]
+
+        var body: some View {
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(["Left", "Right"], id: \.self) { name in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(name)
+                        ForEach(lists[name] ?? [], id: \.self) { item in
+                            Text(item).padding(8).draggable(item)
+                        }
+                    }
+                    .frame(width: 200, height: 200, alignment: .topLeading)
+                    .dropDestination(for: String.self) { items, _ in
+                        for item in items {
+                            for key in lists.keys {
+                                lists[key]?.removeAll { $0 == item }
+                            }
+                            lists[name, default: []].append(item)
+                        }
+                        return true
+                    }
+                    .accessibilityLabel(name)
+                }
+            }
+        }
+    }
+
+    /// Drags in the page as a user's input would arrive there: a mouse's pointer events, and
+    /// key presses on the item. Each script is an expression, so it can run twice in a page.
+    private enum DragScript {
+        static func quoted(_ text: String) -> String {
+            "'" + text.replacingOccurrences(of: "'", with: "\\'") + "'"
+        }
+
+        /// Presses `item`, moves past the threshold onto `place`, and releases there.
+        static func drag(item: String, to place: String) -> String {
+            """
+            (() => {
+              const item = [...document.querySelectorAll('[data-spar-drag]')]
+                .find((each) => each.innerText.trim() === \(quoted(item)));
+              const place = document.querySelector('[aria-label=' + JSON.stringify(\(quoted(place))) + ']');
+              const from = item.getBoundingClientRect();
+              const to = place.getBoundingClientRect();
+              const fire = (target, type, x, y) => target.dispatchEvent(new PointerEvent(type, {
+                bubbles: true, cancelable: true, composed: true, pointerId: 9, pointerType: 'mouse',
+                isPrimary: true, button: type === 'pointermove' ? -1 : 0,
+                buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y }));
+              fire(item, 'pointerdown', from.x + from.width / 2, from.y + from.height / 2);
+              fire(document, 'pointermove', to.x + to.width / 2, to.y + to.height / 2);
+              fire(document, 'pointerup', to.x + to.width / 2, to.y + to.height / 2);
+              return 'ok';
+            })()
+            """
+        }
+
+        /// Focuses `item` and presses `keys` on it, one after another.
+        static func keyboard(item: String, keys: [String]) -> String {
+            """
+            (() => {
+              const item = [...document.querySelectorAll('[data-spar-drag]')]
+                .find((each) => each.innerText.trim() === \(quoted(item)));
+              item.focus();
+              for (const key of [\(keys.map(quoted).joined(separator: ", "))]) {
+                item.dispatchEvent(
+                  new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, composed: true }));
+              }
+              return 'ok';
+            })()
+            """
+        }
+
+        /// The items in a list, as the page shows them, joined with commas.
+        static func items(in place: String) -> String {
+            """
+            [...document.querySelector('[aria-label=' + JSON.stringify(\(quoted(place))) + ']')
+              .querySelectorAll('[data-spar-drag]')].map((each) => each.innerText.trim()).join(',')
+            """
+        }
+    }
+
     /// Drives a real WebKitGTK web view in a GTK window, under a virtual display in CI. The test
     /// runner owns the main thread's loop here, so the tests pump GTK's events while they wait.
     @MainActor
@@ -162,6 +246,28 @@
                 await evaluate(page, "String(document.querySelector('dialog[open]') !== null)")
                     == "true"
             }
+            #expect(
+                page.server.reports.filter { $0.level != .debug }.isEmpty, "\(page.server.reports)")
+        }
+
+        @Test func aDragMovesAnItemBetweenListsByPointerAndByKeyboard() async throws {
+            let window = await open(TwoLists(), showing: "Item C")
+            defer { window.close() }
+            let page = window.page
+            _ = await evaluate(page, DragScript.drag(item: "Item A", to: "Right"))
+            await pump("the drop") {
+                await evaluate(page, DragScript.items(in: "Right")) == "Item C,Item A"
+            }
+            _ = await evaluate(
+                page, DragScript.keyboard(item: "Item C", keys: ["Enter", "ArrowDown", "Enter"]))
+            await pump("the keyboard's drop") {
+                await evaluate(page, DragScript.items(in: "Left")) == "Item B,Item C"
+            }
+            #expect(
+                await evaluate(
+                    page,
+                    "String(document.querySelectorAll('.spar-drop-targeted, .spar-drag-preview').length)"
+                ) == "0")
             #expect(
                 page.server.reports.filter { $0.level != .debug }.isEmpty, "\(page.server.reports)")
         }

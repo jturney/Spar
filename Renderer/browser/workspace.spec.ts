@@ -114,6 +114,39 @@ test("Workspace: the chart reads by keyboard, and its data is a table", async ({
   expect(problems).toEqual([]);
 });
 
+test("Workspace: a piece of the field kit moves between places by mouse and by keyboard", async ({ page }) => {
+  const problems = await openExample(page, "Workspace", "Choose a station");
+  await page.getByRole("link", { name: "Field kit" }).or(page.getByRole("button", { name: "Field kit" })).click();
+  const van = page.getByRole("group", { name: "In the van" });
+  const depot = page.getByRole("group", { name: "At the depot" });
+  const pieces = (place: typeof van) => place.locator("[data-spar-drag]").allInnerTexts();
+  await expect(van.locator("[data-spar-drag]")).toHaveText(["Rain gauge", "Anemometer", "Spare battery"]);
+
+  // By mouse: the page highlights the place at once, and Swift hears that it is targeted.
+  const gauge = (await van.getByText("Rain gauge", { exact: true }).boundingBox())!;
+  const target = (await depot.boundingBox())!;
+  await page.mouse.move(gauge.x + gauge.width / 2, gauge.y + gauge.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
+  await expect(depot).toHaveClass(/spar-drop-targeted/);
+  await expect(depot.getByText("Drop to keep it here")).toBeVisible();
+  await page.mouse.up();
+  await expect(depot.locator("[data-spar-drag]")).toHaveText(["Solar panel", "Data logger", "Rain gauge"]);
+  expect(await pieces(van)).toEqual(["Anemometer", "Spare battery"]);
+  await expect(depot.getByText("Drop to keep it here")).toHaveCount(0);
+  await expect(page.locator(".spar-drop-targeted, .spar-dragging, .spar-drag-preview")).toHaveCount(0);
+
+  // By keyboard: pick up, choose the van, drop.
+  await depot.locator("[data-spar-drag]", { hasText: "Solar panel" }).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowDown");
+  await expect(van).toHaveClass(/spar-drop-targeted/);
+  await page.keyboard.press("Enter");
+  await expect(van.locator("[data-spar-drag]")).toHaveText(["Anemometer", "Spare battery", "Solar panel"]);
+  await expect(page.locator("[aria-live=polite]")).toHaveText("Dropped on In the van.");
+  expect(problems).toEqual([]);
+});
+
 test("Workspace: rainfall is a screen of its own, with history and a deep link", async ({ page }) => {
   const problems = await openExample(page, "Workspace", "Choose a station");
   await openStation(page, "Elk Hollow");

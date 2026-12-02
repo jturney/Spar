@@ -151,10 +151,23 @@ func days(of readings: [Reading]) -> (temperatures: [Day], rain: [Day]) {
 
 // MARK: The model
 
-/// Where the detail column is: a station, or a station's rainfall.
+/// Where the detail column is: a station, a station's rainfall, or the field kit.
 enum Route: Hashable, Codable {
     case station(Int)
     case rainfall(Int)
+    case kit
+}
+
+/// Where a piece of the field kit is kept.
+enum KitPlace: String, CaseIterable, Hashable {
+    case van = "In the van"
+    case depot = "At the depot"
+}
+
+/// A piece of the field kit, which the user drags between places.
+struct KitItem: Identifiable, Hashable {
+    let id: Int
+    let name: String
 }
 
 /// The app's state, shared by the window's views and the Station menu.
@@ -168,6 +181,13 @@ final class Workspace {
     var search = ""
     var isEditing = false
     var isConfirmingRemoval = false
+    var kit: [KitPlace: [KitItem]] = [
+        .van: [
+            KitItem(id: 1, name: "Rain gauge"), KitItem(id: 2, name: "Anemometer"),
+            KitItem(id: 3, name: "Spare battery"),
+        ],
+        .depot: [KitItem(id: 4, name: "Solar panel"), KitItem(id: 5, name: "Data logger")],
+    ]
     private var nextID = stationNames.count + 1
 
     /// The station the detail shows, if any.
@@ -206,6 +226,16 @@ final class Workspace {
             stations.removeAll { $0.id == selected.id }
         }
         path = []
+    }
+
+    /// Moves pieces of the kit to the end of `place`.
+    func move(_ items: [KitItem], to place: KitPlace) {
+        for item in items {
+            for each in KitPlace.allCases {
+                kit[each]?.removeAll { $0.id == item.id }
+            }
+            kit[place, default: []].append(item)
+        }
     }
 
     func update(_ station: Station) {
@@ -376,6 +406,62 @@ struct RainfallView: View {
     }
 }
 
+/// The field kit in two places; a piece dragged to the other place, or moved there from the
+/// keyboard, is kept there.
+struct KitView: View {
+    let workspace: Workspace
+    @State private var targeted: KitPlace?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Field kit").font(.title)
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(KitPlace.allCases, id: \.self) { place in
+                    column(place)
+                }
+            }
+        }
+        .padding()
+        .navigationTitle("Field kit")
+    }
+
+    private func column(_ place: KitPlace) -> some View {
+        let items = workspace.kit[place] ?? []
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(place.rawValue).font(.headline)
+            ForEach(items) { item in
+                Text(item.name)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.elevated)
+                    .border()
+                    .cornerRadius(.medium)
+                    .draggable(item)
+            }
+            if targeted == place {
+                Text("Drop to keep it here").font(.caption)
+            } else if items.isEmpty {
+                Text("Nothing here").font(.caption)
+            }
+        }
+        .padding(8)
+        .frame(width: 240, alignment: .topLeading)
+        .border()
+        .cornerRadius(.medium)
+        .dropDestination(for: KitItem.self) { dropped, _ in
+            workspace.move(dropped, to: place)
+            return true
+        } isTargeted: { isTargeted in
+            if isTargeted {
+                targeted = place
+            } else if targeted == place {
+                targeted = nil
+            }
+        }
+        .accessibilityLabel(place.rawValue)
+    }
+}
+
 /// Edits a draft of the station's name, region and elevation; Escape can't close it while the
 /// draft has unsaved changes.
 struct StationEditor: View {
@@ -421,9 +507,16 @@ struct WorkspaceView: View {
             VStack(alignment: .leading, spacing: 0) {
                 StationActions(workspace: workspace).padding()
                 NavigationStack(path: Bindable(workspace).path) {
-                    Text("Choose a station").padding().navigationTitle("Field Stations")
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Choose a station")
+                        NavigationLink("Field kit", value: Route.kit)
+                    }
+                    .padding()
+                    .navigationTitle("Field Stations")
                 } destination: { route in
                     switch route {
+                    case .kit:
+                        KitView(workspace: workspace)
                     case .station(let id):
                         if let station = workspace.stations.first(where: { $0.id == id }) {
                             StationView(workspace: workspace, station: station)
