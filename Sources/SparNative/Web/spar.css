@@ -723,8 +723,10 @@
   cursor: pointer;
   user-select: none;
 }
-.spar-disclosure-button:hover {
-  background-color: var(--spar-color-control-hover);
+@media (hover: hover) and (pointer: fine) {
+  .spar-disclosure-button:hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 .spar-disclosure-button > * {
   flex: 1 1 auto;
@@ -788,8 +790,10 @@
   user-select: none;
   transition: background-color var(--spar-duration-fast) var(--spar-easing-standard);
 }
-.spar-button:hover {
-  background-color: var(--spar-button-background-hover, var(--spar-color-accent-hover));
+@media (hover: hover) and (pointer: fine) {
+  .spar-button:hover {
+    background-color: var(--spar-button-background-hover, var(--spar-color-accent-hover));
+  }
 }
 .spar-button:active {
   background-color: var(--spar-button-background-pressed, var(--spar-color-accent-pressed));
@@ -822,17 +826,23 @@
   background-color: var(--spar-color-control);
   color: var(--spar-color-text);
 }
-.spar-button-cancel:hover,
 .spar-button-cancel:active {
   background-color: var(--spar-color-control-hover);
+}
+@media (hover: hover) and (pointer: fine) {
+  .spar-button-cancel:hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 .spar-button-destructive {
   --spar-button-quiet-text: var(--spar-button-foreground, var(--spar-color-text-destructive));
   --spar-button-filled-text: var(--spar-color-text-on-destructive);
   background-color: var(--spar-button-background, var(--spar-color-destructive));
 }
-.spar-button-destructive:hover {
-  background-color: var(--spar-button-background-hover, var(--spar-color-destructive-hover));
+@media (hover: hover) and (pointer: fine) {
+  .spar-button-destructive:hover {
+    background-color: var(--spar-button-background-hover, var(--spar-color-destructive-hover));
+  }
 }
 .spar-button-destructive:active {
   background-color: var(--spar-button-background-pressed, var(--spar-color-destructive-pressed));
@@ -1105,19 +1115,27 @@
   border-start-end-radius: var(--spar-radius-md);
   border-end-end-radius: var(--spar-radius-md);
 }
-.spar-stepper-button:hover {
-  background-color: var(--spar-color-control-hover);
+@media (hover: hover) and (pointer: fine) {
+  .spar-stepper-button:hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 .spar-stepper-button:focus-visible {
   z-index: 1;
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
   outline-offset: var(--spar-focus-ring-offset);
 }
-.spar-stepper-button:is([aria-disabled=true], :disabled),
-.spar-stepper-button:is([aria-disabled=true], :disabled):hover {
+.spar-stepper-button:is([aria-disabled=true], :disabled) {
   background-color: var(--spar-color-control);
   color: var(--spar-color-text-secondary);
   cursor: default;
+}
+@media (hover: hover) and (pointer: fine) {
+  .spar-stepper-button:is([aria-disabled=true], :disabled):hover {
+    background-color: var(--spar-color-control);
+    color: var(--spar-color-text-secondary);
+    cursor: default;
+  }
 }
 .spar-slider {
   --spar-slider-fill-end: calc( var(--spar-slider-thumb-size) / 2 + (100% - var(--spar-slider-thumb-size)) * var(--spar-slider-fill, 0) / 100 );
@@ -1414,8 +1432,10 @@
 .spar-segment + .spar-segment {
   border-inline-start: var(--spar-border-width) solid var(--spar-color-border-field);
 }
-.spar-segment:not([aria-checked=true], [aria-disabled=true], :disabled):hover {
-  background-color: var(--spar-color-control-hover);
+@media (hover: hover) and (pointer: fine) {
+  .spar-segment:not([aria-checked=true], [aria-disabled=true], :disabled):hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 .spar-segment[aria-checked=true] {
   background-color: var(--spar-color-accent);
@@ -1576,8 +1596,10 @@
   cursor: pointer;
   --spar-icon-size: var(--spar-icon-size-caption);
 }
-.spar-search-clear:hover {
-  background-color: var(--spar-color-control-hover);
+@media (hover: hover) and (pointer: fine) {
+  .spar-search-clear:hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 .spar-search-clear:focus-visible {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
@@ -2121,8 +2143,10 @@ spar-devtools-inspector {
   border-radius: var(--spar-radius-sm);
   cursor: default;
 }
-.spar-devtools-row:hover {
-  background-color: var(--spar-color-control-hover);
+@media (hover: hover) and (pointer: fine) {
+  .spar-devtools-row:hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 .spar-devtools-row[aria-selected=true] {
   background-color: var(--spar-color-selection);
@@ -2218,10 +2242,17 @@ spar-devtools-inspector {
   cursor: default;
   user-select: none;
 }
-.spar-menu-item:not([aria-disabled=true]):is(:hover, :focus) {
+.spar-menu-item:not([aria-disabled=true]):focus {
   outline: none;
   background-color: var(--spar-color-accent);
   color: var(--spar-color-text-on-accent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .spar-menu-item:not([aria-disabled=true]):hover {
+    outline: none;
+    background-color: var(--spar-color-accent);
+    color: var(--spar-color-text-on-accent);
+  }
 }
 .spar-menu-item[aria-disabled=true] {
   color: var(--spar-color-text-secondary);
@@ -2232,12 +2263,23 @@ spar-devtools-inspector {
 .spar-menu-item-destructive:not([aria-disabled=true]) {
   color: var(--spar-color-text-destructive);
 }
-.spar-menu-item-destructive:not([aria-disabled=true]):is(:hover, :focus) {
+.spar-menu-item-destructive:not([aria-disabled=true]):focus {
   background-color: var(--spar-color-destructive);
   color: var(--spar-color-text-on-destructive);
 }
-.spar-menu-item-destructive:not([aria-disabled=true]):is(:hover, :focus) .spar-menu-shortcut {
+@media (hover: hover) and (pointer: fine) {
+  .spar-menu-item-destructive:not([aria-disabled=true]):hover {
+    background-color: var(--spar-color-destructive);
+    color: var(--spar-color-text-on-destructive);
+  }
+}
+.spar-menu-item-destructive:not([aria-disabled=true]):focus .spar-menu-shortcut {
   color: inherit;
+}
+@media (hover: hover) and (pointer: fine) {
+  .spar-menu-item-destructive:not([aria-disabled=true]):hover .spar-menu-shortcut {
+    color: inherit;
+  }
 }
 .spar-menu-item[aria-checked=true]::before {
   content: "\2713";
@@ -2248,8 +2290,13 @@ spar-devtools-inspector {
   margin-inline-start: auto;
   color: var(--spar-color-text-secondary);
 }
-.spar-menu-item:not([aria-disabled=true]):is(:hover, :focus) .spar-menu-shortcut {
+.spar-menu-item:not([aria-disabled=true]):focus .spar-menu-shortcut {
   color: inherit;
+}
+@media (hover: hover) and (pointer: fine) {
+  .spar-menu-item:not([aria-disabled=true]):hover .spar-menu-shortcut {
+    color: inherit;
+  }
 }
 .spar-menu-separator {
   height: var(--spar-border-width);
@@ -2288,9 +2335,15 @@ spar-devtools-inspector {
   cursor: default;
   user-select: none;
 }
-.spar-menubar-item:is(:hover, :focus-visible, [aria-expanded=true]) {
+.spar-menubar-item:is(:focus-visible, [aria-expanded=true]) {
   outline: none;
   background-color: var(--spar-color-control-hover);
+}
+@media (hover: hover) and (pointer: fine) {
+  .spar-menubar-item:hover {
+    outline: none;
+    background-color: var(--spar-color-control-hover);
+  }
 }
 .spar-connection-status {
   position: fixed;
@@ -2461,6 +2514,23 @@ spar-devtools-inspector {
   --spar-foreground: var(--spar-color-text-on-destructive);
   background-color: var(--spar-color-destructive);
   color: var(--spar-foreground);
+}
+.spar-hover-lift {
+  box-shadow: var(--spar-shadow-1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .spar-hover-highlight {
+    transition: background-color var(--spar-duration-fast) var(--spar-easing-standard);
+  }
+  .spar-hover-highlight:hover {
+    background-color: var(--spar-color-control-hover);
+  }
+  .spar-hover-lift {
+    transition: box-shadow var(--spar-duration-fast) var(--spar-easing-standard);
+  }
+  .spar-hover-lift:hover {
+    box-shadow: var(--spar-shadow-2);
+  }
 }
 
 /* css/spar.css */

@@ -320,6 +320,8 @@ final class ViewGraph: DependencyReader {
     let warn: @MainActor (String) -> Void
     /// The window's drag in progress, which `.draggable` and `.dropDestination` report to.
     let drags: DragSession
+    /// The views the pointer is over, which `.onHover` reports to.
+    let hovers = HoverSession()
     let diagnostics: RuntimeDiagnostics
     /// Where `.focusedSceneValue` publishes, for the host's menus; `nil` where there are none.
     let focusedValues: FocusedValueStore?
@@ -783,6 +785,7 @@ final class ViewGraph: DependencyReader {
                 guard
                     let added = SparRuntime.effect(for: modifier)
                         ?? dragEffect(for: modifier, session: drags, node: ref(to: index))
+                        ?? hoverEffect(for: modifier, session: hovers, node: ref(to: index))
                 else {
                     warn("built-in modifier \(type(of: modifier)) has no rendering; ignoring it")
                     return .builtinModifier(content: content, effect: ModifierEffect())
@@ -2103,6 +2106,10 @@ final class ViewGraph: DependencyReader {
             }
         }
         node.runningTask?.cancel()
+        if let ref = ref(to: index), let leave = hovers.remove(ref) {
+            // The pointer can't leave a view that is gone, so it is told here, after the frame.
+            lifecycleWork.append(.disappear { leave(false) })
+        }
         if case .focusedValue = node.kind, let ref = ref(to: index) {
             focusedValues?.withdraw(ref)
         }

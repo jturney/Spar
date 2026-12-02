@@ -91,6 +91,7 @@ Some kinds carry more fields:
 | `popstate` | `value`: the index Swift gave the history entry now shown, as a string, or empty for an entry Swift didn't make. |
 | `spar-drop` | `x`, `y`: where the drop landed, finite numbers in CSS pixels from the destination's top-left corner (v5; see "Drag and drop"). |
 | `spar-dragend` | `value`: `dropped` or `cancelled` (v5). |
+| `pointerenter`, `pointerleave` | none; sent for a mouse or pen only, and not while a drag runs (v5; see "Hover"). |
 | `sparopen` | On the root only: `value` is the JSON text `{"id":<n>,"opened":<bool>}`, the page's answer to an `openURL` call (v5; see "Opening a URL"). |
 | any other | `value` when the event is a `CustomEvent` whose `detail` is a string, such as an extension slot's events and a plugin element's own; otherwise none |
 
@@ -374,6 +375,16 @@ The payload never crosses the wire: the runtime reads it when the drag starts an
   The keyboard path is for other content.
   An app that wants every move reachable without dragging also offers the move as a command, such as a "Move to…" menu or button, as WCAG 2.2's success criterion 2.5.7 (Dragging Movements) asks and native apps do.
 
+**Hover.** `.onHover` listens with ordinary `listen` ops for `pointerenter` and `pointerleave`, which are plain DOM events that do not bubble, so each element hears its own.
+The message is `{"t":"event","h":<handler>,"kind":"pointerenter"}`, with no extra field.
+
+- A v5 renderer does not send the event when its `pointerType` is `touch`: a finger fires `pointerenter` as it goes down and `pointerleave` as it lifts, so every tap would otherwise call `onHover(true)`.
+  A v4 renderer sends them for touch too.
+- A v5 renderer sends neither event while a drag runs, since the captured pointer would report enter and leave on the source alone.
+- A pointer resting on an element that appears under it gets no `pointerenter` until it moves; that is the DOM's behavior.
+- Swift remembers which views are hovered; one removed while hovered is told `false` as it goes, since its `pointerleave` can never arrive.
+- The hover look of `.hoverEffect` is CSS and sends nothing ("Hover" in `docs/theme.md`).
+
 **Lists.** The renderer looks after the keyboard, the focus and the clicks of a selectable list, so an arrow key never waits on Swift.
 A selectable list is `div.spar-list[role="listbox"]` of rows `div.spar-list-row[role="option"]`, each with `aria-selected`; `aria-multiselectable="true"` lets it select several.
 A list that selects nothing is `role="list"` of `role="listitem"` rows, and the renderer does nothing for it.
@@ -633,6 +644,7 @@ Frames are written as v4 and the ops and values are unchanged; a renderer that s
 
 **v5** adds drag and drop (above): the `data-spar-drag` and `data-spar-drop` attributes; the `spar-dragstart`, `spar-dragenter`, `spar-dragleave`, `spar-drop` and `spar-dragend` events; and two event fields, `x` and `y` on `spar-drop`, with `value` on `spar-dragend` as for any custom event whose detail is a string.
 A renderer that lacks it starts no drag, so `.draggable` and `.dropDestination` do nothing; a v5 renderer says it has it by speaking v5.
+v5 also adds the touch and drag filter on `pointerenter` and `pointerleave` (see "Hover"), with no new op, field or event; a v4 renderer sends them for a finger too.
 It only adds to v4, so a v5 renderer reads v2 to v4 frames too, and says `"protocol":[2,5]` in its `hello`: an extension built for an earlier version still runs in a v5 app, and a v5 runtime accepts any `hello` whose range includes 5.
 Frames are written as v5 and the ops and values are unchanged; a renderer that speaks only v4 refuses them by their version byte.
 v5 also adds opening a URL (above): the `openURL` call on the root, the `sparopen` event, and the desktop bridge's `openURL` and `urlAnswer` messages.

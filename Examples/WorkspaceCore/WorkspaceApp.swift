@@ -436,6 +436,7 @@ struct KitView: View {
                     .background(.elevated)
                     .border()
                     .cornerRadius(.medium)
+                    .hoverEffect()
                     .draggable(item)
             }
             if targeted == place {

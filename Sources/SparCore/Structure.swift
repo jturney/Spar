@@ -127,6 +127,8 @@ extension AccessibilityHiddenModifier: BuiltinModifier {}
 extension HelpModifier: BuiltinModifier {}
 extension DraggableModifier: BuiltinModifier {}
 extension DropDestinationModifier: BuiltinModifier {}
+extension HoverModifier: BuiltinModifier {}
+extension HoverEffectModifier: BuiltinModifier {}
 extension ToolbarFrameModifier: BuiltinModifier {}
 
 /// A modifier that is applied only while it is active.

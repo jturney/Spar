@@ -3291,6 +3291,12 @@ var Drags = class _Drags {
   }
 };
 
+// src/hover.ts
+var HOVER_EVENTS = /* @__PURE__ */ new Set(["pointerenter", "pointerleave"]);
+function hoverIsHeard(event, dragging) {
+  return !dragging && event.pointerType !== "touch";
+}
+
 // src/files.ts
 var FILE_CALLS = {
   chooseFiles: ["int", "string", "bool"],
@@ -4715,6 +4721,16 @@ var Session = class {
             }
           };
           node.listeners.set(kind, { handler, listener: listener2, target });
+          return;
+        }
+        if (HOVER_EVENTS.has(kind)) {
+          const listener2 = (event) => {
+            if (hoverIsHeard(event, this.drags.isDragging)) {
+              this.send(eventMessage(handler, kind, event, element, node));
+            }
+          };
+          node.dom.addEventListener(kind, listener2);
+          node.listeners.set(kind, { handler, listener: listener2, target: node.dom });
           return;
         }
         if (op.node === ROOT_NODE && kind === "popstate" && !this.isEmbedded) {

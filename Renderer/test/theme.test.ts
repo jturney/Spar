@@ -267,3 +267,78 @@ describe("tint", () => {
     }
   });
 });
+
+/** The selector of each rule that has a `:hover` in it, with the at-rule preludes it sits inside. */
+function hoverRules(css: string): { selector: string; inside: string[]; line: number }[] {
+  const text = withoutComments(css);
+  const found: { selector: string; inside: string[]; line: number }[] = [];
+  const open: string[] = [];
+  let start = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === "{") {
+      const prelude = text.slice(start, index).trim();
+      open.push(prelude.startsWith("@") ? prelude : "");
+      if (!prelude.startsWith("@") && /:hover\b/.test(prelude)) {
+        found.push({
+          selector: prelude,
+          inside: open.filter((entry) => entry !== ""),
+          line: text.slice(0, index).split("\n").length,
+        });
+      }
+      start = index + 1;
+    } else if (character === "}") {
+      open.pop();
+      start = index + 1;
+    } else if (character === ";") {
+      start = index + 1;
+    }
+  }
+  return found;
+}
+
+describe("hover rules apply only where a pointer can hover", () => {
+  const gate = "@media (hover: hover) and (pointer: fine)";
+  const files = readdirSync(cssDirectory).filter((file) => file.endsWith(".css"));
+
+  test("there are hover rules to check", () => {
+    const total = files.reduce((sum, file) => sum + hoverRules(read(file)).length, 0);
+    assert.ok(total >= 14, `found ${total}`);
+  });
+
+  for (const file of files) {
+    test(file, () => {
+      const loose = hoverRules(read(file))
+        .filter(({ inside }) => !inside.includes(gate))
+        .map(({ selector, line }) => `${file}:${line} ${selector}`);
+      assert.deepEqual(loose, []);
+    });
+  }
+
+  test("the scanner finds a rule outside the gate and accepts one inside it", () => {
+    const sample = [
+      "a:hover { color: red; }",
+      `${gate} { b:hover, c:hover { color: red; } }`,
+      "@media (prefers-reduced-motion: reduce) { d:hover { color: red; } }",
+    ].join("\n");
+    const rules = hoverRules(sample);
+    assert.equal(rules.length, 3);
+    assert.deepEqual(
+      rules.map(({ inside }) => inside.includes(gate)),
+      [false, true, false],
+    );
+  });
+
+  test("the hover classes of .hoverEffect are in the gate, and a hover rule never carries focus along", () => {
+    const rules = hoverRules(read("components.css"));
+    for (const name of ["spar-hover-highlight", "spar-hover-lift"]) {
+      const own = rules.filter(({ selector }) => selector.includes(`.${name}:hover`));
+      assert.equal(own.length, 1, name);
+      assert.ok(own[0]?.inside.includes(gate), name);
+    }
+    // Gating a rule that also matched `:focus` would take the keyboard's look away on touch.
+    for (const { selector, line } of rules) {
+      assert.doesNotMatch(selector, /:focus/, `components.css:${line} ${selector}`);
+    }
+  });
+});

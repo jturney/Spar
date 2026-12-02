@@ -699,6 +699,12 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     if let help = modifier as? HelpModifier {
         return ModifierEffect(attributes: ["data-spar-help": .string(help.text)])
     }
+    if let hover = modifier as? HoverEffectModifier {
+        switch hover.effect {
+        case .automatic, .highlight: return ModifierEffect(classes: ["spar-hover-highlight"])
+        case .lift: return ModifierEffect(classes: ["spar-hover-lift"])
+        }
+    }
     return nil
 }
 

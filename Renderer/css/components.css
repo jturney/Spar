@@ -252,8 +252,10 @@
   user-select: none;
 }
 
-.spar-disclosure-button:hover {
-  background-color: var(--spar-color-control-hover);
+@media (hover: hover) and (pointer: fine) {
+  .spar-disclosure-button:hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 
 /* The label fills the row, so a trailing total lines up at its end. */
@@ -342,8 +344,10 @@
   transition: background-color var(--spar-duration-fast) var(--spar-easing-standard);
 }
 
-.spar-button:hover {
-  background-color: var(--spar-button-background-hover, var(--spar-color-accent-hover));
+@media (hover: hover) and (pointer: fine) {
+  .spar-button:hover {
+    background-color: var(--spar-button-background-hover, var(--spar-color-accent-hover));
+  }
 }
 
 .spar-button:active {
@@ -387,9 +391,14 @@
   color: var(--spar-color-text);
 }
 
-.spar-button-cancel:hover,
 .spar-button-cancel:active {
   background-color: var(--spar-color-control-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spar-button-cancel:hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 
 /* A destructive button is in the destructive color: filled, unless its style is bordered or
@@ -400,8 +409,10 @@
   background-color: var(--spar-button-background, var(--spar-color-destructive));
 }
 
-.spar-button-destructive:hover {
-  background-color: var(--spar-button-background-hover, var(--spar-color-destructive-hover));
+@media (hover: hover) and (pointer: fine) {
+  .spar-button-destructive:hover {
+    background-color: var(--spar-button-background-hover, var(--spar-color-destructive-hover));
+  }
 }
 
 .spar-button-destructive:active {
@@ -736,8 +747,10 @@
   border-end-end-radius: var(--spar-radius-md);
 }
 
-.spar-stepper-button:hover {
-  background-color: var(--spar-color-control-hover);
+@media (hover: hover) and (pointer: fine) {
+  .spar-stepper-button:hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 
 .spar-stepper-button:focus-visible {
@@ -746,11 +759,18 @@
   outline-offset: var(--spar-focus-ring-offset);
 }
 
-.spar-stepper-button:is([aria-disabled="true"], :disabled),
-.spar-stepper-button:is([aria-disabled="true"], :disabled):hover {
+.spar-stepper-button:is([aria-disabled="true"], :disabled) {
   background-color: var(--spar-color-control);
   color: var(--spar-color-text-secondary);
   cursor: default;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spar-stepper-button:is([aria-disabled="true"], :disabled):hover {
+    background-color: var(--spar-color-control);
+    color: var(--spar-color-text-secondary);
+    cursor: default;
+  }
 }
 
 /* Slider: a range input, drawn here. The renderer keeps --spar-slider-fill, a number from 0 to 100,
@@ -1119,8 +1139,10 @@
   border-inline-start: var(--spar-border-width) solid var(--spar-color-border-field);
 }
 
-.spar-segment:not([aria-checked="true"], [aria-disabled="true"], :disabled):hover {
-  background-color: var(--spar-color-control-hover);
+@media (hover: hover) and (pointer: fine) {
+  .spar-segment:not([aria-checked="true"], [aria-disabled="true"], :disabled):hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 
 .spar-segment[aria-checked="true"] {
@@ -1307,8 +1329,10 @@
   --spar-icon-size: var(--spar-icon-size-caption);
 }
 
-.spar-search-clear:hover {
-  background-color: var(--spar-color-control-hover);
+@media (hover: hover) and (pointer: fine) {
+  .spar-search-clear:hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 
 .spar-search-clear:focus-visible {
@@ -2018,8 +2042,10 @@ spar-devtools-inspector {
   cursor: default;
 }
 
-.spar-devtools-row:hover {
-  background-color: var(--spar-color-control-hover);
+@media (hover: hover) and (pointer: fine) {
+  .spar-devtools-row:hover {
+    background-color: var(--spar-color-control-hover);
+  }
 }
 
 .spar-devtools-row[aria-selected="true"] {
@@ -2137,10 +2163,18 @@ spar-devtools-inspector {
   user-select: none;
 }
 
-.spar-menu-item:not([aria-disabled="true"]):is(:hover, :focus) {
+.spar-menu-item:not([aria-disabled="true"]):focus {
   outline: none;
   background-color: var(--spar-color-accent);
   color: var(--spar-color-text-on-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spar-menu-item:not([aria-disabled="true"]):hover {
+    outline: none;
+    background-color: var(--spar-color-accent);
+    color: var(--spar-color-text-on-accent);
+  }
 }
 
 .spar-menu-item[aria-disabled="true"] {
@@ -2156,13 +2190,26 @@ spar-devtools-inspector {
   color: var(--spar-color-text-destructive);
 }
 
-.spar-menu-item-destructive:not([aria-disabled="true"]):is(:hover, :focus) {
+.spar-menu-item-destructive:not([aria-disabled="true"]):focus {
   background-color: var(--spar-color-destructive);
   color: var(--spar-color-text-on-destructive);
 }
 
-.spar-menu-item-destructive:not([aria-disabled="true"]):is(:hover, :focus) .spar-menu-shortcut {
+@media (hover: hover) and (pointer: fine) {
+  .spar-menu-item-destructive:not([aria-disabled="true"]):hover {
+    background-color: var(--spar-color-destructive);
+    color: var(--spar-color-text-on-destructive);
+  }
+}
+
+.spar-menu-item-destructive:not([aria-disabled="true"]):focus .spar-menu-shortcut {
   color: inherit;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spar-menu-item-destructive:not([aria-disabled="true"]):hover .spar-menu-shortcut {
+    color: inherit;
+  }
 }
 
 /* A checked item's checkmark, in the space before its title. */
@@ -2177,8 +2224,14 @@ spar-devtools-inspector {
   color: var(--spar-color-text-secondary);
 }
 
-.spar-menu-item:not([aria-disabled="true"]):is(:hover, :focus) .spar-menu-shortcut {
+.spar-menu-item:not([aria-disabled="true"]):focus .spar-menu-shortcut {
   color: inherit;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spar-menu-item:not([aria-disabled="true"]):hover .spar-menu-shortcut {
+    color: inherit;
+  }
 }
 
 .spar-menu-separator {
@@ -2226,9 +2279,16 @@ spar-devtools-inspector {
   user-select: none;
 }
 
-.spar-menubar-item:is(:hover, :focus-visible, [aria-expanded="true"]) {
+.spar-menubar-item:is(:focus-visible, [aria-expanded="true"]) {
   outline: none;
   background-color: var(--spar-color-control-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spar-menubar-item:hover {
+    outline: none;
+    background-color: var(--spar-color-control-hover);
+  }
 }
 
 /* A server page's connection status: shown when the connection to the app's session has dropped
@@ -2453,4 +2513,30 @@ spar-devtools-inspector {
   --spar-foreground: var(--spar-color-text-on-destructive);
   background-color: var(--spar-color-destructive);
   color: var(--spar-foreground);
+}
+
+/* `.hoverEffect(_:)`: a look for a view while a mouse or pen is over it. These rules are pure CSS,
+   so the look follows the pointer with no round trip, and they apply only where a pointer can
+   hover, so a tap on a touch screen leaves nothing behind. They come last so they win over a
+   control's own hover fill. Keyboard focus keeps the focus ring alone. */
+.spar-hover-lift {
+  box-shadow: var(--spar-shadow-1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spar-hover-highlight {
+    transition: background-color var(--spar-duration-fast) var(--spar-easing-standard);
+  }
+
+  .spar-hover-highlight:hover {
+    background-color: var(--spar-color-control-hover);
+  }
+
+  .spar-hover-lift {
+    transition: box-shadow var(--spar-duration-fast) var(--spar-easing-standard);
+  }
+
+  .spar-hover-lift:hover {
+    box-shadow: var(--spar-shadow-2);
+  }
 }

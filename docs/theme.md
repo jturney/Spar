@@ -145,6 +145,12 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
   The accent and destructive styles also set `--spar-foreground`, so a caption inside follows.
   Because the accent follows a tint, `.background(.accent)` inside `.tint(.destructive)` is the destructive color.
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
+- **Hover:** every `:hover` rule, in the controls' rules and in `.hoverEffect(_:)`'s, is inside `@media (hover: hover) and (pointer: fine)`, so a tap on a touch screen leaves nothing looking hovered.
+  A rule that also answered keyboard focus is split: the focus half stays outside the media query, so the keyboard looks the same everywhere.
+  `Renderer/test/theme.test.ts` fails on a `:hover` rule outside the media query.
+- **Hover effects:** `.hoverEffect(.highlight)`, which `.automatic` is, adds the class `spar-hover-highlight`: the background becomes `--spar-color-control-hover` over `--spar-duration-fast`.
+  `.hoverEffect(.lift)` adds `spar-hover-lift`: the view rests on `--spar-shadow-1` and takes `--spar-shadow-2` while hovered.
+  Both are CSS only, use tokens only, and ignore keyboard focus, which has its ring.
 
 ## Screenshots
 

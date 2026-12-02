@@ -20,6 +20,7 @@ import { RadioGroups } from "./radiogroups.ts";
 import { Toolbars } from "./toolbars.ts";
 import { Tooltips } from "./tooltips.ts";
 import { Drags } from "./drag.ts";
+import { HOVER_EVENTS, hoverIsHeard } from "./hover.ts";
 import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
 import { PageURLs, type URLOptions } from "./openurl.ts";
 import { Motion } from "./motion.ts";
@@ -617,6 +618,17 @@ export class Session {
             },
           };
           node.listeners.set(kind, { handler, listener, target });
+          return;
+        }
+        if (HOVER_EVENTS.has(kind)) {
+          // A mouse or pen over the view; never a finger, and nothing while a drag runs.
+          const listener = (event: Event) => {
+            if (hoverIsHeard(event, this.drags.isDragging)) {
+              this.send(eventMessage(handler, kind, event, element, node));
+            }
+          };
+          node.dom.addEventListener(kind, listener);
+          node.listeners.set(kind, { handler, listener, target: node.dom });
           return;
         }
         if (op.node === ROOT_NODE && kind === "popstate" && !this.isEmbedded) {
