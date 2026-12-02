@@ -10,7 +10,8 @@
 .spar-root,
 .spar-vstack,
 .spar-hstack,
-.spar-padding, .spar-fixed-size,
+.spar-padding,
+.spar-fixed-size,
 .spar-layers,
 .spar-frame,
 .spar-split-sidebar,
@@ -24,7 +25,8 @@
 
 .spar-root,
 .spar-vstack,
-.spar-padding, .spar-fixed-size,
+.spar-padding,
+.spar-fixed-size,
 .spar-layers,
 .spar-frame,
 .spar-split-sidebar,
@@ -110,7 +112,8 @@
 
 /* The root, padding, split columns and size readers place content at the top leading corner. */
 .spar-root,
-.spar-padding, .spar-fixed-size,
+.spar-padding,
+.spar-fixed-size,
 .spar-layers,
 .spar-split-sidebar,
 .spar-split-detail,
