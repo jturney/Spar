@@ -48,7 +48,8 @@
                 DevTools.enable()
             #endif
             guard let start = SessionStart(json: session) else {
-                StandardError.write("[Spar] error: the server started a session it didn't describe\n")
+                StandardError.write(
+                    "[Spar] error: the server started a session it didn't describe\n")
                 exit(1)
             }
             let session = start.session
@@ -106,8 +107,7 @@
                     received = try reader.append(data)
                 } catch {
                     StandardError.write(
-                            "[Spar] error: the server sent a record that isn't valid: \(error)\n"
-                                )
+                        "[Spar] error: the server sent a record that isn't valid: \(error)\n")
                     exit(1)
                 }
                 DispatchQueue.main.async {

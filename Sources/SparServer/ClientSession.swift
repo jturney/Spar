@@ -169,8 +169,7 @@
                         }
                     } catch {
                         StandardError.write(
-                                "[Spar] error: a session sent a record that isn't valid: \(error)\n"
-                                    )
+                            "[Spar] error: a session sent a record that isn't valid: \(error)\n")
                         ends = true
                     }
                 }

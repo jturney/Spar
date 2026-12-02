@@ -72,8 +72,7 @@
                 try encoder.encode(sizes).write(to: file, options: .atomic)
             } catch {
                 StandardError.write(
-                        "[Spar] warning: couldn't save window placements to \(file.path): \(error)\n"
-                            )
+                    "[Spar] warning: couldn't save window placements to \(file.path): \(error)\n")
             }
         }
 

@@ -112,10 +112,10 @@
             if forwardingWasMalformed {
                 // The header's value is the client's text, so it isn't written; nor is an address.
                 StandardError.write(
-                        ("[Spar] warning: session \(description.id): a trusted proxy sent a "
-                            + "\(configuration.forwardedHeader.name) header with an entry that "
-                            + "isn't an address; using the last address a trusted proxy vouched "
-                            + "for\n"))
+                    "[Spar] warning: session \(description.id): a trusted proxy sent a "
+                        + "\(configuration.forwardedHeader.name) header with an entry that "
+                        + "isn't an address; using the last address a trusted proxy vouched "
+                        + "for\n")
             }
             let session: ClientSession
             do {
@@ -228,8 +228,8 @@
                     resident > configuration.limits.memoryPerSession
                 {
                     StandardError.write(
-                            ("[Spar] warning: session \(session.description.id) ended: it used "
-                                + "\(resident) bytes, over its limit\n"))
+                        "[Spar] warning: session \(session.description.id) ended: it used "
+                            + "\(resident) bytes, over its limit\n")
                     end(
                         session,
                         reason: "This session ran out of memory. Reload the page to start again.")
@@ -454,8 +454,8 @@
             if !session.receive(message, from: window) {
                 // A page sending that fast isn't a person using it.
                 StandardError.write(
-                        ("[Spar] warning: session \(session.description.id) ended: its page sent "
-                            + "messages faster than its limit\n"))
+                    "[Spar] warning: session \(session.description.id) ended: its page sent "
+                        + "messages faster than its limit\n")
                 self.session = nil
                 registry.end(
                     session, reason: "This page sent too much at once, so its session ended.")
