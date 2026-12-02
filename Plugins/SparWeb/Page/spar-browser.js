@@ -5522,11 +5522,17 @@ var OPENABLE = /* @__PURE__ */ new Set(["http:", "https:", "mailto:"]);
 var PageURLs = class {
   root;
   options;
+  /** The requests the desktop app hasn't answered yet. */
+  pending = /* @__PURE__ */ new Set();
   constructor(root, options = {}) {
     this.root = root;
     this.options = options;
     if (options.host !== void 0) {
-      options.host.answer = (answer) => this.answer(answer.id, answer.opened);
+      options.host.answer = (answer) => {
+        if (this.pending.delete(answer.id)) {
+          this.answer(answer.id, answer.opened);
+        }
+      };
     }
   }
   /** Opens `address` if it may be, and answers whether it was. */
@@ -5544,10 +5550,19 @@ var PageURLs = class {
     }
     const host = this.options.host;
     if (host !== void 0) {
+      this.pending.add(id);
       host.open(id, url.href);
       return;
     }
     this.answer(id, this.openTab(url.href));
+  }
+  /** The page is going away: each request the desktop app hasn't answered is answered not opened. */
+  close() {
+    const unanswered = [...this.pending];
+    this.pending.clear();
+    for (const id of unanswered) {
+      this.answer(id, false);
+    }
   }
   /**
    * Opens a tab now, if the browser would let a page: its user activation must be live. A tab
@@ -6394,6 +6409,10 @@ var Session = class {
   get isEmbedded() {
     return this.embedding !== void 0;
   }
+  /** Answers the URL requests the desktop app hasn't answered as not opened. */
+  closeURLs() {
+    this.urls?.close();
+  }
   /**
    * Ends the session: removes everything it rendered and every listener it added, so nothing
    * of it is left on the page.
@@ -6418,6 +6437,7 @@ var Session = class {
       element.removeAttribute("style");
     }
     this.document.removeEventListener("click", this.clickListener, true);
+    this.closeURLs();
     this.motion.close();
     this.menus.close();
     this.sliders.close();
@@ -7717,6 +7737,10 @@ var Renderer = class {
       hello["element"] = this.instance.element;
     }
     this.send(JSON.stringify(hello));
+  }
+  /** The page is going away: URL requests the desktop app hasn't answered are answered not opened. */
+  closeURLs() {
+    this.session.closeURLs();
   }
   /** Sends an extension instance a new input, the JSON text of its value. */
   sendInput(json) {

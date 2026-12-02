@@ -135,7 +135,7 @@
                   const post = \(post);
                   const bridge = {
                     version: 1, platform: \(Self.jsonString(platform)), menus: \(nativeMenus),
-                    windows: true, files: true, join: \(joining),
+                    windows: true, files: true, openURL: true, join: \(joining),
                     post: (message) => post(String(message)),
                     receive: undefined,
                   };

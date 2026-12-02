@@ -292,6 +292,11 @@ export class Session {
     return this.embedding !== undefined;
   }
 
+  /** Answers the URL requests the desktop app hasn't answered as not opened. */
+  closeURLs(): void {
+    this.urls?.close();
+  }
+
   /**
    * Ends the session: removes everything it rendered and every listener it added, so nothing
    * of it is left on the page.
@@ -316,6 +321,7 @@ export class Session {
       element.removeAttribute("style");
     }
     this.document.removeEventListener("click", this.clickListener, true);
+    this.closeURLs();
     this.motion.close();
     this.menus.close();
     this.sliders.close();

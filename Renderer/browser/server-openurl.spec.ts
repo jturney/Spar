@@ -64,6 +64,7 @@ test("a page in a desktop app hands the address to the app, with no tab opened, 
       platform: "linux",
       menus: false,
       windows: true,
+      openURL: true,
       post: (message: string) => posted.push(JSON.parse(message)),
     };
   });

@@ -17,6 +17,8 @@ package final class PageURLs {
     private var nextRequest = 1
     /// Requests waiting for their answers, by id.
     private var waiting: [Int: CheckedContinuation<Bool, Never>] = [:]
+    /// Whether the page is gone, so nothing more will be answered.
+    private var isFinished = false
 
     package init(call: @escaping @MainActor (String, [PatchBatchBuilder.Value]) -> Void) {
         self.call = call
@@ -30,6 +32,7 @@ package final class PageURLs {
     }
 
     private func open(_ address: String) async -> Bool {
+        guard !isFinished else { return false }
         let id = nextRequest
         nextRequest += 1
         return await withCheckedContinuation { continuation in
@@ -47,5 +50,16 @@ package final class PageURLs {
             let continuation = waiting.removeValue(forKey: id)
         else { return }
         continuation.resume(returning: opened)
+    }
+
+    /// The page or session is gone: every request still waiting is answered as not opened, and
+    /// so is any made later, so no call is left waiting for an answer that can't come.
+    package func finish() {
+        isFinished = true
+        let pending = waiting
+        waiting = [:]
+        for (_, continuation) in pending {
+            continuation.resume(returning: false)
+        }
     }
 }

@@ -106,7 +106,10 @@ One `OpenURLService` in SparNative does it for every host, and the three remote 
 - Linux uses `g_app_info_launch_default_for_uri_async`, answering whether it succeeded and writing GIO's error to the standard error output when it didn't.
   GIO falls back to the OpenURI portal in a sandbox, which is not yet verified in a Flatpak.
 - Windows uses `ShellExecuteW` and answers true only for a result above 32, writing the code to the standard error output otherwise.
+- The bridge a remote shell gives a server's page says `openURL: true` (`RemotePolicy.bridgeScript`), which is how the page knows the app answers; without it the page opens a tab itself.
 - In the browser a new tab opens only while the user's click or key press is fresh, and a server's session or a page in a desktop app goes through the page and the desktop bridge (`docs/protocol.md`, "Opening a URL").
+
+A call still waiting when its page or session ends answers `false` (`PageURLs.finish`, called from `Runtime.pageEnded`), so nothing waits forever for an answer that can't come.
 
 Tests replace the service's `launch` so nothing opens: `OpenURLServiceTests` checks the scheme policy, `DesktopWindowTests` a view's call on macOS, each remote shell's tests the links a page opens and a session's requests through the bridge, and `Renderer/browser/openurl.spec.ts` the new tab and the activation rule in Chromium and WebKit.
 

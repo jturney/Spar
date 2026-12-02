@@ -350,6 +350,7 @@
             #expect(script.contains(#"join: {"session":"\#(Self.token)","window":"3"}"#))
             // The desktop app opens and saves the app's files with its own panels.
             #expect(script.contains("files: true"))
+            #expect(script.contains("openURL: true"))
             #expect(policy.isServerPage(URL(string: "https://stations.example/a")))
             #expect(!policy.isServerPage(URL(string: "https://login.example/")))
             #expect(!policy.isServerPage(URL(string: "http://stations.example/")))

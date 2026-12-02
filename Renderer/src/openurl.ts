@@ -37,12 +37,19 @@ interface ActivationWindow {
 export class PageURLs {
   private readonly root: Element;
   private readonly options: URLOptions;
+  /** The requests the desktop app hasn't answered yet. */
+  private readonly pending = new Set<number>();
 
   constructor(root: Element, options: URLOptions = {}) {
     this.root = root;
     this.options = options;
     if (options.host !== undefined) {
-      options.host.answer = (answer) => this.answer(answer.id, answer.opened);
+      options.host.answer = (answer) => {
+        // An answer to nothing asked, or to a request already answered, isn't passed on.
+        if (this.pending.delete(answer.id)) {
+          this.answer(answer.id, answer.opened);
+        }
+      };
     }
   }
 
@@ -61,10 +68,20 @@ export class PageURLs {
     }
     const host = this.options.host;
     if (host !== undefined) {
+      this.pending.add(id);
       host.open(id, url.href);
       return;
     }
     this.answer(id, this.openTab(url.href));
+  }
+
+  /** The page is going away: each request the desktop app hasn't answered is answered not opened. */
+  close(): void {
+    const unanswered = [...this.pending];
+    this.pending.clear();
+    for (const id of unanswered) {
+      this.answer(id, false);
+    }
   }
 
   /**

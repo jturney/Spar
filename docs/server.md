@@ -335,7 +335,9 @@ The session then behaves as the desktop hosts do:
 
 - **URLs open with the desktop app's system.** The page hands the app a session's `openURL` as `{"openURL":{"id","url"}}` once it has refused any scheme but `http`, `https` and `mailto` (`docs/protocol.md`, "Opening a URL").
   The desktop app opens it with `NSWorkspace`, GIO's default handler or `ShellExecuteW`, never a `file` URL, whose file would be on the server's machine, and answers `{"urlAnswer":{"id","opened"}}`, which goes on to the session as the browser's answer would.
-  The bridge doesn't say whether the app handles `openURL`: a desktop app built before it ignores the message, and the session's call then waits for an answer that never comes.
+  The bridge says `openURL: true` when the app handles it.
+  The page asks the app only then; with no flag, as in a desktop app built before it, the page opens the tab itself, under the activation rule.
+  A request still waiting when the page closes is answered not opened, and so is every `openURL` call the session has waiting when its window's page is gone for good, or made after.
 
 WebKitGTK and WebView2 don't say which frame posted to the bridge, so the Linux and Windows apps hear it only while the web view shows the server's page; the server's page has no frames, and the bridge is given only to the top frame.
 macOS checks the frame and its origin as well.

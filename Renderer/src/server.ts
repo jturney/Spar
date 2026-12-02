@@ -36,6 +36,8 @@ export interface DesktopBridge {
   readonly windows: boolean;
   /** Whether it opens and saves the app's files with its own panels, as `files.ts` describes. */
   readonly files?: boolean;
+  /** Whether it opens the URLs the session asks for, and answers each; an older app doesn't, so the page opens them itself. */
+  readonly openURL?: boolean;
   /** For a window the session opened, the session and window the page joins. */
   readonly join?: { readonly session: string; readonly window: string };
   /** Sends the desktop app a message, as JSON text. */
@@ -222,7 +224,7 @@ export class ServerConnection {
       desktopFiles === undefined
         ? undefined
         : { call: (method, args) => desktopFiles.post(JSON.stringify({ files: { method, args } })) };
-    const desktopURLs = this.desktop;
+    const desktopURLs = this.desktop?.openURL === true ? this.desktop : undefined;
     this.urlHost =
       desktopURLs === undefined
         ? undefined
@@ -271,6 +273,7 @@ export class ServerConnection {
   close(): void {
     this.isClosed = true;
     clearTimeout(this.statusTimer);
+    this.renderer.closeURLs();
     this.socket?.close(1000);
   }
 

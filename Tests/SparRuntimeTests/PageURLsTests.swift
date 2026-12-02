@@ -100,6 +100,46 @@ import Testing
         #expect(await opening.value)
     }
 
+    @Test func finishingAnswersEveryWaitingRequestNotOpenedAndEachOnlyOnce() async throws {
+        let page = Page()
+        let action = page.urls.action
+        let first = Task { await action(help) }
+        await settle(page, calls: 1)
+        let second = Task { await action(URL(string: "mailto:help@docs.example")!) }
+        await settle(page, calls: 2)
+        page.urls.receive(#"{"id":2,"opened":true}"#)
+        #expect(await second.value)
+        page.urls.finish()
+        #expect(await first.value == false)
+        // A late answer, and a second finish, resume nothing.
+        page.urls.receive(#"{"id":1,"opened":true}"#)
+        page.urls.finish()
+    }
+
+    @Test func aRequestMadeAfterTheEndIsNotOpenedAndNeverReachesThePage() async throws {
+        let page = Page()
+        page.urls.finish()
+        #expect(await page.urls.action(help) == false)
+        #expect(page.calls.isEmpty)
+    }
+
+    @Test func aRuntimeWhosePageEndedAnswersItsWaitingRequestsNotOpened() async throws {
+        let host = HeadlessHost()
+        try host.mount(Text("page"))
+        let runtime = try #require(host.runtime)
+        let action = runtime.urls.action
+        let opening = Task { @MainActor in await action(help) }
+        try await host.settle()
+        runtime.pageEnded()
+        #expect(await opening.value == false)
+    }
+
+    @Test func aRuntimeThatNeverOpenedAURLEndsWithoutMakingTheService() async throws {
+        let host = HeadlessHost()
+        try host.mount(Text("page"))
+        try #require(host.runtime).pageEnded()
+    }
+
     @Test func anAppWithoutAPageToOpenThemGetsFalseAndAWarning() async throws {
         // The environment's default, where nothing opens URLs: Spar's own platform check.
         let action = EnvironmentValues().openURL

@@ -176,6 +176,7 @@
             }
             guard let window = object["windowClosed"] as? String else { return }
             windows?.closed(window)
+            connections[window]?.runtime?.pageEnded()
             connections[window] = nil
             if let number = extensionPages.removeValue(forKey: window) {
                 extensions?.detach(number)

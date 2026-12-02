@@ -244,8 +244,16 @@ public final class Runtime {
                 urls?.receive(text)
             }
         }
+        madeURLs = urls
         return urls
     }()
+    private var madeURLs: PageURLs?
+
+    /// The page or session this runtime serves is gone: URL requests still waiting for it are
+    /// answered as not opened.
+    package func pageEnded() {
+        madeURLs?.finish()
+    }
 
     private func callRoot(_ method: String, _ fragment: String, _ index: Int) {
         graph.builder.call(.root, method: method, args: [.string(fragment), .int(Int64(index))])

@@ -340,13 +340,14 @@ describe("files on a server", () => {
 
 describe("opening a URL on a server", () => {
   /** A desktop app's bridge that records what the page posts. */
-  function bridge() {
+  function bridge(openURL: boolean | "absent" = true) {
     const posted: Record<string, unknown>[] = [];
     const desktop: DesktopBridge = {
       version: 1,
       platform: "linux",
       menus: false,
       windows: false,
+      ...(openURL === "absent" ? {} : { openURL }),
       post: (message) => posted.push(JSON.parse(message) as Record<string, unknown>),
     };
     const requests = () => posted.filter((message) => "openURL" in message).map((message) => message["openURL"]);
@@ -397,5 +398,48 @@ describe("opening a URL on a server", () => {
       events(socket).map((event) => event.value),
       [JSON.stringify({ id: 1, opened: false }), JSON.stringify({ id: 2, opened: false })],
     );
+  });
+  test("a desktop app that doesn't announce openURL is never asked, and the page opens the tab itself", async () => {
+    for (const flag of ["absent", false] as const) {
+      const { desktop, requests } = bridge(flag);
+      const opened: string[] = [];
+      const { context, latest } = await start({ desktop });
+      const window = context.document.defaultView as unknown as {
+        navigator?: { userActivation: { isActive: boolean } };
+        open?: (url: string) => void;
+      };
+      window.navigator = { userActivation: { isActive: true } };
+      window.open = (url) => opened.push(url);
+      const socket = latest();
+      socket.open();
+      socket.control({ session: token });
+      socket.frame(ask(new FrameBuilder(), 4, "https://docs.example/help"));
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+      assert.deepEqual(requests(), [], `flag ${String(flag)}`);
+      assert.deepEqual(opened, ["https://docs.example/help"]);
+      assert.deepEqual(
+        events(socket).map((event) => event.value),
+        [JSON.stringify({ id: 4, opened: true })],
+      );
+    }
+  });
+
+  test("a request the app hasn't answered is answered not opened when the page closes, and a late answer is dropped", async () => {
+    const { desktop, requests } = bridge();
+    const { connection, latest } = await start({ desktop });
+    const socket = latest();
+    socket.open();
+    socket.control({ session: token });
+    socket.frame(ask(new FrameBuilder(), 4, "https://docs.example/help"));
+    assert.equal(requests().length, 1);
+    connection.close();
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    assert.deepEqual(
+      events(socket).map((event) => event.value),
+      [JSON.stringify({ id: 4, opened: false })],
+    );
+    desktop.receive?.({ urlAnswer: { id: 4, opened: true } });
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    assert.equal(events(socket).length, 1, "answered once");
   });
 });

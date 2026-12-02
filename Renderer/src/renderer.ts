@@ -86,6 +86,11 @@ export class Renderer {
     this.send(JSON.stringify(hello));
   }
 
+  /** The page is going away: URL requests the desktop app hasn't answered are answered not opened. */
+  closeURLs(): void {
+    this.session.closeURLs();
+  }
+
   /** Sends an extension instance a new input, the JSON text of its value. */
   sendInput(json: string): void {
     if (this.instance !== undefined && !this.ended) {

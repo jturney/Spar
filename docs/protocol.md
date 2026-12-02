@@ -455,8 +455,11 @@ The page answers every call with a `sparopen` event on the root, whose detail is
 - A tab opened with `noopener` gives the page nothing back, so `opened: true` means the page asked the browser while the activation was live; it can't tell a user's own popup setting from success.
 - In Wasm the click, Swift's handler and the frame that carries the call run in one task of the page, so the activation is fresh.
   On a server the click travels to the session and the call travels back, so on a slow link or a busy session the activation may have run out; the answer is then `opened: false`.
-- A page in a desktop app doesn't open the tab itself: after the scheme check it hands the request to the app, with the bridge message `{"openURL":{"id":<n>,"url":"<url>"}}`, and the app answers `{"urlAnswer":{"id":<n>,"opened":<bool>}}` once the system has taken or refused it ("Transports" below).
+- A page in a desktop app whose bridge says `openURL: true` doesn't open the tab itself: after the scheme check it hands the request to the app, with the bridge message `{"openURL":{"id":<n>,"url":"<url>"}}`, and the app answers `{"urlAnswer":{"id":<n>,"opened":<bool>}}` once the system has taken or refused it ("Transports" below).
   The system opens it with no popup blocker, so no activation is needed.
+  A desktop app built before this has no `openURL` in its bridge, would never answer, and is never asked: its page opens the tab itself, under the activation rule above.
+- A call the page has no answer to when it goes away is answered `opened: false`: a request the desktop app hasn't answered when the page closes, and, on the Swift side, every call still waiting when the page or session ends, and any made after.
+  Each call is answered once, so a late answer is ignored.
 
 **Extension instance sessions.** An instance's session owns only its root, not the page:
 

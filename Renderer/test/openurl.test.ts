@@ -137,6 +137,28 @@ describe("opening a URL (protocol v5)", () => {
     assert.deepEqual(answers, [{ id: 1, opened: true }]);
   });
 
+  test("a request the app hasn't answered is answered not opened when the page closes, once", async () => {
+    const asked: number[] = [];
+    const host: URLHost = { open: (id) => asked.push(id) };
+    const { answers, call, settle, renderer } = page({ host });
+    call(1, "https://docs.example/a");
+    call(2, "https://docs.example/b");
+    host.answer?.({ id: 2, opened: true });
+    await settle();
+    assert.deepEqual(answers, [{ id: 2, opened: true }]);
+    renderer.closeURLs();
+    await settle();
+    assert.deepEqual(answers, [
+      { id: 2, opened: true },
+      { id: 1, opened: false },
+    ]);
+    // A late answer, or a second close, answers nothing again.
+    host.answer?.({ id: 1, opened: true });
+    renderer.closeURLs();
+    await settle();
+    assert.equal(answers.length, 2);
+  });
+
   test("a page in a desktop app never asks the app for a file or any other scheme", async () => {
     const asked: unknown[] = [];
     const { answers, call, settle } = page({ host: { open: (id, url) => asked.push({ id, url }) } });
