@@ -168,10 +168,9 @@
                             }
                         }
                     } catch {
-                        FileHandle.standardError.write(
-                            Data(
+                        StandardError.write(
                                 "[Spar] error: a session sent a record that isn't valid: \(error)\n"
-                                    .utf8))
+                                    )
                         ends = true
                     }
                 }

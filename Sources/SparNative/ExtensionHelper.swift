@@ -35,7 +35,7 @@
                         case .warning: "warning"
                         case .error: "error"
                         }
-                    FileHandle.standardError.write(Data("[Spar] \(label): \(message)\n".utf8))
+                    StandardError.write("[Spar] \(label): \(message)\n")
                 })
             self.sessions = sessions
             write(.info(sessions.info.json), to: output)
@@ -54,10 +54,8 @@
                 do {
                     records = try reader.append(data)
                 } catch {
-                    FileHandle.standardError.write(
-                        Data(
-                            "[Spar] error: the host sent a record that isn't valid: \(error)\n".utf8
-                        ))
+                    StandardError.write(
+                        "[Spar] error: the host sent a record that isn't valid: \(error)\n")
                     exit(1)
                 }
                 DispatchQueue.main.async {

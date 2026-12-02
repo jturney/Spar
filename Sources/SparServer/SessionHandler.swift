@@ -111,12 +111,11 @@
                 client: isDesktop ? .desktop : .browser)
             if forwardingWasMalformed {
                 // The header's value is the client's text, so it isn't written; nor is an address.
-                FileHandle.standardError.write(
-                    Data(
+                StandardError.write(
                         ("[Spar] warning: session \(description.id): a trusted proxy sent a "
                             + "\(configuration.forwardedHeader.name) header with an entry that "
                             + "isn't an address; using the last address a trusted proxy vouched "
-                            + "for\n").utf8))
+                            + "for\n"))
             }
             let session: ClientSession
             do {
@@ -128,8 +127,7 @@
                     },
                     ended: { [weak self] session in self?.remove(session) })
             } catch {
-                FileHandle.standardError.write(
-                    Data("[Spar] error: a session couldn't start: \(error)\n".utf8))
+                StandardError.write("[Spar] error: a session couldn't start: \(error)\n")
                 return .failure(Refusal("The server couldn't start a session."))
             }
             sessions.withLockedValue { $0[session.token] = session }
@@ -229,10 +227,9 @@
                 } else if let resident = ProcessMemory.residentWithDescendants(session.processID),
                     resident > configuration.limits.memoryPerSession
                 {
-                    FileHandle.standardError.write(
-                        Data(
+                    StandardError.write(
                             ("[Spar] warning: session \(session.description.id) ended: it used "
-                                + "\(resident) bytes, over its limit\n").utf8))
+                                + "\(resident) bytes, over its limit\n"))
                     end(
                         session,
                         reason: "This session ran out of memory. Reload the page to start again.")
@@ -456,10 +453,9 @@
             }
             if !session.receive(message, from: window) {
                 // A page sending that fast isn't a person using it.
-                FileHandle.standardError.write(
-                    Data(
+                StandardError.write(
                         ("[Spar] warning: session \(session.description.id) ended: its page sent "
-                            + "messages faster than its limit\n").utf8))
+                            + "messages faster than its limit\n"))
                 self.session = nil
                 registry.end(
                     session, reason: "This page sent too much at once, so its session ended.")

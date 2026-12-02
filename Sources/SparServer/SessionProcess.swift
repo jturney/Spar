@@ -48,8 +48,7 @@
                 DevTools.enable()
             #endif
             guard let start = SessionStart(json: session) else {
-                FileHandle.standardError.write(
-                    Data("[Spar] error: the server started a session it didn't describe\n".utf8))
+                StandardError.write("[Spar] error: the server started a session it didn't describe\n")
                 exit(1)
             }
             let session = start.session
@@ -106,10 +105,9 @@
                 do {
                     received = try reader.append(data)
                 } catch {
-                    FileHandle.standardError.write(
-                        Data(
+                    StandardError.write(
                             "[Spar] error: the server sent a record that isn't valid: \(error)\n"
-                                .utf8))
+                                )
                     exit(1)
                 }
                 DispatchQueue.main.async {
@@ -281,7 +279,7 @@
                 case .warning: "warning"
                 case .error: "error"
                 }
-            FileHandle.standardError.write(Data("[Spar] \(label): \(message)\n".utf8))
+            StandardError.write("[Spar] \(label): \(message)\n")
         }
     }
 

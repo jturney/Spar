@@ -247,7 +247,7 @@
         /// with it too.
         package static func trace(_ line: @autoclosure () -> String) {
             guard traces else { return }
-            FileHandle.standardError.write(Data("[Spar] trace: \(line())\n".utf8))
+            StandardError.write("[Spar] trace: \(line())\n")
         }
 
         /// A message an extension instance's session posted, with its session id.
@@ -270,7 +270,7 @@
                 case .warning: "warning"
                 case .error: "error"
                 }
-            FileHandle.standardError.write(Data("[Spar] \(label): \(message)\n".utf8))
+            StandardError.write("[Spar] \(label): \(message)\n")
         }
 
         // MARK: Frames
@@ -370,7 +370,7 @@
         private func becomeReady() {
             isReady = true
             if ProcessInfo.processInfo.environment["SPAR_REPORT_READY"] != nil {
-                FileHandle.standardError.write(Data("[Spar] ready\n".utf8))
+                StandardError.write("[Spar] ready\n")
             }
             onReady?()
             onReady = nil

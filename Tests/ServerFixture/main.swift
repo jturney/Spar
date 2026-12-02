@@ -212,7 +212,8 @@ let forwardedHeader: SparServer.ForwardedHeader =
     value("--forwarded-header")?.lowercased() == "forwarded" ? .forwarded : .xForwardedFor
 
 // `--parent-exit-hook` writes a marker to standard error; `--parent-exit-hook-slow` sleeps
-// well past the 5 seconds the server allows.
+// well past the 5 seconds the server allows. `--parent-exit-marker <file>` makes the hook write
+// the file instead, for a test that closes the server's standard error.
 func writeToStandardError(_ line: String) {
     FileHandle.standardError.write(Data((line + "\n").utf8))
 }
@@ -224,8 +225,11 @@ let parentExitHook: (@Sendable () async -> Void)? =
         try? await Task.sleep(for: .seconds(30))
         writeToStandardError("hook finished")
     }
-    : arguments.contains("--parent-exit-hook")
-        ? { @Sendable in writeToStandardError("hook ran") } : nil
+    : value("--parent-exit-marker").map { path in
+        { @Sendable in try? Data("hook ran\n".utf8).write(to: URL(fileURLWithPath: path)) }
+    }
+        ?? (arguments.contains("--parent-exit-hook")
+            ? { @Sendable in writeToStandardError("hook ran") } : nil)
 
 SparServer.run(
     FixtureApp.self,

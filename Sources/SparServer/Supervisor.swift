@@ -18,6 +18,11 @@
         nonisolated(unsafe) static var registry: SessionRegistry?
 
         static func run(_ configuration: SparServer.Configuration) -> Never {
+            // A write to a pipe nobody reads, such as standard error after the app that started
+            // the server has ended, must fail rather than end the server before onParentExit.
+            #if !os(Windows)
+                signal(SIGPIPE, SIG_IGN)
+            #endif
             do {
                 _ = try TrustedProxies(configuration.trustedProxies)
             } catch {
@@ -93,7 +98,7 @@
                     host: configuration.host, port: configuration.port
                 ).wait()
                 let address = channel.localAddress.map { "\($0)" } ?? "?"
-                FileHandle.standardError.write(Data("[Spar] serving on \(address)\n".utf8))
+                StandardError.write("[Spar] serving on \(address)\n")
                 try channel.closeFuture.wait()
             } catch {
                 fail(
@@ -123,8 +128,7 @@
                         done.signal()
                     }
                     if done.wait(timeout: .now() + .seconds(parentExitLimit)) == .timedOut {
-                        FileHandle.standardError.write(
-                            Data("[Spar] warning: onParentExit overran its 5 seconds\n".utf8))
+                        StandardError.write("[Spar] warning: onParentExit overran its 5 seconds\n")
                     }
                 }
                 exit(0)
@@ -132,7 +136,7 @@
         }
 
         static func fail(_ message: String) -> Never {
-            FileHandle.standardError.write(Data("[Spar] error: \(message)\n".utf8))
+            StandardError.write("[Spar] error: \(message)\n")
             exit(1)
         }
     }

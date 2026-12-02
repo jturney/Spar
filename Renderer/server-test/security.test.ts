@@ -653,6 +653,45 @@ describe("a server a desktop app started", () => {
     assert.doesNotMatch(log.text, /hook finished/);
   });
 
+  test("onParentExit runs when the app ended while the server started, closing every pipe", async () => {
+    const port = nextPort++;
+    const marker = join(mkdtempSync(join(tmpdir(), "spar-parent-exit-")), "hook");
+    const server = spawn(
+      join(bin, "ServerFixture"),
+      ["--port", String(port), "--open", "--exit-with-parent", "--parent-exit-marker", marker],
+      { stdio: ["pipe", "pipe", "pipe"] },
+    );
+    servers.push(server);
+    const exited = new Promise<number | string | null>((resolve) =>
+      server.on("exit", (code, signal) => resolve(code ?? signal)),
+    );
+    // The app is gone before the server says it's serving: nobody reads what it writes.
+    server.stdout?.destroy();
+    server.stderr?.destroy();
+    const listening = await new Promise<boolean>((resolve) => {
+      const started = Date.now();
+      const attempt = () => {
+        if (server.exitCode !== null || server.signalCode !== null) return resolve(false);
+        const socket = connect(port, "127.0.0.1");
+        socket.on("connect", () => {
+          socket.destroy();
+          resolve(true);
+        });
+        socket.on("error", () => {
+          socket.destroy();
+          if (Date.now() - started > 10000) return resolve(false);
+          setTimeout(attempt, 20);
+        });
+      };
+      attempt();
+    });
+    server.stdin?.end();
+    const code = await exited;
+    assert.ok(listening, `the server never listened, and ended with ${code}`);
+    assert.equal(code, 0);
+    assert.equal(readFileSync(marker, "utf8"), "hook ran\n");
+  });
+
   test("onParentExit without exitWithParent stops the server at startup", async () => {
     const port = nextPort++;
     const server = spawn(join(bin, "ServerFixture"), ["--port", String(port), "--open", "--parent-exit-hook"], {

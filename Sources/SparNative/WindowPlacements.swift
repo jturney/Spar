@@ -71,10 +71,9 @@
                 encoder.outputFormatting = [.sortedKeys]
                 try encoder.encode(sizes).write(to: file, options: .atomic)
             } catch {
-                FileHandle.standardError.write(
-                    Data(
+                StandardError.write(
                         "[Spar] warning: couldn't save window placements to \(file.path): \(error)\n"
-                            .utf8))
+                            )
             }
         }
 

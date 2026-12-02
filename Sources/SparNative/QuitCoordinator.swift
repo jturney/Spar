@@ -51,8 +51,7 @@
         /// Ends the process when a handler blocked past the watchdog: it reports why and exits.
         /// Tests replace it.
         package var overran: @Sendable () -> Void = {
-            FileHandle.standardError.write(
-                Data("[Spar] warning: onQuit overran its deadline\n".utf8))
+            StandardError.write("[Spar] warning: onQuit overran its deadline\n")
             QuitCoordinator.exitNow(0)
         }
         /// Ends the process at once, with an exit status, as a second signal asks. Tests replace
