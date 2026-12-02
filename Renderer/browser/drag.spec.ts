@@ -61,7 +61,7 @@ const handlers = {
  * Three lists side by side: First holds Card A and Card B, Second is empty, and Numbers takes a
  * payload of another type, so a card never highlights it.
  */
-async function mount(browserPage: Page): Promise<void> {
+async function mount(browserPage: Page): Promise<FrameBuilder> {
   await open(browserPage);
   const b = new FrameBuilder();
   const style = (node: number, declarations: string) => {
@@ -96,6 +96,27 @@ async function mount(browserPage: Page): Promise<void> {
   );
   expect(errors).toEqual([]);
   await clearSent(browserPage);
+  return b;
+}
+
+/** Applies a later frame from the same session. */
+async function receive(browserPage: Page, frame: Uint8Array): Promise<void> {
+  const errors = await browserPage.evaluate(
+    (bytes) => (window as unknown as { app: { receive(frame: Uint8Array): unknown[] } }).app.receive(new Uint8Array(bytes)),
+    [...frame],
+  );
+  expect(errors).toEqual([]);
+}
+
+/** The text of the focused element and the label of the list it is in. */
+async function focused(browserPage: Page): Promise<{ text: string; list: string | null }> {
+  return browserPage.evaluate(() => {
+    const active = document.activeElement;
+    return {
+      text: (active?.textContent ?? "").trim(),
+      list: active?.closest("[data-spar-drop]")?.getAttribute("aria-label") ?? null,
+    };
+  });
 }
 
 async function sent(browserPage: Page): Promise<Record<string, unknown>[]> {
@@ -231,6 +252,64 @@ test("the keyboard picks a card up, chooses a list, and drops it there", async (
     event(handlers.cardA.end, "spar-dragend", { value: "dropped" }),
   ]);
   await expect(browserPage.locator(".spar-drop-targeted, .spar-dragging")).toHaveCount(0);
+});
+
+/** Picks Card A up from the keyboard and drops it on Second. */
+async function dropCardAOnSecond(browserPage: Page): Promise<void> {
+  await cardA(browserPage).focus();
+  await browserPage.keyboard.press("Space");
+  await browserPage.keyboard.press("ArrowUp");
+  await expect(destination(browserPage, "Second")).toHaveClass(/spar-drop-targeted/);
+  await browserPage.keyboard.press("Enter");
+}
+
+test("after a keyboard drop the focus follows the card to its new place", async ({ page: browserPage }) => {
+  const b = await mount(browserPage);
+  await dropCardAOnSecond(browserPage);
+  // Swift answers as an app does: the card's element goes, and a new one shows it in Second.
+  b.push({ op: "remove", node: 5 });
+  b.create(7, "div").text(107, "Card A").insert(7, 107);
+  b.prop(7, "data-spar-drag", b.str(CARD));
+  b.listen(7, "spar-dragstart", 16).listen(7, "spar-dragend", 17);
+  b.insert(3, 7);
+  await receive(browserPage, b.frame());
+  await expect.poll(() => focused(browserPage)).toEqual({ text: "Card A", list: "Second" });
+  await expect(cardA(browserPage)).toBeFocused();
+});
+
+test("after a keyboard drop that takes the card away, the focus goes to the destination", async ({ page: browserPage }) => {
+  const b = await mount(browserPage);
+  await dropCardAOnSecond(browserPage);
+  b.push({ op: "remove", node: 5 });
+  await receive(browserPage, b.frame());
+  await expect(destination(browserPage, "Second")).toBeFocused();
+  // It takes the focus for this, and gives up its Tab stop once the focus moves on.
+  await expect(destination(browserPage, "Second")).toHaveAttribute("tabindex", "-1");
+  await browserPage.locator("[data-spar-drag]", { hasText: "Card B" }).focus();
+  await expect(destination(browserPage, "Second")).not.toHaveAttribute("tabindex");
+});
+
+test("after a keyboard drop Swift answers by moving the same element, the focus stays on it", async ({ page: browserPage }) => {
+  const b = await mount(browserPage);
+  await dropCardAOnSecond(browserPage);
+  b.insert(3, 5);
+  await receive(browserPage, b.frame());
+  await expect.poll(() => focused(browserPage)).toEqual({ text: "Card A", list: "Second" });
+});
+
+test("after a keyboard cancel the focus stays on the card, even when Swift renders it again", async ({ page: browserPage }) => {
+  const b = await mount(browserPage);
+  await cardA(browserPage).focus();
+  await browserPage.keyboard.press("Space");
+  await browserPage.keyboard.press("ArrowDown");
+  await browserPage.keyboard.press("Escape");
+  await expect(cardA(browserPage)).toBeFocused();
+  b.push({ op: "remove", node: 5 });
+  b.create(8, "div").text(108, "Card A").insert(8, 108);
+  b.prop(8, "data-spar-drag", b.str(CARD));
+  b.insert(2, 8, 6);
+  await receive(browserPage, b.frame());
+  await expect.poll(() => focused(browserPage)).toEqual({ text: "Card A", list: "First" });
 });
 
 test("Escape cancels the keyboard's drag, and the arrow keys wrap around", async ({ page: browserPage }) => {

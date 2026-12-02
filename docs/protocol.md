@@ -367,6 +367,8 @@ The payload never crosses the wire: the runtime reads it when the drag starts an
   The arrow keys and Tab (Shift-Tab backward) step through the matching destinations that are rendered and not inert, in the order of the page, wrapping around; each step targets one as a pointer would, with the same events, scrolls it into view in its nearest scroller, and announces its `aria-label`, or else its text, and its place.
   Enter drops on the targeted destination, at its center; Escape, or the focus leaving the element, cancels.
   The focus stays on the dragged element throughout.
+  When the frame that answers a keyboard drop or cancel takes the focus away (the element was removed or moved), the renderer puts it back: on the element, if it is still in the page; else on a draggable element of the same token and text that the frame added, one inside the destination first, which is the item in its new place; else on the destination, which has `tabindex="-1"` while it has the focus.
+  It waits for that answer for up to 10 seconds, and stops once the focus is somewhere other than the page's body.
 - A draggable element that is itself a control (a button, a field, a link, or an element with a control's role) keeps Space and Enter for its own action, so the keyboard does not pick it up.
 
 **Lists.** The renderer looks after the keyboard, the focus and the clicks of a selectable list, so an arrow key never waits on Swift.

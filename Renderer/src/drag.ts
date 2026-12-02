@@ -51,6 +51,8 @@ const INHERITED_TEXT = [
   "font-family", "font-size", "font-weight", "font-style", "font-variant-numeric", "line-height",
   "letter-spacing", "color", "text-align", "direction",
 ];
+/** How long after the keyboard's drag ends the focus waits for Swift's answer to the page. */
+const KEEP_FOCUS_WINDOW = 10_000;
 /** How long after a drag ends its click is swallowed, if no press comes first. */
 const CLICK_WINDOW = 500;
 
@@ -193,6 +195,15 @@ export class Drags {
   /** The attributes this module added to each draggable element, to take off again. */
   private readonly prepared = new Map<Element, string[]>();
   private hint: HTMLElement | null = null;
+  /** After the keyboard's drag ends: where the focus goes once Swift's answer has changed the page. */
+  private keeper: {
+    source: Element;
+    token: string;
+    text: string;
+    target: Element | null;
+    observer: MutationObserver;
+    timer: unknown;
+  } | null = null;
   private live: HTMLElement | null = null;
   private readonly hintId: string;
   private static sessions = 0;
@@ -246,6 +257,7 @@ export class Drags {
     for (const element of [...this.prepared.keys()]) {
       this.unprepare(element);
     }
+    this.stopKeepingFocus();
     this.hint?.remove();
     this.hint = null;
     this.live?.remove();
@@ -677,6 +689,7 @@ export class Drags {
       const box = target.getBoundingClientRect();
       const name = destinationName(target);
       this.end("dropped", { x: box.width / 2, y: box.height / 2 });
+      this.keepFocus(drag.source, target);
       this.announce(name ? `Dropped on ${name}.` : "Dropped.");
       return;
     }
@@ -684,8 +697,97 @@ export class Drags {
       event.preventDefault();
       event.stopPropagation();
       this.cancel();
+      this.keepFocus(drag.source, null);
       this.announce("Cancelled.");
     }
+  }
+
+  /**
+   * Keeps the keyboard's focus once the drag has ended, whatever Swift's answer does to the
+   * page: when the frame that answers takes the focus away, the focus goes to the dragged
+   * element if it is still in the page, or else to a draggable element of the same type and
+   * text that the frame added, the item in its new place, preferring one in the destination,
+   * or else to the destination itself. Watching ends when the focus lands, when something else
+   * takes it, or after a while with no answer.
+   */
+  private keepFocus(source: Element, target: Element | null): void {
+    this.stopKeepingFocus();
+    if (typeof MutationObserver === "undefined") {
+      return;
+    }
+    const observer = new MutationObserver((records) => this.restoreFocus(records));
+    observer.observe(this.root, { childList: true, subtree: true });
+    this.keeper = {
+      source,
+      token: source.getAttribute("data-spar-drag") ?? "",
+      text: (source.textContent ?? "").trim(),
+      target,
+      observer,
+      timer: this.environment.set(() => this.stopKeepingFocus(), KEEP_FOCUS_WINDOW),
+    };
+  }
+
+  private stopKeepingFocus(): void {
+    if (this.keeper === null) {
+      return;
+    }
+    this.keeper.observer.disconnect();
+    this.environment.clear(this.keeper.timer);
+    this.keeper = null;
+  }
+
+  private restoreFocus(records: MutationRecord[]): void {
+    const keeper = this.keeper;
+    if (keeper === null) {
+      return;
+    }
+    const active = this.document.activeElement;
+    if (active !== null && active !== this.document.body && active !== this.document.documentElement) {
+      // The focus is still on the element, or the user moved it on: nothing to restore.
+      if (active !== keeper.source) {
+        this.stopKeepingFocus();
+      }
+      return;
+    }
+    if (keeper.source.isConnected) {
+      (keeper.source as HTMLElement).focus();
+      this.stopKeepingFocus();
+      return;
+    }
+    const added: Element[] = [];
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!isElement(node)) {
+          continue;
+        }
+        if (node.matches(SOURCE)) {
+          added.push(node);
+        }
+        added.push(...node.querySelectorAll(SOURCE));
+      }
+    }
+    const same = added.filter(
+      (element) =>
+        element.isConnected &&
+        element.getAttribute("data-spar-drag") === keeper.token &&
+        (element.textContent ?? "").trim() === keeper.text,
+    );
+    const moved = same.find((element) => keeper.target?.contains(element) ?? false) ?? same[0];
+    if (moved !== undefined) {
+      (moved as HTMLElement).focus();
+    } else if (keeper.target?.isConnected === true) {
+      this.focusDestination(keeper.target as HTMLElement);
+    }
+    this.stopKeepingFocus();
+  }
+
+  /** Focuses a destination, giving it a `tabindex` of -1 for as long as it has the focus. */
+  private focusDestination(target: HTMLElement): void {
+    if (!target.hasAttribute("tabindex")) {
+      target.setAttribute("tabindex", "-1");
+      target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
+    }
+    target.focus();
   }
 
   /** The keyboard's drag ends when its source loses the focus, as to a click elsewhere. */

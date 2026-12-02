@@ -2528,6 +2528,7 @@ var INHERITED_TEXT = [
   "text-align",
   "direction"
 ];
+var KEEP_FOCUS_WINDOW = 1e4;
 var CLICK_WINDOW = 500;
 var CONTROLS = /* @__PURE__ */ new Set(["button", "input", "select", "textarea", "a"]);
 var CONTROL_ROLES = /* @__PURE__ */ new Set([
@@ -2627,6 +2628,8 @@ var Drags = class _Drags {
   /** The attributes this module added to each draggable element, to take off again. */
   prepared = /* @__PURE__ */ new Map();
   hint = null;
+  /** After the keyboard's drag ends: where the focus goes once Swift's answer has changed the page. */
+  keeper = null;
   live = null;
   hintId;
   static sessions = 0;
@@ -2674,6 +2677,7 @@ var Drags = class _Drags {
     for (const element of [...this.prepared.keys()]) {
       this.unprepare(element);
     }
+    this.stopKeepingFocus();
     this.hint?.remove();
     this.hint = null;
     this.live?.remove();
@@ -3059,6 +3063,7 @@ var Drags = class _Drags {
       const box = target.getBoundingClientRect();
       const name = destinationName(target);
       this.end("dropped", { x: box.width / 2, y: box.height / 2 });
+      this.keepFocus(drag.source, target);
       this.announce(name ? `Dropped on ${name}.` : "Dropped.");
       return;
     }
@@ -3066,8 +3071,89 @@ var Drags = class _Drags {
       event.preventDefault();
       event.stopPropagation();
       this.cancel();
+      this.keepFocus(drag.source, null);
       this.announce("Cancelled.");
     }
+  }
+  /**
+   * Keeps the keyboard's focus once the drag has ended, whatever Swift's answer does to the
+   * page: when the frame that answers takes the focus away, the focus goes to the dragged
+   * element if it is still in the page, or else to a draggable element of the same type and
+   * text that the frame added, the item in its new place, preferring one in the destination,
+   * or else to the destination itself. Watching ends when the focus lands, when something else
+   * takes it, or after a while with no answer.
+   */
+  keepFocus(source, target) {
+    this.stopKeepingFocus();
+    if (typeof MutationObserver === "undefined") {
+      return;
+    }
+    const observer = new MutationObserver((records) => this.restoreFocus(records));
+    observer.observe(this.root, { childList: true, subtree: true });
+    this.keeper = {
+      source,
+      token: source.getAttribute("data-spar-drag") ?? "",
+      text: (source.textContent ?? "").trim(),
+      target,
+      observer,
+      timer: this.environment.set(() => this.stopKeepingFocus(), KEEP_FOCUS_WINDOW)
+    };
+  }
+  stopKeepingFocus() {
+    if (this.keeper === null) {
+      return;
+    }
+    this.keeper.observer.disconnect();
+    this.environment.clear(this.keeper.timer);
+    this.keeper = null;
+  }
+  restoreFocus(records) {
+    const keeper = this.keeper;
+    if (keeper === null) {
+      return;
+    }
+    const active = this.document.activeElement;
+    if (active !== null && active !== this.document.body && active !== this.document.documentElement) {
+      if (active !== keeper.source) {
+        this.stopKeepingFocus();
+      }
+      return;
+    }
+    if (keeper.source.isConnected) {
+      keeper.source.focus();
+      this.stopKeepingFocus();
+      return;
+    }
+    const added = [];
+    for (const record2 of records) {
+      for (const node of record2.addedNodes) {
+        if (!isElement10(node)) {
+          continue;
+        }
+        if (node.matches(SOURCE)) {
+          added.push(node);
+        }
+        added.push(...node.querySelectorAll(SOURCE));
+      }
+    }
+    const same = added.filter(
+      (element) => element.isConnected && element.getAttribute("data-spar-drag") === keeper.token && (element.textContent ?? "").trim() === keeper.text
+    );
+    const moved = same.find((element) => keeper.target?.contains(element) ?? false) ?? same[0];
+    if (moved !== void 0) {
+      moved.focus();
+    } else if (keeper.target?.isConnected === true) {
+      this.focusDestination(keeper.target);
+    }
+    this.stopKeepingFocus();
+  }
+  /** Focuses a destination, giving it a `tabindex` of -1 for as long as it has the focus. */
+  focusDestination(target) {
+    if (!target.hasAttribute("tabindex")) {
+      target.setAttribute("tabindex", "-1");
+      target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
+    }
+    target.focus();
   }
   /** The keyboard's drag ends when its source loses the focus, as to a click elsewhere. */
   focusout(event) {

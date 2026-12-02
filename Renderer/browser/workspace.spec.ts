@@ -144,6 +144,8 @@ test("Workspace: a piece of the field kit moves between places by mouse and by k
   await page.keyboard.press("Enter");
   await expect(van.locator("[data-spar-drag]")).toHaveText(["Anemometer", "Spare battery", "Solar panel"]);
   await expect(page.locator("[aria-live=polite]")).toHaveText("Dropped on In the van.");
+  // The piece is a new element in its new place, and the focus went there with it.
+  await expect(van.locator("[data-spar-drag]", { hasText: "Solar panel" })).toBeFocused();
   expect(problems).toEqual([]);
 });
 
