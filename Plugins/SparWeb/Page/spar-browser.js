@@ -4656,6 +4656,12 @@ var Drags = class _Drags {
       this.prepare(source);
     }
   }
+  /**
+   * Called when a drag has ended, after its events, with a test of whether the pointer is now
+   * over an element: by a hit test at the last pointer position, or, after a keyboard drag, by
+   * the page's own hover state.
+   */
+  onEnd = null;
   /** Whether a drag is in progress, from the pointer or the keyboard. */
   get isDragging() {
     return this.drag !== null;
@@ -4974,6 +4980,12 @@ var Drags = class _Drags {
       }
     }
     drag.source.dispatchEvent(new CustomEvent("spar-dragend", { detail: target !== null && at !== void 0 ? how : "cancelled" }));
+    if (this.onEnd !== null) {
+      const last = drag.pointer === null ? null : { x: drag.pointer.x, y: drag.pointer.y };
+      this.onEnd(
+        (element) => last === null ? element.matches(":hover") : this.environment.elementsAt(last.x, last.y).includes(element)
+      );
+    }
   }
   // MARK: Keyboard
   keydown(event) {
@@ -5291,6 +5303,65 @@ var HOVER_EVENTS = /* @__PURE__ */ new Set(["pointerenter", "pointerleave"]);
 function hoverIsHeard(event, dragging) {
   return !dragging && event.pointerType !== "touch";
 }
+var HoverReports = class {
+  senders = /* @__PURE__ */ new WeakMap();
+  /** Whether Swift thinks the pointer is over each element; absent means not. */
+  told = /* @__PURE__ */ new WeakMap();
+  /** The elements that heard a hover event while a drag ran. */
+  held = /* @__PURE__ */ new Set();
+  /** Starts reporting `kind` on `element` with `send`, replacing an earlier one. */
+  listen(element, kind, send) {
+    const senders = this.senders.get(element) ?? {};
+    senders[kind] = send;
+    this.senders.set(element, senders);
+  }
+  /** Stops reporting `kind` on `element`. */
+  unlisten(element, kind) {
+    const senders = this.senders.get(element);
+    if (senders !== void 0) {
+      delete senders[kind];
+    }
+  }
+  /**
+   * An event of `kind` on `element` that is due now. Returns whether Swift should hear it: not
+   * when it says what Swift already knows, as the browser's own enter or leave after a drag
+   * that `reconcile` has reported.
+   */
+  report(element, kind) {
+    const over = kind === "pointerenter";
+    if (over === (this.told.get(element) ?? false)) {
+      return false;
+    }
+    this.told.set(element, over);
+    return true;
+  }
+  /** An event on `element` that a drag kept from Swift. */
+  hold(element) {
+    this.held.add(element);
+  }
+  /**
+   * The drag ended: tells Swift what the held events changed. An element no longer in the page
+   * is left alone, since the runtime has already told the view that is gone.
+   */
+  reconcile(isOver) {
+    const held = [...this.held];
+    this.held.clear();
+    for (const element of held) {
+      if (!element.isConnected) {
+        continue;
+      }
+      const over = isOver(element);
+      if (over === (this.told.get(element) ?? false)) {
+        continue;
+      }
+      const send = this.senders.get(element)?.[over ? "pointerenter" : "pointerleave"];
+      if (send !== void 0) {
+        this.told.set(element, over);
+        send();
+      }
+    }
+  }
+};
 
 // src/files.ts
 var FILE_CALLS = {
@@ -6361,6 +6432,8 @@ var Session = class {
   tooltips;
   /** Drags between the draggable views and drop destinations in this session's root. */
   drags;
+  /** What Swift has heard of hover, and the events a drag held back. */
+  hovers = new HoverReports();
   /** Opens, places and dismisses the popovers in this session's root. */
   popovers;
   /** The keyboard, focus and clicks of the selectable lists in this session's root. */
@@ -6402,6 +6475,7 @@ var Session = class {
     this.toolbars = new Toolbars(root);
     this.tooltips = new Tooltips(root);
     this.drags = new Drags(root);
+    this.drags.onEnd = (isOver) => this.hovers.reconcile(isOver);
     this.popovers = new Popovers(root);
     this.lists = new Lists(root);
     this.clippedText = new ClippedText(this.document);
@@ -6453,6 +6527,7 @@ var Session = class {
     this.radioGroups.close();
     this.toolbars.close();
     this.tooltips.close();
+    this.drags.onEnd = null;
     this.drags.close();
     this.popovers.close();
     this.lists.close();
@@ -6719,9 +6794,18 @@ var Session = class {
           return;
         }
         if (HOVER_EVENTS.has(kind)) {
+          const send = () => this.send(JSON.stringify({ t: "event", h: handler, kind }));
+          this.hovers.listen(element, kind, send);
           const listener2 = (event) => {
-            if (hoverIsHeard(event, this.drags.isDragging)) {
-              this.send(eventMessage(handler, kind, event, element, node));
+            if (!hoverIsHeard(event, false)) {
+              return;
+            }
+            if (this.drags.isDragging) {
+              this.hovers.hold(element);
+              return;
+            }
+            if (this.hovers.report(element, kind)) {
+              send();
             }
           };
           node.dom.addEventListener(kind, listener2);
@@ -6773,6 +6857,9 @@ var Session = class {
         if (existing) {
           existing.target.removeEventListener(kind, existing.listener);
           node.listeners.delete(kind);
+        }
+        if (HOVER_EVENTS.has(kind)) {
+          this.hovers.unlisten(node.dom, kind);
         }
         return;
       }

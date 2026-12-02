@@ -22,7 +22,8 @@ extension View {
     ///
     /// A pointer resting on a view that appears under it doesn't enter it until the pointer
     /// moves; that is how the page reports hover. No hover is reported while a drag is in
-    /// progress. The view must render exactly one element.
+    /// progress; when it ends, a view the pointer entered or left meanwhile is told then.
+    /// The view must render exactly one element.
     ///
     /// - Parameter action: Called with `true` on entering and `false` on leaving.
     public func onHover(perform action: @escaping @MainActor (Bool) -> Void) -> some View {

@@ -50,6 +50,12 @@ final class DragSession {
         targeted.removeValue(forKey: destination)?(false)
     }
 
+    /// A destination's node is going away: the action to call with `false`, if it was targeted,
+    /// since its `spar-dragleave` can never arrive.
+    func remove(_ destination: ViewGraph.NodeRef) -> (@MainActor (Bool) -> Void)? {
+        targeted.removeValue(forKey: destination)
+    }
+
     /// A destination's `spar-drop`: hands it the payload, then ends the drag, since the source
     /// that would send `spar-dragend` may have gone.
     func drop(

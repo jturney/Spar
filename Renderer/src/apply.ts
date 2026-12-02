@@ -20,7 +20,7 @@ import { RadioGroups } from "./radiogroups.ts";
 import { Toolbars } from "./toolbars.ts";
 import { Tooltips } from "./tooltips.ts";
 import { Drags } from "./drag.ts";
-import { HOVER_EVENTS, hoverIsHeard } from "./hover.ts";
+import { HOVER_EVENTS, HoverReports, hoverIsHeard } from "./hover.ts";
 import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
 import { PageURLs, type URLOptions } from "./openurl.ts";
 import { Motion } from "./motion.ts";
@@ -223,6 +223,8 @@ export class Session {
   private readonly tooltips: Tooltips;
   /** Drags between the draggable views and drop destinations in this session's root. */
   private readonly drags: Drags;
+  /** What Swift has heard of hover, and the events a drag held back. */
+  private readonly hovers = new HoverReports();
   /** Opens, places and dismisses the popovers in this session's root. */
   private readonly popovers: Popovers;
   /** The keyboard, focus and clicks of the selectable lists in this session's root. */
@@ -275,6 +277,7 @@ export class Session {
     this.toolbars = new Toolbars(root);
     this.tooltips = new Tooltips(root);
     this.drags = new Drags(root);
+    this.drags.onEnd = (isOver) => this.hovers.reconcile(isOver);
     this.popovers = new Popovers(root);
     this.lists = new Lists(root);
     this.clippedText = new ClippedText(this.document);
@@ -332,6 +335,7 @@ export class Session {
     this.radioGroups.close();
     this.toolbars.close();
     this.tooltips.close();
+    this.drags.onEnd = null;
     this.drags.close();
     this.popovers.close();
     this.lists.close();
@@ -622,9 +626,19 @@ export class Session {
         }
         if (HOVER_EVENTS.has(kind)) {
           // A mouse or pen over the view; never a finger, and nothing while a drag runs.
+          const send = () => this.send(JSON.stringify({ t: "event", h: handler, kind }));
+          this.hovers.listen(element, kind, send);
           const listener = (event: Event) => {
-            if (hoverIsHeard(event, this.drags.isDragging)) {
-              this.send(eventMessage(handler, kind, event, element, node));
+            if (!hoverIsHeard(event, false)) {
+              return;
+            }
+            if (this.drags.isDragging) {
+              // Kept for when the drag ends, which tells Swift if the pointer's place changed.
+              this.hovers.hold(element);
+              return;
+            }
+            if (this.hovers.report(element, kind)) {
+              send();
             }
           };
           node.dom.addEventListener(kind, listener);
@@ -685,6 +699,9 @@ export class Session {
         if (existing) {
           existing.target.removeEventListener(kind, existing.listener);
           node.listeners.delete(kind);
+        }
+        if (HOVER_EVENTS.has(kind)) {
+          this.hovers.unlisten(node.dom as Element, kind);
         }
         return;
       }

@@ -62,7 +62,7 @@ async function sent(browserPage: Page): Promise<unknown[]> {
  * Three blocks in a column: a draggable one (node 2), a hover one (node 3) that listens with
  * handlers 7 and 8, and a plain one (node 4). Each is 100 by 40 and has its text.
  */
-async function mount(browserPage: Page, classes = ""): Promise<void> {
+async function mount(browserPage: Page, classes = "", sourceListens = false): Promise<void> {
   await open(browserPage);
   const b = new FrameBuilder();
   const block = (node: number, text: string, extra: (node: number) => void = () => {}) => {
@@ -73,7 +73,12 @@ async function mount(browserPage: Page, classes = ""): Promise<void> {
     extra(node);
     b.insert(1, node);
   };
-  block(2, "Source", (node) => b.prop(node, "data-spar-drag", b.str("token")));
+  block(2, "Source", (node) => {
+    b.prop(node, "data-spar-drag", b.str("token"));
+    if (sourceListens) {
+      b.listen(node, "pointerenter", 9).listen(node, "pointerleave", 10);
+    }
+  });
   block(3, "Over", (node) => {
     if (classes !== "") {
       b.prop(node, "class", b.str(classes));
@@ -148,6 +153,39 @@ test("nothing is reported while a drag runs, and hover works again after it", as
   await page.mouse.up();
   await page.mouse.move(over.x + 50, over.y + 20, { steps: 2 });
   expect(await sent(page)).toContainEqual({ t: "event", h: 7, kind: "pointerenter" });
+});
+
+test("a card hovered, dragged away and dropped is told it was entered, then left, once each", async ({ page }) => {
+  await mount(page, "", true);
+  const source = (await page.getByText("Source").boundingBox())!;
+  const plain = (await page.getByText("Plain").boundingBox())!;
+  await page.mouse.move(source.x + 10, source.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(source.x + 10, source.y + 30, { steps: 4 });
+  await page.mouse.move(plain.x + 50, plain.y + 20, { steps: 6 });
+  await page.mouse.up();
+  // Give the browser's own boundary events after the release a frame to arrive.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const hover = (await sent(page)).filter((message) => {
+    const kind = (message as { kind?: string }).kind;
+    return kind === "pointerenter" || kind === "pointerleave";
+  });
+  expect(hover).toEqual([
+    { t: "event", h: 9, kind: "pointerenter" },
+    { t: "event", h: 10, kind: "pointerleave" },
+  ]);
+});
+
+test("a card dropped back where the pointer began is not told it left", async ({ page }) => {
+  await mount(page, "", true);
+  const source = (await page.getByText("Source").boundingBox())!;
+  await page.mouse.move(source.x + 10, source.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(source.x + 30, source.y + 20, { steps: 4 });
+  await page.mouse.up();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const hover = (await sent(page)).map((message) => (message as { kind?: string }).kind);
+  expect(hover).toEqual(["pointerenter"]);
 });
 
 test.describe("the hover looks", () => {

@@ -266,6 +266,70 @@ private struct Board: View {
         #expect(received == [2])
     }
 
+    @Test func aTargetedDestinationRemovedMidDragIsUntargeted() throws {
+        @MainActor final class Targets { var changes: [Bool] = [] }
+        struct Removable: View {
+            let targets: Targets
+            @State private var shown = true
+
+            var body: some View {
+                VStack {
+                    Text("Source").draggable(1)
+                    if shown {
+                        Text("Target").dropDestination(for: Int.self) { _, _ in
+                            true
+                        } isTargeted: {
+                            targets.changes.append($0)
+                        }
+                    }
+                    Button("Remove") { shown = false }
+                }
+            }
+        }
+        let targets = Targets()
+        let host = HeadlessHost()
+        try host.mount(Removable(targets: targets))
+        try host.send(EventPayload(kind: "spar-dragstart"), to: host.find(text: "Source"))
+        try host.send(EventPayload(kind: "spar-dragenter"), to: host.find(text: "Target"))
+        #expect(targets.changes == [true])
+        try host.click(host.find(text: "Remove"))
+        try host.flushUpdates()
+        #expect(host.find(text: "Target") == nil)
+        #expect(targets.changes == [true, false])
+        // The drag's end finds nothing left to untarget.
+        try host.send(
+            EventPayload(kind: "spar-dragend", value: "cancelled"), to: host.find(text: "Source"))
+        #expect(targets.changes == [true, false])
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func aDestinationRemovedWhileNotTargetedCallsNothing() throws {
+        @MainActor final class Targets { var changes: [Bool] = [] }
+        struct Removable: View {
+            let targets: Targets
+            @State private var shown = true
+
+            var body: some View {
+                VStack {
+                    if shown {
+                        Text("Target").dropDestination(for: Int.self) { _, _ in
+                            true
+                        } isTargeted: {
+                            targets.changes.append($0)
+                        }
+                    }
+                    Button("Remove") { shown = false }
+                }
+            }
+        }
+        let targets = Targets()
+        let host = HeadlessHost()
+        try host.mount(Removable(targets: targets))
+        try host.click(host.find(text: "Remove"))
+        try host.flushUpdates()
+        #expect(targets.changes.isEmpty)
+    }
+
     @Test func aDestinationTheKeyboardCantNameIsReportedInDevelopment() throws {
         let host = HeadlessHost(diagnostics: .development)
         try host.mount(

@@ -2106,9 +2106,15 @@ final class ViewGraph: DependencyReader {
             }
         }
         node.runningTask?.cancel()
-        if let ref = ref(to: index), let leave = hovers.remove(ref) {
-            // The pointer can't leave a view that is gone, so it is told here, after the frame.
-            lifecycleWork.append(.disappear { leave(false) })
+        if let ref = ref(to: index) {
+            // The pointer can't leave a view that is gone, nor a drag leave a destination that
+            // is, so each is told here, after the frame.
+            if let leave = hovers.remove(ref) {
+                lifecycleWork.append(.disappear { leave(false) })
+            }
+            if let leave = drags.remove(ref) {
+                lifecycleWork.append(.disappear { leave(false) })
+            }
         }
         if case .focusedValue = node.kind, let ref = ref(to: index) {
             focusedValues?.withdraw(ref)

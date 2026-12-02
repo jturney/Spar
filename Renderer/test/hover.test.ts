@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { HOVER_EVENTS, hoverIsHeard } from "../src/hover.ts";
+import { HOVER_EVENTS, HoverReports, hoverIsHeard } from "../src/hover.ts";
 import { Renderer } from "../src/renderer.ts";
 import { FrameBuilder } from "./encode.ts";
 import { FakeElement, FakeEvent, setup } from "./fake-dom.ts";
@@ -35,6 +35,85 @@ describe("hoverIsHeard", () => {
 
   test("only the two pointer events are hover events", () => {
     assert.deepEqual([...HOVER_EVENTS].sort(), ["pointerenter", "pointerleave"]);
+  });
+});
+
+describe("HoverReports", () => {
+  /** An element with the one property the reports read, and the messages it was told. */
+  function listening(reports: HoverReports) {
+    const element = { isConnected: true } as unknown as Element;
+    const told: string[] = [];
+    reports.listen(element, "pointerenter", () => told.push("enter"));
+    reports.listen(element, "pointerleave", () => told.push("leave"));
+    return { element, told, state: element as unknown as { isConnected: boolean } };
+  }
+
+  test("an event that says what Swift already knows is not sent", () => {
+    const reports = new HoverReports();
+    const { element } = listening(reports);
+    assert.equal(reports.report(element, "pointerleave"), false, "never entered");
+    assert.equal(reports.report(element, "pointerenter"), true);
+    assert.equal(reports.report(element, "pointerenter"), false);
+    assert.equal(reports.report(element, "pointerleave"), true);
+  });
+
+  test("a pointer that left during a drag is reported leaving when it ends", () => {
+    const reports = new HoverReports();
+    const { element, told } = listening(reports);
+    reports.report(element, "pointerenter");
+    reports.hold(element);
+    reports.reconcile(() => false);
+    assert.deepEqual(told, ["leave"]);
+    assert.equal(reports.report(element, "pointerleave"), false, "the browser's own leave is not a second one");
+  });
+
+  test("a pointer that entered during a drag is reported entering when it ends", () => {
+    const reports = new HoverReports();
+    const { element, told } = listening(reports);
+    reports.hold(element);
+    reports.reconcile(() => true);
+    assert.deepEqual(told, ["enter"]);
+  });
+
+  test("a pointer back where it was is not reported", () => {
+    const reports = new HoverReports();
+    const { element, told } = listening(reports);
+    reports.report(element, "pointerenter");
+    reports.hold(element);
+    reports.reconcile(() => true);
+    assert.deepEqual(told, []);
+  });
+
+  test("only elements that heard an event during the drag are checked, and once", () => {
+    const reports = new HoverReports();
+    const { element, told } = listening(reports);
+    let checked = 0;
+    reports.reconcile(() => (checked += 1, true));
+    assert.equal(checked, 0);
+    reports.hold(element);
+    reports.reconcile(() => (checked += 1, true));
+    reports.reconcile(() => (checked += 1, false));
+    assert.equal(checked, 1);
+    assert.deepEqual(told, ["enter"]);
+  });
+
+  test("an element no longer in the page is not reported", () => {
+    const reports = new HoverReports();
+    const { element, told, state } = listening(reports);
+    reports.report(element, "pointerenter");
+    reports.hold(element);
+    state.isConnected = false;
+    reports.reconcile(() => false);
+    assert.deepEqual(told, []);
+  });
+
+  test("an element that stopped listening is not reported", () => {
+    const reports = new HoverReports();
+    const { element, told } = listening(reports);
+    reports.hold(element);
+    reports.unlisten(element, "pointerenter");
+    reports.reconcile(() => true);
+    assert.deepEqual(told, []);
   });
 });
 

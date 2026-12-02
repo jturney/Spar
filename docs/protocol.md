@@ -381,6 +381,10 @@ The message is `{"t":"event","h":<handler>,"kind":"pointerenter"}`, with no extr
 - A v5 renderer does not send the event when its `pointerType` is `touch`: a finger fires `pointerenter` as it goes down and `pointerleave` as it lifts, so every tap would otherwise call `onHover(true)`.
   A v4 renderer sends them for touch too.
 - A v5 renderer sends neither event while a drag runs, since the captured pointer would report enter and leave on the source alone.
+  It remembers each element that heard one, and when the drag ends, dropped or cancelled, it compares whether the pointer is over that element (a hit test at the last pointer position, or the page's `:hover` after a keyboard drag) with what it last sent.
+  It sends `pointerenter` or `pointerleave` for each element that differs, so a view hovered when a drag began is told it was left.
+  It also drops an event that repeats what it last sent, such as the browser's own `pointerleave` after the drag.
+  An element no longer in the page is skipped.
 - A pointer resting on an element that appears under it gets no `pointerenter` until it moves; that is the DOM's behavior.
 - Swift remembers which views are hovered; one removed while hovered is told `false` as it goes, since its `pointerleave` can never arrive.
 - The hover look of `.hoverEffect` is CSS and sends nothing ("Hover" in `docs/theme.md`).

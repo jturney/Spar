@@ -240,6 +240,13 @@ export class Drags {
     }
   }
 
+  /**
+   * Called when a drag has ended, after its events, with a test of whether the pointer is now
+   * over an element: by a hit test at the last pointer position, or, after a keyboard drag, by
+   * the page's own hover state.
+   */
+  onEnd: ((isOver: (element: Element) => boolean) => void) | null = null;
+
   /** Whether a drag is in progress, from the pointer or the keyboard. */
   get isDragging(): boolean {
     return this.drag !== null;
@@ -589,6 +596,12 @@ export class Drags {
       }
     }
     drag.source.dispatchEvent(new CustomEvent("spar-dragend", { detail: target !== null && at !== undefined ? how : "cancelled" }));
+    if (this.onEnd !== null) {
+      const last = drag.pointer === null ? null : { x: drag.pointer.x, y: drag.pointer.y };
+      this.onEnd((element) =>
+        last === null ? element.matches(":hover") : this.environment.elementsAt(last.x, last.y).includes(element),
+      );
+    }
   }
 
   // MARK: Keyboard
