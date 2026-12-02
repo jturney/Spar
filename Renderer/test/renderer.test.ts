@@ -62,7 +62,7 @@ describe("hello", () => {
   test("start sends hello with the protocol range, no plugins, and the location", () => {
     const { renderer, messages } = makeRenderer();
     renderer.start();
-    assert.deepEqual(messages, [{ t: "hello", protocol: [2, 4], plugins: [], platform: "apple", location: "" }]);
+    assert.deepEqual(messages, [{ t: "hello", protocol: [2, 5], plugins: [], platform: "apple", location: "" }]);
   });
 
   test("hello names the platform, which decides what a shortcut's .command means", () => {

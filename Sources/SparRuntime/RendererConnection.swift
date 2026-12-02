@@ -154,7 +154,7 @@ public final class RendererConnection {
                 handler: event.handler,
                 event: EventPayload(
                     kind: event.kind, value: event.value, seq: event.seq, key: event.key,
-                    mods: event.mods))
+                    mods: event.mods, x: event.x, y: event.y))
         case .sizes(let reports):
             // Every size that changed in one renderer frame, applied in one update pass.
             for report in reports {

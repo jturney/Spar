@@ -42,7 +42,11 @@ import Testing
             if let error = decodingError(bytes) {
                 #expect(error.offset >= 0 && error.offset <= bytes.count)
             } else {
-                #expect(try PatchFrame(decoding: bytes).encoded() == bytes)
+                // A version byte corrupted to an older version this build reads decodes the
+                // same, and is written as the current version again.
+                var canonical = bytes
+                canonical[2] = FrameHeader.protocolVersion
+                #expect(try PatchFrame(decoding: bytes).encoded() == canonical)
             }
         }
     }

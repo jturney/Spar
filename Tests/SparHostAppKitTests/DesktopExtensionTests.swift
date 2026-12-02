@@ -85,7 +85,7 @@
             get throws { try signingValue(kSecCodeInfoTeamIdentifier) }
         }
 
-        init(signing: Signing, protocol range: [Int] = [4, 4]) throws {
+        init(signing: Signing, protocol range: [Int] = [5, 5]) throws {
             directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("spar-extensions-\(UUID().uuidString)")
             bundle = directory.appendingPathComponent("stamps.sparextension")

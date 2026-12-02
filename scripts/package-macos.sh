@@ -145,7 +145,7 @@ for extension in ${extensions[@]+"${extensions[@]}"}; do
     mkdir -p "$folder/Contents/MacOS" "$folder/Contents/Resources"
     cp "$bin/$helper" "$folder/Contents/MacOS/$helper"
     element_list=$(sed -E 's/([^,]+)/"\1"/g' <<<"$elements")
-    printf '{ "id": "%s", "protocol": [4, 4], "elements": [%s], "executable": "%s" }\n' \
+    printf '{ "id": "%s", "protocol": [5, 5], "elements": [%s], "executable": "%s" }\n' \
         "$id" "$element_list" "$helper" >"$folder/Contents/Resources/manifest.json"
     cat >"$folder/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

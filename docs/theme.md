@@ -19,6 +19,7 @@ Zero, unitless numbers and percentages are allowed.
 | Icons | `--spar-icon-size-caption`, `-body`, `-headline`, `-title` and `-large-title`, which the text style classes copy into `--spar-icon-size`, and `--spar-icon-stroke`, the line weight in pixels, the same at every size |
 | Layout | `--spar-sidebar-width`, a split view's sidebar; `--spar-toolbar-height`, a toolbar's least height; `--spar-sheet-width` and `--spar-alert-width`; `--spar-popover-offset`, the gap between a floating element and what it points at, `--spar-popover-max-width` and `--spar-popover-arrow-size`, a popover's widest and its arrow's side, and `--spar-tooltip-max-width` |
 | Motion | `--spar-duration-fast` and `--spar-easing-standard`, and the spring of `Animation.default`, `--spar-motion-spring-duration` and `--spar-motion-spring-bounce` (`docs/motion.md`); `--spar-tooltip-delay`, how long a tooltip waits (the renderer reads it); durations are 0 when the OS asks for reduced motion |
+| Drag and drop | `--spar-drag-threshold`, how far a mouse or pen moves with its button held before a press becomes a drag, and `--spar-drag-hold`, how long a finger rests first (the renderer reads both); `--spar-drag-source-opacity`, how faint a dragged view's place is. A targeted drop destination takes `--spar-color-selection` as its fill and a `--spar-focus-ring-width` ring of `--spar-color-focus-ring` inside its edge, and the preview that follows the pointer has `--spar-shadow-2`, so drag and drop adds no color |
 
 ## Color schemes
 

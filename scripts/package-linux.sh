@@ -150,7 +150,7 @@ if $stage; then
         elements=${rest#*:}
         bundle="/app/lib/$product/extensions/$id.sparextension"
         install -Dm755 "$bin/$helper" "$bundle/$helper"
-        printf '{"id":"%s","protocol":[4,4],"elements":["%s"],"executable":"%s"}' \
+        printf '{"id":"%s","protocol":[5,5],"elements":["%s"],"executable":"%s"}' \
             "$id" "${elements//,/\",\"}" "$helper" >"$bundle/manifest.json"
     done
     [[ ${#extensions[@]} -eq 0 ]] || install -Dm755 "$bin/spar-sign" "$signer"

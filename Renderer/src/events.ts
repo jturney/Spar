@@ -37,6 +37,13 @@ export function eventMessage(
       const mods = MODIFIERS.filter(([, property]) => keyboard[property]).map(([name]) => name);
       return JSON.stringify({ t: "event", h: handler, kind, key: keyboard.key, mods });
     }
+    case "spar-drop": {
+      // Where the drop landed, from the destination's top-left corner.
+      const detail = (event as Partial<CustomEvent>).detail as { x?: unknown; y?: unknown } | undefined;
+      const x = typeof detail?.x === "number" && Number.isFinite(detail.x) ? detail.x : 0;
+      const y = typeof detail?.y === "number" && Number.isFinite(detail.y) ? detail.y : 0;
+      return JSON.stringify({ t: "event", h: handler, kind, x, y });
+    }
     case "popstate": {
       const state = (event as PopStateEvent).state as { spar?: unknown } | null;
       const index = typeof state?.spar === "number" ? String(state.spar) : "";

@@ -1,4 +1,4 @@
-# Patch protocol v4
+# Patch protocol v5
 
 This is the source of truth for the wire format between the Spar runtime and a renderer.
 Any new op or field means a protocol version bump and Jet's approval.
@@ -11,7 +11,7 @@ The same format is used in Wasm (shared memory), on desktop (IPC) and from a ser
 
 ```text
 bytes 0-1   magic 0x55 0x49 ("UI")
-byte  2     protocol version = 4 (a renderer also reads 2 and 3; see "Versioning")
+byte  2     protocol version = 5 (a renderer also reads 2 to 4; see "Versioning")
 byte  3     frame kind: 0x01 patch batch
 bytes 4-7   payload length, u32 little-endian
 payload     sequence of ops, applied in order
@@ -59,13 +59,14 @@ payload     sequence of ops, applied in order
 ## Messages (renderer → Swift), UTF-8 JSON
 
 ```text
-{"t":"hello","protocol":[2,4],"plugins":["charts"],"platform":"apple","location":"#/[...]"}   sent once at start
-{"t":"hello","protocol":[2,4],"plugins":[],"instance":"x1","element":"reports/summary"}
+{"t":"hello","protocol":[2,5],"plugins":["charts"],"platform":"apple","location":"#/[...]"}   sent once at start
+{"t":"hello","protocol":[2,5],"plugins":[],"instance":"x1","element":"reports/summary"}
 {"t":"input","value":"{\"year\":2026}"}
 {"t":"end"}
 {"t":"event","h":42,"kind":"click"}
 {"t":"event","h":43,"kind":"input","value":"12,500","seq":7}
 {"t":"event","h":44,"kind":"keydown","key":"Enter","mods":["meta"]}
+{"t":"event","h":46,"kind":"spar-drop","x":12.5,"y":40}
 {"t":"sizes","sizes":[{"h":45,"width":320.5,"height":200}]}
 {"t":"left","nodes":[12,40]}
 {"t":"error","code":"unknownOp","offset":312,"detail":"unknown op 0x1F at offset 312"}
@@ -88,6 +89,8 @@ Some kinds carry more fields:
 | `change` | `value`, and `seq`: the latest count reported, not incremented. |
 | `keydown`, `keyup` | `key`: the DOM `key` value. `mods`: the held modifiers, a subset of `["alt","ctrl","meta","shift"]` in that order. |
 | `popstate` | `value`: the index Swift gave the history entry now shown, as a string, or empty for an entry Swift didn't make. |
+| `spar-drop` | `x`, `y`: where the drop landed, finite numbers in CSS pixels from the destination's top-left corner (v5; see "Drag and drop"). |
+| `spar-dragend` | `value`: `dropped` or `cancelled` (v5). |
 | any other | `value` when the event is a `CustomEvent` whose `detail` is a string, such as an extension slot's events and a plugin element's own; otherwise none |
 
 For an `input[type=range]` (a slider), `input` reports are coalesced, and the renderer dispatches `spar-editing` events; see "Sliders" under Renderer semantics.
@@ -343,6 +346,29 @@ A popover is not modal: the rest of the page stays live and its shortcuts keep w
   Swift never sets it, so a late frame cannot pull the filled part of the track from the thumb.
 - A slider that leaves the page during a drag sends no `end`.
 
+**Drag and drop.** The renderer runs a drag between views in one window itself; Swift marks the elements that take part and hears only what happened, as custom events on them, which it forwards with ordinary `listen` ops.
+The payload never crosses the wire: the runtime reads it when the drag starts and hands it to the destination when the drop arrives.
+
+- A draggable element has `data-spar-drag`, and a drop destination `data-spar-drop`, each an opaque token for a payload type that the page only compares.
+  The page starts a drag only from an element with `data-spar-drag`, and a drag of token *t* targets only an element whose `data-spar-drop` is *t*: the nearest such element at or above the elements under the pointer, inside the session's root.
+- A primary press on a draggable element, or inside one (the innermost wins), with no `disabled` or `aria-disabled="true"` on it and not inert, becomes a drag when a mouse or pen moves `--spar-drag-threshold` from where it went down, or when a finger stays within a few pixels for `--spar-drag-hold`.
+  A finger that moves sooner is scrolling, and a press that never becomes a drag is an ordinary press and click.
+  Draggable elements keep the page's panning and pinch zoom (`touch-action: manipulation`); once a finger's drag starts, the renderer prevents the touch moves that would scroll.
+- When a drag starts the renderer captures the pointer, puts a preview in the top layer (a copy of the source's box, `aria-hidden` and inert, with no `data-spar-*` attribute, that follows the pointer), gives the source the class `spar-dragging`, stops text selection, and dispatches `spar-dragstart` on the source.
+- As the pointer moves, the destination under it gets the class `spar-drop-targeted` at once, with no round trip, and the renderer dispatches `spar-dragleave` on the destination it leaves and `spar-dragenter` on the one it enters, only on a change.
+  A scroller under the pointer scrolls while the pointer is near its edge.
+- Releasing over a destination dispatches `spar-drop` on it, whose detail carries `x` and `y` from its top-left corner, then `spar-dragend` on the source with `dropped`.
+  Releasing anywhere else, a cancelled pointer, Escape (which goes no further), and the window losing the focus end the drag with `spar-dragleave` on the destination it was over, if any, then `spar-dragend` with `cancelled`.
+  The click a release would cause is swallowed (capture phase on the root), until the next press or for 500ms.
+- The classes are the renderer's; while a drag runs it puts them back if a frame replaces the element's class list.
+  The browser's own drag of an image or link inside a draggable element is prevented, so engines agree.
+- The keyboard does the same: the renderer gives every draggable element that is not a control `tabindex="0"`, and every one `aria-roledescription="draggable"` and `aria-describedby` naming a shared, hidden hint, unless it has them.
+  Space or Enter on the focused element dispatches `spar-dragstart` and announces in a polite live region how many destinations take it.
+  The arrow keys and Tab (Shift-Tab backward) step through the matching destinations that are rendered and not inert, in the order of the page, wrapping around; each step targets one as a pointer would, with the same events, scrolls it into view in its nearest scroller, and announces its `aria-label`, or else its text, and its place.
+  Enter drops on the targeted destination, at its center; Escape, or the focus leaving the element, cancels.
+  The focus stays on the dragged element throughout.
+- A draggable element that is itself a control (a button, a field, a link, or an element with a control's role) keeps Space and Enter for its own action, so the keyboard does not pick it up.
+
 **Lists.** The renderer looks after the keyboard, the focus and the clicks of a selectable list, so an arrow key never waits on Swift.
 A selectable list is `div.spar-list[role="listbox"]` of rows `div.spar-list-row[role="option"]`, each with `aria-selected`; `aria-multiselectable="true"` lets it select several.
 A list that selects nothing is `role="list"` of `role="listitem"` rows, and the renderer does nothing for it.
@@ -573,3 +599,9 @@ It only adds to v2, so a v3 renderer reads v2 frames too, and says so with `"pro
 A renderer that lacks the slider behavior would send every `input` at once and never send `spar-editing`, so `onEditingChanged` would not fire; one that lacks the search field behavior would send every keystroke, never send `spar-submit`, and leave the clear button to do nothing; one that lacks the list behavior would leave every row out of the Tab order and send no selection; a v4 renderer says it has them by speaking v4.
 It only adds to v3, so a v4 renderer reads v2 and v3 frames too, and says `"protocol":[2,4]` in its `hello`: an extension built for v2 or v3 still runs in a v4 app, and a v4 runtime accepts any `hello` whose range includes 4.
 Frames are written as v4 and the ops and values are unchanged; a renderer that speaks only v3 refuses them by their version byte.
+
+**v5** adds drag and drop (above): the `data-spar-drag` and `data-spar-drop` attributes; the `spar-dragstart`, `spar-dragenter`, `spar-dragleave`, `spar-drop` and `spar-dragend` events; and two event fields, `x` and `y` on `spar-drop`, with `value` on `spar-dragend` as for any custom event whose detail is a string.
+A renderer that lacks it starts no drag, so `.draggable` and `.dropDestination` do nothing; a v5 renderer says it has it by speaking v5.
+It only adds to v4, so a v5 renderer reads v2 to v4 frames too, and says `"protocol":[2,5]` in its `hello`: an extension built for an earlier version still runs in a v5 app, and a v5 runtime accepts any `hello` whose range includes 5.
+Frames are written as v5 and the ops and values are unchanged; a renderer that speaks only v4 refuses them by their version byte.
+v5 stays open for further additions until it is frozen.

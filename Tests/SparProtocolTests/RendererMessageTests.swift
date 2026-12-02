@@ -129,6 +129,8 @@ import Testing
             (#"{"t":"event","h":1,"kind":7}"#, .invalidField("kind")),
             (#"{"t":"event","h":1,"kind":"input","seq":-1}"#, .invalidField("seq")),
             (#"{"t":"event","h":1,"kind":"keydown","mods":["meta",1]}"#, .invalidField("mods")),
+            (#"{"t":"event","h":1,"kind":"spar-drop","x":"1","y":2}"#, .invalidField("x")),
+            (#"{"t":"event","h":1,"kind":"spar-drop","x":1,"y":null}"#, .invalidField("y")),
             (#"{"t":"hello","protocol":[2,1]}"#, .invalidField("protocol")),
             (#"{"t":"hello","protocol":[1]}"#, .invalidField("protocol")),
             (#"{"t":"hello","protocol":[2,2],"instance":"x1"}"#, .missingField("element")),
@@ -148,6 +150,23 @@ import Testing
         ] as [(String, MessageError)])
     func rejectsMessagesThatBreakTheProtocol(_ json: String, _ expected: MessageError) {
         #expect(throws: expected) { try RendererMessage(json: json) }
+    }
+
+    @Test func decodesADropsPosition() throws {
+        let message = try RendererMessage(
+            json: #"{"t":"event","h":4,"kind":"spar-drop","x":12.5,"y":-3}"#)
+        #expect(
+            message
+                == .event(
+                    RendererMessage.Event(
+                        handler: HandlerID(4), kind: "spar-drop", x: 12.5, y: -3)))
+        let end = try RendererMessage(
+            json: #"{"t":"event","h":5,"kind":"spar-dragend","value":"cancelled"}"#)
+        #expect(
+            end
+                == .event(
+                    RendererMessage.Event(
+                        handler: HandlerID(5), kind: "spar-dragend", value: "cancelled")))
     }
 
     @Test func decodesSizeReports() throws {

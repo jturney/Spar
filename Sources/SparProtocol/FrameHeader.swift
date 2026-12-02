@@ -8,11 +8,11 @@ public enum FrameHeader {
     public static let magic: [UInt8] = [0x55, 0x49]
 
     /// The patch protocol version this build speaks, and writes in every frame.
-    public static let protocolVersion: UInt8 = 4
+    public static let protocolVersion: UInt8 = 5
 
-    /// The versions this build reads: v3 and v4 only add to v2, so a frame from a v2 build, such as an
-    /// extension's helper built before v3, reads the same.
-    public static let supportedVersions: ClosedRange<UInt8> = 2...4
+    /// The versions this build reads: v3, v4 and v5 only add to v2, so a frame from a v2 build,
+    /// such as an extension's helper built before v3, reads the same.
+    public static let supportedVersions: ClosedRange<UInt8> = 2...5
 
     /// The frame kind of a patch batch, the only kind in version 1.
     public static let patchBatchKind: UInt8 = 0x01

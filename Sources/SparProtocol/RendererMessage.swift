@@ -87,11 +87,15 @@ public enum RendererMessage: Equatable, Sendable {
         public var key: String?
         /// The held modifiers, for `keydown` and `keyup`.
         public var mods: [String]
+        /// The horizontal position of a `spar-drop`, in CSS pixels from the target's left edge.
+        public var x: Double?
+        /// The vertical position of a `spar-drop`, in CSS pixels from the target's top edge.
+        public var y: Double?
 
         /// Creates the fields of an event message.
         public init(
             handler: HandlerID, kind: String, value: String? = nil, seq: UInt64? = nil,
-            key: String? = nil, mods: [String] = []
+            key: String? = nil, mods: [String] = [], x: Double? = nil, y: Double? = nil
         ) {
             self.handler = handler
             self.kind = kind
@@ -99,6 +103,8 @@ public enum RendererMessage: Equatable, Sendable {
             self.seq = seq
             self.key = key
             self.mods = mods
+            self.x = x
+            self.y = y
         }
     }
 
@@ -161,7 +167,8 @@ public enum RendererMessage: Equatable, Sendable {
                     value: try reader.optionalString("value"),
                     seq: try reader.optionalInteger("seq", in: 0...Int64(WireLimits.maxUnsigned))
                         .map(UInt64.init),
-                    key: try reader.optionalString("key"), mods: mods ?? []))
+                    key: try reader.optionalString("key"), mods: mods ?? [],
+                    x: try reader.optionalFinite("x"), y: try reader.optionalFinite("y")))
         case "error":
             self = .error(
                 code: try reader.string("code"),
@@ -256,6 +263,15 @@ private struct FieldReader {
             throw fields[name] == nil ? .missingField(name) : .invalidField(name)
         }
         guard number.isFinite, number >= 0 else { throw .invalidField(name) }
+        return number
+    }
+
+    /// A finite number, of any sign, or `nil` when the field is absent.
+    func optionalFinite(_ name: String) throws(MessageError) -> Double? {
+        guard let value = fields[name] else { return nil }
+        guard case .number(let number) = value, number.isFinite else {
+            throw .invalidField(name)
+        }
         return number
     }
 

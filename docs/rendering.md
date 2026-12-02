@@ -178,6 +178,8 @@ No op is new: this is runtime-internal.
 | `.accessibilityLabel(_:)` | `aria-label`, and a `role` when the element has none that takes a name: `img` for text, `svg` and `img`; `group` for a container; `region` for a scroll region. Buttons, fields and dialogs get none |
 | `.accessibilityHint(_:)` | `aria-description` |
 | `.help(_:)` | `data-spar-help`, which the renderer shows as a tooltip ("Tooltips" in `docs/protocol.md`), and `aria-description` with the same text unless `.accessibilityHint` is on the same element, which wins whichever modifier is further out. Touch has no hover, so the description is a touch user's route to the text |
+| `.draggable(_:)` | `data-spar-drag`, the payload type's token, and listeners for `spar-dragstart` and `spar-dragend`; the page runs the drag ("Drag and drop" in `docs/protocol.md`) and Swift reads the payload when it starts. The content must render one element |
+| `.dropDestination(for:action:isTargeted:)` | `data-spar-drop`, the token of the type it takes, and listeners for `spar-dragenter`, `spar-dragleave` and `spar-drop`; the page highlights it only for a drag of the same token. The content must render one element; development builds warn about one with neither an accessibility label nor text, since the keyboard's drag names each place by one of them |
 | `.accessibilityValue(_:)` | `aria-valuetext`, only on `slider`, `progressbar`, `meter` and `spinbutton` (and a focusable `separator`); elsewhere a warning and nothing sent |
 | `.accessibilityHidden(_:)` | `aria-hidden="true"`; a warning on an element that takes focus. `false` sends nothing |
 

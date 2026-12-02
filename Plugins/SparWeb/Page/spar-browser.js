@@ -1998,8 +1998,8 @@ var FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
   magic: [85, 73],
   /** The patch protocol version this renderer speaks. */
-  protocolVersion: 4,
-  /** The oldest version it reads: v3 and v4 only add to v2, so a v2 build's frames read the same. */
+  protocolVersion: 5,
+  /** The oldest version it reads: v3, v4 and v5 only add to v2, so a v2 build's frames read the same. */
   oldestVersion: 2,
   /** The frame kind of a patch batch, the only kind in version 1. */
   patchBatchKind: 1,
@@ -2054,6 +2054,12 @@ function eventMessage(handler, kind, event, element, state) {
       const keyboard = event;
       const mods = MODIFIERS.filter(([, property]) => keyboard[property]).map(([name]) => name);
       return JSON.stringify({ t: "event", h: handler, kind, key: keyboard.key, mods });
+    }
+    case "spar-drop": {
+      const detail = event.detail;
+      const x = typeof detail?.x === "number" && Number.isFinite(detail.x) ? detail.x : 0;
+      const y = typeof detail?.y === "number" && Number.isFinite(detail.y) ? detail.y : 0;
+      return JSON.stringify({ t: "event", h: handler, kind, x, y });
     }
     case "popstate": {
       const state2 = event.state;
@@ -4430,6 +4436,770 @@ var Tooltips = class {
   }
 };
 
+// src/scroll.ts
+var SCROLL_ALIGNMENTS = /* @__PURE__ */ new Set(["start", "center", "end", "nearest"]);
+function pixels(value) {
+  const parsed = Number.parseFloat(value ?? "");
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+var SCROLLING = /* @__PURE__ */ new Set(["auto", "scroll"]);
+function nearestScroller(element) {
+  const view = element.ownerDocument?.defaultView;
+  if (!view || typeof view.getComputedStyle !== "function") {
+    return null;
+  }
+  for (let at = element.parentNode; at !== null; at = at.parentNode) {
+    if (typeof at.getBoundingClientRect !== "function") {
+      continue;
+    }
+    if (at === element.ownerDocument?.documentElement || at === element.ownerDocument?.body) {
+      break;
+    }
+    const style = view.getComputedStyle(at);
+    const vertical = SCROLLING.has(style.overflowY) && at.scrollHeight > at.clientHeight;
+    const horizontal = SCROLLING.has(style.overflowX) && at.scrollWidth > at.clientWidth;
+    if (vertical || horizontal) {
+      return at;
+    }
+  }
+  return null;
+}
+function scrollDelta(start2, end, viewStart, viewEnd, alignment) {
+  switch (alignment) {
+    case "start":
+      return start2 - viewStart;
+    case "end":
+      return end - viewEnd;
+    case "center":
+      return (start2 + end) / 2 - (viewStart + viewEnd) / 2;
+    case "nearest": {
+      if (start2 >= viewStart && end <= viewEnd) {
+        return 0;
+      }
+      if (end - start2 > viewEnd - viewStart) {
+        return start2 >= viewStart && start2 < viewEnd ? 0 : start2 - viewStart;
+      }
+      return start2 < viewStart ? start2 - viewStart : end - viewEnd;
+    }
+  }
+}
+function scrollWithinNearest(element, alignment) {
+  const scroller = nearestScroller(element);
+  if (scroller === null) {
+    return;
+  }
+  const style = element.ownerDocument?.defaultView?.getComputedStyle(scroller);
+  const box = element.getBoundingClientRect();
+  const frame = scroller.getBoundingClientRect();
+  const top = frame.top + scroller.clientTop + pixels(style?.scrollPaddingTop);
+  const bottom = frame.top + scroller.clientTop + scroller.clientHeight - pixels(style?.scrollPaddingBottom);
+  const left = frame.left + scroller.clientLeft + pixels(style?.scrollPaddingLeft);
+  const right = frame.left + scroller.clientLeft + scroller.clientWidth - pixels(style?.scrollPaddingRight);
+  scroller.scrollTop += scrollDelta(box.top, box.bottom, top, bottom, alignment);
+  scroller.scrollLeft += scrollDelta(box.left, box.right, left, right, "nearest");
+}
+
+// src/drag.ts
+var SOURCE = "[data-spar-drag]";
+var DESTINATION = "[data-spar-drop]";
+var DRAGGING = "spar-dragging";
+var TARGETED = "spar-drop-targeted";
+var PREVIEW = "spar-drag-preview";
+var ACTIVE = "spar-drag-active";
+var DEFAULT_THRESHOLD = 4;
+var DEFAULT_HOLD = 400;
+var TOUCH_SLOP = 8;
+var EDGE = 32;
+var EDGE_SPEED = 16;
+var INHERITED_TEXT = [
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "font-variant-numeric",
+  "line-height",
+  "letter-spacing",
+  "color",
+  "text-align",
+  "direction"
+];
+var CLICK_WINDOW = 500;
+var CONTROLS = /* @__PURE__ */ new Set(["button", "input", "select", "textarea", "a"]);
+var CONTROL_ROLES = /* @__PURE__ */ new Set([
+  "button",
+  "checkbox",
+  "radio",
+  "switch",
+  "link",
+  "menuitem",
+  "option",
+  "tab",
+  "textbox",
+  "slider",
+  "spinbutton",
+  "combobox",
+  "searchbox"
+]);
+function pageEnvironment(document2) {
+  const view = document2.defaultView;
+  return {
+    now: () => performance.now(),
+    set: (callback, milliseconds) => setTimeout(callback, milliseconds),
+    clear: (handle) => clearTimeout(handle),
+    frame: (callback) => view?.requestAnimationFrame(callback) ?? setTimeout(callback, 16),
+    cancelFrame: (handle) => view?.cancelAnimationFrame(handle),
+    elementsAt: (x, y) => typeof document2.elementsFromPoint === "function" ? document2.elementsFromPoint(x, y) : []
+  };
+}
+function parseDragToken(text, unit) {
+  const match = /^\s*(\d*\.?\d+)\s*(ms|s|px)?\s*$/.exec(text);
+  if (match === null) {
+    return null;
+  }
+  const value = Number(match[1]);
+  if (unit === "ms") {
+    return match[2] === "s" ? value * 1e3 : match[2] === "px" ? null : value;
+  }
+  return match[2] === "px" || match[2] === void 0 ? value : null;
+}
+function destinationAt(elements, token, root) {
+  for (const element of elements) {
+    for (let at = element.closest(DESTINATION); at !== null; at = at.parentElement?.closest(DESTINATION) ?? null) {
+      if (!root.contains(at)) {
+        break;
+      }
+      if (at.getAttribute("data-spar-drop") === token) {
+        return at;
+      }
+    }
+  }
+  return null;
+}
+function edgeStep(position, start2, end) {
+  const size = Math.min(EDGE, (end - start2) / 4);
+  if (size <= 0) {
+    return 0;
+  }
+  if (position < start2 + size) {
+    return -Math.ceil(EDGE_SPEED * Math.min(1, (start2 + size - position) / size));
+  }
+  if (position > end - size) {
+    return Math.ceil(EDGE_SPEED * Math.min(1, (position - (end - size)) / size));
+  }
+  return 0;
+}
+function destinationName(element) {
+  const label = element.getAttribute("aria-label")?.trim();
+  if (label) {
+    return label;
+  }
+  return (element.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+function isControl(element) {
+  if (CONTROLS.has(element.localName)) {
+    return true;
+  }
+  const role = element.getAttribute("role");
+  return role !== null && CONTROL_ROLES.has(role);
+}
+function isElement10(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+var Drags = class _Drags {
+  root;
+  document;
+  environment;
+  listeners = [];
+  press = null;
+  drag = null;
+  /** Until when the click after a drag is swallowed. */
+  swallowClickUntil = Number.NEGATIVE_INFINITY;
+  scrollFrame = null;
+  /** Puts the page's classes back if a frame from Swift replaces a class list mid-drag. */
+  classWatch = null;
+  /** Makes new draggable elements reachable from the keyboard. */
+  sources = null;
+  /** The attributes this module added to each draggable element, to take off again. */
+  prepared = /* @__PURE__ */ new Map();
+  hint = null;
+  live = null;
+  hintId;
+  static sessions = 0;
+  constructor(root, environment) {
+    this.root = root;
+    this.document = root.ownerDocument;
+    this.environment = environment ?? pageEnvironment(this.document);
+    _Drags.sessions += 1;
+    this.hintId = `spar-drag-hint-${_Drags.sessions}`;
+    const view = this.document.defaultView;
+    this.listen(root, "pointerdown", (event) => this.pointerdown(event), { capture: true });
+    this.listen(this.document, "pointermove", (event) => this.pointermove(event), { capture: true });
+    this.listen(this.document, "pointerup", (event) => this.pointerup(event), { capture: true });
+    this.listen(this.document, "pointercancel", (event) => this.pointercancel(event), { capture: true });
+    this.listen(root, "touchmove", (event) => this.touchmove(event), { capture: true, passive: false });
+    this.listen(root, "dragstart", (event) => this.nativeDragstart(event), { capture: true });
+    this.listen(root, "click", (event) => this.click(event), { capture: true });
+    this.listen(root, "contextmenu", (event) => this.contextmenu(event), { capture: true });
+    this.listen(this.document, "keydown", (event) => this.keydown(event), { capture: true });
+    this.listen(root, "focusout", (event) => this.focusout(event), { capture: true });
+    if (view !== null) {
+      this.listen(view, "blur", () => this.cancel(), {});
+    }
+    if (typeof MutationObserver !== "undefined") {
+      this.sources = new MutationObserver((records) => this.sourcesChanged(records));
+      this.sources.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-spar-drag"] });
+    }
+    for (const source of root.querySelectorAll?.(SOURCE) ?? []) {
+      this.prepare(source);
+    }
+  }
+  /** Whether a drag is in progress, from the pointer or the keyboard. */
+  get isDragging() {
+    return this.drag !== null;
+  }
+  /** Ends any drag, and removes every listener and element this module added. */
+  close() {
+    this.cancel();
+    this.clearPress();
+    for (const [target, type, listener, options] of this.listeners) {
+      target.removeEventListener(type, listener, options);
+    }
+    this.listeners.length = 0;
+    this.sources?.disconnect();
+    for (const element of [...this.prepared.keys()]) {
+      this.unprepare(element);
+    }
+    this.hint?.remove();
+    this.hint = null;
+    this.live?.remove();
+    this.live = null;
+  }
+  listen(target, type, listener, options) {
+    target.addEventListener(type, listener, options);
+    this.listeners.push([target, type, listener, options]);
+  }
+  // MARK: Pointer
+  pointerdown(event) {
+    this.swallowClickUntil = Number.NEGATIVE_INFINITY;
+    if (this.drag !== null || event.button !== 0 || event.isPrimary === false) {
+      return;
+    }
+    const source = isElement10(event.target) ? event.target.closest(SOURCE) : null;
+    if (source === null || !this.root.contains(source) || this.isUnavailable(source)) {
+      return;
+    }
+    this.clearPress();
+    this.press = {
+      source,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      x: event.clientX,
+      y: event.clientY,
+      hold: null
+    };
+    if (event.pointerType === "touch") {
+      const press = this.press;
+      press.hold = this.environment.set(() => {
+        press.hold = null;
+        if (this.press === press) {
+          this.begin(press, press.x, press.y);
+        }
+      }, this.token("--spar-drag-hold", "ms") ?? DEFAULT_HOLD);
+    }
+  }
+  pointermove(event) {
+    const press = this.press;
+    if (press !== null && event.pointerId === press.pointerId) {
+      const distance = Math.hypot(event.clientX - press.x, event.clientY - press.y);
+      if (press.pointerType === "touch") {
+        if (distance > TOUCH_SLOP) {
+          this.clearPress();
+        }
+        return;
+      }
+      if (distance >= (this.token("--spar-drag-threshold", "px") ?? DEFAULT_THRESHOLD)) {
+        this.begin(press, event.clientX, event.clientY);
+      }
+      return;
+    }
+    const pointer = this.drag?.pointer;
+    if (pointer === void 0 || pointer === null || event.pointerId !== pointer.id) {
+      return;
+    }
+    event.preventDefault();
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+    this.follow();
+    this.startScrolling();
+  }
+  pointerup(event) {
+    if (this.press !== null && event.pointerId === this.press.pointerId) {
+      this.clearPress();
+      return;
+    }
+    const drag = this.drag;
+    if (drag?.pointer === null || drag?.pointer === void 0 || event.pointerId !== drag.pointer.id) {
+      return;
+    }
+    drag.pointer.x = event.clientX;
+    drag.pointer.y = event.clientY;
+    this.retarget();
+    const target = drag.target;
+    if (target === null) {
+      this.end("cancelled");
+      return;
+    }
+    const box = target.getBoundingClientRect();
+    this.end("dropped", { x: event.clientX - box.left, y: event.clientY - box.top });
+  }
+  pointercancel(event) {
+    if (this.press !== null && event.pointerId === this.press.pointerId) {
+      this.clearPress();
+    } else if (this.drag?.pointer?.id === event.pointerId) {
+      this.cancel();
+    }
+  }
+  touchmove(event) {
+    if (this.drag?.pointer !== null && this.drag?.pointer !== void 0 && event.cancelable) {
+      event.preventDefault();
+    }
+  }
+  nativeDragstart(event) {
+    if (isElement10(event.target) && event.target.closest(SOURCE) !== null) {
+      event.preventDefault();
+    }
+  }
+  click(event) {
+    if (this.environment.now() <= this.swallowClickUntil) {
+      this.swallowClickUntil = Number.NEGATIVE_INFINITY;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }
+  contextmenu(event) {
+    if (this.drag?.pointer !== null && this.drag?.pointer !== void 0) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    } else if (this.press?.pointerType === "touch") {
+      this.clearPress();
+    }
+  }
+  clearPress() {
+    if (this.press?.hold !== null && this.press?.hold !== void 0) {
+      this.environment.clear(this.press.hold);
+    }
+    this.press = null;
+  }
+  /** A press became a drag. */
+  begin(press, x, y) {
+    this.clearPress();
+    const source = press.source;
+    const token = source.getAttribute("data-spar-drag");
+    if (token === null || !this.root.contains(source)) {
+      return;
+    }
+    try {
+      source.setPointerCapture?.(press.pointerId);
+    } catch {
+    }
+    const box = source.getBoundingClientRect();
+    const preview = this.preview(source, box);
+    this.drag = {
+      source,
+      token,
+      target: null,
+      pointer: { id: press.pointerId, x, y, dx: press.x - box.left, dy: press.y - box.top, preview },
+      places: []
+    };
+    this.document.documentElement?.classList.add(ACTIVE);
+    this.document.getSelection?.()?.removeAllRanges();
+    this.mark(source, DRAGGING);
+    source.dispatchEvent(new CustomEvent("spar-dragstart"));
+    this.follow();
+  }
+  /** A copy of the source's box that follows the pointer, in the top layer. */
+  preview(source, box) {
+    const preview = source.cloneNode(true);
+    for (const element of [preview, ...preview.querySelectorAll("*")]) {
+      for (const name of ["id", "data-spar-drag", "data-spar-drop", "data-spar-help", "tabindex", "aria-describedby", "aria-roledescription"]) {
+        element.removeAttribute(name);
+      }
+    }
+    preview.classList.remove(DRAGGING, TARGETED);
+    preview.classList.add(PREVIEW);
+    preview.setAttribute("aria-hidden", "true");
+    preview.setAttribute("popover", "manual");
+    preview.inert = true;
+    const computed = this.document.defaultView?.getComputedStyle(source);
+    for (const property of INHERITED_TEXT) {
+      const value = computed?.getPropertyValue(property);
+      if (value) {
+        preview.style.setProperty(property, value);
+      }
+    }
+    preview.style.width = `${box.width}px`;
+    preview.style.height = `${box.height}px`;
+    preview.style.left = `${box.left}px`;
+    preview.style.top = `${box.top}px`;
+    const home = source.closest("dialog") ?? this.document.body ?? this.root;
+    home.append(preview);
+    try {
+      preview.showPopover?.();
+    } catch {
+    }
+    return preview;
+  }
+  /** Moves the preview to the pointer and finds the destination under it. */
+  follow() {
+    const pointer = this.drag?.pointer;
+    if (pointer === null || pointer === void 0) {
+      return;
+    }
+    pointer.preview.style.left = `${pointer.x - pointer.dx}px`;
+    pointer.preview.style.top = `${pointer.y - pointer.dy}px`;
+    this.retarget();
+  }
+  retarget() {
+    const drag = this.drag;
+    if (drag?.pointer === null || drag?.pointer === void 0) {
+      return;
+    }
+    const elements = this.environment.elementsAt(drag.pointer.x, drag.pointer.y).filter((element) => !drag.pointer?.preview.contains(element));
+    this.target(destinationAt(elements, drag.token, this.root));
+  }
+  /** Highlights `target`, if it isn't already, and tells Swift about the change. */
+  target(target) {
+    const drag = this.drag;
+    if (drag === null || drag.target === target) {
+      return;
+    }
+    const previous = drag.target;
+    drag.target = target;
+    if (previous !== null) {
+      this.unmark(previous, TARGETED);
+      previous.dispatchEvent(new CustomEvent("spar-dragleave"));
+    }
+    if (target !== null) {
+      this.mark(target, TARGETED);
+      target.dispatchEvent(new CustomEvent("spar-dragenter"));
+    }
+  }
+  /** Scrolls a scroller under the pointer while the pointer is near its edge. */
+  startScrolling() {
+    if (this.scrollFrame !== null) {
+      return;
+    }
+    const step = () => {
+      this.scrollFrame = null;
+      const pointer = this.drag?.pointer;
+      if (pointer === null || pointer === void 0 || !this.scrollAtEdge(pointer.x, pointer.y)) {
+        return;
+      }
+      this.retarget();
+      this.scrollFrame = this.environment.frame(step);
+    };
+    this.scrollFrame = this.environment.frame(step);
+  }
+  /** Scrolls the nearest scroller under the point whose edge it is near; returns whether one moved. */
+  scrollAtEdge(x, y) {
+    const view = this.document.defaultView;
+    const under = this.environment.elementsAt(x, y).find((element) => !this.drag?.pointer?.preview.contains(element));
+    for (let at = under ?? null; at !== null && at !== this.document.body; at = at.parentElement) {
+      if (at === this.document.documentElement || view === null) {
+        break;
+      }
+      const style = view.getComputedStyle(at);
+      const box = at.getBoundingClientRect();
+      const scroller = at;
+      const scrollsY = /auto|scroll/.test(style.overflowY) && scroller.scrollHeight > scroller.clientHeight;
+      const scrollsX = /auto|scroll/.test(style.overflowX) && scroller.scrollWidth > scroller.clientWidth;
+      const dy = scrollsY ? edgeStep(y, box.top, box.bottom) : 0;
+      const dx = scrollsX ? edgeStep(x, box.left, box.right) : 0;
+      if (dx === 0 && dy === 0) {
+        continue;
+      }
+      const before = [scroller.scrollLeft, scroller.scrollTop];
+      scroller.scrollLeft += dx;
+      scroller.scrollTop += dy;
+      if (scroller.scrollLeft !== before[0] || scroller.scrollTop !== before[1]) {
+        return true;
+      }
+    }
+    return false;
+  }
+  // MARK: Ending
+  /** Ends a drag without a drop. */
+  cancel() {
+    if (this.drag !== null) {
+      this.end("cancelled");
+    }
+  }
+  /**
+   * Ends the drag: a drop on the destination, with where it landed, or none; then
+   * `spar-dragend` on the source. A destination still highlighted after a cancel is left first.
+   */
+  end(how, at) {
+    const drag = this.drag;
+    if (drag === null) {
+      return;
+    }
+    this.drag = null;
+    if (this.scrollFrame !== null) {
+      this.environment.cancelFrame(this.scrollFrame);
+      this.scrollFrame = null;
+    }
+    this.classWatch?.disconnect();
+    this.classWatch = null;
+    if (drag.pointer !== null) {
+      drag.pointer.preview.remove();
+      this.document.documentElement?.classList.remove(ACTIVE);
+      try {
+        drag.source.releasePointerCapture?.(drag.pointer.id);
+      } catch {
+      }
+      this.swallowClickUntil = this.environment.now() + CLICK_WINDOW;
+    }
+    drag.source.classList.remove(DRAGGING);
+    const target = drag.target;
+    if (target !== null) {
+      target.classList.remove(TARGETED);
+      if (how === "dropped" && at !== void 0) {
+        target.dispatchEvent(new CustomEvent("spar-drop", { detail: { x: at.x, y: at.y } }));
+      } else {
+        target.dispatchEvent(new CustomEvent("spar-dragleave"));
+      }
+    }
+    drag.source.dispatchEvent(new CustomEvent("spar-dragend", { detail: target !== null && at !== void 0 ? how : "cancelled" }));
+  }
+  // MARK: Keyboard
+  keydown(event) {
+    if (event.isComposing) {
+      return;
+    }
+    const drag = this.drag;
+    if (drag?.pointer !== null && drag?.pointer !== void 0) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.cancel();
+      }
+      return;
+    }
+    if (drag !== null) {
+      this.keyboardStep(drag, event);
+      return;
+    }
+    const source = event.target;
+    if (event.key !== " " && event.key !== "Enter" || typeof source?.matches !== "function" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !isElement10(source) || !source.matches(SOURCE) || !this.root.contains(source) || isControl(source) || this.isUnavailable(source)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    this.pickUp(source);
+  }
+  pickUp(source) {
+    const token = source.getAttribute("data-spar-drag");
+    if (token === null) {
+      return;
+    }
+    const places = [...this.root.querySelectorAll(DESTINATION)].filter(
+      (element) => element.getAttribute("data-spar-drop") === token && this.isReachable(element)
+    );
+    this.drag = { source, token, target: null, pointer: null, places };
+    this.mark(source, DRAGGING);
+    source.dispatchEvent(new CustomEvent("spar-dragstart"));
+    const count = places.length === 1 ? "1 place" : `${places.length} places`;
+    this.announce(
+      places.length === 0 ? "Picked up. There is no place to drop it. Escape cancels." : `Picked up, ${count} to drop. Arrow keys choose a place, Enter drops, Escape cancels.`
+    );
+  }
+  keyboardStep(drag, event) {
+    const forward = ["ArrowDown", "ArrowRight"];
+    const backward = ["ArrowUp", "ArrowLeft"];
+    let step = 0;
+    if (forward.includes(event.key) || event.key === "Tab" && !event.shiftKey) {
+      step = 1;
+    } else if (backward.includes(event.key) || event.key === "Tab" && event.shiftKey) {
+      step = -1;
+    }
+    if (step !== 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (drag.places.length === 0) {
+        return;
+      }
+      const index = drag.target === null ? -1 : drag.places.indexOf(drag.target);
+      const next = index < 0 ? step > 0 ? 0 : drag.places.length - 1 : (index + step + drag.places.length) % drag.places.length;
+      const place = drag.places[next] ?? null;
+      this.target(place);
+      if (place !== null) {
+        scrollWithinNearest(place, "nearest");
+        const name = destinationName(place);
+        this.announce(`${name ? `${name}, ` : ""}drop place ${next + 1} of ${drag.places.length}`);
+      }
+      return;
+    }
+    if (event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      const target = drag.target;
+      if (target === null) {
+        return;
+      }
+      const box = target.getBoundingClientRect();
+      const name = destinationName(target);
+      this.end("dropped", { x: box.width / 2, y: box.height / 2 });
+      this.announce(name ? `Dropped on ${name}.` : "Dropped.");
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      this.cancel();
+      this.announce("Cancelled.");
+    }
+  }
+  /** The keyboard's drag ends when its source loses the focus, as to a click elsewhere. */
+  focusout(event) {
+    const drag = this.drag;
+    if (drag !== null && drag.pointer === null && event.target === drag.source) {
+      this.cancel();
+      this.announce("Cancelled.");
+    }
+  }
+  announce(text) {
+    if (this.live === null) {
+      const live = this.document.createElement("div");
+      live.className = "spar-visually-hidden";
+      live.setAttribute("role", "status");
+      live.setAttribute("aria-live", "polite");
+      (this.document.body ?? this.root).append(live);
+      this.live = live;
+    }
+    this.live.textContent = "";
+    this.live.textContent = text;
+  }
+  // MARK: Draggable elements
+  sourcesChanged(records) {
+    for (const record2 of records) {
+      if (record2.type === "attributes" && isElement10(record2.target)) {
+        if (record2.target.hasAttribute("data-spar-drag")) {
+          this.prepare(record2.target);
+        } else {
+          this.unprepare(record2.target);
+        }
+        continue;
+      }
+      for (const node of record2.addedNodes) {
+        if (!isElement10(node)) {
+          continue;
+        }
+        if (node.matches(SOURCE)) {
+          this.prepare(node);
+        }
+        for (const source of node.querySelectorAll(SOURCE)) {
+          this.prepare(source);
+        }
+      }
+      for (const node of record2.removedNodes) {
+        if (isElement10(node) && !this.root.contains(node)) {
+          for (const element of this.prepared.keys()) {
+            if (element === node || node.contains(element)) {
+              this.prepared.delete(element);
+            }
+          }
+        }
+      }
+    }
+  }
+  /**
+   * Makes a draggable element reachable from the keyboard: focusable when it isn't already a
+   * control, described as draggable, and pointing at the shared hint.
+   */
+  prepare(element) {
+    if (this.prepared.has(element)) {
+      return;
+    }
+    const added = [];
+    const set = (name, value) => {
+      if (!element.hasAttribute(name)) {
+        element.setAttribute(name, value);
+        added.push(name);
+      }
+    };
+    if (!isControl(element)) {
+      set("tabindex", "0");
+    }
+    set("aria-roledescription", "draggable");
+    set("aria-describedby", this.hintElement().id);
+    this.prepared.set(element, added);
+  }
+  unprepare(element) {
+    for (const name of this.prepared.get(element) ?? []) {
+      element.removeAttribute(name);
+    }
+    this.prepared.delete(element);
+  }
+  hintElement() {
+    if (this.hint === null) {
+      const hint = this.document.createElement("div");
+      hint.id = this.hintId;
+      hint.hidden = true;
+      hint.textContent = "Press Space or Enter to pick it up, then the arrow keys to choose a place.";
+      (this.document.body ?? this.root).append(hint);
+      this.hint = hint;
+    }
+    return this.hint;
+  }
+  // MARK: Helpers
+  isUnavailable(element) {
+    return element.getAttribute("aria-disabled") === "true" || element.hasAttribute("disabled") || element.closest("[inert]") !== null;
+  }
+  /** Whether a destination is on screen to choose: rendered, and not behind a modal dialog. */
+  isReachable(element) {
+    return element.getClientRects().length > 0 && element.closest("[inert]") === null;
+  }
+  /**
+   * Adds one of the page's classes, and keeps it: a frame from Swift sets the whole class
+   * list, and would otherwise take it off mid-drag.
+   */
+  mark(element, name) {
+    element.classList.add(name);
+    if (typeof MutationObserver === "undefined") {
+      return;
+    }
+    this.classWatch ??= new MutationObserver(() => this.restoreClasses());
+    this.classWatch.observe(element, { attributes: true, attributeFilter: ["class"] });
+  }
+  unmark(element, name) {
+    element.classList.remove(name);
+  }
+  restoreClasses() {
+    const drag = this.drag;
+    if (drag === null) {
+      return;
+    }
+    if (!drag.source.classList.contains(DRAGGING)) {
+      drag.source.classList.add(DRAGGING);
+    }
+    if (drag.target !== null && !drag.target.classList.contains(TARGETED)) {
+      drag.target.classList.add(TARGETED);
+    }
+  }
+  token(name, unit) {
+    const view = this.document.defaultView;
+    if (typeof view?.getComputedStyle !== "function") {
+      return null;
+    }
+    return parseDragToken(view.getComputedStyle(this.root).getPropertyValue(name), unit);
+  }
+};
+
 // src/files.ts
 var FILE_CALLS = {
   chooseFiles: ["int", "string", "bool"],
@@ -5301,69 +6071,6 @@ function pluginTag(kind) {
   return `spar-${kind.replace("/", "-")}`;
 }
 
-// src/scroll.ts
-var SCROLL_ALIGNMENTS = /* @__PURE__ */ new Set(["start", "center", "end", "nearest"]);
-function pixels(value) {
-  const parsed = Number.parseFloat(value ?? "");
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-var SCROLLING = /* @__PURE__ */ new Set(["auto", "scroll"]);
-function nearestScroller(element) {
-  const view = element.ownerDocument?.defaultView;
-  if (!view || typeof view.getComputedStyle !== "function") {
-    return null;
-  }
-  for (let at = element.parentNode; at !== null; at = at.parentNode) {
-    if (typeof at.getBoundingClientRect !== "function") {
-      continue;
-    }
-    if (at === element.ownerDocument?.documentElement || at === element.ownerDocument?.body) {
-      break;
-    }
-    const style = view.getComputedStyle(at);
-    const vertical = SCROLLING.has(style.overflowY) && at.scrollHeight > at.clientHeight;
-    const horizontal = SCROLLING.has(style.overflowX) && at.scrollWidth > at.clientWidth;
-    if (vertical || horizontal) {
-      return at;
-    }
-  }
-  return null;
-}
-function scrollDelta(start2, end, viewStart, viewEnd, alignment) {
-  switch (alignment) {
-    case "start":
-      return start2 - viewStart;
-    case "end":
-      return end - viewEnd;
-    case "center":
-      return (start2 + end) / 2 - (viewStart + viewEnd) / 2;
-    case "nearest": {
-      if (start2 >= viewStart && end <= viewEnd) {
-        return 0;
-      }
-      if (end - start2 > viewEnd - viewStart) {
-        return start2 >= viewStart && start2 < viewEnd ? 0 : start2 - viewStart;
-      }
-      return start2 < viewStart ? start2 - viewStart : end - viewEnd;
-    }
-  }
-}
-function scrollWithinNearest(element, alignment) {
-  const scroller = nearestScroller(element);
-  if (scroller === null) {
-    return;
-  }
-  const style = element.ownerDocument?.defaultView?.getComputedStyle(scroller);
-  const box = element.getBoundingClientRect();
-  const frame = scroller.getBoundingClientRect();
-  const top = frame.top + scroller.clientTop + pixels(style?.scrollPaddingTop);
-  const bottom = frame.top + scroller.clientTop + scroller.clientHeight - pixels(style?.scrollPaddingBottom);
-  const left = frame.left + scroller.clientLeft + pixels(style?.scrollPaddingLeft);
-  const right = frame.left + scroller.clientLeft + scroller.clientWidth - pixels(style?.scrollPaddingRight);
-  scroller.scrollTop += scrollDelta(box.top, box.bottom, top, bottom, alignment);
-  scroller.scrollLeft += scrollDelta(box.left, box.right, left, right, "nearest");
-}
-
 // src/apply.ts
 var ROOT_NODE = 1;
 var SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -5481,6 +6188,8 @@ var Session = class {
   toolbars;
   /** The shared tooltip that shows `.help`. */
   tooltips;
+  /** Drags between the draggable views and drop destinations in this session's root. */
+  drags;
   /** Opens, places and dismisses the popovers in this session's root. */
   popovers;
   /** The keyboard, focus and clicks of the selectable lists in this session's root. */
@@ -5517,6 +6226,7 @@ var Session = class {
     this.radioGroups = new RadioGroups(root);
     this.toolbars = new Toolbars(root);
     this.tooltips = new Tooltips(root);
+    this.drags = new Drags(root);
     this.popovers = new Popovers(root);
     this.lists = new Lists(root);
     this.clippedText = new ClippedText(this.document);
@@ -5563,6 +6273,7 @@ var Session = class {
     this.radioGroups.close();
     this.toolbars.close();
     this.tooltips.close();
+    this.drags.close();
     this.popovers.close();
     this.lists.close();
     this.clippedText.close();

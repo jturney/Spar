@@ -19,6 +19,7 @@ import { ContextMenus } from "./contextmenus.ts";
 import { RadioGroups } from "./radiogroups.ts";
 import { Toolbars } from "./toolbars.ts";
 import { Tooltips } from "./tooltips.ts";
+import { Drags } from "./drag.ts";
 import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
 import { Motion } from "./motion.ts";
 import { LayoutOverlay } from "./overlay.ts";
@@ -216,6 +217,8 @@ export class Session {
   private readonly toolbars: Toolbars;
   /** The shared tooltip that shows `.help`. */
   private readonly tooltips: Tooltips;
+  /** Drags between the draggable views and drop destinations in this session's root. */
+  private readonly drags: Drags;
   /** Opens, places and dismisses the popovers in this session's root. */
   private readonly popovers: Popovers;
   /** The keyboard, focus and clicks of the selectable lists in this session's root. */
@@ -262,6 +265,7 @@ export class Session {
     this.radioGroups = new RadioGroups(root);
     this.toolbars = new Toolbars(root);
     this.tooltips = new Tooltips(root);
+    this.drags = new Drags(root);
     this.popovers = new Popovers(root);
     this.lists = new Lists(root);
     this.clippedText = new ClippedText(this.document);
@@ -313,6 +317,7 @@ export class Session {
     this.radioGroups.close();
     this.toolbars.close();
     this.tooltips.close();
+    this.drags.close();
     this.popovers.close();
     this.lists.close();
     this.clippedText.close();

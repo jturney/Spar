@@ -34,7 +34,7 @@ describe("extension instance sessions", () => {
     document.defaultView.location.hash = "#/[1]";
     instance.start();
     assert.deepEqual(messages, [
-      { t: "hello", protocol: [2, 4], plugins: [], platform: "apple", instance: "x1", element: "reports/summary" },
+      { t: "hello", protocol: [2, 5], plugins: [], platform: "apple", instance: "x1", element: "reports/summary" },
     ]);
   });
 
@@ -136,7 +136,7 @@ describe("extension instance sessions", () => {
     assert.equal(serialize(slot), "<div><div></></>");
     assert.equal(button.listenerCount(), 0);
     assert.equal(container.listenerCount(), 0);
-    assert.equal(document.listenerCount(), documentListeners - 14, "the click recorder, the clipped text listener, the visibility listener, the tooltips' two, the sliders' three and the search fields' one, the menus' press listener and the popovers' four are gone too");
+    assert.equal(document.listenerCount(), documentListeners - 18, "the click recorder, the clipped text listener, the visibility listener, the tooltips' two, the sliders' three and the search fields' one, the menus' press listener, the popovers' four and the drags' four are gone too");
     // Later frames and inputs are ignored, and ending again sends nothing.
     assert.deepEqual(instance.receive(new FrameBuilder().create(9, "p").insert(1, 9).frame()), []);
     instance.sendInput("{}");

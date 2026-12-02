@@ -12,7 +12,7 @@ public enum DataGridPlugin: FrameworkPlugin {
     /// The plugin's namespace.
     public static let id = "datagrid"
     /// The protocol versions its renderer speaks.
-    public static let protocolVersions = 2...4
+    public static let protocolVersions = 2...5
 
     /// Adds the grid's elements.
     public static func register(in registry: inout PluginRegistry) {

@@ -11,8 +11,8 @@ export const FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
   magic: [0x55, 0x49] as const,
   /** The patch protocol version this renderer speaks. */
-  protocolVersion: 4,
-  /** The oldest version it reads: v3 and v4 only add to v2, so a v2 build's frames read the same. */
+  protocolVersion: 5,
+  /** The oldest version it reads: v3, v4 and v5 only add to v2, so a v2 build's frames read the same. */
   oldestVersion: 2,
   /** The frame kind of a patch batch, the only kind in version 1. */
   patchBatchKind: 0x01,

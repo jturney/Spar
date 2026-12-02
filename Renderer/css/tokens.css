@@ -169,6 +169,11 @@
   /* Motion. */
   --spar-duration-fast: 120ms;
   --spar-tooltip-delay: 500ms;
+  /* Drag and drop: how far a mouse or pen moves with the button held before a press becomes a
+     drag, how long a finger rests first, and how faint the dragged view's place is meanwhile. */
+  --spar-drag-threshold: 4px;
+  --spar-drag-hold: 400ms;
+  --spar-drag-source-opacity: 0.4;
   --spar-easing-standard: cubic-bezier(0.2, 0, 0, 1);
   /* The spring of `Animation.default`: its duration and bounce. */
   --spar-motion-spring-duration: 0.4s;

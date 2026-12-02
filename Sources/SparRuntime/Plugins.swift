@@ -7,7 +7,7 @@ import SparProtocol
 /// ```swift
 /// public enum ChartsPlugin: FrameworkPlugin {
 ///     public static let id = "charts"
-///     public static let protocolVersions = 2...4
+///     public static let protocolVersions = 2...5
 ///     public static func register(in registry: inout PluginRegistry) {
 ///         registry.addElement(LineChart.self)
 ///     }

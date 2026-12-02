@@ -36,7 +36,7 @@
                 },
                 report: { _, _ in },
                 mount: { runtime in runtime.mount(SignIn()) })
-            connection.receive(#"{"t":"hello","protocol":[2,4]}"#)
+            connection.receive(#"{"t":"hello","protocol":[2,5]}"#)
             let field = tree.descendants().first { $0.kind == "input" }
             guard let handler = field?.listeners["input"]?.rawValue else {
                 Issue.record("the field listens for input")
