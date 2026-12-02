@@ -2,8 +2,9 @@
  * The layout overlay, a development aid Swift turns on with the root's `data-spar-overlay`.
  *
  * It outlines every Spar element, and for the one under the pointer shows its size, the size its
- * parent offers (the parent's content box, the most it could take), and the axes it fills, which
- * the runtime marks with `spar-fill-h` and `spar-fill-v`. It never takes the pointer and is
+ * parent offers (the parent's content box, the most it could take), the axes it fills, which
+ * the runtime marks with `spar-fill-h` and `spar-fill-v`, and whether it compresses, which the
+ * runtime marks with `spar-compress-h`: a row whose children don't fit takes width from those. It never takes the pointer and is
  * hidden from assistive technology, so the page works as usual underneath. Dialogs in the top
  * layer draw above it.
  */
@@ -47,7 +48,8 @@ export function describe(element: Element): string {
   const fillsWidth = classes.includes("spar-fill-h");
   const fillsHeight = classes.includes("spar-fill-v");
   const fills = fillsWidth && fillsHeight ? "both" : fillsWidth ? "width" : fillsHeight ? "height" : "—";
-  return `${name} ${size} · offered ${offered} · fills ${fills}`;
+  const compresses = classes.includes("spar-compress-h") ? " · compresses width" : "";
+  return `${name} ${size} · offered ${offered} · fills ${fills}${compresses}`;
 }
 
 export class LayoutOverlay {

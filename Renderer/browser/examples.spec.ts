@@ -445,7 +445,14 @@ test("Atlas: the layout overlay toggles with its shortcut, labels what's under t
 
   // Clicks go through to the page.
   await visit.click();
-  await expect(page.getByText("Visited once")).toBeVisible();
+  const visited = page.getByText("Visited once");
+  await expect(visited).toBeVisible();
+
+  // Text gives up width in a row that's too narrow, and the label says so.
+  const textBox = await visited.boundingBox();
+  await page.mouse.move((textBox?.x ?? 0) + 2, (textBox?.y ?? 0) + 2);
+  await expect(label).toContainText("Text ");
+  await expect(label).toHaveText(/ · compresses width$/);
 
   await page.keyboard.press("Control+Alt+Meta+KeyL");
   await expect(overlay).toHaveCount(0);

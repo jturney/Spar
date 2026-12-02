@@ -430,6 +430,7 @@ An element that isn't rendered, such as one inside an element with `display: non
 **The layout overlay.** Setting `data-spar-overlay` on the root to `layout` shows the layout overlay, and removing it hides it.
 The overlay is a fixed layer, `div.spar-layout-overlay`, appended to the document's body, that never takes the pointer and is hidden from assistive technology.
 It outlines every element with a `spar-` class, and highlights and labels the one under the pointer: `Button 84×32 · offered 480×640 · fills —`, giving its border-box size, its parent's content-box size, and the axes it fills by its `spar-fill-h` and `spar-fill-v` classes.
+An element with the `spar-compress-h` class, one that gives up width in a row whose children don't fit, adds `· compresses width`: `Text 96×20 · offered 480×640 · fills — · compresses width`.
 Dialogs in the top layer draw above it.
 
 **Motion.** `animate` opens an animated segment of the frame, which runs until the next `animate` or the frame's end.

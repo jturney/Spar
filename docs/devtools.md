@@ -11,6 +11,9 @@ It exists only in debug builds.
 The panel docks to the right edge of the page, over the app.
 "Reset counts" starts every count over, and "Close" (or the shortcut again) closes it.
 
+The layout overlay outlines every element, and labels the one under the pointer with its size, the size its parent offers, and the axes it fills.
+An element that gives up width in a row whose children don't fit also says "compresses width", as `Text 96×20 · offered 480×640 · fills — · compresses width` does.
+
 ## What it shows
 
 - **Most rendered**: re-renders by view type, most first, each with a bar against the most.

@@ -5145,7 +5145,8 @@ function describe(element) {
   const fillsWidth = classes.includes("spar-fill-h");
   const fillsHeight = classes.includes("spar-fill-v");
   const fills = fillsWidth && fillsHeight ? "both" : fillsWidth ? "width" : fillsHeight ? "height" : "\u2014";
-  return `${name} ${size} \xB7 offered ${offered} \xB7 fills ${fills}`;
+  const compresses = classes.includes("spar-compress-h") ? " \xB7 compresses width" : "";
+  return `${name} ${size} \xB7 offered ${offered} \xB7 fills ${fills}${compresses}`;
 }
 var LayoutOverlay = class {
   root;
