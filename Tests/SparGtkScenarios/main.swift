@@ -236,8 +236,8 @@
             await check.waitFor("the can't-start page") {
                 await text().contains("Can't start Fixture")
             }
-            check.expect(
-                await text().contains("no server address is set"), "the page says \(await text())")
+            let shown = await text()
+            check.expect(shown.contains("no server address is set"), "the page says \(shown)")
             await run("document.querySelector('a.spar-button').click(); 'ok'")
             await check.waitFor("the server's app") {
                 await text().contains("Signed in as anonymous")
