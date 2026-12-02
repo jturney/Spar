@@ -129,7 +129,7 @@ private struct Fragment<Content: View>: View {
         ]
         for (text, name) in expected {
             let element = try #require(host.find(text: text))
-            #expect(element.classes == ["spar-text", name], "\(text)")
+            #expect(element.classes == ["spar-text", name, "spar-compress-h"], "\(text)")
         }
     }
 
@@ -140,8 +140,12 @@ private struct Fragment<Content: View>: View {
                 Text("a").tint(.accent).tint(.destructive)
                 Text("d").tint(.destructive).tint(.accent)
             })
-        #expect(host.find(text: "a")?.classes == ["spar-text", "spar-tint-accent"])
-        #expect(host.find(text: "d")?.classes == ["spar-text", "spar-tint-destructive"])
+        #expect(
+            host.find(text: "a")?.classes == ["spar-text", "spar-tint-accent", "spar-compress-h"])
+        #expect(
+            host.find(text: "d")?.classes == [
+                "spar-text", "spar-tint-destructive", "spar-compress-h",
+            ])
     }
 
     @Test func foregroundStylesAccentAndDestructive() throws {

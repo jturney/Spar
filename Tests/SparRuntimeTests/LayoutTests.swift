@@ -16,15 +16,15 @@ extension HeadlessNode {
         try host.mount(Text("a").padding())
         #expect(
             host.markup
-                == #"<div class="spar-padding" style="padding-block-end:var(--spar-space-4);"#
+                == #"<div class="spar-padding spar-compress-h" style="padding-block-end:var(--spar-space-4);"#
                 + #"padding-block-start:var(--spar-space-4);padding-inline-end:var(--spar-space-4);"#
                 + #"padding-inline-start:var(--spar-space-4)">"#
-                + #"<span class="spar-text">a</span></div>"#)
+                + #"<span class="spar-text spar-compress-h">a</span></div>"#)
         try host.update(Text("a").padding(.horizontal, 10))
         #expect(
             host.markup
-                == #"<div class="spar-padding" style="padding-inline-end:10px;padding-inline-start:10px">"#
-                + #"<span class="spar-text">a</span></div>"#)
+                == #"<div class="spar-padding spar-compress-h" style="padding-inline-end:10px;padding-inline-start:10px">"#
+                + #"<span class="spar-text spar-compress-h">a</span></div>"#)
     }
 
     @Test func aFixedFrameSetsItsSizeAndAlignment() throws {
@@ -33,18 +33,20 @@ extension HeadlessNode {
         #expect(
             host.markup
                 == #"<div class="spar-frame spar-frame-bottom-trailing spar-sized-h" style="height:40.5px;width:100px">"#
-                + #"<span class="spar-text">a</span></div>"#)
+                + #"<span class="spar-text spar-compress-h">a</span></div>"#)
     }
 
     @Test func aMaximumMakesAFrameFillUpToIt() throws {
         let host = HeadlessHost()
         try host.mount(Text("a").frame(maxWidth: .infinity))
-        #expect(host.find(kind: "div")?.classText == "spar-frame spar-frame-center spar-fill-h")
+        #expect(
+            host.find(kind: "div")?.classText
+                == "spar-frame spar-frame-center spar-fill-h spar-compress-h")
         #expect(host.find(kind: "div")?.styleText == [:])
         try host.update(Text("a").frame(minWidth: 50, maxWidth: 200, alignment: .leading))
         #expect(
             host.find(kind: "div")?.classText
-                == "spar-frame spar-frame-leading spar-capped-h spar-fill-h")
+                == "spar-frame spar-frame-leading spar-capped-h spar-fill-h spar-compress-h")
         #expect(host.find(kind: "div")?.styleText == ["min-width": "50px", "max-width": "200px"])
     }
 
@@ -64,7 +66,8 @@ extension HeadlessNode {
             ])
         let frames = host.findAll { $0.classText.hasPrefix("spar-frame") }
         #expect(frames.map(\.styleText) == [["height": "10px"], [:]])
-        #expect(host.findAll { $0.classText == "spar-padding" }.first?.styleText == [:])
+        #expect(
+            host.findAll { $0.classText == "spar-padding spar-compress-h" }.first?.styleText == [:])
     }
 
     @Test func anInactiveConditionalLayoutModifierKeepsAnEmptyWrapper() throws {
@@ -77,7 +80,10 @@ extension HeadlessNode {
         }
         let host = HeadlessHost()
         try host.mount(Screen(isOn: false))
-        #expect(host.markup == #"<div class="spar-padding"><span class="spar-text">a</span></div>"#)
+        #expect(
+            host.markup
+                == #"<div class="spar-padding spar-compress-h"><span class="spar-text spar-compress-h">a</span></div>"#
+        )
         try host.update(Screen(isOn: true))
         #expect(host.lastOps.count == 4, "only the four padding styles change")
     }
@@ -100,11 +106,20 @@ extension HeadlessNode {
                 }
                 .padding()
             })
-        #expect(classes(host, "spar-vstack") == ["spar-vstack spar-align-center spar-fill-h"])
-        #expect(classes(host, "spar-padding") == ["spar-padding spar-fill-h"])
-        #expect(classes(host, "spar-hstack") == ["spar-hstack spar-align-center spar-fill-h"])
+        #expect(
+            classes(host, "spar-vstack") == [
+                "spar-vstack spar-align-center spar-fill-h spar-compress-h"
+            ])
+        #expect(classes(host, "spar-padding") == ["spar-padding spar-fill-h spar-compress-h"])
+        #expect(
+            classes(host, "spar-hstack") == [
+                "spar-hstack spar-align-center spar-fill-h spar-compress-h"
+            ])
         #expect(classes(host, "spar-spacer") == ["spar-spacer"])
-        #expect(classes(host, "spar-text") == ["spar-text", "spar-text"])
+        #expect(
+            classes(host, "spar-text") == [
+                "spar-text spar-compress-h", "spar-text spar-compress-h",
+            ])
     }
 
     @Test func aSpacerCountsOnlyAlongItsStacksAxis() throws {
@@ -153,7 +168,7 @@ extension HeadlessNode {
         }
         let host = HeadlessHost()
         try host.mount(Screen())
-        #expect(classes(host, "spar-vstack") == ["spar-vstack spar-align-center"])
+        #expect(classes(host, "spar-vstack") == ["spar-vstack spar-align-center spar-compress-h"])
 
         try host.click(host.find(text: "Toggle"))
         let stack = try #require(host.find(kind: "div"))
@@ -162,14 +177,16 @@ extension HeadlessNode {
         #expect(
             host.lastOps.filter { $0.hasPrefix("setClass") } == [
                 "setClass \(spacer.id.rawValue) \"spar-spacer\"",
-                "setClass \(row.id.rawValue) \"spar-hstack spar-align-center spar-fill-h\"",
-                "setClass \(stack.id.rawValue) \"spar-vstack spar-align-center spar-fill-h\"",
+                "setClass \(row.id.rawValue) \"spar-hstack spar-align-center spar-fill-h spar-compress-h\"",
+                "setClass \(stack.id.rawValue) \"spar-vstack spar-align-center spar-fill-h spar-compress-h\"",
             ])
-        #expect(classes(host, "spar-padding") == ["spar-padding"], "siblings are untouched")
+        #expect(
+            classes(host, "spar-padding") == ["spar-padding spar-compress-h"],
+            "siblings are untouched")
 
         try host.click(host.find(text: "Toggle"))
-        #expect(classes(host, "spar-vstack") == ["spar-vstack spar-align-center"])
-        #expect(classes(host, "spar-hstack") == ["spar-hstack spar-align-center"])
+        #expect(classes(host, "spar-vstack") == ["spar-vstack spar-align-center spar-compress-h"])
+        #expect(classes(host, "spar-hstack") == ["spar-hstack spar-align-center spar-compress-h"])
         #expect(host.lastOps.filter { $0.hasPrefix("setClass") }.count == 2)
     }
 

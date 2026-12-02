@@ -192,7 +192,7 @@ func menuRendering(
             description: ElementDescription(
                 kind: "div", classes: ["spar-menu-anchor"] + extraClasses),
             content: MenuParts(label: menu.menuLabel, items: items, style: .button),
-            layout: .wrapper(forces: [], blocks: []))
+            layout: .wrapper(forces: [], blocks: .compressesHorizontally))
     }
     if let anchor = view as? any ContextMenuProtocol {
         // A context menu's shortcuts are shown and not registered: a menu per row would put
@@ -237,7 +237,7 @@ func menuRendering(
             description: ElementDescription(
                 kind: "button", classes: classes + extraClasses, attributes: attributes),
             content: trigger.label,
-            layout: .wrapper(forces: [], blocks: []))
+            layout: .wrapper(forces: [], blocks: .compressesHorizontally))
     }
     if let list = view as? MenuList {
         return ElementRendering(

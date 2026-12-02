@@ -21,7 +21,7 @@ import Testing
                 Text("Above")
             })
         let stack = try #require(host.find(kind: "div"))
-        #expect(stack.classes == ["spar-zstack", "spar-zalign-top-trailing"])
+        #expect(stack.classes == ["spar-zstack", "spar-zalign-top-trailing", "spar-compress-h"])
         #expect(children(of: stack, in: host).map { host.text(of: $0) } == ["Below", "Above"])
         #expect(host.warnings.isEmpty)
     }
@@ -29,7 +29,10 @@ import Testing
     @Test func aZStackIsCenteredByDefault() throws {
         let host = HeadlessHost()
         try host.mount(ZStack { Text("a") })
-        #expect(host.find(kind: "div")?.classes == ["spar-zstack", "spar-zalign-center"])
+        #expect(
+            host.find(kind: "div")?.classes == [
+                "spar-zstack", "spar-zalign-center", "spar-compress-h",
+            ])
     }
 
     @Test func aZStackIsFlexibleWhereAChildIs() throws {
@@ -76,11 +79,11 @@ import Testing
                 .background(alignment: .topLeading) { Text("Back") }
                 .overlay(alignment: .bottomTrailing) { Text("Front") })
         let outer = try #require(host.find(kind: "div"))
-        #expect(outer.classes == ["spar-layers"])
+        #expect(outer.classes == ["spar-layers", "spar-compress-h"])
         let parts = children(of: outer, in: host)
         #expect(parts.count == 2)
         // The overlay wraps the background's wrapper and a layer after it.
-        #expect(parts[0].classes == ["spar-layers"])
+        #expect(parts[0].classes == ["spar-layers", "spar-compress-h"])
         #expect(
             parts[1].classes == [
                 "spar-layer", "spar-layer-front", "spar-frame", "spar-frame-bottom-trailing",
@@ -121,7 +124,7 @@ import Testing
                 Text("big").frame(maxWidth: .infinity, maxHeight: .infinity)
             })
         let wrapper = try #require(host.find(kind: "div"))
-        #expect(wrapper.classes == ["spar-layers"])
+        #expect(wrapper.classes == ["spar-layers", "spar-compress-h"])
         let layer = try #require(host.findAll { $0.classes.contains("spar-layer") }.first)
         #expect(!layer.classes.contains("spar-fill-h"))
         #expect(!layer.classes.contains("spar-fill-v"))
@@ -154,7 +157,8 @@ import Testing
         ]
         for (text, name) in expected {
             let element = try #require(host.find(text: text))
-            #expect(element.classes == ["spar-text", "spar-bg-\(name)"], "\(text)")
+            #expect(
+                element.classes == ["spar-text", "spar-bg-\(name)", "spar-compress-h"], "\(text)")
         }
         #expect(host.warnings.isEmpty)
     }

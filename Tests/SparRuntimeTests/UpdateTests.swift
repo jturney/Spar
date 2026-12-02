@@ -39,7 +39,7 @@ import Testing
         let host = HeadlessHost()
         try host.mount(Labels(title: "a", detail: "b"))
         try host.update(Labels(title: "a", detail: "b", font: .headline))
-        #expect(host.lastOps == ["setClass 3 \"spar-text spar-font-headline\""])
+        #expect(host.lastOps == ["setClass 3 \"spar-text spar-font-headline spar-compress-h\""])
     }
 
     @Test func changingABindingValueSendsOnlySetProp() throws {
@@ -96,9 +96,9 @@ import Testing
                 "create 11 \"span\"",
                 "createText 12 \"detail\"",
                 "insert 12 into 11 before 0",
-                "setClass 11 \"spar-text\"",
+                "setClass 11 \"spar-text spar-compress-h\"",
                 "insert 11 into 10 before 0",
-                "setClass 10 \"spar-hstack spar-align-center\"",
+                "setClass 10 \"spar-hstack spar-align-center spar-compress-h\"",
                 "insert 10 into 2 before 8",
             ])
         #expect(

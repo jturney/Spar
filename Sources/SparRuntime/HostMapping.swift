@@ -60,7 +60,8 @@ private func baseRendering(
     if let text = view as? Text {
         return ElementRendering(
             description: ElementDescription(
-                kind: "span", classes: ["spar-text"] + extraClasses, text: text.content))
+                kind: "span", classes: ["spar-text"] + extraClasses, text: text.content),
+            layout: .fixed(.compressesHorizontally))
     }
     if let stack = view as? any StackProtocol {
         var description = ElementDescription(
@@ -308,7 +309,7 @@ private func baseRendering(
                 ].merging(disabledAttribute) { $1 }),
             actions: ["click": { _ in action() }],
             content: disclosure.labelView,
-            layout: .wrapper(forces: [], blocks: []))
+            layout: .wrapper(forces: [], blocks: .compressesHorizontally))
     }
     if let button = view as? any ButtonProtocol {
         let action = button.buttonAction
@@ -328,7 +329,7 @@ private func baseRendering(
                 attributes: attributes.merging(disabledAttribute) { $1 }),
             actions: ["click": { _ in action() }],
             content: button.labelView,
-            layout: .wrapper(forces: [], blocks: []))
+            layout: .wrapper(forces: [], blocks: .compressesHorizontally))
     }
     if let toggle = view as? Toggle {
         let isOn = toggle.isOn
@@ -449,6 +450,7 @@ func layoutRendering(
                 if let size = valid.size {
                     description.styles[axis.property("")] = .string(cssLength(size))
                     blocks.insert(axis.fill)
+                    if axis == .horizontal { blocks.insert(.compressesHorizontally) }
                     if axis == .horizontal { description.classes.append("spar-sized-h") }
                 }
                 if let minimum = valid.minimum {

@@ -26,13 +26,13 @@ import Testing
         try host.mount(Form())
         #expect(
             host.markup
-                == #"<div class="spar-vstack spar-align-leading spar-fill-h" style="gap:12px">"#
-                + #"<span class="spar-text spar-font-title">Profile</span>"#
+                == #"<div class="spar-vstack spar-align-leading spar-fill-h spar-compress-h" style="gap:12px">"#
+                + #"<span class="spar-text spar-font-title spar-compress-h">Profile</span>"#
                 + #"<button class="spar-toggle" aria-checked="true" role="switch" type="button">Enabled</button>"#
                 + #"<input class="spar-textfield spar-fill-h" aria-label="Name" autocomplete="off" placeholder="Name" type="text"></input>"#
                 + #"<div class="spar-hstack spar-align-center spar-fill-h">"#
                 + #"<div class="spar-spacer" style="--spar-min-length:8px"></div>"#
-                + #"<button class="spar-button" type="button"><span class="spar-text">Save</span></button>"#
+                + #"<button class="spar-button" type="button"><span class="spar-text spar-compress-h">Save</span></button>"#
                 + "</div></div>")
         #expect(host.find(kind: "input")?.inputValue == "Ada")
         #expect(host.frames.count == 1)
@@ -49,9 +49,9 @@ import Testing
                 "create 3 \"span\"",
                 "createText 4 \"a\"",
                 "insert 4 into 3 before 0",
-                "setClass 3 \"spar-text\"",
+                "setClass 3 \"spar-text spar-compress-h\"",
                 "insert 3 into 2 before 0",
-                "setClass 2 \"spar-vstack spar-align-center\"",
+                "setClass 2 \"spar-vstack spar-align-center spar-compress-h\"",
                 "insert 2 into 1 before 0",
             ])
     }
@@ -112,8 +112,8 @@ import Testing
         try host.mount(Text("inside").modifier(Card()))
         #expect(
             host.markup
-                == #"<div class="spar-vstack spar-align-center" style="gap:4px">"#
-                + #"<span class="spar-text">Card</span><span class="spar-text">inside</span></div>"#
+                == #"<div class="spar-vstack spar-align-center spar-compress-h" style="gap:4px">"#
+                + #"<span class="spar-text spar-compress-h">Card</span><span class="spar-text spar-compress-h">inside</span></div>"#
         )
     }
 

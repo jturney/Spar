@@ -111,7 +111,8 @@ private struct ToneReader: View {
         #expect(counter(in: host).id == before.id, "the content was moved, not remounted")
         #expect(
             host.markup.contains(
-                #"<div class="spar-hstack spar-align-center"><div class="spar-vstack"#),
+                #"<div class="spar-hstack spar-align-center spar-compress-h"><div class="spar-vstack"#
+            ),
             "the counter is inside the card")
         #expect(texts(in: host) == ["before", "Count: 2", "Increment", "after", "Switch"])
 

@@ -34,8 +34,9 @@ struct ElementDescription: Equatable {
 /// What a handler does with an event.
 typealias EventAction = @MainActor (EventPayload) -> Void
 
-/// The axes along which a view takes all the space it is offered, and those along which it
-/// gives up size to its siblings because a scroll view inside it can.
+/// The axes along which a view takes all the space it is offered, those along which it gives up
+/// size to its siblings because a scroll view inside it can, and whether it can be narrower than
+/// its content on one line.
 struct Fill: OptionSet, Hashable {
     let rawValue: UInt8
 
@@ -46,6 +47,9 @@ struct Fill: OptionSet, Hashable {
     static let shrinksHorizontally = Fill(rawValue: 1 << 2)
     /// The same along the vertical axis.
     static let shrinksVertically = Fill(rawValue: 1 << 3)
+    /// Along a row, this view can be narrower than its content on one line: a `Text`, a menu
+    /// `Picker`, or a container with one inside. There is no vertical counterpart.
+    static let compressesHorizontally = Fill(rawValue: 1 << 4)
 
     /// The shrink axes that go with the flexible ones in `self`.
     var shrinking: Fill {
@@ -61,6 +65,7 @@ struct Fill: OptionSet, Hashable {
             + (contains(.vertical) ? ["spar-fill-v"] : [])
             + (contains(.shrinksHorizontally) ? ["spar-shrink-h"] : [])
             + (contains(.shrinksVertically) ? ["spar-shrink-v"] : [])
+            + (contains(.compressesHorizontally) ? ["spar-compress-h"] : [])
     }
 }
 
@@ -75,7 +80,9 @@ enum LayoutRule: Equatable {
     case divider
     /// Flexible where a child is; a `Spacer` child counts along the stack's axis only.
     case stack(StackAxis)
-    /// Flexible where its content is, except along `blocks`, and always along `forces`.
+    /// Flexible where its content is, except along `blocks`, and always along `forces`. The
+    /// same holds for compressibility: `blocks` may include `.compressesHorizontally`, which
+    /// stops it passing through, and `forces` may include it.
     case wrapper(forces: Fill, blocks: Fill)
     /// A grid: flexible along an axis where a column or row of its cells is, which the runtime
     /// also sends as the grid's tracks.

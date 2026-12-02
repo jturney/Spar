@@ -167,7 +167,7 @@ private struct Navigator: View {
         #expect(
             markup.hasPrefix(
                 #"<div class="spar-split spar-fill-h spar-fill-v">"#
-                    + #"<div class="spar-split-sidebar spar-fill-v"><span class="spar-text">cities</span></div>"#
+                    + #"<div class="spar-split-sidebar spar-fill-v"><span class="spar-text spar-compress-h">cities</span></div>"#
                     + #"<div class="spar-split-detail spar-fill-h spar-fill-v"><div class="spar-frame"#
             ))
 

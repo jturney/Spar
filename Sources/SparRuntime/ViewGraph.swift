@@ -1827,7 +1827,8 @@ final class ViewGraph: DependencyReader {
             return fromChildren
         case .grid:
             let plan = gridPlan(of: index)
-            var fill: Fill = []
+            // A grid is compressible if a cell is.
+            var fill = fromChildren.intersection(.compressesHorizontally)
             if plan.columnFlexible.contains(true) { fill.insert(.horizontal) }
             if plan.rowFlexible.contains(true) { fill.insert(.vertical) }
             return fill

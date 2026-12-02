@@ -144,7 +144,7 @@ private struct AnimatedList: View {
         let row = try #require(rows(host).first)
         #expect(
             row.classes.filter { !$0.hasPrefix("spar-fill-") }
-                == ["spar-list-row", "spar-hstack", "spar-align-center"])
+                == ["spar-list-row", "spar-hstack", "spar-align-center", "spar-compress-h"])
     }
 
     // MARK: Selection

@@ -48,7 +48,7 @@ private struct Jumps: View {
     @Test func theReaderAddsNoElement() throws {
         let host = HeadlessHost()
         try host.mount(ScrollViewReader { _ in Text("Row") })
-        #expect(host.markup == #"<span class="spar-text">Row</span>"#)
+        #expect(host.markup == #"<span class="spar-text spar-compress-h">Row</span>"#)
         #expect(host.warnings.isEmpty)
     }
 

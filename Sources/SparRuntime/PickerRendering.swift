@@ -171,7 +171,7 @@ private func pickerRoot(
                 label: PickerValueLabel(
                     value: shown, isPlaceholder: showsPlaceholder, sizers: sizers),
                 items: items, style: .picker(accessibleName: name, isWide: isWide)),
-            layout: .wrapper(forces: [], blocks: []))
+            layout: .wrapper(forces: .compressesHorizontally, blocks: []))
         rendering.warnings = warnings
         return rendering
     }
