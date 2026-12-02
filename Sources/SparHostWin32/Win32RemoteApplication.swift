@@ -186,16 +186,22 @@
         /// returns: the quit runs here, pumping messages and the main queue, for at most the
         /// handlers' timeout or ``sessionEndCap``, whichever is shorter.
         fileprivate func sessionEnding() {
+            let started = ContinuousClock.now
             quitCoordinator.requestQuit()
             let longest = min(
                 quitCoordinator.longestTimeout + .seconds(1), Self.sessionEndCap)
-            let deadline = ContinuousClock.now + longest
+            let deadline = started + longest
             while !quitCoordinator.hasFinished, ContinuousClock.now < deadline {
                 if let code = MainLoop.pumpOnce(waitingAtMost: .milliseconds(10)) {
                     exit(code)
                 }
             }
+            didHandleSessionEnd?(ContinuousClock.now - started, quitCoordinator.hasFinished)
         }
+
+        /// Hears how long the window took to answer `WM_ENDSESSION`, and whether the quit had
+        /// finished by then; for tests.
+        package var didHandleSessionEnd: (@MainActor (Duration, Bool) -> Void)?
 
         /// Loads the server's page in the first window.
         package func load() {

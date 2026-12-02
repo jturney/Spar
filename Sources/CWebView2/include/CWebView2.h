@@ -161,6 +161,9 @@ enum {
 /// Sends a window a message and returns its result, as Windows or another app would; for tests.
 intptr_t spar_win_send(void *window, uint32_t message, uintptr_t wparam, intptr_t lparam);
 
+/// Posts a window a message, which the message loop delivers, as Windows does; for tests.
+void spar_win_post(void *window, uint32_t message, uintptr_t wparam, intptr_t lparam);
+
 // MARK: The About box
 
 /// Shows the app's About box over `window`.

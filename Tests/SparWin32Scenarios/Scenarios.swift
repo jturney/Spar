@@ -1349,6 +1349,12 @@
             var entries: [String] = []
         }
 
+        /// How long a window took to answer, once it has.
+        @MainActor
+        private final class Answer {
+            var duration: Duration?
+        }
+
         /// A remote app whose quit ends the process records it instead, so the scenario goes on.
         private static func quittingApp(
             _ journal: Journal, handler: @escaping @MainActor () async -> Void,
@@ -1396,14 +1402,22 @@
                 spar_win_send(handle, UInt32(SPAR_WM_QUERYENDSESSION), 0, 0) == 1,
                 "the app held the session open")
             check.expect(journal.entries.isEmpty, "the quit started before the session ended")
-            var started = ContinuousClock.now
+            // Posted, so the message loop delivers it as Windows does, rather than this task
+            // calling the window procedure from inside the main queue's work.
+            let took = Answer()
+            remote.didHandleSessionEnd = { duration, finished in
+                took.duration = duration
+                journal.entries.append("answered, finished \(finished)")
+            }
             // ENDSESSION_LOGOFF.
-            _ = spar_win_send(handle, UInt32(SPAR_WM_ENDSESSION), 1, Int(bitPattern: 0x8000_0000))
-            var took = ContinuousClock.now - started
+            spar_win_post(handle, UInt32(SPAR_WM_ENDSESSION), 1, Int(bitPattern: 0x8000_0000))
+            await check.waitFor("the answer") { took.duration != nil }
             check.expect(
-                journal.entries == ["handler", "quit"],
+                journal.entries == ["handler", "quit", "answered, finished true"],
                 "by the answer, the quit went \(journal.entries)")
-            check.expect(took < .milliseconds(2500), "the quit took \(took)")
+            check.expect(
+                (took.duration ?? .zero) < .milliseconds(2500),
+                "the quit took \(String(describing: took.duration))")
 
             // A handler that takes longer than the cap is left behind when the cap passes.
             let slow = Journal()
@@ -1415,14 +1429,20 @@
                 }, timeout: .seconds(30))
             stuck.show()
             await check.waitFor("the web view", seconds: 90) { stuck.isReady != nil }
-            started = ContinuousClock.now
-            _ = spar_win_send(
+            let capped = Answer()
+            stuck.didHandleSessionEnd = { duration, finished in
+                capped.duration = duration
+                slow.entries.append("answered, finished \(finished)")
+            }
+            spar_win_post(
                 stuck.firstWindow.handle, UInt32(SPAR_WM_ENDSESSION), 1,
                 Int(bitPattern: 0x8000_0000))
-            took = ContinuousClock.now - started
-            check.expect(took >= .milliseconds(1900), "the cap was \(took)")
-            check.expect(took < .milliseconds(3000), "the cap was \(took)")
-            check.expect(slow.entries.isEmpty, "the quit went \(slow.entries)")
+            await check.waitFor("the answer") { capped.duration != nil }
+            let cap = capped.duration ?? .zero
+            check.expect(cap >= .milliseconds(1900), "the cap was \(cap)")
+            check.expect(cap < .milliseconds(3000), "the cap was \(cap)")
+            check.expect(
+                slow.entries == ["answered, finished false"], "the quit went \(slow.entries)")
             remote.close()
             stuck.close()
         }

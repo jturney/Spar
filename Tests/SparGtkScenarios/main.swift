@@ -154,7 +154,20 @@
                     switch how {
                     case "last-window":
                         Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(1))
+                            // Once the window shows that nothing answers, as a person would.
+                            for _ in 0..<200 {
+                                guard let window = GtkRemoteApplication.current?.firstWindow
+                                else { break }
+                                let shown = await withCheckedContinuation { done in
+                                    window.evaluate("document.body ? document.body.innerText : ''")
+                                    {
+                                        done.resume(returning: $0 ?? "")
+                                    }
+                                }
+                                if shown.contains("Can't reach") { break }
+                                try? await Task.sleep(for: .milliseconds(50))
+                            }
+                            say("[scenario] closing the window")
                             GtkRemoteApplication.current?.firstWindow.close()
                         }
                     case "quit":

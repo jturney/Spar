@@ -290,7 +290,7 @@ Each runs in a CI step of its own with a time limit:
 
 - a page renders and answers clicks, navigates nowhere else (`window.open` included), and takes typing, toggles, lists, sheets and a plugin's fields;
 - the Counter app, started as its own process, becomes ready on the message loop;
-- a remote app runs its quit handler when its last window closes, and when the scenario sends its window `WM_QUERYENDSESSION` and `WM_ENDSESSION`, before the window procedure returns and within the 2-second cap, which a slower handler meets;
+- a remote app runs its quit handler when its last window closes, and when the scenario sends its window `WM_QUERYENDSESSION` and posts it `WM_ENDSESSION`, which the message loop delivers as Windows does, before the window procedure returns and within the 2-second cap, which a slower handler meets;
 - groups open windows, a value finds its window, views open and close windows through their environment, a group's first window reopens where it was, and the title and the Go menu follow the stack;
 - the page's menu bar follows Windows' conventions and the model, with Alt and F10, choosing an item runs its command, and a command's shortcut works, while the page keeps Ctrl+C;
 - the Edit menu's Select All, Cut, Paste, Undo and Redo, chosen from the page's bar, act on the text field the user was in, with the binding following;

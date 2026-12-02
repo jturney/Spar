@@ -55,7 +55,7 @@
         private func quits(_ how: String) async throws {
             let app = try launchApp(quitting: how)
             defer { try? FileManager.default.removeItem(at: app.log) }
-            try await waitToExit(app.process, seconds: 60)
+            try await waitToExit(app.process, seconds: 60, log: app.log)
             let said = Self.text(app.log)
             #expect(app.process.terminationStatus == 0, "it said:\n\(said)")
             #expect(
@@ -96,17 +96,22 @@
                 sourceLocation: sourceLocation)
         }
 
+        /// Waits for the app to exit; one that doesn't is killed outright, so that no quit
+        /// handler runs and passes for it.
         private func waitToExit(
-            _ process: Process, seconds: Double, sourceLocation: SourceLocation = #_sourceLocation
+            _ process: Process, seconds: Double, log: URL? = nil,
+            sourceLocation: SourceLocation = #_sourceLocation
         ) async throws {
             let deadline = Date().addingTimeInterval(seconds)
             while process.isRunning, Date() < deadline {
                 try await Task.sleep(for: .milliseconds(50))
             }
             if process.isRunning {
-                process.terminate()
-                Issue.record("the app didn't exit", sourceLocation: sourceLocation)
+                kill(process.processIdentifier, SIGKILL)
                 process.waitUntilExit()
+                Issue.record(
+                    "the app didn't exit; it said:\n\(log.map(Self.text) ?? "")",
+                    sourceLocation: sourceLocation)
             }
         }
 
