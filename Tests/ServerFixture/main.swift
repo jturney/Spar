@@ -124,6 +124,34 @@ struct FixtureFiles: View {
     }
 }
 
+/// Links the session opens through its page or its desktop app.
+struct FixtureLinks: View {
+    @Environment(\.openURL) private var openURL
+    @State private var result = "No link opened"
+
+    private static let links = [
+        ("Open help link", "https://docs.example/help"),
+        ("Open mail link", "mailto:help@docs.example"),
+        ("Open file link", "file:///etc/hosts"),
+        ("Open custom link", "slack://open"),
+    ]
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(Self.links, id: \.0) { title, address in
+                Button(title) {
+                    guard let url = URL(string: address) else { return }
+                    Task {
+                        let opened = await openURL(url)
+                        result = "\(address) opened: \(opened)"
+                    }
+                }
+            }
+            Text(result)
+        }
+    }
+}
+
 struct FixtureView: View {
     @Environment(\.serverSession) private var session
     @Environment(\.openWindow) private var openWindow
@@ -144,6 +172,7 @@ struct FixtureView: View {
             Button("Open note 1") { openWindow(value: 1) }
             Button("Open note 2") { openWindow(value: 2) }
             FixtureFiles()
+            FixtureLinks()
         }
         .focusedSceneValue(\.fixtureWindow, "Main")
     }

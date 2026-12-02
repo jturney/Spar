@@ -1,6 +1,7 @@
 import { type SlotObserver, Session } from "./apply.ts";
 import { decodeFrame } from "./decode.ts";
 import type { FileOptions } from "./files.ts";
+import type { URLOptions } from "./openurl.ts";
 import { ensureIconSprite } from "./icons.ts";
 import { FrameHeader, ProtocolError } from "./protocol.ts";
 import { PluginRegistry } from "./registry.ts";
@@ -28,6 +29,8 @@ export interface RendererOptions {
   slots?: SlotObserver;
   /** Where the app's file calls go, and how reads are answered, if not on this page alone (`files.ts`). */
   files?: FileOptions;
+  /** Where the app's `openURL` calls go, if not to new tabs of this page (`openurl.ts`). */
+  urls?: URLOptions;
 }
 
 /** Which extension instance a session renders, and where its events go. */
@@ -62,7 +65,7 @@ export class Renderer {
     options.root.classList.add("spar-root");
     ensureIconSprite(options.root);
     const embedding = options.instance === undefined ? undefined : { emit: options.instance.emit };
-    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots, options.files);
+    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots, options.files, options.urls);
   }
 
   /** Sends the `hello` message Swift waits for before sending patches. */

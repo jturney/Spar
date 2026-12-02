@@ -7,6 +7,7 @@ import {
   Switchboard,
 } from "./extensions.ts";
 import type { FileHost } from "./files.ts";
+import type { URLHost } from "./openurl.ts";
 import { Renderer } from "./renderer.ts";
 
 /** The part of a WebSocket the transport uses, so tests can stand in for one. */
@@ -206,6 +207,8 @@ export class ServerConnection {
   private readonly window: string;
   /** The desktop app's panels and files, when it offers them. */
   private readonly fileHost: FileHost | undefined;
+  /** The desktop app, which opens the URLs the session asks for, when the page is in one. */
+  private readonly urlHost: URLHost | undefined;
 
   constructor(options: ServerOptions & { plugins: Record<string, string> }) {
     this.options = options;
@@ -219,11 +222,17 @@ export class ServerConnection {
       desktopFiles === undefined
         ? undefined
         : { call: (method, args) => desktopFiles.post(JSON.stringify({ files: { method, args } })) };
+    const desktopURLs = this.desktop;
+    this.urlHost =
+      desktopURLs === undefined
+        ? undefined
+        : { open: (id, url) => desktopURLs.post(JSON.stringify({ openURL: { id, url } })) };
     this.renderer = new Renderer({
       root: options.root,
       send: (message) => this.send(message),
       plugins: options.plugins,
       slots: new Switchboard(this.extensions),
+      ...(this.urlHost === undefined ? {} : { urls: { host: this.urlHost } }),
       files: {
         // A read's answer can be large, and Swift asks again for one lost with the connection, so
         // it isn't kept to send again (docs/server.md, "Files").
@@ -354,6 +363,11 @@ export class ServerConnection {
       this.send(JSON.stringify({ desktop: { command: fields["command"] } }));
     } else if (typeof fields["fileAnswer"] === "object" && fields["fileAnswer"] !== null) {
       this.fileHost?.answer?.(fields["fileAnswer"] as Record<string, unknown>);
+    } else if (typeof fields["urlAnswer"] === "object" && fields["urlAnswer"] !== null) {
+      const answer = fields["urlAnswer"] as Record<string, unknown>;
+      if (typeof answer["id"] === "number" && typeof answer["opened"] === "boolean") {
+        this.urlHost?.answer?.({ id: answer["id"], opened: answer["opened"] });
+      }
     } else if (fields["leaving"] === true) {
       // The desktop app is closing the window: the page leaves on purpose, so the session lets
       // the window go at once.

@@ -5517,6 +5517,69 @@ function base64(bytes) {
   return btoa(binary);
 }
 
+// src/openurl.ts
+var OPENABLE = /* @__PURE__ */ new Set(["http:", "https:", "mailto:"]);
+var PageURLs = class {
+  root;
+  options;
+  constructor(root, options = {}) {
+    this.root = root;
+    this.options = options;
+    if (options.host !== void 0) {
+      options.host.answer = (answer) => this.answer(answer.id, answer.opened);
+    }
+  }
+  /** Opens `address` if it may be, and answers whether it was. */
+  call(id, address) {
+    let url;
+    try {
+      url = new URL(address);
+    } catch {
+      this.answer(id, false);
+      return;
+    }
+    if (!OPENABLE.has(url.protocol)) {
+      this.answer(id, false);
+      return;
+    }
+    const host = this.options.host;
+    if (host !== void 0) {
+      host.open(id, url.href);
+      return;
+    }
+    this.answer(id, this.openTab(url.href));
+  }
+  /**
+   * Opens a tab now, if the browser would let a page: its user activation must be live. A tab
+   * opened with `noopener` gives the page nothing back, so there is no telling a popup blocker's
+   * refusal from success: the activation is the gate, and a window that throws is a refusal.
+   */
+  openTab(href) {
+    const window = this.root.ownerDocument.defaultView;
+    if (window === null) {
+      return false;
+    }
+    const activation = window.navigator.userActivation;
+    if (activation !== void 0 && !activation.isActive) {
+      return false;
+    }
+    try {
+      window.open(href, "_blank", "noopener,noreferrer");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** Answers a request with a `sparopen` event on the root, after the frame that asked has been applied. */
+  answer(id, opened) {
+    const view = this.root.ownerDocument.defaultView;
+    queueMicrotask(() => {
+      const event = new (view?.CustomEvent ?? CustomEvent)("sparopen", { detail: JSON.stringify({ id, opened }) });
+      this.root.dispatchEvent(event);
+    });
+  }
+};
+
 // src/motion.ts
 function springTiming(duration, bounce) {
   if (!(duration > 0)) {
@@ -6186,6 +6249,7 @@ var DIALOG_METHODS = /* @__PURE__ */ new Set(["showModal", "close"]);
 var POPOVER_METHODS = /* @__PURE__ */ new Set(["showPopover", "hidePopover"]);
 var ROOT_METHODS = /* @__PURE__ */ new Set(["pushHistory", "replaceHistory"]);
 var FILE_METHODS = new Set(Object.keys(FILE_CALLS));
+var OPEN_URL_METHOD = "openURL";
 var EMIT_METHOD = "emitEvent";
 var TEXT_INPUT_KINDS = /* @__PURE__ */ new Set(["input", "textarea"]);
 var TEXT_KIND = "#text";
@@ -6285,9 +6349,13 @@ var Session = class {
   /** The files the app opens and saves through the page, made when it first asks. */
   files;
   fileOptions;
-  constructor(root, send, registry, embedding, slots, files) {
+  /** The URLs the app opens through the page, made when it first asks. */
+  urls;
+  urlOptions;
+  constructor(root, send, registry, embedding, slots, files, urls) {
     this.document = root.ownerDocument;
     this.fileOptions = files;
+    this.urlOptions = urls;
     this.send = (message) => {
       if (!this.flushing) {
         this.flushing = true;
@@ -6684,6 +6752,11 @@ var Session = class {
           this.files.call(this.string(op.method), args);
           return;
         }
+        if (this.string(op.method) === OPEN_URL_METHOD) {
+          this.urls ??= new PageURLs(element, this.urlOptions);
+          this.urls.call(args[0], args[1]);
+          return;
+        }
         switch (this.string(op.method)) {
           case "focus":
             element.focus();
@@ -7005,6 +7078,20 @@ var Stage = class {
           const types = FILE_CALLS[method] ?? [];
           if (op.args.length !== types.length || op.args.some((arg, index) => arg.type !== types[index])) {
             throw new ProtocolError("invalidValue", offset, `${method} takes ${types.join(", ")}`);
+          }
+          op.args.forEach((arg) => this.value(arg, offset));
+          return;
+        }
+        if (method === OPEN_URL_METHOD) {
+          if (op.node !== ROOT_NODE) {
+            throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+          }
+          if (this.session.isEmbedded) {
+            throw new ProtocolError("unknownMethod", offset, `${method} isn't available to an extension instance`);
+          }
+          const [id, url] = op.args;
+          if (op.args.length !== 2 || id?.type !== "int" || url?.type !== "string") {
+            throw new ProtocolError("invalidValue", offset, `${method} takes an id and a URL`);
           }
           op.args.forEach((arg) => this.value(arg, offset));
           return;
@@ -7613,7 +7700,7 @@ var Renderer = class {
     options.root.classList.add("spar-root");
     ensureIconSprite(options.root);
     const embedding = options.instance === void 0 ? void 0 : { emit: options.instance.emit };
-    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots, options.files);
+    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots, options.files, options.urls);
   }
   /** Sends the `hello` message Swift waits for before sending patches. */
   start() {

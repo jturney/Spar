@@ -333,6 +333,10 @@ The session then behaves as the desktop hosts do:
   The desktop app shows its own panels over the window, reads and writes the files on the user's machine with the code a desktop app's own files use (`docs/files.md`), and hands the page each answer as `{"fileAnswer":<answer>}`, which goes on to the session as the browser's would.
   A save is written into a hidden file beside the destination, which takes its place only when it's finished.
 
+- **URLs open with the desktop app's system.** The page hands the app a session's `openURL` as `{"openURL":{"id","url"}}` once it has refused any scheme but `http`, `https` and `mailto` (`docs/protocol.md`, "Opening a URL").
+  The desktop app opens it with `NSWorkspace`, GIO's default handler or `ShellExecuteW`, never a `file` URL, whose file would be on the server's machine, and answers `{"urlAnswer":{"id","opened"}}`, which goes on to the session as the browser's answer would.
+  The bridge doesn't say whether the app handles `openURL`: a desktop app built before it ignores the message, and the session's call then waits for an answer that never comes.
+
 WebKitGTK and WebView2 don't say which frame posted to the bridge, so the Linux and Windows apps hear it only while the web view shows the server's page; the server's page has no frames, and the bridge is given only to the top frame.
 macOS checks the frame and its origin as well.
 
@@ -421,6 +425,7 @@ It also cuts the connection mid-session (`browser/server.spec.ts`): the user's c
 The desktop hosts test a remote app against the fixture server: `RemoteApplicationTests` on macOS, `GtkRemoteTests` on Linux and `aRemoteAppShowsTheServersPage` on Windows, which serves a static page with Python's `http.server`, since SparServer doesn't run on Windows.
 Each also checks the session's menus and windows: the macOS and Linux tests against the fixture server's Fixture menu and note windows, and `aRemoteAppOpensTheWindowsItsPageAsksFor` on Windows through the bridge of a static page.
 `browser/server-desktop.spec.ts` stands in for a desktop app's bridge in Chromium and WebKit.
+`browser/server-openurl.spec.ts` clicks the fixture server's link buttons: a click opens a new tab through the page, a file or custom scheme opens nothing, and a stand-in desktop app's bridge gets the request and answers it.
 `browser/server-files.spec.ts` opens a file on the fixture server through the browser's chooser, which the session reads 4 bytes at a time, also when the connection drops under a read's answer; saves one through a stand-in save picker; and opens and saves through a stand-in desktop app's bridge.
 `Tests/SparNativeTests/RemoteWindowsTests.swift` runs a page's file calls through a desktop app's files, with stand-in panels and real files.
 `browser/server-extensions.spec.ts` opens Atlas on `AtlasServer`, whose Stamps card comes from a helper on the server, and stamps it, before and after a dropped connection.

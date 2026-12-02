@@ -337,3 +337,65 @@ describe("files on a server", () => {
   });
 });
 
+
+describe("opening a URL on a server", () => {
+  /** A desktop app's bridge that records what the page posts. */
+  function bridge() {
+    const posted: Record<string, unknown>[] = [];
+    const desktop: DesktopBridge = {
+      version: 1,
+      platform: "linux",
+      menus: false,
+      windows: false,
+      post: (message) => posted.push(JSON.parse(message) as Record<string, unknown>),
+    };
+    const requests = () => posted.filter((message) => "openURL" in message).map((message) => message["openURL"]);
+    return { desktop, requests };
+  }
+
+  /** A frame listening for the answers on the root, then asking to open `url`. */
+  const ask = (builder: FrameBuilder, id: number, url: string) =>
+    builder
+      .listen(1, "sparopen", 7)
+      .push({ op: "call", node: 1, method: builder.sid("openURL"), args: [{ type: "int", value: id }, builder.str(url)] })
+      .frame();
+
+  const events = (socket: FakeSocket) =>
+    socket.sent.map((message) => JSON.parse(message) as { t: string; kind?: string; value?: string }).filter((message) => message.t === "event");
+
+  test("a page in a desktop app hands the app the address, and tells the session what the app answers", async () => {
+    const { desktop, requests } = bridge();
+    const { latest } = await start({ desktop });
+    const socket = latest();
+    socket.open();
+    socket.control({ session: token });
+    socket.frame(ask(new FrameBuilder(), 4, "https://docs.example/help"));
+    assert.deepEqual(requests(), [{ id: 4, url: "https://docs.example/help" }]);
+    assert.deepEqual(events(socket), [], "the session waits for the app");
+    desktop.receive?.({ urlAnswer: { id: 4, opened: true } });
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    assert.deepEqual(
+      events(socket).map((event) => [event.kind, event.value]),
+      [["sparopen", JSON.stringify({ id: 4, opened: true })]],
+    );
+  });
+
+  test("an answer that isn't an id and a boolean is ignored, and a file or custom scheme is refused without asking the app", async () => {
+    const { desktop, requests } = bridge();
+    const { latest } = await start({ desktop });
+    const socket = latest();
+    socket.open();
+    socket.control({ session: token });
+    const frames = new FrameBuilder();
+    socket.frame(ask(frames, 1, "file:///etc/hosts"));
+    socket.frame(ask(frames, 2, "slack://open"));
+    desktop.receive?.({ urlAnswer: { id: "3", opened: true } });
+    desktop.receive?.({ urlAnswer: { id: 3, opened: "yes" } });
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    assert.deepEqual(requests(), []);
+    assert.deepEqual(
+      events(socket).map((event) => event.value),
+      [JSON.stringify({ id: 1, opened: false }), JSON.stringify({ id: 2, opened: false })],
+    );
+  });
+});

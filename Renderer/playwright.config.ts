@@ -4,7 +4,7 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "browser",
   // Server tests run against a Spar server, with their own configuration.
-  testIgnore: ["server.spec.ts", "server-extensions.spec.ts", "server-desktop.spec.ts", "server-files.spec.ts", "server-assets.spec.ts"],
+  testIgnore: ["server.spec.ts", "server-extensions.spec.ts", "server-desktop.spec.ts", "server-files.spec.ts", "server-assets.spec.ts", "server-openurl.spec.ts"],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
   // A failing test keeps its trace (each step's DOM snapshot, events, console and network),

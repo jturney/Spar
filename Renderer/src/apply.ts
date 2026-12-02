@@ -21,6 +21,7 @@ import { Toolbars } from "./toolbars.ts";
 import { Tooltips } from "./tooltips.ts";
 import { Drags } from "./drag.ts";
 import { FILE_CALLS, type FileOptions, PageFiles } from "./files.ts";
+import { PageURLs, type URLOptions } from "./openurl.ts";
 import { Motion } from "./motion.ts";
 import { LayoutOverlay } from "./overlay.ts";
 import { type PluginRegistry, pluginTag } from "./registry.ts";
@@ -54,6 +55,8 @@ const POPOVER_METHODS = new Set(["showPopover", "hidePopover"]);
 const ROOT_METHODS = new Set(["pushHistory", "replaceHistory"]);
 /** The file calls, which only an app's root takes too (`files.ts`). */
 const FILE_METHODS = new Set(Object.keys(FILE_CALLS));
+/** The method that opens a URL, which only an app's root takes too (`openurl.ts`). */
+const OPEN_URL_METHOD = "openURL";
 /** The method only an extension instance's root takes: it sends an event to the app. */
 const EMIT_METHOD = "emitEvent";
 const TEXT_INPUT_KINDS = new Set(["input", "textarea"]);
@@ -228,6 +231,9 @@ export class Session {
   /** The files the app opens and saves through the page, made when it first asks. */
   private files: PageFiles | undefined;
   private readonly fileOptions: FileOptions | undefined;
+  /** The URLs the app opens through the page, made when it first asks. */
+  private urls: PageURLs | undefined;
+  private readonly urlOptions: URLOptions | undefined;
 
   constructor(
     root: Element,
@@ -236,9 +242,11 @@ export class Session {
     embedding?: Embedding,
     slots?: SlotObserver,
     files?: FileOptions,
+    urls?: URLOptions,
   ) {
     this.document = root.ownerDocument;
     this.fileOptions = files;
+    this.urlOptions = urls;
     // A held report goes before any other message, so Swift never hears of an event before the
     // text or position it follows.
     this.send = (message) => {
@@ -674,6 +682,11 @@ export class Session {
           this.files.call(this.string(op.method), args);
           return;
         }
+        if (this.string(op.method) === OPEN_URL_METHOD) {
+          this.urls ??= new PageURLs(element, this.urlOptions);
+          this.urls.call(args[0] as number, args[1] as string);
+          return;
+        }
         switch (this.string(op.method)) {
           case "focus":
             element.focus();
@@ -1018,6 +1031,20 @@ class Stage {
           const types = FILE_CALLS[method] ?? [];
           if (op.args.length !== types.length || op.args.some((arg, index) => arg.type !== types[index])) {
             throw new ProtocolError("invalidValue", offset, `${method} takes ${types.join(", ")}`);
+          }
+          op.args.forEach((arg) => this.value(arg, offset));
+          return;
+        }
+        if (method === OPEN_URL_METHOD) {
+          if (op.node !== ROOT_NODE) {
+            throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}`);
+          }
+          if (this.session.isEmbedded) {
+            throw new ProtocolError("unknownMethod", offset, `${method} isn't available to an extension instance`);
+          }
+          const [id, url] = op.args;
+          if (op.args.length !== 2 || id?.type !== "int" || url?.type !== "string") {
+            throw new ProtocolError("invalidValue", offset, `${method} takes an id and a URL`);
           }
           op.args.forEach((arg) => this.value(arg, offset));
           return;

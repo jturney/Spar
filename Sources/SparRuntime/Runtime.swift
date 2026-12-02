@@ -231,6 +231,22 @@ public final class Runtime {
         return files
     }()
 
+    /// The URLs the app opens through this runtime's page, in the browser and on a server: made
+    /// on first use, when the runtime starts listening for the page's answers.
+    package private(set) lazy var urls: PageURLs = {
+        let urls = PageURLs { [weak self] method, arguments in
+            guard let self else { return }
+            graph.builder.call(.root, method: method, args: arguments)
+            requestFrame()
+        }
+        graph.listenOnRoot("sparopen") { [weak urls] event in
+            if let text = event.value {
+                urls?.receive(text)
+            }
+        }
+        return urls
+    }()
+
     private func callRoot(_ method: String, _ fragment: String, _ index: Int) {
         graph.builder.call(.root, method: method, args: [.string(fragment), .int(Int64(index))])
         requestFrame()

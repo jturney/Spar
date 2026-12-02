@@ -97,7 +97,7 @@ extension App {
         let name = Self.appName
         return { runtime in
             // Files open and save through the page: its chooser, and its downloads.
-            let content = withPageFiles(group.makeView(for: nil) ?? EmptyView(), runtime.files)
+            let content = withPageServices(group.makeView(for: nil) ?? EmptyView(), runtime)
             guard !scenes.commandSources.isEmpty else { return content }
             let page = KeyWindowValues()
             page.follow(runtime)
@@ -109,14 +109,16 @@ extension App {
     }
 }
 
-/// `content` with the actions that open and save files through a runtime's page.
+/// `content` with the actions that open and save files, and open URLs, through a runtime's page.
 @MainActor
-package func withPageFiles(_ content: any View, _ files: PageFiles) -> any View {
-    let (open, save) = files.actions
+package func withPageServices(_ content: any View, _ runtime: Runtime) -> any View {
+    let (open, save) = runtime.files.actions
+    let openURL = runtime.urls.action
     func wrap<Content: View>(_ content: Content) -> any View {
         content
             .environment(\.openFiles, open)
             .environment(\.saveFile, save)
+            .environment(\.openURL, openURL)
     }
     return wrap(content)
 }

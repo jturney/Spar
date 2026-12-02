@@ -51,7 +51,7 @@ payload     sequence of ops, applied in order
 | `0x09` | remove | node | Remove and forget a node and its subtree |
 | `0x0A` | listen | node, event (sid), handler | Forward this DOM event to Swift with this handler id |
 | `0x0B` | unlisten | node, event (sid) | Stop forwarding |
-| `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select`; on a `dialog`, `showModal` and `close`; on an element with a `popover` attribute, `showPopover` and `hidePopover`; on the root, `pushHistory` and `replaceHistory` |
+| `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select`; on a `dialog`, `showModal` and `close`; on an element with a `popover` attribute, `showPopover` and `hidePopover`; on the root, `pushHistory`, `replaceHistory`, the file calls and `openURL` |
 | `0x0D` | setInputValue | node, value (sid), seq | Set a text input's value only if `seq` is newer than the last user edit the renderer reported |
 | `0x0E` | animate | scope, duration, bounce | Animate the ops that follow, within `scope`'s subtree, with a spring; scope 0 ends animation |
 | `0x0F` | leave | node | Start an element leaving: it plays its exit and stays until Swift removes it |
@@ -91,6 +91,7 @@ Some kinds carry more fields:
 | `popstate` | `value`: the index Swift gave the history entry now shown, as a string, or empty for an entry Swift didn't make. |
 | `spar-drop` | `x`, `y`: where the drop landed, finite numbers in CSS pixels from the destination's top-left corner (v5; see "Drag and drop"). |
 | `spar-dragend` | `value`: `dropped` or `cancelled` (v5). |
+| `sparopen` | On the root only: `value` is the JSON text `{"id":<n>,"opened":<bool>}`, the page's answer to an `openURL` call (v5; see "Opening a URL"). |
 | any other | `value` when the event is a `CustomEvent` whose `detail` is a string, such as an extension slot's events and a plugin element's own; otherwise none |
 
 For an `input[type=range]` (a slider), `input` reports are coalesced, and the renderer dispatches `spar-editing` events; see "Sliders" under Renderer semantics.
@@ -197,7 +198,7 @@ For those listeners only:
 - The renderer forwards only the combinations in that list, read when the key is pressed, and calls `preventDefault` for each one it forwards, so the browser's own action for it (such as Save for Command-S) doesn't run.
 - While focus is in a text field (`input`, `textarea`, or editable content), the renderer forwards nothing the field needs: no key without Command, Control or Option, and none of the editing combinations (Command or Control with A, C, V, X, Z or Y).
 
-**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; `showModal` or `close` on a `dialog`, and only there; `showPopover` or `hidePopover` on an element that has the `popover` attribute, and only there (`wrongNodeType` otherwise, as the attribute stands once the frame's earlier ops are applied); `pushHistory` or `replaceHistory` on an app's root, node 1, and only there; or `emitEvent` on an extension instance's root, and only there.
+**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; `showModal` or `close` on a `dialog`, and only there; `showPopover` or `hidePopover` on an element that has the `popover` attribute, and only there (`wrongNodeType` otherwise, as the attribute stands once the frame's earlier ops are applied); `pushHistory`, `replaceHistory` or `openURL` on an app's root, node 1, and only there (`openURL` is described under "Opening a URL"); or `emitEvent` on an extension instance's root, and only there.
 Arguments are passed as plain JS values.
 `scrollIntoView` takes no argument or one string, `start`, `center`, `end` or `nearest` (v4), which places the element along the block axis; the inline axis is always `nearest`.
 It scrolls only the nearest ancestor that scrolls (overflow `auto` or `scroll` with content beyond its size) and never the page or any scroller further out, so a scroll inside a sheet cannot move the page behind it.
@@ -441,6 +442,22 @@ A save goes to the file the user picks with the browser's save picker where ther
 
 A server's page answers reads apart from its counted messages, and a page in a desktop app hands the calls to the desktop app; "Transports" below has both.
 
+**Opening a URL (v5).** Swift opens a URL in the user's default app for it with `openURL(id, url)`, a call on an app's root: an int and a string.
+On any other node it is `wrongNodeType`, on an extension instance's root `unknownMethod`, and other arguments `invalidValue`.
+The page answers every call with a `sparopen` event on the root, whose detail is the JSON text `{"id":<n>,"opened":<bool>}`, after the frame that carried the call has been applied.
+
+- The page parses the string as an absolute URL and refuses it, answering `opened: false`, unless its scheme is `http`, `https` or `mailto`.
+  A `file` URL is refused, since a server's app names files on the server's machine, and so is every other scheme, so an app can't start an arbitrary handler.
+- Otherwise it calls `window.open(url, "_blank", "noopener,noreferrer")`, so the new tab has no `opener` and no referrer, and answers `opened: true`.
+  A browser lets a page open a tab only while the user's click or key press is still fresh, which `navigator.userActivation.isActive` says.
+  When it is not, the page opens nothing and answers `opened: false`, so the browser's popup blocker never shows and the app can show the address as text.
+  A browser without `navigator.userActivation` can't be asked, so the page tries and answers `opened: true` unless `window.open` throws.
+- A tab opened with `noopener` gives the page nothing back, so `opened: true` means the page asked the browser while the activation was live; it can't tell a user's own popup setting from success.
+- In Wasm the click, Swift's handler and the frame that carries the call run in one task of the page, so the activation is fresh.
+  On a server the click travels to the session and the call travels back, so on a slow link or a busy session the activation may have run out; the answer is then `opened: false`.
+- A page in a desktop app doesn't open the tab itself: after the scheme check it hands the request to the app, with the bridge message `{"openURL":{"id":<n>,"url":"<url>"}}`, and the app answers `{"urlAnswer":{"id":<n>,"opened":<bool>}}` once the system has taken or refused it ("Transports" below).
+  The system opens it with no popup blocker, so no activation is needed.
+
 **Extension instance sessions.** An instance's session owns only its root, not the page:
 
 - `pushHistory` and `replaceHistory` are `unknownMethod`, and a `popstate` listener on its root never fires.
@@ -561,6 +578,13 @@ A desktop app showing a server's app talks to the session through its pages (`do
 | `{"desktop":{"closeWindow":"<id>"}}` | server → page | Close that window. |
 | `{"desktop":{"perform":"<command>"}}` | server → page | Carry out a standard command chosen in a menu bar the page draws, as on Windows: `undo`, `redo`, `cut`, `copy`, `paste`, `selectAll`, `close`, `quit` or `about`. |
 
+A page in a desktop app also passes the app the requests of the session's app, and takes its answers, through the bridge (`docs/server.md`, "Desktop apps on a server"):
+
+| Message | Direction | Meaning |
+| --- | --- | --- |
+| `{"openURL":{"id":<n>,"url":"<url>"}}` | page → desktop app | Open this `http`, `https` or `mailto` URL in the user's default app; the page has refused every other scheme already, and the app checks again. |
+| `{"urlAnswer":{"id":<n>,"opened":<bool>}}` | desktop app → page | Whether the system took it; the page tells the session with a `sparopen` event. |
+
 A menu bar is `{"version":<n>,"menus":[{"title":"<title>","items":[<item>,…]},…]}`, and each item is one of:
 
 - `{"command":"<n>.<index>","title":"<title>","shortcut":<shortcut>,"enabled":<bool>,"checked":<bool>}`, one of the app's commands, sent back by its id when chosen; `shortcut` is optional;
@@ -608,4 +632,6 @@ Frames are written as v4 and the ops and values are unchanged; a renderer that s
 A renderer that lacks it starts no drag, so `.draggable` and `.dropDestination` do nothing; a v5 renderer says it has it by speaking v5.
 It only adds to v4, so a v5 renderer reads v2 to v4 frames too, and says `"protocol":[2,5]` in its `hello`: an extension built for an earlier version still runs in a v5 app, and a v5 runtime accepts any `hello` whose range includes 5.
 Frames are written as v5 and the ops and values are unchanged; a renderer that speaks only v4 refuses them by their version byte.
+v5 also adds opening a URL (above): the `openURL` call on the root, the `sparopen` event, and the desktop bridge's `openURL` and `urlAnswer` messages.
+A renderer that lacks it ignores the call and never answers, so a call to `openURL` would wait forever; a v5 renderer says it has it by speaking v5.
 v5 stays open for further additions until it is frozen.

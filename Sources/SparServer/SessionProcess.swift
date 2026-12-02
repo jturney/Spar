@@ -87,9 +87,9 @@
                             openFiles: limits.openFiles, bytesPerSecond: limits.fileBytesPerSecond)
                         runtime.files.report = { message in report(.warning, message) }
                         mount(
-                            withPageFiles(
+                            withPageServices(
                                 windows.root(for: window, runtime: runtime) ?? EmptyView(),
-                                runtime.files),
+                                runtime),
                             in: runtime, session: session)
                     })
             }

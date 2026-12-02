@@ -64,6 +64,7 @@ Where the app's Swift runs as Wasm in the page, the page asks the user, with cal
 - A save keeps up to four chunks on their way to the page, and `write` waits once that many are, so the page sets the pace.
 
 A browser shows a file chooser or save picker only soon after the user does something, such as a click, so call `openFiles` and `saveFile` from an action the user took.
+`openURL` has the same rule for opening a new tab (`docs/desktop.md`, "Opening a URL").
 
 ## On a server
 
