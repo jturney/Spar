@@ -19,6 +19,13 @@
 
 #include "WebView2.h"
 
+// Every Windows app that links this target gets an 8 MB main-thread stack instead of the 1 MB
+// default, which a debug build of a deep screen overflows (0xC00000FD); macOS and Linux main
+// threads have 8 MB. The runtime is main-actor, so the executable's stack reserve is what bounds
+// it. The directive travels in this object's .drectve section, so no app sets a flag itself.
+// scripts/check-stack.ps1 checks the result.
+#pragma comment(linker, "/STACK:8388608")
+
 // The WebView2 version this SDK targets, as WebView2EnvironmentOptions.h (C++ only) defines it.
 // scripts/fetch-webview2.ps1 pins the SDK; update this with it.
 #define SPAR_TARGET_BROWSER_VERSION L"156.0.4314.35"

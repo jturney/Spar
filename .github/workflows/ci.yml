@@ -395,6 +395,10 @@ jobs:
         timeout-minutes: 5
         run: ./scripts/check-app.ps1 Counter
 
+      - name: The apps reserve an 8 MB main-thread stack
+        timeout-minutes: 2
+        run: ./scripts/check-stack.ps1 Workspace Atlas Counter
+
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
