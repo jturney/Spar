@@ -79,6 +79,7 @@
                 toolbarSitsBelowTheSafeArea,
             "a-drag-moves-an-item-between-lists": dragMovesAnItemBetweenLists,
         ].merging(more) { first, _ in first }.merging(tray) { first, _ in first }
+            .merging(settings) { first, _ in first }
 
         static let userDataFolder = FileManager.default.temporaryDirectory
             .appendingPathComponent("spar-win32-scenarios", isDirectory: true)
@@ -2456,6 +2457,187 @@
             await check.waitFor("the window to close") { windowApp.windows.isEmpty }
             try? await Task.sleep(for: .milliseconds(300))
             check.expect(windowJournal.entries == ["quit"], "the app did \(windowJournal.entries)")
+        }
+    }
+
+    private struct SettingsMain: View {
+        @Environment(\.openSettings) private var openSettings
+
+        var body: some View {
+            Button("Open preferences") { openSettings() }
+        }
+    }
+
+    private struct SettingsApp: Scene {
+        var body: some Scene {
+            WindowGroup("Main", id: "spar-test-settings-main") { SettingsMain() }
+            Settings { Text("settings page") }
+        }
+    }
+
+    private struct SizedSettingsApp: Scene {
+        var body: some Scene {
+            WindowGroup("Main", id: "spar-test-settings-main") { Text("main") }
+            Settings { Text("settings page") }
+                .defaultSize(width: 640, height: 300)
+        }
+    }
+
+    private struct NoSettingsApp: Scene {
+        var body: some Scene {
+            WindowGroup("Main", id: "spar-test-settings-main") { SettingsMain() }
+        }
+    }
+
+    private struct HandlersApp: Scene {
+        let journal: TrayJournal
+
+        var body: some Scene {
+            WindowGroup("Main", id: "spar-test-settings-main") { Text("main") }
+                .onQuit {
+                    self.journal.entries.append("slow start")
+                    try? await Task.sleep(for: .milliseconds(300))
+                    self.journal.entries.append("slow end")
+                }
+                .onQuit {
+                    self.journal.entries.append("fast start")
+                    try? await Task.sleep(for: .milliseconds(30))
+                    self.journal.entries.append("fast end")
+                }
+        }
+    }
+
+    extension Scenarios {
+        static let settings: [String: @MainActor (Check) async -> Void] = [
+            "the-settings-scene-opens-one-window-from-the-menu-and-the-environment":
+                settingsOpensOneWindow,
+            "the-settings-window-does-not-keep-the-app-alive": settingsDoesNotKeepTheAppAlive,
+            "the-apps-quit-handlers-run-together-and-when-the-session-ends": quitHandlersRun,
+        ]
+
+        static func settingsOpensOneWindow(_ check: Check) async {
+            let app = makeApp(SettingsApp())
+            guard let main = app.openInitialWindow() else {
+                return check.expect(false, "no window")
+            }
+            await waitToShow(main, "Open preferences", check)
+            let entry = await item(main, "Settings")
+            check.expect(entry?.hasPrefix("Ctrl+") == true, "Settings: \(entry ?? "missing")")
+            let file = await evaluate(
+                main.window.page,
+                "JSON.stringify([...document.querySelectorAll('[role=menuitem]')].map((i) => i.querySelector('.spar-text')?.textContent))"
+            )
+            let titles =
+                (file.flatMap { try? JSONDecoder().decode([String?].self, from: Data($0.utf8)) }
+                ?? [])
+                .compactMap { $0 }
+            if let settings = titles.firstIndex(of: "Settings"),
+                let exit = titles.firstIndex(of: "Exit")
+            {
+                check.expect(settings < exit, "Settings is above Exit: \(titles)")
+            } else {
+                check.expect(false, "Settings and Exit are in the menu: \(titles)")
+            }
+
+            await choose(main, "File", "Settings")
+            await check.waitFor("the settings window") { app.settingsWindow != nil }
+            guard let settings = app.settingsWindow else { return }
+            check.expect(settings.window.title == "Settings", "title \(settings.window.title)")
+            await waitToShow(settings, "settings page", check)
+            await choose(main, "File", "Settings")
+            check.expect(
+                app.windows.filter(\.isSettings).count == 1, "a second use opened another")
+            // The view's environment reaches the same window.
+            await click(main.window.page, "Open preferences")
+            try? await Task.sleep(for: .milliseconds(300))
+            check.expect(app.windows.filter(\.isSettings).count == 1, "the button opened another")
+            check.expect(app.openSettings() === settings, "openSettings opened another")
+            await closeAll(app, check)
+
+            // A default size on the scene sizes the window; 640 by 300 points.
+            let sized = makeApp(SizedSettingsApp())
+            if let window = sized.openSettings() {
+                let placement = window.window.placement
+                let expected = SavedWindowPlacement(
+                    Size(width: 640, height: 300), scale: spar_win_scale())
+                check.expect(
+                    placement.width == expected.width && placement.height == expected.height,
+                    "the size is \(placement.width) by \(placement.height)")
+                await closeAll(sized, check)
+            } else {
+                check.expect(false, "no settings window")
+            }
+
+            // An app without settings has no item, and openSettings opens nothing.
+            let plain = makeApp(NoSettingsApp())
+            guard let only = plain.openInitialWindow() else {
+                return check.expect(false, "no window")
+            }
+            await waitToShow(only, "Open preferences", check)
+            check.expect(
+                await item(only, "Settings") == nil, "an app without settings has the item")
+            OpenSettingsAction.warnedOfMissingSettings = false
+            check.expect(plain.openSettings() == nil, "openSettings opened a window")
+            check.expect(OpenSettingsAction.warnedOfMissingSettings, "no warning")
+            check.expect(plain.windows.count == 1, "windows: \(plain.windows.count)")
+            await closeAll(plain, check)
+        }
+
+        static func settingsDoesNotKeepTheAppAlive(_ check: Check) async {
+            let journal = TrayJournal()
+            let app = makeApp(SettingsApp())
+            app.terminate = { journal.entries.append("terminate") }
+            guard let main = app.openInitialWindow(), let settings = app.openSettings() else {
+                return check.expect(false, "no windows")
+            }
+            await waitToShow(main, "Open preferences", check)
+            // Closing only the settings window leaves the app running.
+            settings.close()
+            await check.waitFor("the settings window to close") { app.settingsWindow == nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            check.expect(journal.entries.isEmpty, "the app did \(journal.entries)")
+            // With the last other window closing, the app quits, and settings isn't what keeps it.
+            guard app.openSettings() != nil else { return check.expect(false, "no settings") }
+            main.close()
+            await check.waitFor("the quit") { journal.entries == ["terminate"] }
+            await closeAll(app, check)
+        }
+
+        static func quitHandlersRun(_ check: Check) async {
+            let journal = TrayJournal()
+            let app = makeApp(HandlersApp(journal: journal))
+            app.quitCoordinator.quit = { journal.entries.append("quit") }
+            guard let main = app.openInitialWindow() else {
+                return check.expect(false, "no window")
+            }
+            await waitToShow(main, "main", check)
+            main.close()
+            await check.waitFor("the quit") { journal.entries.contains("quit") }
+            check.expect(
+                journal.entries == ["slow start", "fast start", "fast end", "slow end", "quit"],
+                "the quit went \(journal.entries)")
+
+            // The session ending runs them too, before the window answers.
+            let ending = TrayJournal()
+            let second = makeApp(HandlersApp(journal: ending))
+            second.quitCoordinator.quit = { ending.entries.append("quit") }
+            guard let window = second.openInitialWindow() else {
+                return check.expect(false, "no window")
+            }
+            await waitToShow(window, "main", check)
+            let handle = window.window.handle
+            check.expect(
+                spar_win_send(handle, UInt32(SPAR_WM_QUERYENDSESSION), 0, 0) == 1,
+                "the app held the session open")
+            check.expect(ending.entries.isEmpty, "the quit started before the session ended")
+            var finished: Bool?
+            second.didHandleSessionEnd = { _, done in finished = done }
+            spar_win_post(handle, UInt32(SPAR_WM_ENDSESSION), 1, Int(bitPattern: 0x8000_0000))
+            await check.waitFor("the answer") { finished != nil }
+            check.expect(finished == true, "the quit hadn't finished when the window answered")
+            check.expect(
+                ending.entries == ["slow start", "fast start", "fast end", "slow end", "quit"],
+                "by the answer, the quit went \(ending.entries)")
         }
     }
 #endif

@@ -129,6 +129,10 @@ jobs:
         timeout-minutes: 3
         run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkMenuBarExtraTests
 
+      - name: "GTK: the settings scene and the quit handlers"
+        timeout-minutes: 3
+        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkSettingsSceneTests
+
       - name: "GTK: an extension sealed with the publisher's key"
         timeout-minutes: 3
         run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkExtensionTests
@@ -302,6 +306,11 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: swift test --skip-build --filter "aMenuBarItemPutsItsIconInTheNotificationArea|selectingTheIconShowsThePopupAndItsSizeFollowsTheContent|isInsertedRemovesTheIconAndAddsItBack|anAppWithOnlyAnItemStaysAndOneWithoutAnItemQuits|aViewsQuitRunsTheAppsQuitPath|aMenuBarImageIsFittedAndTintedForTheTaskbar|aThemeChangeGivesTheShellAnIconInTheNewColor|thePopupStaysOpenWhileAListOrDialogOfItsOwnTakesFocus|filePanelsWorkFromThePopup"
+
+      - name: "WebView2: the settings scene and the app's quit handlers"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: swift test --skip-build --filter "theSettingsSceneOpensOneWindowFromTheMenuAndTheEnvironment|theSettingsWindowDoesNotKeepTheAppAlive|theAppsQuitHandlersRunTogetherAndWhenTheSessionEnds"
 
       - name: "WebView2: open and save dialogs answer the view that asked"
         if: ${{ !cancelled() }}

@@ -74,6 +74,10 @@
         package var quitAction: QuitAction {
             QuitAction { [weak self] in self?.terminate() }
         }
+        /// What a view's ``EnvironmentValues/openSettings`` does.
+        package var openSettingsAction: OpenSettingsAction {
+            OpenSettingsAction { [weak self] in self?.openSettings() }
+        }
 
         package init(
             name: String, plugins: [any FrameworkPlugin.Type] = [],
@@ -99,7 +103,9 @@
             // The coordinator's closures reach the app through a box, set once it exists.
             let owner = Win32ApplicationOwner()
             quitCoordinator = QuitCoordinator(
-                handlers: [],
+                handlers: scenes.quitHandlers.map {
+                    QuitHandler(timeout: $0.timeout, action: $0.action)
+                },
                 leave: { done in
                     owner.application?.closeWindowsForQuit()
                     done()
@@ -107,7 +113,16 @@
                 quit: { spar_win_quit(0) })
             owner.application = self
             terminate = { [weak self] in self?.quitCoordinator.requestQuit() }
+            if scenes.ignoredSettingsCount > 0 {
+                report("an app has one Settings scene; the others are ignored")
+            }
         }
+
+        /// The open windows other than the settings window, which doesn't keep the app alive.
+        package var nonSettingsWindows: [Win32DesktopWindow] { windows.filter { !$0.isSettings } }
+
+        /// The settings window, while it's open.
+        package var settingsWindow: Win32DesktopWindow? { windows.first { $0.isSettings } }
 
         /// Whether any menu bar item is in the notification area now.
         package var hasInsertedMenuBarExtra: Bool { !menuBarItems.isEmpty }
@@ -141,7 +156,7 @@
             }
             if value != nil,
                 let existing = windows.first(where: {
-                    $0.groupID == group.groupID && $0.value == value
+                    !$0.isSettings && $0.groupID == group.groupID && $0.value == value
                 })
             {
                 existing.window.present()
@@ -152,8 +167,32 @@
                 return nil
             }
             let window = Win32DesktopWindow(
-                application: self, group: group, value: value, content: content,
-                autosaves: !windows.contains { $0.groupID == group.groupID })
+                application: self, groupID: group.groupID, title: group.groupTitle,
+                size: scenes.defaultSize(for: group.groupID), value: value, content: content,
+                autosaves: !windows.contains { !$0.isSettings && $0.groupID == group.groupID })
+            windows.append(window)
+            return window
+        }
+
+        /// The id the settings window saves its placement under.
+        package static let settingsGroupID = "settings"
+
+        /// Opens the settings window, or brings it to the front if it's open; an app with no
+        /// `Settings` scene says so, once, and opens nothing.
+        @discardableResult
+        package func openSettings() -> Win32DesktopWindow? {
+            guard let settings = scenes.settings else {
+                OpenSettingsAction.warnOfMissingSettings { StandardError.write($0 + "\n") }
+                return nil
+            }
+            if let existing = settingsWindow {
+                existing.window.present()
+                return existing
+            }
+            let window = Win32DesktopWindow(
+                application: self, groupID: Self.settingsGroupID, title: "Settings",
+                size: scenes.settingsWindowSize, value: nil, content: settings.makeSettingsView(),
+                autosaves: true, isSettings: true)
             windows.append(window)
             return window
         }
@@ -180,7 +219,7 @@
                     removed = true
                 }
             }
-            if removed && windows.isEmpty && !hasInsertedMenuBarExtra {
+            if removed && nonSettingsWindows.isEmpty && !hasInsertedMenuBarExtra {
                 terminate()
             }
         }
@@ -205,10 +244,33 @@
 
         fileprivate func didClose(_ window: Win32DesktopWindow) {
             windows.removeAll { $0 === window }
-            if windows.isEmpty && !hasInsertedMenuBarExtra {
+            // The settings window doesn't keep the app alive: with the last other window gone,
+            // the quit closes it too.
+            if nonSettingsWindows.isEmpty && !hasInsertedMenuBarExtra {
                 terminate()
             }
         }
+
+        /// The user's session is ending, and Windows may end the process as soon as the window
+        /// procedure returns: the quit runs here, pumping messages and the main queue, for at
+        /// most the handlers' timeout or the cap, whichever is shorter.
+        fileprivate func sessionEnding() {
+            let started = ContinuousClock.now
+            quitCoordinator.requestQuit()
+            let longest = min(
+                quitCoordinator.longestTimeout + .seconds(1), Win32RemoteApplication.sessionEndCap)
+            let deadline = started + longest
+            while !quitCoordinator.hasFinished, ContinuousClock.now < deadline {
+                if let code = MainLoop.pumpOnce(waitingAtMost: .milliseconds(10)) {
+                    exit(code)
+                }
+            }
+            didHandleSessionEnd?(ContinuousClock.now - started, quitCoordinator.hasFinished)
+        }
+
+        /// Hears how long the window took to answer `WM_ENDSESSION`, and whether the quit had
+        /// finished by then; for tests.
+        package var didHandleSessionEnd: (@MainActor (Duration, Bool) -> Void)?
 
         /// Carries out a standard command chosen in a window's menu bar: an editing command in
         /// that window's page, or the app's own.
@@ -244,23 +306,29 @@
         package let window: Win32AppWindow
         package let groupID: String
         package let value: AnyHashable?
+        /// Whether this is the app's settings window.
+        package let isSettings: Bool
         private let groupTitle: String
         /// What the window's menu bar reads: its focused values, history and tools.
         package let menuBarValues: KeyWindowValues
 
         fileprivate init(
-            application: Win32DesktopApplication, group: any WindowGroupProtocol,
-            value: AnyHashable?, content: any View, autosaves: Bool
+            application: Win32DesktopApplication, groupID: String, title: String, size: Size,
+            value: AnyHashable?, content: any View, autosaves: Bool, isSettings: Bool = false
         ) {
-            groupID = group.groupID
-            groupTitle = group.groupTitle
+            self.groupID = groupID
+            groupTitle = title
             self.value = value
+            self.isSettings = isSettings
             let actions = WindowEnvironment()
-            let groupID = group.groupID
             // The window's menu bar, drawn in its page: Windows' classic menu bar can't follow
             // dark mode. It reads this window's focused values, history and tools.
             let menuBarValues = KeyWindowValues()
             self.menuBarValues = menuBarValues
+            var openSettings: (@MainActor () -> Void)?
+            if application.scenes.settings != nil {
+                openSettings = { [weak application] in application?.openSettings() }
+            }
             let menuBar = CommandsMenuBar(
                 appName: application.name, commandSources: application.scenes.commandSources,
                 platform: .windows, keyWindow: menuBarValues,
@@ -268,22 +336,25 @@
                     if let window = actions.window {
                         application?.perform(command, in: window)
                     }
-                })
+                },
+                openSettings: openSettings)
             let window = Win32AppWindow(
-                title: group.groupTitle, plugins: application.plugins,
+                title: title, plugins: application.plugins,
                 extensions: application.extensions, userData: application.userData,
                 placement: autosaves ? application.placements[groupID] : nil,
-                size: application.scenes.defaultSize(for: groupID),
+                size: size,
                 appAssets: application.appAssets, openURL: application.openURL,
                 root: withMenuBar(
                     menuBar,
                     withWindowEnvironment(
                         content, actions.values, openURL: application.openURL,
-                        quit: application.quitAction)))
+                        quit: application.quitAction, openSettings: application.openSettingsAction
+                    )))
             self.window = window
             actions.bind(to: self, application: application)
             window.becomeKey(of: menuBarValues)
 
+            window.onSessionEnd = { [weak application] in application?.sessionEnding() }
             window.onCloseRequest = { [weak window, weak application] in
                 guard autosaves, let window else { return }
                 application?.placements[groupID] = window.placement
@@ -327,6 +398,8 @@
         package var onCloseRequest: (@MainActor () -> Void)?
         /// Called once the window is gone.
         package var onDestroy: (@MainActor () -> Void)?
+        /// Called when the user's session is ending.
+        package var onSessionEnd: (@MainActor () -> Void)?
         private var isClosed = false
         private let number: Int
 
@@ -476,13 +549,26 @@
             @convention(c) (
                 UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UInt32, UInt, Int,
                 UnsafeMutablePointer<Int32>?
-            ) -> Int = { context, _, message, wparam, _, _ in
+            ) -> Int = { context, _, message, wparam, _, handled in
                 // Every message also goes on to Windows' default handling: the shim starts each
-                // one unhandled, and nothing here replaces what Windows does.
+                // one unhandled, and nothing here replaces what Windows does, except the two
+                // about the session ending, which the app answers.
                 let number = Int(bitPattern: context)
                 return MainActor.assumeIsolated {
                     guard let window = windows[number] else { return 0 }
                     switch message {
+                    case UInt32(SPAR_WM_QUERYENDSESSION):
+                        // The app never holds the session open; it quits on WM_ENDSESSION.
+                        handled?.pointee = 1
+                        return 1
+                    case UInt32(SPAR_WM_ENDSESSION):
+                        // wParam is TRUE when the session is ending, and FALSE when another app
+                        // kept it open.
+                        handled?.pointee = 1
+                        if wparam != 0 {
+                            window.onSessionEnd?()
+                        }
+                        return 0
                     case UInt32(SPAR_WM_SIZE):
                         window.page.fit()
                     case UInt32(SPAR_WM_SETFOCUS):
@@ -546,7 +632,7 @@
     private func withWindowEnvironment(
         _ content: any View,
         _ actions: (OpenWindowAction, DismissWindowAction, OpenPanelAction, SavePanelAction),
-        openURL: OpenURLService, quit: QuitAction
+        openURL: OpenURLService, quit: QuitAction, openSettings: OpenSettingsAction
     ) -> any View {
         // The panels choose files, which are read and written on this machine.
         let files = LocalFiles.actions(openPanel: actions.2, savePanel: actions.3)
@@ -560,6 +646,7 @@
                 .environment(\.saveFile, files.1)
                 .environment(\.openURL, openURL.action)
                 .environment(\.quit, quit)
+                .environment(\.openSettings, openSettings)
         }
         return wrap(content)
     }

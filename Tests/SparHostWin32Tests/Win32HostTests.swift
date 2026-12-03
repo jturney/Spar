@@ -182,6 +182,18 @@
             try await run("a-views-quit-runs-the-apps-quit-path")
         }
 
+        @Test func theSettingsSceneOpensOneWindowFromTheMenuAndTheEnvironment() async throws {
+            try await run("the-settings-scene-opens-one-window-from-the-menu-and-the-environment")
+        }
+
+        @Test func theSettingsWindowDoesNotKeepTheAppAlive() async throws {
+            try await run("the-settings-window-does-not-keep-the-app-alive")
+        }
+
+        @Test func theAppsQuitHandlersRunTogetherAndWhenTheSessionEnds() async throws {
+            try await run("the-apps-quit-handlers-run-together-and-when-the-session-ends")
+        }
+
         @Test func openAndSaveDialogsAnswerTheViewThatAsked() async throws {
             try await run("dialogs-answer-the-view-that-asked")
         }

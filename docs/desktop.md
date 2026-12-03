@@ -25,6 +25,31 @@ var body: some Scene {
 - In the browser, the page shows the first group without a value type, and opening a window reports a warning.
 - A desktop app showing a server's app opens windows, and draws its menus, as these hosts do (`docs/server.md`, "Menus and windows").
 
+## Settings
+
+`Settings { PreferencesView() }` is a scene for the app's settings window.
+
+```swift
+var body: some Scene {
+    WindowGroup("Library") { LibraryView(model: model) }
+    Settings { PreferencesView(model: model) }
+}
+```
+
+- It is a single local window titled "Settings", with its content an ordinary view in this process, so it reads the app's models like any other window.
+- It opens at 520 by 420 points, or at the size a `.defaultSize(width:height:)` on the scene gives it, and saves its frame as `Spar settings` on macOS (the same key in the window placements file on Linux and Windows).
+- `@Environment(\.openSettings)` opens it, and the menu item does too.
+  Opening it again brings the window already open to the front, so there are never two.
+- The menu item is a command built from the scene, not a standard command: on macOS "Settings…" with Command-comma after About in the app menu; on Linux "Preferences" with Ctrl-comma in File above Quit; on Windows "Settings" with Ctrl-comma in File above Exit.
+- An app with no `Settings` scene has no such item, and `openSettings()` says so once on standard error and does nothing.
+  A second `Settings` scene is ignored, with a warning.
+- The settings window never keeps the app alive.
+  When the last window other than settings closes, the app quits and the settings window closes with it.
+  macOS answers `applicationShouldTerminateAfterLastWindowClosed` from the windows other than settings, and closes the settings window when the last of the others goes; GTK and Windows count the same set.
+  An app with a `MenuBarExtra` in the menu bar keeps running, as it does without settings, and keeps the settings window while it runs.
+- The browser, WebAssembly and a server's sessions ignore the scene, with a warning once in the browser, as they ignore `MenuBarExtra`.
+- There is no `scenePhase`.
+
 ## Menu bar items
 
 `MenuBarExtra("Timer", image: "timer.png") { TimerView().frame(width: 280) }` is a scene that puts an icon in the system's menu bar and shows a page of the app's when the user clicks it.
@@ -149,6 +174,7 @@ When several views in a window publish the same key, the most recently mounted o
 
 The standard menus are always there: the app menu (About, Hide, Hide Others, Show All, Quit), File (Close, with the `.newItem` and `.saveItem` groups), Edit (Undo, Redo, Cut, Copy, Paste, Select All), Window (Minimize, Zoom, Bring All to Front), and Help when it has commands.
 The Edit commands work in text fields, and the Swift binding follows each one.
+A `Settings` scene adds its own item to these (see "Settings"): after About in the app menu on macOS, and above Quit or Exit in File on Linux and Windows.
 
 ### Menus in the browser
 
@@ -261,8 +287,22 @@ Nothing runs when the app crashes or is killed.
 Windows ends a process as soon as every app has returned from `WM_ENDSESSION`, so the quit can't be started and left to finish later.
 Microsoft documents 5 seconds for each of `WM_QUERYENDSESSION` and `WM_ENDSESSION`, after which Windows shows the user the apps holding the session open, and ends an app without a visible window ("Shutdown Changes for Windows Vista" and the two messages' pages, checked on 2026-12-02); the 2-second cap stays well inside that.
 
-Apps of the ordinary hosts run no code at quit yet.
-On macOS and Windows they reach the same sequence, with no handlers: the Quit command, the last window closing and `@Environment(\.quit)` all go through the app's `QuitCoordinator` (see "Menu bar items").
+### Quit handlers: `onQuit`
+
+`.onQuit(timeout:perform:)` on any scene gives an ordinary app code to run when it quits:
+
+```swift
+WindowGroup("Library") { LibraryView() }
+    .onQuit { await server.stop() }
+```
+
+- The handlers of every scene go to the app's `QuitCoordinator`, the same one the Quit command, the last window closing and `@Environment(\.quit)` use, so they run on every path in the table above, after the pages have left.
+- They run together on the main actor, each against its own `timeout` (3 seconds by default); one still running then is cancelled and abandoned.
+- A handler cannot cancel the quit.
+- A handler that blocks the main actor can't be preempted, so the coordinator's watchdog ends the process a second after the longest timeout and says so on standard error; blocking work belongs off the main actor.
+- On Windows, a session ending gives the handlers at most 2 seconds, as above.
+- The browser, WebAssembly and a server's sessions ignore `onQuit`.
+- On macOS, an ordinary app also quits on SIGTERM and SIGINT through the coordinator, like a remote app: a signal source takes them, and a second one while the quit runs ends the app at once.
 
 ## Saved settings
 
@@ -443,6 +483,8 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 
 - a remote app's quit: `applicationShouldTerminate` answers `.terminateLater`, the handler runs once, then the reply; SIGTERM, sent to the test process with the app's signal sources installed, quits the same way.
 
+- a `Settings` scene: `openSettings()` and the menu item open one window and never two, it opens at 520 by 420 points or its scene's size and saves its frame as `Spar settings`, the menu has "Settings…" with Command-comma after About and none without the scene, the settings window doesn't keep the app alive (the last other window closing closes it, and a menu bar item still keeps both), and `onQuit` handlers run together on Quit and SIGTERM with a stuck one cancelled at its timeout (`SettingsSceneTests`).
+
 `QuitCoordinatorTests` in SparNative checks the sequence every host shares, with no toolkit: pages first, handlers together and once, a handler past its deadline cancelled while the quit goes on, the watchdog firing while a handler blocks the main actor, and a second signal ending the process.
 
 Removing the renderer's `seq` rule fails the typing test every time, and removing the rule that drops `setInputValue` while a slider report is held fails the slider test, so this is where the rules are guarded against real latency.
@@ -455,7 +497,8 @@ Removing the renderer's `seq` rule fails the typing test every time, and removin
 - the menus follow Linux's conventions, enabled states and checkmarks follow the model, actions run the commands, and shortcuts become accelerators;
 - groups open windows, a value finds its window, views open and close windows through their environment, a window opens at its group's default size, a group's first window reopens at its size, and the title and the Go menu follow the stack;
 - the open and save dialogs answer the view that asked, driven through GTK's chooser: choosing a file, cancelling, and saving under a new name;
-- the Edit menu's Select All, Cut, Paste, Undo and Redo act on a text field, with the binding following.
+- the Edit menu's Select All, Cut, Paste, Undo and Redo act on a text field, with the binding following;
+- a `Settings` scene: one window however it is opened, "Preferences" in File above Quit with Ctrl-comma, no item without the scene, the window not keeping the app alive, and `onQuit` handlers running together before the quit ends, a stuck one cancelled (`GtkSettingsSceneTests`).
 
 `scripts/linux-screenshots.sh` captures the examples' windows in light and dark, and CI uploads them for review.
 
@@ -467,6 +510,7 @@ Each runs in a CI step of its own with a time limit:
 - the Counter app, started as its own process, becomes ready on the message loop;
 - a remote app runs its quit handler when its last window closes, and when the scenario sends its window `WM_QUERYENDSESSION` and posts it `WM_ENDSESSION`, which the message loop delivers as Windows does, before the window procedure returns and within the 2-second cap, which a slower handler meets;
 - groups open windows, a value finds its window, views open and close windows through their environment, a group's first window reopens where it was, and the title and the Go menu follow the stack;
+- a `Settings` scene opens one window from the menu's "Settings" and from a view's `openSettings`, opens at its size, has no item without the scene, doesn't keep the app alive, and the app's `onQuit` handlers run together on the last window closing and on `WM_ENDSESSION`;
 - the page's menu bar follows Windows' conventions and the model, with Alt and F10, choosing an item runs its command, and a command's shortcut works, while the page keeps Ctrl+C;
 - the Edit menu's Select All, Cut, Paste, Undo and Redo, chosen from the page's bar, act on the text field the user was in, with the binding following;
 - a menu bar item adds its icon (from the PNG, or the default one without it) and adds it again on `TaskbarCreated`; the icon from a 2 to 1 PNG is centered with transparent bands, white on a dark taskbar and black on a light one with the alpha kept, and a theme change makes it again and modifies the shell's icon; selecting it shows the popup with the page, whose client size follows the content's width and height; `isInserted` removes the icon and adds it back; an app with only an item stays alive, an app whose last item leaves with no window quits, and an app without an item quits when its last window closes; and `@Environment(\.quit)` runs the app's quit path from the popup and from a window;
