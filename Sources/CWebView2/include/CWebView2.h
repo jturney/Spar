@@ -211,6 +211,10 @@ uint32_t spar_tray_created_message(void);
 /// isn't running; `spar_wv2_error` says why.
 int spar_tray_add(void *window, uint32_t id, const char *tip, void *icon);
 
+/// Changes the icon and tooltip of an icon already in the notification area. Returns 1, or 0 when
+/// the shell refused.
+int spar_tray_modify(void *window, uint32_t id, const char *tip, void *icon);
+
 /// Takes the icon out of the notification area.
 void spar_tray_remove(void *window, uint32_t id);
 
@@ -226,9 +230,18 @@ int spar_cursor_in_rect(int left, int top, int right, int bottom);
 /// How many pixels square a notification area icon is at the system's scale.
 int spar_icon_size(void);
 
-/// Makes an icon from PNG data, scaled to `size` pixels square, with its alpha. Returns NULL
+/// Makes a template icon from PNG data: the picture is scaled to fit `size` pixels square, keeping
+/// its proportions and centered on a transparent canvas, and each pixel keeps its alpha and takes
+/// one color, black when `light` is nonzero (a light taskbar) and white otherwise. Returns NULL
 /// when it can't, and `spar_wv2_error` says why. Free with `spar_icon_destroy`.
-void *spar_icon_from_png(const void *bytes, size_t length, int size);
+void *spar_icon_from_png(const void *bytes, size_t length, int size, int light);
+
+/// Whether the taskbar is light, from `SystemUsesLightTheme`; a missing value means dark.
+int spar_taskbar_is_light(void);
+
+/// Copies a `size` by `size` icon's color bitmap into `bgra` (`size * size * 4` bytes, top-down,
+/// premultiplied). Returns 1, or 0 when it can't.
+int spar_icon_read(void *icon, int size, unsigned char *bgra);
 
 /// The system's default application icon, which the caller doesn't free.
 void *spar_icon_default(void);

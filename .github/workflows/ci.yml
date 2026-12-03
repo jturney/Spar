@@ -280,7 +280,7 @@ jobs:
       - name: "WebView2: menu bar items: the icon, the popup, isInserted, the app's lifetime and quit"
         if: ${{ !cancelled() }}
         timeout-minutes: 8
-        run: swift test --skip-build --filter "aMenuBarItemPutsItsIconInTheNotificationArea|selectingTheIconShowsThePopupAndItsSizeFollowsTheContent|isInsertedRemovesTheIconAndAddsItBack|anAppWithOnlyAnItemStaysAndOneWithoutAnItemQuits|aViewsQuitRunsTheAppsQuitPath"
+        run: swift test --skip-build --filter "aMenuBarItemPutsItsIconInTheNotificationArea|selectingTheIconShowsThePopupAndItsSizeFollowsTheContent|isInsertedRemovesTheIconAndAddsItBack|anAppWithOnlyAnItemStaysAndOneWithoutAnItemQuits|aViewsQuitRunsTheAppsQuitPath|aMenuBarImageIsFittedAndTintedForTheTaskbar|aThemeChangeGivesTheShellAnIconInTheNewColor"
 
       - name: "WebView2: open and save dialogs answer the view that asked"
         if: ${{ !cancelled() }}

@@ -31,10 +31,49 @@
         /// Whether it's the system's default icon, which isn't freed, because the image couldn't
         /// be used.
         package let isDefault: Bool
+        /// Whether it was tinted for a light taskbar (black) and not a dark one (white).
+        package let isLight: Bool
+        /// The PNG it was made from, so it can be made again when the taskbar's theme changes.
+        private let png: Data?
+        /// The side of its square, in pixels.
+        package let size: Int
 
-        private init(handle: UnsafeMutableRawPointer?, isDefault: Bool) {
+        private init(
+            handle: UnsafeMutableRawPointer?, isDefault: Bool, isLight: Bool = false,
+            png: Data? = nil, size: Int = 0
+        ) {
             self.handle = handle
             self.isDefault = isDefault
+            self.isLight = isLight
+            self.png = png
+            self.size = size
+        }
+
+        /// The same picture tinted for the other kind of taskbar: `nil` when the icon is the
+        /// default one or Windows can't make it.
+        package func tinted(light: Bool) -> TrayIcon? {
+            guard let png, !isDefault else { return nil }
+            return Self.make(png, size: size, light: light)
+        }
+
+        private static func make(_ data: Data, size: Int, light: Bool) -> TrayIcon? {
+            let handle = data.withUnsafeBytes {
+                spar_icon_from_png($0.baseAddress, $0.count, Int32(size), light ? 1 : 0)
+            }
+            guard let handle else { return nil }
+            return TrayIcon(
+                handle: handle, isDefault: false, isLight: light, png: data, size: size)
+        }
+
+        /// The icon's pixels as blue, green, red and alpha bytes, premultiplied, row by row from
+        /// the top; empty when Windows can't read them.
+        package func pixels() -> [UInt8] {
+            guard !isDefault, size > 0 else { return [] }
+            var bytes = [UInt8](repeating: 0, count: size * size * 4)
+            let read = bytes.withUnsafeMutableBufferPointer {
+                spar_icon_read(handle, Int32(size), $0.baseAddress)
+            }
+            return read != 0 ? bytes : []
         }
 
         deinit {
@@ -50,9 +89,12 @@
 
         /// The icon for the PNG `name` names in the app's `Assets`: the `@2x` file where the
         /// display's scale is 150% or more, and otherwise the 1x file, scaled to the size the
-        /// notification area uses. `nil` when there's no such file or Windows can't read it.
+        /// notification area uses, fitted in the square and tinted white for a dark taskbar and
+        /// black for a light one (`light`), as a template image is. `nil` when there's no such
+        /// file or Windows can't read it.
         @MainActor
-        package static func load(_ name: String, from assets: AppAssets?) -> TrayIcon? {
+        package static func load(_ name: String, from assets: AppAssets?, light: Bool) -> TrayIcon?
+        {
             guard name.lowercased().hasSuffix(".png"), let assets else { return nil }
             var files: [URL] = []
             if spar_win_scale() >= 1.5, let sharper = assets.highResolutionFile(for: name) {
@@ -64,11 +106,8 @@
             let size = Int32(spar_icon_size())
             for file in files {
                 guard let data = try? Data(contentsOf: file), !data.isEmpty else { continue }
-                let handle = data.withUnsafeBytes {
-                    spar_icon_from_png($0.baseAddress, $0.count, size)
-                }
-                if let handle {
-                    return TrayIcon(handle: handle, isDefault: false)
+                if let icon = make(data, size: Int(size), light: light) {
+                    return icon
                 }
             }
             return nil
@@ -85,6 +124,12 @@
         func remove(window: UnsafeMutableRawPointer, id: UInt32)
         /// Where the icon is, if the shell says.
         func rect(of window: UnsafeMutableRawPointer, id: UInt32) -> TrayRect?
+        /// Changes the icon and tooltip of an icon already added, and returns whether the shell
+        /// took it.
+        func modify(window: UnsafeMutableRawPointer, id: UInt32, tip: String, icon: TrayIcon)
+            -> Bool
+        /// Whether the taskbar is light, which decides the color of a template icon.
+        var usesLightTaskbar: Bool { get }
     }
 
     /// The shell's notification area.
@@ -101,6 +146,14 @@
         package func remove(window: UnsafeMutableRawPointer, id: UInt32) {
             spar_tray_remove(window, id)
         }
+
+        package func modify(
+            window: UnsafeMutableRawPointer, id: UInt32, tip: String, icon: TrayIcon
+        ) -> Bool {
+            spar_tray_modify(window, id, tip, icon.handle) != 0
+        }
+
+        package var usesLightTaskbar: Bool { spar_taskbar_is_light() != 0 }
 
         package func rect(of window: UnsafeMutableRawPointer, id: UInt32) -> TrayRect? {
             var left: Int32 = 0
@@ -129,6 +182,10 @@
         package private(set) var tip = ""
         /// The icon last added.
         package private(set) var icon: TrayIcon?
+        /// How many times the icon was changed in place.
+        package private(set) var modifies = 0
+        /// Whether the taskbar is light, as a test sets it.
+        package var usesLightTaskbar = false
         /// Where the shell says the icon is.
         package var anchor = TrayRect(left: 1000, top: 740, right: 1016, bottom: 756)
 
@@ -147,6 +204,15 @@
             self.tip = tip
             self.icon = icon
             return true
+        }
+
+        package func modify(
+            window: UnsafeMutableRawPointer, id: UInt32, tip: String, icon: TrayIcon
+        ) -> Bool {
+            modifies += 1
+            self.tip = tip
+            self.icon = icon
+            return isAdded
         }
 
         package func remove(window: UnsafeMutableRawPointer, id: UInt32) {
@@ -317,7 +383,7 @@
         package let popup: Win32Popup
         /// The hidden window that owns the icon and hears its messages.
         package let trayHandle: UnsafeMutableRawPointer
-        package let icon: TrayIcon
+        package private(set) var icon: TrayIcon
         /// The size the page reported for its content, once it has.
         package private(set) var measuredSize: Size?
         /// Whether the popup is open.
@@ -370,7 +436,8 @@
             }
             trayHandle = tray
             self.popup = popup
-            let loaded = TrayIcon.load(extra.extraImage, from: application.appAssets)
+            let loaded = TrayIcon.load(
+                extra.extraImage, from: application.appAssets, light: shell.usesLightTaskbar)
             if loaded == nil {
                 StandardError.write(
                     "[Spar] warning: the menu bar image \(extra.extraImage) isn't in the app's Assets or can't be read; showing the default icon, with \(extra.extraTitle) as its tooltip\n"
@@ -392,6 +459,21 @@
                 StandardError.write(
                     "[Spar] warning: the shell wouldn't take the menu bar icon for \(title); it is added again when the taskbar is created\n"
                 )
+            }
+        }
+
+        /// The system's colors changed: a template icon is made again in the color the taskbar
+        /// now needs, and the shell is given it.
+        private func themeChanged() {
+            let light = shell.usesLightTaskbar
+            guard light != icon.isLight, let fresh = icon.tinted(light: light) else { return }
+            icon = fresh
+            if isIconAdded {
+                isIconAdded = shell.modify(
+                    window: trayHandle, id: Self.trayID, tip: title, icon: fresh)
+            }
+            if !isIconAdded {
+                addIcon()
             }
         }
 
@@ -476,6 +558,12 @@
                 default:
                     break
                 }
+            } else if message == UInt32(SPAR_WM_SETTINGCHANGE) {
+                // The system's colors changed when lparam names "ImmersiveColorSet".
+                guard lparam != 0, let name = UnsafePointer<UInt16>(bitPattern: lparam),
+                    String(decodingCString: name, as: UTF16.self) == "ImmersiveColorSet"
+                else { return }
+                themeChanged()
             } else if message == spar_tray_created_message() {
                 // Explorer started again, and every icon is gone.
                 addIcon()

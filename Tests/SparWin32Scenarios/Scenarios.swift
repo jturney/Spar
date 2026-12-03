@@ -1799,6 +1799,12 @@
         }
     }
 
+    private struct PlainTray: Scene {
+        var body: some Scene {
+            MenuBarExtra("Tray", image: "tray.png") { Text("tray page") }
+        }
+    }
+
     /// What the app did that a scenario watches, in order.
     @MainActor
     private final class TrayJournal {
@@ -1812,7 +1818,13 @@
             "isinserted-removes-the-icon-and-adds-it-back": trayIsInserted,
             "an-app-with-only-an-item-stays-and-one-without-an-item-quits": trayLifetime,
             "a-views-quit-runs-the-apps-quit-path": trayQuit,
+            "a-menu-bar-image-is-fitted-and-tinted-for-the-taskbar": trayImageIsFittedAndTinted,
+            "a-theme-change-gives-the-shell-an-icon-in-the-new-color": trayFollowsTheTheme,
         ]
+
+        /// A 16 by 8 PNG: the left half opaque red, the right half green at half alpha.
+        private static let wideTrayPNG =
+            "iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAYAAADwdn+XAAAAGElEQVR4nGP4z8DwHx8GwgYCeNSAoW8AALhE30GDlvGWAAAAAElFTkSuQmCC"
 
         /// A 8 by 8 PNG, drawn in red, as an item's image.
         private static let trayPNG =
@@ -1821,7 +1833,8 @@
         /// An app with the scene, an `Assets` folder with `tray.png`, and a notification area that
         /// shows nothing; quitting records `quit` instead of ending the message loop.
         private static func trayApp(
-            _ scene: any Scene, _ journal: TrayJournal, _ check: Check
+            _ scene: any Scene, _ journal: TrayJournal, _ check: Check, png: String = trayPNG,
+            light: Bool = false
         ) -> (Win32DesktopApplication, RecordingTrayShell)? {
             let folder = FileManager.default.temporaryDirectory
                 .appendingPathComponent("spar-tray-\(UUID().uuidString)")
@@ -1829,7 +1842,7 @@
             guard
                 (try? FileManager.default.createDirectory(
                     at: folder, withIntermediateDirectories: true)) != nil,
-                (try? Data(base64Encoded: trayPNG)?.write(
+                (try? Data(base64Encoded: png)?.write(
                     to: folder.appendingPathComponent("tray.png"))) != nil,
                 let assets = AppAssets(folder: folder)
             else {
@@ -1840,9 +1853,136 @@
                 name: "Test", placements: WindowPlacements(file: nil), userData: userDataFolder,
                 appAssets: assets, scene: scene)
             let shell = RecordingTrayShell()
+            shell.usesLightTaskbar = light
             app.trayShell = shell
             app.quitCoordinator.quit = { journal.entries.append("quit") }
             return (app, shell)
+        }
+
+        /// What the shell hears when the system's colors change.
+        private static func settingChanged(_ item: Win32MenuBarExtraItem, _ area: String) {
+            area.withCString(encodedAs: UTF16.self) {
+                _ = spar_win_send(
+                    item.trayHandle, UInt32(SPAR_WM_SETTINGCHANGE), 0, Int(bitPattern: $0))
+            }
+        }
+
+        /// One pixel of an icon: blue, green, red and alpha.
+        private static func pixel(_ pixels: [UInt8], _ size: Int, _ x: Int, _ y: Int)
+            -> [Int]
+        {
+            let start = (y * size + x) * 4
+            return pixels[start..<start + 4].map { Int($0) }
+        }
+
+        static func trayImageIsFittedAndTinted(_ check: Check) async {
+            for light in [false, true] {
+                let name = light ? "light" : "dark"
+                let journal = TrayJournal()
+                guard
+                    let (app, shell) = trayApp(
+                        PlainTray(), journal, check, png: wideTrayPNG, light: light)
+                else { return }
+                app.syncMenuBarExtras()
+                guard let icon = shell.icon, !icon.isDefault else {
+                    check.expect(false, "the \(name) taskbar got no icon from the PNG")
+                    app.removeMenuBarItems()
+                    return
+                }
+                let size = icon.size
+                let pixels = icon.pixels()
+                guard size >= 8, pixels.count == size * size * 4 else {
+                    check.expect(false, "couldn't read the \(name) icon's \(size) pixels")
+                    app.removeMenuBarItems()
+                    return
+                }
+                // The 2 to 1 picture is as wide as the square and half as tall, in the middle.
+                let band = (size - size / 2) / 2
+                let middle = size / 2
+                for x in [0, size / 2, size - 1] {
+                    check.expect(
+                        pixel(pixels, size, x, 0)[3] == 0
+                            && pixel(pixels, size, x, band - 1)[3] == 0,
+                        "the \(name) icon's top band isn't transparent at column \(x)")
+                    check.expect(
+                        pixel(pixels, size, x, size - 1)[3] == 0
+                            && pixel(pixels, size, x, size - band)[3] == 0,
+                        "the \(name) icon's bottom band isn't transparent at column \(x)")
+                }
+                check.expect(
+                    pixel(pixels, size, 1, middle)[3] > 240
+                        && pixel(pixels, size, size / 4, band)[3] > 240
+                        && pixel(pixels, size, size / 4, size - band - 1)[3] > 240,
+                    "the \(name) icon's picture doesn't fill the middle rows")
+
+                // Alpha stays, and the color is white on a dark taskbar and black on a light one.
+                let opaque = pixel(pixels, size, size / 4, middle)
+                let faint = pixel(pixels, size, size * 3 / 4, middle)
+                check.expect(opaque[3] > 240, "the opaque half has alpha \(opaque[3])")
+                check.expect(
+                    abs(faint[3] - 128) <= 3, "the translucent half has alpha \(faint[3])")
+                // The pixels are premultiplied, so white is alpha in every channel.
+                let wanted = light ? [0, 0, 0] : [opaque[3], opaque[3], opaque[3]]
+                check.expect(
+                    Array(opaque[0..<3]) == wanted,
+                    "the opaque half is \(opaque) on a \(name) taskbar")
+                let wantedFaint = light ? [0, 0, 0] : [faint[3], faint[3], faint[3]]
+                check.expect(
+                    Array(faint[0..<3]) == wantedFaint,
+                    "the translucent half is \(faint) on a \(name) taskbar")
+                check.expect(icon.isLight == light, "the icon doesn't know it's \(name)")
+                app.removeMenuBarItems()
+            }
+        }
+
+        static func trayFollowsTheTheme(_ check: Check) async {
+            let journal = TrayJournal()
+            guard
+                let (app, shell) = trayApp(
+                    PlainTray(), journal, check, png: wideTrayPNG, light: false)
+            else { return }
+            app.syncMenuBarExtras()
+            guard let item = app.menuBarItems[0], let first = shell.icon else {
+                return check.expect(false, "no item or icon")
+            }
+            let center = first.size / 2
+            let white = pixel(first.pixels(), first.size, first.size / 4, center)
+            check.expect(white[0] == white[3] && white[3] > 240, "the first icon is \(white)")
+
+            // A change to another setting leaves the icon be, and so does a change that keeps
+            // the taskbar's color.
+            shell.usesLightTaskbar = true
+            settingChanged(item, "intl")
+            check.expect(shell.modifies == 0, "an unrelated setting changed the icon")
+            shell.usesLightTaskbar = false
+            settingChanged(item, "ImmersiveColorSet")
+            check.expect(shell.modifies == 0, "a change to the same color changed the icon")
+
+            // The taskbar turned light: the icon is made again in black and the shell modifies it.
+            shell.usesLightTaskbar = true
+            settingChanged(item, "ImmersiveColorSet")
+            check.expect(shell.modifies == 1 && shell.adds == 1, "modified \(shell.modifies) times")
+            check.expect(item.icon !== first, "the item kept its icon")
+            check.expect(
+                shell.icon === item.icon && item.icon.isLight, "the shell has another icon")
+            let black = pixel(item.icon.pixels(), first.size, first.size / 4, center)
+            check.expect(
+                black[0..<3].allSatisfy { $0 == 0 } && black[3] > 240, "the icon is \(black)")
+
+            // And dark again.
+            shell.usesLightTaskbar = false
+            settingChanged(item, "ImmersiveColorSet")
+            check.expect(shell.modifies == 2 && !item.icon.isLight, "not dark again")
+            let again = pixel(item.icon.pixels(), first.size, first.size / 4, center)
+            check.expect(again[0] == again[3] && again[3] > 240, "the icon is \(again) again")
+
+            // A shell that has lost the icon is given it again, in the new color.
+            shell.loseIcons()
+            shell.usesLightTaskbar = true
+            settingChanged(item, "ImmersiveColorSet")
+            check.expect(shell.adds == 2 && shell.isAdded, "added \(shell.adds) times")
+            check.expect(shell.icon === item.icon && item.icon.isLight, "the new icon isn't light")
+            app.removeMenuBarItems()
         }
 
         /// Selects the item's icon as the shell tells its window, with the mouse.

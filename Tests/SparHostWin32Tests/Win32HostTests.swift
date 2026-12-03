@@ -150,6 +150,14 @@
             try await run("selecting-the-icon-shows-the-popup-and-its-size-follows-the-content")
         }
 
+        @Test func aMenuBarImageIsFittedAndTintedForTheTaskbar() async throws {
+            try await run("a-menu-bar-image-is-fitted-and-tinted-for-the-taskbar")
+        }
+
+        @Test func aThemeChangeGivesTheShellAnIconInTheNewColor() async throws {
+            try await run("a-theme-change-gives-the-shell-an-icon-in-the-new-color")
+        }
+
         @Test func isInsertedRemovesTheIconAndAddsItBack() async throws {
             try await run("isinserted-removes-the-icon-and-adds-it-back")
         }

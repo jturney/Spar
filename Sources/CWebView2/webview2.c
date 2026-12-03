@@ -1663,7 +1663,7 @@ static void icon_failed(const char *what, HRESULT result) {
     set_error(format, (long)result);
 }
 
-void *spar_icon_from_png(const void *bytes, size_t length, int size) {
+void *spar_icon_from_png(const void *bytes, size_t length, int size, int light) {
     if (!bytes || length == 0 || length > 0x7FFFFFFF || size <= 0 || size > 512) {
         set_error("the menu bar image is empty or its size isn't usable (%ld)", (long)size);
         return NULL;
@@ -1688,6 +1688,8 @@ void *spar_icon_from_png(const void *bytes, size_t length, int size) {
     IWICBitmapSource *source = NULL;
     UINT width = 0;
     UINT height = 0;
+    UINT fit_width = 0;
+    UINT fit_height = 0;
     BITMAPINFO info = {0};
     void *pixels = NULL;
     HDC screen = NULL;
@@ -1743,11 +1745,24 @@ void *spar_icon_from_png(const void *bytes, size_t length, int size) {
         icon_failed("has no size", FAILED(result) ? result : E_FAIL);
         goto done;
     }
-    if (width != (UINT)size || height != (UINT)size) {
+    // Fit the picture in the square: the longer side becomes `size`, the shorter keeps the
+    // picture's proportions, and it's centered on a transparent canvas.
+    {
+        UINT longer = width > height ? width : height;
+        fit_width = (UINT)(((unsigned long long)width * (UINT)size + longer / 2) / longer);
+        fit_height = (UINT)(((unsigned long long)height * (UINT)size + longer / 2) / longer);
+        if (fit_width == 0) {
+            fit_width = 1;
+        }
+        if (fit_height == 0) {
+            fit_height = 1;
+        }
+    }
+    if (width != fit_width || height != fit_height) {
         result = factory->lpVtbl->CreateBitmapScaler(factory, &scaler);
         if (SUCCEEDED(result)) {
             result = scaler->lpVtbl->Initialize(
-                scaler, source, (UINT)size, (UINT)size, WICBitmapInterpolationModeFant);
+                scaler, source, fit_width, fit_height, WICBitmapInterpolationModeFant);
         }
         if (FAILED(result)) {
             icon_failed("couldn't be resized", result);
@@ -1772,10 +1787,29 @@ void *spar_icon_from_png(const void *bytes, size_t length, int size) {
         goto done;
     }
     stride = (UINT)size * 4;
-    result = source->lpVtbl->CopyPixels(source, NULL, stride, stride * (UINT)size, (BYTE *)pixels);
+    // The section starts out zero, which is transparent, so the bands around the picture stay so.
+    {
+        UINT left = ((UINT)size - fit_width) / 2;
+        UINT top = ((UINT)size - fit_height) / 2;
+        BYTE *origin = (BYTE *)pixels + (size_t)top * stride + (size_t)left * 4;
+        result = source->lpVtbl->CopyPixels(
+            source, NULL, stride, stride * (fit_height - 1) + fit_width * 4, origin);
+    }
     if (FAILED(result)) {
         icon_failed("couldn't be drawn", result);
         goto done;
+    }
+    // A template image: each pixel keeps its alpha and takes one color, white for a dark
+    // taskbar and black for a light one. The pixels are premultiplied, so white is alpha in
+    // every channel and black is zero.
+    {
+        BYTE *bytes_out = (BYTE *)pixels;
+        for (size_t offset = 0; offset < (size_t)stride * (size_t)size; offset += 4) {
+            BYTE shade = light ? 0 : bytes_out[offset + 3];
+            bytes_out[offset] = shade;
+            bytes_out[offset + 1] = shade;
+            bytes_out[offset + 2] = shade;
+        }
     }
     // The mask is all zero: the color bitmap's alpha decides what shows.
     mask_stride = (((size_t)size + 15) / 16) * 2;
@@ -1813,6 +1847,59 @@ done:
     RELEASE(stream);
     RELEASE(factory);
     return icon;
+}
+
+int spar_taskbar_is_light(void) {
+    DWORD light = 0;
+    DWORD size = sizeof light;
+    LSTATUS status = RegGetValueW(
+        HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"SystemUsesLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
+    // No value means a dark taskbar.
+    return status == ERROR_SUCCESS && light != 0;
+}
+
+int spar_icon_read(void *icon, int size, unsigned char *bgra) {
+    ICONINFO description = {0};
+    if (!icon || size <= 0 || !bgra || !GetIconInfo(icon, &description)) {
+        return 0;
+    }
+    BITMAPINFO info = {0};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = size;
+    info.bmiHeader.biHeight = -size;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    HDC screen = GetDC(NULL);
+    int rows = description.hbmColor
+        ? GetDIBits(screen, description.hbmColor, 0, (UINT)size, bgra, &info, DIB_RGB_COLORS)
+        : 0;
+    ReleaseDC(NULL, screen);
+    if (description.hbmColor) {
+        DeleteObject(description.hbmColor);
+    }
+    if (description.hbmMask) {
+        DeleteObject(description.hbmMask);
+    }
+    return rows == size;
+}
+
+int spar_tray_modify(void *window, uint32_t id, const char *tip, void *icon) {
+    NOTIFYICONDATAW data = {0};
+    data.cbSize = sizeof data;
+    data.hWnd = window;
+    data.uID = id;
+    data.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    data.hIcon = icon;
+    WCHAR *text = wide(tip);
+    wcsncpy(data.szTip, text, (sizeof data.szTip / sizeof data.szTip[0]) - 1);
+    free(text);
+    if (!Shell_NotifyIconW(NIM_MODIFY, &data)) {
+        set_error("the shell wouldn't change the menu bar icon (error %ld)", (long)GetLastError());
+        return 0;
+    }
+    return 1;
 }
 
 void *spar_icon_default(void) { return LoadIconW(NULL, MAKEINTRESOURCEW(32512)); }

@@ -69,8 +69,11 @@ On Windows:
   Selecting the icon again closes it, and so does the popup ceasing to be the active window (`WM_ACTIVATE`).
   A click on the icon that closes the popup by deactivating it isn't taken as a second click that opens it again.
 - `image` is a PNG in the app's `Assets` folder, decoded with the Windows Imaging Component (a system API, so no dependency) and made into an icon with `CreateIconIndirect`, with its alpha.
-  The `@2x` file is used when the display's scale is 150% or more, and the picture is scaled to the size the notification area uses (`SM_CXSMICON` at the system's DPI), so draw it square.
-  Windows has no template images, so the icon is drawn as the PNG is: pick colors that show on both light and dark taskbars.
+  The `@2x` file is used when the display's scale is 150% or more, and the picture is scaled to fit the size the notification area uses (`SM_CXSMICON` at the system's DPI).
+  A picture that isn't square keeps its proportions, with its longer side at that size, and is centered on a transparent square, not stretched.
+  Windows has no template images, so the host makes the icon one, as macOS does: each pixel keeps its alpha and its color becomes white on a dark taskbar and black on a light one.
+  The taskbar follows `SystemUsesLightTheme` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, and a missing value means dark.
+  When the icon's window hears `WM_SETTINGCHANGE` with `ImmersiveColorSet` and the taskbar's color has changed, the icon is made again and given to the shell with `NIM_MODIFY`.
   A name that isn't there, or a file Windows can't read, is reported on standard error, and the item shows the default application icon, with its title as the tooltip.
 - The popup is as wide as the content makes itself, with `.frame(width:)`, and as tall as the content, up to the work area's height, from the same `resize` reports as on macOS.
   The page can't measure itself while the popup is hidden, so the first time it opens it may show for a moment at its starting size, 320 by 200 points, before it takes the content's.
@@ -439,7 +442,7 @@ Each runs in a CI step of its own with a time limit:
 - groups open windows, a value finds its window, views open and close windows through their environment, a group's first window reopens where it was, and the title and the Go menu follow the stack;
 - the page's menu bar follows Windows' conventions and the model, with Alt and F10, choosing an item runs its command, and a command's shortcut works, while the page keeps Ctrl+C;
 - the Edit menu's Select All, Cut, Paste, Undo and Redo, chosen from the page's bar, act on the text field the user was in, with the binding following;
-- a menu bar item adds its icon (from the PNG, or the default one without it) and adds it again on `TaskbarCreated`; selecting it shows the popup with the page, whose client size follows the content's width and height; `isInserted` removes the icon and adds it back; an app with only an item stays alive, an app whose last item leaves with no window quits, and an app without an item quits when its last window closes; and `@Environment(\.quit)` runs the app's quit path from the popup and from a window;
+- a menu bar item adds its icon (from the PNG, or the default one without it) and adds it again on `TaskbarCreated`; the icon from a 2 to 1 PNG is centered with transparent bands, white on a dark taskbar and black on a light one with the alpha kept, and a theme change makes it again and modifies the shell's icon; selecting it shows the popup with the page, whose client size follows the content's width and height; `isInserted` removes the icon and adds it back; an app with only an item stays alive, an app whose last item leaves with no window quits, and an app without an item quits when its last window closes; and `@Environment(\.quit)` runs the app's quit path from the popup and from a window;
 - the open and save dialogs answer the view that asked: a helper thread operates the real dialogs through UI Automation, as assistive technology does, typing a path and pressing Open or Save, or pressing Cancel.
 
 `scripts/windows-screenshots.ps1` captures the examples' windows in light and dark, and CI uploads them for review.

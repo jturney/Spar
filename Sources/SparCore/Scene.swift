@@ -119,6 +119,8 @@ public struct WindowGroup<Content: View>: Scene {
 /// of the same name with `@2x` before its extension is there too (`timer@2x.png`), it's the
 /// sharper version for high-resolution screens. The system draws it as a template image, a
 /// single color that follows the menu bar's appearance, so draw it in black with transparency.
+/// On Windows the image keeps its alpha and is tinted white on a dark taskbar and black on a
+/// light one, and one that isn't square is scaled to fit and centered, not stretched.
 ///
 /// An app with only a `MenuBarExtra` and no ``WindowGroup`` has no windows and no Dock icon;
 /// it keeps running until a view calls ``EnvironmentValues/quit``. An app with windows quits when
