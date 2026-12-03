@@ -1275,6 +1275,15 @@ void spar_wv2_focus(void *raw) {
     }
 }
 
+uint32_t spar_wv2_browser_process(void *raw) {
+    Page *page = raw;
+    UINT32 process = 0;
+    if (page->view && SUCCEEDED(page->view->lpVtbl->get_BrowserProcessId(page->view, &process))) {
+        return process;
+    }
+    return 0;
+}
+
 void spar_wv2_close(void *raw) {
     Page *page = raw;
     if (page->closed) {
@@ -1974,6 +1983,38 @@ void spar_popup_place(
 }
 
 void spar_popup_hide(void *window) { ShowWindow(window, SW_HIDE); }
+
+int spar_popup_owns(void *raw_popup, void *raw_window, uint32_t process) {
+    HWND popup = raw_popup;
+    HWND window = raw_window;
+    if (!window) {
+        return 0;
+    }
+    // Walk the owner chain: a list, a menu or a dialog the popup opened is owned by it.
+    for (HWND each = window; each; each = GetWindow(each, GW_OWNER)) {
+        if (each == popup) {
+            return 1;
+        }
+    }
+    if (process != 0) {
+        DWORD owner = 0;
+        GetWindowThreadProcessId(window, &owner);
+        if (owner == process) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void *spar_foreground_window(void) { return GetForegroundWindow(); }
+
+uint32_t spar_process_id(void) { return GetCurrentProcessId(); }
+
+void *spar_test_owned_window(void *owner) {
+    return CreateWindowExW(
+        WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 10, 10, owner, NULL,
+        GetModuleHandleW(NULL), NULL);
+}
 
 // MARK: The About box
 

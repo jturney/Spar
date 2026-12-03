@@ -68,6 +68,10 @@ On Windows:
   The popup is placed beside the icon, using `Shell_NotifyIconGetRect`: above it when the icon is in the lower half of its monitor's work area, below it otherwise, and always inside the work area.
   Selecting the icon again closes it, and so does the popup ceasing to be the active window (`WM_ACTIVATE`).
   A click on the icon that closes the popup by deactivating it isn't taken as a second click that opens it again.
+  Activating a window the popup owns doesn't close it, and neither does activating a window of the popup's WebView2 browser process (`ICoreWebView2::get_BrowserProcessId`), such as the list a `<select>` opens.
+  When Windows says the newly active window belongs to another thread or process (`lParam` of `WM_ACTIVATE` is null), the popup looks at the foreground window once the activation has settled, and closes only if it isn't the popup's own or its browser process's.
+  Activating anything else, such as another app, the desktop or the taskbar, closes it.
+- `openPanel` and `savePanel` work in the popup: the system's file dialog is owned by the popup, which stays shown while the dialog is up and takes the focus back when it closes.
 - `image` is a PNG in the app's `Assets` folder, decoded with the Windows Imaging Component (a system API, so no dependency) and made into an icon with `CreateIconIndirect`, with its alpha.
   The `@2x` file is used when the display's scale is 150% or more, and the picture is scaled to fit the size the notification area uses (`SM_CXSMICON` at the system's DPI).
   A picture that isn't square keeps its proportions, with its longer side at that size, and is centered on a transparent square, not stretched.
@@ -78,7 +82,7 @@ On Windows:
 - The popup is as wide as the content makes itself, with `.frame(width:)`, and as tall as the content, up to the work area's height, from the same `resize` reports as on macOS.
   The page can't measure itself while the popup is hidden, so the first time it opens it may show for a moment at its starting size, 320 by 200 points, before it takes the content's.
 - `isInserted` is followed: `false` removes the icon and ends the popup's page, and `true` adds a new one.
-- Views in the popup can use `openWindow`, `dismissWindow` (which hides the popup), `openURL` and `quit`.
+- Views in the popup can use `openWindow`, `dismissWindow` (which hides the popup), `openURL`, `quit`, and the file panels (`openPanel`, `savePanel`, `openFiles`, `saveFile`).
 - Windows 11 may put a new icon in the overflow area until the user pins it to the taskbar.
   Nothing in the app can change that.
 - An app with no window group has no window to open at launch, and keeps running until a view calls `quit`.

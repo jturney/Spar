@@ -69,6 +69,11 @@
             if let page { spar_wv2_focus(page) }
         }
 
+        /// The id of the page's WebView2 browser process; 0 until the web view is ready.
+        package var browserProcess: UInt32 {
+            page.map { spar_wv2_browser_process($0) } ?? 0
+        }
+
         /// Stops serving the page and closes its web view, as its window closes.
         package func close() {
             Self.pages[number] = nil

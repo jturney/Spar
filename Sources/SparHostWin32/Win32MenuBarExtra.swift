@@ -233,6 +233,18 @@
         package let handle: UnsafeMutableRawPointer
         /// Called when the popup stops being the active window, or is asked to close.
         package var onDeactivate: (@MainActor () -> Void)?
+        /// How long after the popup was deactivated to a window of another process or thread the
+        /// foreground window is looked at, once the activation has settled.
+        package static var settleDelay: Duration = .milliseconds(100)
+        /// The window the user is working in now; tests stand in for it.
+        package var foregroundWindow: () -> UnsafeMutableRawPointer? = {
+            spar_foreground_window()
+        }
+        /// The id of the process of the popup's web view, whose lists and menus are windows of
+        /// their own; tests stand in for it.
+        package var browserProcess: () -> UInt32 = { 0 }
+        /// How many file dialogs the popup has open.
+        package private(set) var dialogDepth = 0
         private let number: Int
         private var isClosed = false
 
@@ -263,6 +275,7 @@
                     focusedValues: FocusedValueStore(), plugins: plugins, extensions: extensions,
                     appAssets: appAssets, openURL: openURL, makeRoot: { root }),
                 window: handle, userData: userData)
+            browserProcess = { [page] in page.browserProcess }
             Self.popups[number] = self
             page.load()
         }
@@ -311,6 +324,59 @@
             spar_popup_hide(handle)
         }
 
+        /// Whether `window` is the popup, one it owns, or one of its web view's process: a list
+        /// the page opened, or a dialog. Activating it isn't the user going elsewhere.
+        package func owns(_ window: UnsafeMutableRawPointer?) -> Bool {
+            spar_popup_owns(handle, window, browserProcess()) != 0
+        }
+
+        /// Runs `body`, a file dialog over the popup, with the popup staying shown, and gives the
+        /// popup the focus again when it's done.
+        package func withDialog<T>(_ body: () -> T) -> T {
+            dialogDepth += 1
+            defer {
+                dialogDepth -= 1
+                if dialogDepth == 0, isVisible, !isClosed { activate() }
+            }
+            return body()
+        }
+
+        /// Asks for files to open, in the system's dialog over the popup; none when the user
+        /// cancels.
+        package func openPanel(types: [String], allowsMultiple: Bool) -> [String] {
+            withDialog {
+                Win32FileDialogs.show(
+                    over: handle, save: false, multiple: allowsMultiple, types: types, name: "")
+            }
+        }
+
+        /// Asks where to save, in the system's dialog over the popup; `nil` when the user
+        /// cancels.
+        package func savePanel(name: String, types: [String]) -> String? {
+            withDialog {
+                Win32FileDialogs.show(
+                    over: handle, save: true, multiple: false, types: types, name: name)
+            }.first
+        }
+
+        /// The popup stopped being the active window, and `next` is the window that became
+        /// active. It stays open when that is a window of its own or its web view's, such as a
+        /// list or a dialog, or while a file dialog is up, and closes when the user went
+        /// elsewhere. When `next` is `nil` the window belongs to another thread or process, so
+        /// once the activation has settled the foreground window says where the user went.
+        fileprivate func deactivated(to next: UnsafeMutableRawPointer?) {
+            guard dialogDepth == 0, !isClosed else { return }
+            if let next {
+                if !owns(next) { onDeactivate?() }
+                return
+            }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: Self.settleDelay)
+                guard let self, !isClosed, dialogDepth == 0, isVisible else { return }
+                if !owns(foregroundWindow()) { onDeactivate?() }
+            }
+        }
+
         /// Closes the window at once and stops serving its page.
         package func close() {
             guard !isClosed else { return }
@@ -328,7 +394,7 @@
             @convention(c) (
                 UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UInt32, UInt, Int,
                 UnsafeMutablePointer<Int32>?
-            ) -> Int = { context, _, message, wparam, _, handled in
+            ) -> Int = { context, _, message, wparam, lparam, handled in
                 let number = Int(bitPattern: context)
                 let answer = MainActor.assumeIsolated { () -> Int? in
                     guard let popup = popups[number] else { return nil }
@@ -339,8 +405,10 @@
                         popup.page.focus()
                     case UInt32(SPAR_WM_ACTIVATE):
                         // The low word is WA_INACTIVE (0) when the window stops being active.
+                        // lparam is the window being activated, `nil` when it belongs to another
+                        // thread or process.
                         if wparam & 0xFFFF == 0 {
-                            popup.onDeactivate?()
+                            popup.deactivated(to: UnsafeMutableRawPointer(bitPattern: lparam))
                         }
                     case UInt32(SPAR_WM_CLOSE):
                         // A close from the keyboard hides the popup; the item owns its life.
@@ -430,6 +498,13 @@
                     root: withExtraEnvironment(
                         content, application: application, openURL: openURL, quit: quit,
                         close: { owner.item?.close() },
+                        openPanel: { types, multiple in
+                            owner.item?.popup.openPanel(types: types, allowsMultiple: multiple)
+                                ?? []
+                        },
+                        savePanel: { name, types in
+                            owner.item?.popup.savePanel(name: name, types: types)
+                        },
                         resized: { owner.item?.pageResized(to: $0) }))
             else {
                 spar_win_destroy(tray)
@@ -598,8 +673,13 @@
     private func withExtraEnvironment(
         _ content: any View, application: Win32DesktopApplication, openURL: OpenURLService,
         quit: QuitAction, close: @escaping @MainActor () -> Void,
+        openPanel: @escaping @MainActor ([String], Bool) -> [String],
+        savePanel: @escaping @MainActor (String, [String]) -> String?,
         resized: @escaping @MainActor (Size) -> Void
     ) -> any View {
+        let openPanelAction = OpenPanelAction { types, multiple in openPanel(types, multiple) }
+        let savePanelAction = SavePanelAction { name, types in savePanel(name, types) }
+        let files = LocalFiles.actions(openPanel: openPanelAction, savePanel: savePanelAction)
         func wrap<Content: View>(_ content: Content) -> any View {
             content
                 .environment(
@@ -609,6 +689,10 @@
                     }
                 )
                 .environment(\.dismissWindow, DismissWindowAction { close() })
+                .environment(\.openPanel, openPanelAction)
+                .environment(\.savePanel, savePanelAction)
+                .environment(\.openFiles, files.0)
+                .environment(\.saveFile, files.1)
                 .environment(\.openURL, openURL.action)
                 .environment(\.quit, quit)
                 // The layer is exactly the content's box, so the width and the height it

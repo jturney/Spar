@@ -56,6 +56,10 @@ typedef struct spar_wv2_callbacks {
 /// page's folder is the process's.
 void *spar_wv2_page_new(void *window, const char *user_data, const spar_wv2_callbacks *callbacks);
 
+/// The id of the page's WebView2 browser process, which owns the lists its `<select>` elements
+/// open; 0 until the page is ready.
+uint32_t spar_wv2_browser_process(void *page);
+
 /// Loads `url` in the page, now or once it's ready. Returns WebView2's HRESULT for starting the
 /// navigation, 0 when it's only deferred.
 int32_t spar_wv2_navigate(void *page, const char *url);
@@ -268,6 +272,20 @@ void spar_popup_place(
 
 /// Hides the popup.
 void spar_popup_hide(void *window);
+
+/// Whether `window` is the popup, is owned by it (a list, menu or dialog it opened), or, when
+/// `process` isn't 0, belongs to the process `process`, such as the WebView2 browser process.
+/// Activating such a window doesn't take the user away from the popup.
+int spar_popup_owns(void *popup, void *window, uint32_t process);
+
+/// The window the user is working in now, or NULL.
+void *spar_foreground_window(void);
+
+/// This process's id.
+uint32_t spar_process_id(void);
+
+/// For tests: a window owned by `owner`, as a list or dialog the owner opened is.
+void *spar_test_owned_window(void *owner);
 
 // MARK: The About box
 

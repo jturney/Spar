@@ -158,6 +158,14 @@
             try await run("a-theme-change-gives-the-shell-an-icon-in-the-new-color")
         }
 
+        @Test func thePopupStaysOpenWhileAListOrDialogOfItsOwnTakesFocus() async throws {
+            try await run("the-popup-stays-open-while-a-list-or-dialog-of-its-own-takes-focus")
+        }
+
+        @Test func filePanelsWorkFromThePopup() async throws {
+            try await run("file-panels-work-from-the-popup")
+        }
+
         @Test func isInsertedRemovesTheIconAndAddsItBack() async throws {
             try await run("isinserted-removes-the-icon-and-adds-it-back")
         }

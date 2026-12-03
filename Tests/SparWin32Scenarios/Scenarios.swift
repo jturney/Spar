@@ -1815,6 +1815,38 @@
         }
     }
 
+    private struct PanelTrayPage: View {
+        @Environment(\.openPanel) private var openPanel
+        @Environment(\.savePanel) private var savePanel
+        @State private var chosen = "nothing"
+
+        var body: some View {
+            VStack {
+                Text("chosen: \(chosen)")
+                Button("Open") {
+                    Task {
+                        let paths = await openPanel(types: ["json"])
+                        chosen = paths.isEmpty ? "none" : paths.joined(separator: ";")
+                    }
+                }
+                Button("Save") {
+                    Task {
+                        chosen =
+                            await savePanel(suggestedName: "Budget.json", types: ["json"])
+                            ?? "cancelled"
+                    }
+                }
+            }
+            .frame(width: 240)
+        }
+    }
+
+    private struct PanelTray: Scene {
+        var body: some Scene {
+            MenuBarExtra("Tray", image: "tray.png") { PanelTrayPage() }
+        }
+    }
+
     private struct PlainTray: Scene {
         var body: some Scene {
             MenuBarExtra("Tray", image: "tray.png") { Text("tray page") }
@@ -1836,6 +1868,9 @@
             "a-views-quit-runs-the-apps-quit-path": trayQuit,
             "a-menu-bar-image-is-fitted-and-tinted-for-the-taskbar": trayImageIsFittedAndTinted,
             "a-theme-change-gives-the-shell-an-icon-in-the-new-color": trayFollowsTheTheme,
+            "the-popup-stays-open-while-a-list-or-dialog-of-its-own-takes-focus":
+                trayPopupKeepsOpenForItsOwnWindows,
+            "file-panels-work-from-the-popup": trayFilePanels,
         ]
 
         /// A 16 by 8 PNG: the left half opaque red, the right half green at half alpha.
@@ -2113,6 +2148,120 @@
             _ = spar_win_send(
                 item.trayHandle, UInt32(SPAR_WM_TRAY), 0, Int(SPAR_NIN_KEYSELECT) | (1 << 16))
             check.expect(item.isOpen, "a keyboard selection didn't open the popup")
+            app.removeMenuBarItems()
+        }
+
+        static func trayPopupKeepsOpenForItsOwnWindows(_ check: Check) async {
+            // A real list of a web view's `<select>` can't be opened from a script, so the
+            // activation messages it causes are sent: the popup is deactivated to a window it
+            // owns, to a window of its web view's process, and to nothing the popup knows.
+            let journal = TrayJournal()
+            guard let (app, _) = trayApp(TrayOnly(model: TrayModel()), journal, check) else {
+                return
+            }
+            app.syncMenuBarExtras()
+            guard let item = app.menuBarItems[0] else {
+                return check.expect(false, "no item")
+            }
+            let popup = item.popup
+            let deactivate = { (next: UnsafeMutableRawPointer?) in
+                _ = spar_win_send(
+                    popup.handle, UInt32(SPAR_WM_ACTIVATE), 0, Int(bitPattern: next))
+            }
+            let reopen = {
+                if !item.isOpen { select(item) }
+                check.expect(item.isOpen && popup.isVisible, "the popup didn't open")
+            }
+            Win32Popup.settleDelay = .milliseconds(50)
+
+            // A window the popup owns, as a list or a dialog it opened is.
+            reopen()
+            guard let owned = spar_test_owned_window(popup.handle) else {
+                return check.expect(false, "no owned window")
+            }
+            deactivate(owned)
+            check.expect(item.isOpen && popup.isVisible, "an owned window closed the popup")
+
+            // A window of the web view's process: the test's own process stands in for it.
+            let other = item.trayHandle
+            popup.browserProcess = { spar_process_id() }
+            deactivate(other)
+            check.expect(item.isOpen && popup.isVisible, "a browser window closed the popup")
+
+            // A window that is neither: the user went elsewhere.
+            popup.browserProcess = { 0 }
+            deactivate(other)
+            check.expect(!item.isOpen && !popup.isVisible, "another window left it open")
+
+            // Activation that belongs to another process, looked at once it has settled.
+            reopen()
+            popup.foregroundWindow = { owned }
+            deactivate(nil)
+            try? await Task.sleep(for: .milliseconds(400))
+            check.expect(item.isOpen && popup.isVisible, "a settled owned window closed it")
+            popup.foregroundWindow = { other }
+            popup.browserProcess = { spar_process_id() }
+            deactivate(nil)
+            try? await Task.sleep(for: .milliseconds(400))
+            check.expect(item.isOpen && popup.isVisible, "a settled browser window closed it")
+            popup.browserProcess = { 0 }
+            deactivate(nil)
+            await check.waitFor("the popup to close for another process") { !item.isOpen }
+            check.expect(!popup.isVisible, "the popup is still shown")
+
+            // A file dialog the popup opened keeps it open, whoever is activated.
+            reopen()
+            popup.withDialog {
+                deactivate(other)
+                deactivate(nil)
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+            check.expect(item.isOpen && popup.isVisible, "a dialog closed the popup")
+            check.expect(popup.dialogDepth == 0, "the dialog is still counted")
+
+            spar_win_destroy(owned)
+            app.removeMenuBarItems()
+        }
+
+        static func trayFilePanels(_ check: Check) async {
+            let folderName = "spar-popup-dialogs-\(UUID().uuidString)"
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent(folderName, isDirectory: true)
+            let typed = { (url: URL) in url.path.replacingOccurrences(of: "/", with: "\\") }
+            let names = { (file: String) in "\\\(folderName)\\\(file)" }
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let budget = folder.appendingPathComponent("budget.json")
+            try? Data("{}".utf8).write(to: budget)
+
+            let journal = TrayJournal()
+            guard let (app, _) = trayApp(PanelTray(), journal, check) else { return }
+            app.syncMenuBarExtras()
+            guard let item = app.menuBarItems[0] else {
+                return check.expect(false, "no item")
+            }
+            select(item)
+            await waitToShow(item, "chosen: nothing", check)
+
+            // Open from the popup: the user types the file's path and presses Open.
+            spar_test_answer_file_dialog(typed(budget))
+            await click(item.popup.page, "Open")
+            await waitToShow(item, names("budget.json"), check)
+            check.expect(item.isOpen && item.popup.isVisible, "the dialog closed the popup")
+            check.expect(item.popup.dialogDepth == 0, "the dialog is still counted")
+
+            // Cancelling answers with nothing, and the popup stays.
+            spar_test_answer_file_dialog(nil)
+            await click(item.popup.page, "Open")
+            await waitToShow(item, "chosen: none", check)
+            check.expect(item.isOpen && item.popup.isVisible, "cancelling closed the popup")
+
+            // Save from the popup.
+            let march = folder.appendingPathComponent("March.json")
+            spar_test_answer_file_dialog(typed(march))
+            await click(item.popup.page, "Save")
+            await waitToShow(item, names("March.json"), check)
+            check.expect(item.isOpen && item.popup.isVisible, "saving closed the popup")
             app.removeMenuBarItems()
         }
 
