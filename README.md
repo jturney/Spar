@@ -97,7 +97,7 @@ To run an app's Swift on a server as well, put its `App` in a library that depen
 - Views read design tokens only, so a theme changes every component.
 - The wire format between the runtime and the renderer is versioned and specified in `docs/protocol.md`.
 
-The `docs/` folder covers each part: layout, rendering, theming, the desktop hosts, server mode, plugins, motion, extensions, packaging and developer tools.
+The `docs/` folder covers each part: layout, rendering, theming, the desktop hosts, saved settings, server mode, plugins, motion, extensions, packaging and developer tools.
 
 ## Status
 

@@ -195,6 +195,31 @@ The default is no debounce, so a desktop or Wasm app that filters locally answer
 
 The server closes a connection with the WebSocket's closing handshake: it sends the reason and a close frame, and reads on until the page answers or two seconds pass, so the page gets the reason even while it's still sending.
 
+## Settings
+
+An app's `@AppStorage` values (`docs/storage.md`) are kept per signed-in user, when the server is given a folder:
+
+```swift
+SparServer.run(
+    WorkspaceApp.self,
+    configuration: .init(authenticate: ..., settingsDirectory: URL(fileURLWithPath: "/var/lib/workspace/settings")))
+```
+
+Each user has a JSON file of their own in it, so they have the same settings on every device and in every session.
+`settingsDirectory` is `nil` by default, and then settings are kept in memory and last as long as the session.
+
+- The file is named from `ServerUser.id`, which the app's sign-in supplies, so it is treated as untrusted.
+  Only `a` to `z`, digits, `-` and `_` are kept as they are, and every other byte becomes `%` and two upper case hex digits: `user-` and the escaped id, then `.json`.
+  No id can contain a separator or a dot, name another folder, or collide with another id, even on a file system that ignores case.
+  An id whose name would pass 200 bytes has no file, and its settings last for the session, with a warning on standard error.
+- Anonymous users, which is everyone when there is no authentication hook, always have settings in memory for the session, whatever the folder.
+  There is nothing to tell them apart by, so they must not share a file.
+- A user with several sessions at once shares one file: each write reads the file again and changes only its own key, so the sessions do not undo each other, and a value written by another session shows up in the next session that opens.
+- The folder holds personal data: keep it with the server's other user data, and back it up with it.
+  A relative folder is taken from the directory the server starts in.
+
+Settings need no message from the page, and the page never sees them, so they are the same in a browser and in a desktop app showing the server.
+
 ## Extensions
 
 A server runs extensions (`docs/extensions.md`) as helper processes, as the desktop hosts do, so an extension's code never reaches the browser.
@@ -433,6 +458,7 @@ Each also checks the session's menus and windows: the macOS and Linux tests agai
 `browser/server-extensions.spec.ts` opens Atlas on `AtlasServer`, whose Stamps card comes from a helper on the server, and stamps it, before and after a dropped connection.
 `browser/server-assets.spec.ts` checks, in Chromium and WebKit, that an `Image("fixture-mark.png")` loads from `/assets/` at its header's size, and (Chromium) that a remote image is blocked by the policy.
 `PageAssetsTests` covers the table, and `server-test/security.test.ts` asks the fixture server for the images and for paths that climb out of `/assets/`, with the path exactly as written.
+`SessionSettingsTests` and `server-test/security.test.ts` check the settings files: two users who don't see each other's values, values that outlast a session and the server, anonymous users who keep nothing, ids that try to name a file outside the folder.
 `server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, joining a window the session never opened or another user's, messages that aren't the renderer's, binary and oversized messages, floods, read answers nobody asked for and floods of them, too many sessions, idle and oversized sessions, signing out, and reauthentication; the client's address, with `X-Forwarded-For` and `Forwarded` sent from the loopback client to fixture servers that trust it or don't (`--trusted-proxy`, `--forwarded-header`, `--require-address`), including spoofed chains, garbage and huge headers, several header lines, and a reconnect from another address (`ClientAddressTests` and `SessionAddressTests` cover the parser, the resolver and the session's side); and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
 It also checks a desktop app's secret: no cookie, an empty one, one a character short, long or wrong, and the secret under another name are all refused, on a new connection and a reconnect, with or without a hook, and nothing presented reaches the server's log; and a server with `exitWithParent` exits when its standard input closes, ending its sessions, after running `onParentExit` for at most 5 seconds, even when the app closed all three of the server's pipes before it was serving; `onParentExit` without `exitWithParent` is refused at startup.
 `AdmissionTests` covers the comparison.

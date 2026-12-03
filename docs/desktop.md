@@ -133,6 +133,19 @@ Microsoft documents 5 seconds for each of `WM_QUERYENDSESSION` and `WM_ENDSESSIO
 
 Apps of the ordinary hosts run no code at quit yet.
 
+## Saved settings
+
+`@AppStorage` values (`docs/storage.md`) are kept per host:
+
+- macOS: `UserDefaults.standard`, with names prefixed `spar.`, in the bundle's domain when the app is bundled and the process name's otherwise.
+- Linux: `settings.json` in the app's directory under `$XDG_CONFIG_HOME` (by default `~/.config`).
+  In a Flatpak, `XDG_CONFIG_HOME` is inside the app's own sandbox, so the file is the Flatpak's own.
+- Windows: `settings.json` in the app's directory under `%APPDATA%`.
+  Settings roam with the user, where the window placements below stay in `%LOCALAPPDATA%`, since a window's geometry belongs to one machine.
+
+The files are written atomically.
+A missing or unreadable file starts empty.
+
 ## Development variables
 
 These environment variables help scripts and debugging on every desktop host; an app never needs them.
