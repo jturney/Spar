@@ -34,7 +34,7 @@
 
         static func run<Application: App>(
             _ app: Application.Type, session: String, extensions configured: ServerExtensions?,
-            limits: SparServer.Limits
+            limits: SparServer.Limits, settingsDirectory: URL?
         ) -> Never {
             // A write to a supervisor that has gone must fail, not kill the session.
             signal(SIGPIPE, SIG_IGN)
@@ -54,6 +54,8 @@
             }
             let session = start.session
             ServerSession.current = session
+            SettingsBackend.current = SessionSettings.backend(
+                for: session.user, in: settingsDirectory)
             ServerSession.connection.address = start.remoteAddress
             // The pictures the app names are served by the supervisor; the session reads their
             // sizes from the same folder, so a page lays out before they load.

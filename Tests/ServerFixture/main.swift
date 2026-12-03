@@ -7,6 +7,7 @@
 //       [--reauthenticate <s>] [--signed-out <file>]
 //       [--allowed-origin <origin>] [--extensions <folder>] [--open]
 //       [--trusted-proxy <address or range>]... [--forwarded-header <name>]
+//       [--settings-directory <folder>]
 //       [--require-address <address>] [--desktop-secret <secret>] [--exit-with-parent]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
@@ -18,6 +19,9 @@
 // For a desktop app showing it (Renderer/browser/server-desktop.spec.ts), it has a Fixture menu
 // whose commands change a model every window shares and follow the frontmost window, and a group
 // of note windows that the main window opens by number and each note closes itself.
+//
+// It remembers a word with `AppStorage`, which `--settings-directory` keeps in a file per user
+// (Renderer/server-test/security.test.ts).
 //
 // Its files (Renderer/browser/server-files.spec.ts) open and save through the page: a file opened
 // is read 4 bytes at a time, so even a short one takes many reads.
@@ -152,6 +156,23 @@ struct FixtureLinks: View {
     }
 }
 
+extension AppStorageKey where Value == String {
+    static let fixtureWord = AppStorageKey("fixture.word", default: "nothing")
+}
+
+/// A word the session remembers between sessions of the same signed-in user.
+struct FixtureWord: View {
+    @AppStorage(.fixtureWord) private var word
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Button("Remember apple") { word = "apple" }
+            Button("Remember pear") { word = "pear" }
+            Text("Remembered \(word)")
+        }
+    }
+}
+
 struct FixtureView: View {
     @Environment(\.serverSession) private var session
     @Environment(\.openWindow) private var openWindow
@@ -173,6 +194,7 @@ struct FixtureView: View {
             Button("Open note 2") { openWindow(value: 2) }
             FixtureFiles()
             FixtureLinks()
+            FixtureWord()
         }
         .focusedSceneValue(\.fixtureWindow, "Main")
     }
@@ -274,4 +296,7 @@ SparServer.run(
         extensions: extensions,
         desktopSecret: value("--desktop-secret"),
         exitWithParent: arguments.contains("--exit-with-parent"),
-        onParentExit: parentExitHook))
+        onParentExit: parentExitHook,
+        settingsDirectory: value("--settings-directory").map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        }))

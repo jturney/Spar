@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { request as httpRequest } from "node:http";
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1058,6 +1058,121 @@ describe("a server's trusted proxies are checked when it starts", () => {
         (error: Error) => error.message.includes("trustedProxies entry") && error.message.includes("(1)"),
         entry,
       );
+    }
+  });
+});
+
+describe("settings a session keeps with AppStorage", () => {
+  /** A fresh settings folder for a server, inside a folder of the test's own. */
+  function settingsFolder(): { root: string; folder: string } {
+    const root = mkdtempSync(join(tmpdir(), "spar-settings-"));
+    return { root, folder: join(root, "settings") };
+  }
+
+  test("a signed-in user has their own settings, which outlast their session and no one else sees", async () => {
+    const { root, folder } = settingsFolder();
+    try {
+      const { port } = await startServer(["--settings-directory", folder]);
+      const ada = await signIn(port, "ada");
+      await ada.shows("Remembered nothing");
+      ada.click("Remember apple");
+      await ada.shows("Remembered apple");
+      await ada.close();
+
+      const grace = await signIn(port, "grace");
+      await grace.shows("Remembered nothing");
+      grace.click("Remember pear");
+      await grace.shows("Remembered pear");
+      await grace.close();
+
+      // Their next sessions, as on another device: each has its own word.
+      const adaAgain = await signIn(port, "ada");
+      await adaAgain.shows("Remembered apple");
+      await adaAgain.close();
+      const graceAgain = await signIn(port, "grace");
+      await graceAgain.shows("Remembered pear");
+      await graceAgain.close();
+      assert.deepEqual(readdirSync(folder).sort(), ["user-ada.json", "user-grace.json"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a user's settings outlast the server", async () => {
+    const { root, folder } = settingsFolder();
+    try {
+      const first = await startServer(["--settings-directory", folder]);
+      const ada = await signIn(first.port, "ada");
+      ada.click("Remember pear");
+      await ada.shows("Remembered pear");
+      await ada.close();
+      first.process.kill();
+
+      const second = await startServer(["--settings-directory", folder]);
+      const again = await signIn(second.port, "ada");
+      await again.shows("Remembered pear");
+      await again.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("anonymous users keep nothing, and share nothing, though the server has a folder", async () => {
+    const { root, folder } = settingsFolder();
+    try {
+      const { port } = await startServer(["--open", "--settings-directory", folder]);
+      const first = new Client(port);
+      await first.hello();
+      await first.shows("Remembered nothing");
+      first.click("Remember apple");
+      await first.shows("Remembered apple");
+      // Someone else anonymous, while the first is still here.
+      const second = new Client(port);
+      await second.hello();
+      await second.shows("Remembered nothing");
+      await first.close();
+      await second.close();
+      const later = new Client(port);
+      await later.hello();
+      await later.shows("Remembered nothing");
+      await later.close();
+      assert.equal(existsSync(folder), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("without a folder, a signed-in user's settings last only as long as their session", async () => {
+    const { port } = await startServer();
+    const ada = await signIn(port, "ada");
+    ada.click("Remember apple");
+    await ada.shows("Remembered apple");
+    await ada.close();
+    const again = await signIn(port, "ada");
+    await again.shows("Remembered nothing");
+    await again.close();
+  });
+
+  test("no user id can name a file outside the folder", async () => {
+    const { root, folder } = settingsFolder();
+    try {
+      const { port } = await startServer(["--settings-directory", folder]);
+      for (const id of ["../escape", "x/../../escape", "..", "a%2f..%2f..%2fb", "a.json"]) {
+        const client = new Client(port, { user: id });
+        await client.hello();
+        await client.shows("Remembered nothing");
+        client.click("Remember apple");
+        await client.shows("Remembered apple");
+        await client.close();
+      }
+      assert.deepEqual(readdirSync(root), ["settings"]);
+      const names = readdirSync(folder);
+      assert.equal(names.length, 5);
+      for (const name of names) {
+        assert.match(name, /^user-[a-z0-9_%A-F-]+\.json$/);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

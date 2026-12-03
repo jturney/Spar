@@ -103,6 +103,20 @@
             /// It doesn't run when the server itself is killed by `SIGKILL`, or when the server
             /// exits any other way, such as a signal it handles or a failure at startup.
             public var onParentExit: (@Sendable () async -> Void)?
+            /// The folder that keeps each signed-in user's ``AppStorage`` values, as a JSON file
+            /// of their own named from their ``ServerUser/id``, so a user has the same settings
+            /// on every device. The server creates it when it first writes there.
+            ///
+            /// `nil` by default: settings are then kept in memory, and last as long as the
+            /// session. They are in memory too for ``ServerUser/anonymous``, which is everyone
+            /// when there is no ``authenticate`` hook: anonymous users have nothing to tell them
+            /// apart by, so they must not share a file. A relative folder is taken from the
+            /// directory the server starts in.
+            ///
+            /// The id is escaped into a safe file name, so no id can name a file outside the
+            /// folder. The folder holds personal data: keep it where the server's other user
+            /// data is, and back it up with that.
+            public var settingsDirectory: URL?
 
             /// Creates a configuration.
             public init(
@@ -117,8 +131,10 @@
                 extensions: ServerExtensions? = nil,
                 desktopSecret: String? = nil,
                 exitWithParent: Bool = false,
-                onParentExit: (@Sendable () async -> Void)? = nil
+                onParentExit: (@Sendable () async -> Void)? = nil,
+                settingsDirectory: URL? = nil
             ) {
+                self.settingsDirectory = settingsDirectory?.absoluteURL.standardizedFileURL
                 self.desktopSecret = desktopSecret
                 self.exitWithParent = exitWithParent
                 self.onParentExit = onParentExit
@@ -211,7 +227,8 @@
             if let session = ProcessInfo.processInfo.environment[sessionVariable] {
                 SessionProcess.run(
                     app, session: session, extensions: configuration.extensions,
-                    limits: configuration.limits)
+                    limits: configuration.limits, settingsDirectory: configuration.settingsDirectory
+                )
             }
             Supervisor.run(configuration)
         }
