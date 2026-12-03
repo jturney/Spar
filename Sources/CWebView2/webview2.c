@@ -2362,6 +2362,122 @@ int spar_win_pump(int *exit_code) {
     return 0;
 }
 
+// MARK: Single instance
+
+static HANDLE instance_mutex;
+
+static UINT instance_message(void) {
+    static UINT message;
+    if (!message) {
+        message = RegisterWindowMessageW(L"SparActivateInstance");
+    }
+    return message;
+}
+
+typedef struct InstanceContext {
+    spar_instance_callback callback;
+    void *context;
+} InstanceContext;
+
+static LRESULT CALLBACK instance_procedure(
+    HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_NCCREATE) {
+        CREATESTRUCTW *create = (CREATESTRUCTW *)lparam;
+        SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)create->lpCreateParams);
+    }
+    InstanceContext *instance = (InstanceContext *)GetWindowLongPtrW(window, GWLP_USERDATA);
+    if (message == instance_message() && instance && instance->callback) {
+        instance->callback(instance->context);
+        return 0;
+    }
+    if (message == WM_NCDESTROY) {
+        SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+        free(instance);
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+int spar_instance_claim(const char *identifier) {
+    WCHAR *id = wide(identifier);
+    size_t length = wcslen(id) + 8;
+    WCHAR *name = calloc(length, sizeof(WCHAR));
+    // "Local\" keeps the name to the user's session, so two users can each run the app.
+    wcscpy(name, L"Local\\");
+    wcscat(name, id);
+    free(id);
+    HANDLE mutex = CreateMutexW(NULL, FALSE, name);
+    DWORD error = GetLastError();
+    free(name);
+    if (!mutex) {
+        // Without a mutex there's no telling; run rather than leave the user with no app.
+        return 1;
+    }
+    if (error == ERROR_ALREADY_EXISTS) {
+        CloseHandle(mutex);
+        return 0;
+    }
+    instance_mutex = mutex;
+    return 1;
+}
+
+int spar_instance_listen(const char *identifier, spar_instance_callback callback, void *context) {
+    static ATOM registered;
+    if (!registered) {
+        WNDCLASSEXW description = {0};
+        description.cbSize = sizeof description;
+        description.lpfnWndProc = instance_procedure;
+        description.hInstance = GetModuleHandleW(NULL);
+        description.lpszClassName = L"SparInstance";
+        registered = RegisterClassExW(&description);
+    }
+    InstanceContext *instance = calloc(1, sizeof(InstanceContext));
+    instance->callback = callback;
+    instance->context = context;
+    WCHAR *id = wide(identifier);
+    // A message-only window: it has no presence on screen and takes only posted messages.
+    HWND window = CreateWindowExW(
+        0, L"SparInstance", id, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, GetModuleHandleW(NULL),
+        instance);
+    free(id);
+    if (!window) {
+        set_error("Windows couldn't make the instance window (error %ld)", (long)GetLastError());
+        free(instance);
+        return 0;
+    }
+    return 1;
+}
+
+int spar_instance_activate(const char *identifier, uint32_t milliseconds) {
+    WCHAR *id = wide(identifier);
+    ULONGLONG deadline = GetTickCount64() + milliseconds;
+    int found = 0;
+    do {
+        // The first instance owns the mutex a moment before its window exists.
+        HWND window = FindWindowExW(HWND_MESSAGE, NULL, L"SparInstance", id);
+        if (window) {
+            DWORD process = 0;
+            GetWindowThreadProcessId(window, &process);
+            if (process) {
+                // Windows lets a process take the foreground only when the foreground process
+                // names it.
+                AllowSetForegroundWindow(process);
+            }
+            found = PostMessageW(window, instance_message(), 0, 0) != 0;
+            break;
+        }
+        Sleep(50);
+    } while (GetTickCount64() < deadline);
+    free(id);
+    return found;
+}
+
+void spar_win_bring_forward(void *window) {
+    if (IsIconic(window)) {
+        ShowWindow(window, SW_RESTORE);
+    }
+    SetForegroundWindow(window);
+}
+
 void spar_win_quit(int code) { PostQuitMessage(code); }
 
 int spar_win_apartment(void) {

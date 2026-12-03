@@ -16,6 +16,11 @@
     import SparHostWin32
 
     let arguments = CommandLine.arguments.dropFirst()
+    // The app a scenario launches twice, to see a second launch find the first.
+    if arguments.first == "single-instance-app", arguments.count == 4 {
+        let rest = Array(arguments)
+        Scenarios.singleInstanceApp(name: rest[1], counter: rest[2], forwarded: rest[3])
+    }
     guard let name = arguments.first, let scenario = Scenarios.all[name] else {
         print("usage: SparWin32Scenarios <\(Scenarios.all.keys.sorted().joined(separator: "|"))>")
         exit(2)

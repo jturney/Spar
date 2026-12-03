@@ -289,7 +289,26 @@ RemoteApp.run(
   A restart tells every page it's leaving, closes the windows the session opened, as when a session ends, and starts the first window over: the starting page, then the new server's page.
   `ready` means the closure returned, not that the server answers.
   `@Environment(\.remoteConnection)` gives a view the same connection, in a process that runs a `RemoteApp`, and `nil` elsewhere.
-- On Linux, the closure runs in the first instance only: launching the app again brings its window forward and starts no second server.
+- The closure runs in the first instance only, on every host.
+  On macOS the system starts one instance of an app, on Linux the application's unique name does, and on Windows the app holds a mutex named from its identifier, in the user's session (`Local\`).
+  Launching the app again finds the first through a message-only window, lets it take the foreground, tells it to come forward, and exits 0 without starting a second server.
+
+The worked example is `WorkspaceRemote --spawn-server`, which starts the `WorkspaceServer` next to it:
+
+```sh
+swift build --product WorkspaceServer --product WorkspaceRemote
+swift run --skip-build WorkspaceRemote --spawn-server
+```
+
+- The closure starts `WorkspaceServer --port 0 --exit-with-parent` as a child process, with a pipe on its standard input that the app holds.
+  `exitWithParent` ends the server when that pipe closes, whether the app quits or dies.
+- The secret goes in the child's environment as `SPAR_DESKTOP_SECRET`, which `WorkspaceServer` hands to `desktopSecret`, and never on its command line.
+- Port 0 takes any free port, and the server reports it on standard error.
+  The closure reads that line, then asks the server for its page, and throws if either takes longer than its limit.
+  It returns the server's loopback address once the page answers.
+- `onQuit` closes the pipe, which stops the server, and ends it if it is still running a couple of seconds later.
+- `--spawn-server --check` does the same without a window: it starts the child, asks for its page, closes the pipe, and exits 0 once the server has ended too.
+  CI runs it on macOS and Linux.
 
 ### The desktop secret
 

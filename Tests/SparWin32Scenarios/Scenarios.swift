@@ -631,6 +631,7 @@
             "a-closure-app-starts-fails-tries-again-and-restarts": closureAppStartsAndRestarts,
             "closing-the-last-window-runs-the-quit-handler": lastWindowRunsTheQuitHandler,
             "the-session-ending-runs-the-quit-handler-within-the-cap": sessionEndRunsTheQuitHandler,
+            "a-second-launch-starts-no-second-server": secondLaunchStartsNoSecondServer,
         ]
 
         private static let placementsFile = FileManager.default.temporaryDirectory
@@ -1606,6 +1607,85 @@
                 slow.entries == ["answered, finished false"], "the quit went \(slow.entries)")
             remote.close()
             stuck.close()
+        }
+
+        /// Appends a line to a file.
+        private static func append(_ line: String, to path: String) {
+            guard let handle = FileHandle(forWritingAtPath: path) else { return }
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data((line + "\n").utf8))
+        }
+
+        /// What `SparWin32Scenarios single-instance-app <name> <counter> <forwarded>` runs: a
+        /// remote app whose closure counts its runs in the first file, and which notes in the
+        /// second each time a later launch asks it to come forward. Doesn't return.
+        static func singleInstanceApp(name: String, counter: String, forwarded: String) -> Never {
+            Win32RemoteApplication.onSecondLaunch = { append("forward", to: forwarded) }
+            Win32RemoteApplication.run(
+                name: name,
+                launch: RemoteLaunch(
+                    .closure { _ in
+                        append("started", to: counter)
+                        // Nothing answers on port 9, so the window shows the unreachable page.
+                        return URL(string: "http://127.0.0.1:9/") ?? URL(fileURLWithPath: "/")
+                    }),
+                quitHandlers: [])
+        }
+
+        /// A second launch of a remote app, in the same session, doesn't run the closure again:
+        /// it asks the first to come forward and exits 0.
+        static func secondLaunchStartsNoSecondServer(_ check: Check) async {
+            guard let executable = Bundle.main.executableURL else {
+                return check.expect(false, "no executable")
+            }
+            let folder = FileManager.default.temporaryDirectory
+            let id = UUID().uuidString
+            let counter = folder.appendingPathComponent("spar-instance-\(id)-counter.txt")
+            let forwarded = folder.appendingPathComponent("spar-instance-\(id)-forward.txt")
+            for file in [counter, forwarded] {
+                _ = FileManager.default.createFile(atPath: file.path, contents: nil)
+            }
+            defer {
+                try? FileManager.default.removeItem(at: counter)
+                try? FileManager.default.removeItem(at: forwarded)
+            }
+            // The app's name is its identity, so this one is the scenario's own.
+            let name = "Instance Fixture \(id.prefix(8))"
+            let lines = { (file: URL) -> Int in
+                ((try? String(contentsOf: file, encoding: .utf8)) ?? "")
+                    .split(whereSeparator: \.isNewline).count
+            }
+            let launch = { () throws -> Process in
+                let process = Process()
+                process.executableURL = executable
+                process.arguments = ["single-instance-app", name, counter.path, forwarded.path]
+                try process.run()
+                return process
+            }
+            let first: Process
+            do {
+                first = try launch()
+            } catch {
+                return check.expect(false, "the first launch didn't start: \(error)")
+            }
+            defer { first.terminate() }
+            await check.waitFor("the first launch's closure", seconds: 90) { lines(counter) == 1 }
+
+            let second: Process
+            do {
+                second = try launch()
+            } catch {
+                return check.expect(false, "the second launch didn't start: \(error)")
+            }
+            defer { if second.isRunning { second.terminate() } }
+            await check.waitFor("the second launch to exit", seconds: 60) { !second.isRunning }
+            check.expect(
+                second.terminationStatus == 0,
+                "the second launch exited \(second.terminationStatus)")
+            await check.waitFor("the first launch to come forward") { lines(forwarded) == 1 }
+            check.expect(first.isRunning, "the first launch went away")
+            check.expect(lines(counter) == 1, "the closure ran \(lines(counter)) times")
         }
 
         /// The `spar-desktop` cookie, set in the profile every window shares before the first

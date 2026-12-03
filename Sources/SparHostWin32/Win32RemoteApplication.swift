@@ -83,13 +83,35 @@
         package static func run(
             name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler]
         ) -> Never {
+            // One app per user session: a second launch brings the first's window forward and
+            // exits without starting the app, so a closure that starts a server runs once.
+            let identifier = ApplicationID.forApp(named: name)
+            guard spar_instance_claim(identifier) == 1 else {
+                _ = spar_instance_activate(identifier, 10_000)
+                exit(0)
+            }
             let remote = Win32RemoteApplication(
                 name: name, launch: launch, quitHandlers: quitHandlers,
                 userData: Win32AppWindow.userDataFolder(appName: name))
             remote.quitsWhenLastWindowCloses = true
             running = remote
+            _ = spar_instance_listen(
+                identifier,
+                { _ in MainActor.assumeIsolated { running?.secondLaunchArrived() } }, nil)
             remote.show()
             exit(MainLoop.run())
+        }
+
+        /// Called when a later launch of the app has asked this one to come forward, after its
+        /// window has; tests watch it.
+        package static var onSecondLaunch: (@MainActor () -> Void)?
+
+        private func secondLaunchArrived() {
+            guard !quitCoordinator.isQuitting else { return }
+            if let window = windows.windows.first {
+                spar_win_bring_forward(window.handle)
+            }
+            Self.onSecondLaunch?()
         }
 
         /// The window the app starts with.

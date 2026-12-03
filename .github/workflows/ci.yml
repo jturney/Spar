@@ -49,6 +49,9 @@ jobs:
       - name: Test
         run: swift test --skip-build
 
+      - name: A desktop app starts its own server and stops it
+        run: swift run --skip-build WorkspaceRemote --spawn-server --check
+
       - name: Test release-build diagnostics
         run: swift test -c release --filter IdentityWarningTests
 
@@ -148,6 +151,10 @@ jobs:
       - name: Test everything else
         timeout-minutes: 10
         run: swift test --skip-build --skip SparHostGTKTests --skip GtkMenuTests
+
+      - name: A desktop app starts its own server and stops it
+        timeout-minutes: 2
+        run: swift run --skip-build WorkspaceRemote --spawn-server --check
 
       - name: Test release-build diagnostics
         run: swift test -c release --filter IdentityWarningTests
@@ -280,6 +287,11 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 4
         run: swift test --skip-build --filter aClosureAppStartsFailsTriesAgainAndRestarts
+
+      - name: "WebView2: a second launch of a desktop app starts no second server"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: swift test --skip-build --filter aSecondLaunchStartsNoSecondServer
 
       - name: "WebView2: a desktop app's quit runs its handler"
         if: ${{ !cancelled() }}

@@ -310,6 +310,25 @@ void spar_free_strings(char **strings, int count);
 /// presses Cancel when `path` is NULL.
 void spar_test_answer_file_dialog(const char *path);
 
+// MARK: Single instance
+
+typedef void (*spar_instance_callback)(void *context);
+
+/// Takes the app's per-session mutex, named from `identifier`. Returns 1 for the first instance,
+/// 0 when another process of the same identity in this session holds it.
+int spar_instance_claim(const char *identifier);
+
+/// Makes the message-only window a later launch finds, whose arrival message calls `callback` on
+/// the thread that pumps messages. Returns 1 on success.
+int spar_instance_listen(const char *identifier, spar_instance_callback callback, void *context);
+
+/// Tells the first instance to come forward, waiting up to `milliseconds` for its window to
+/// exist, and lets it take the foreground. Returns 1 when the message was posted.
+int spar_instance_activate(const char *identifier, uint32_t milliseconds);
+
+/// Restores `window` if it's minimized and takes the foreground with it.
+void spar_win_bring_forward(void *window);
+
 // MARK: The message loop
 
 /// Waits until `handle` is signalled or a message arrives, or `milliseconds` pass. Returns 0
