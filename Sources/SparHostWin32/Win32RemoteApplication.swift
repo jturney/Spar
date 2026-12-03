@@ -551,9 +551,6 @@
                 }
                 return false
             case .refuse:
-                StandardError.write(
-                    "[Spar] error: a window won't load \(url?.absoluteString.prefix(80) ?? "nothing")\n"
-                )
                 return false
             }
         }
@@ -673,11 +670,6 @@
                 MainActor.assumeIsolated {
                     PageServer.trace(
                         "window \(number) navigation ended: ok \(ok), status \(status)")
-                    if ok == 0 {
-                        StandardError.write(
-                            "[Spar] warning: a window's navigation didn't finish: \(Win32RemoteApplication.describe(status))\n"
-                        )
-                    }
                 }
             }
 
