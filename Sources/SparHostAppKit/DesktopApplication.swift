@@ -210,12 +210,12 @@
                     "this app isn't signed by a team, so it can't check extensions",
                 report: { level, message in
                     let label = level == .error ? "error" : "warning"
-                    FileHandle.standardError.write(Data("[Spar] \(label): \(message)\n".utf8))
+                    StandardError.write("[Spar] \(label): \(message)\n")
                 })
         }
 
         private func report(_ message: String) {
-            FileHandle.standardError.write(Data("[Spar] warning: \(message)\n".utf8))
+            StandardError.write("[Spar] warning: \(message)\n")
         }
     }
 
