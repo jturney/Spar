@@ -185,8 +185,9 @@ The icon is an Adwaita symbolic icon in white on the accent color, drawn as an S
 
 The app gets a display (Wayland, or X11 where there's no Wayland), GTK's shared memory and the GPU, and nothing else: file dialogs go through the desktop's portal, which gives the app only the files the user picks.
 `--network` lets it use the network.
-An app with a `MenuBarExtra` also needs `--talk-name=org.kde.StatusNotifierWatcher`, which a user can give with `flatpak override --user --talk-name=org.kde.StatusNotifierWatcher <app-id>`, or the item can't reach the desktop's tray.
-Without it the page opens as a window, as on a desktop with no tray.
+The menu bar item is a StatusNotifierItem on the session bus, so the manifest also gives `--talk-name=org.kde.StatusNotifierWatcher`, to register with the desktop's tray, and `--own-name=org.kde.*`, since the item owns `org.kde.StatusNotifierItem-<pid>-<n>` and Flatpak matches a wildcard only after a dot.
+The script can't tell whether the app declares a `MenuBarExtra`, since the app is built inside the SDK, so every Flatpak gets both; an app without one never uses them.
+Without a watcher the page opens as a window, as on a desktop with no tray.
 
 Inside the sandbox, `$XDG_DATA_HOME` is `~/.var/app/<app-id>/data`, so the extensions a user installs go in `~/.var/app/<app-id>/data/<Product>/extensions/`.
 

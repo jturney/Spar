@@ -226,6 +226,12 @@ apps="$repository/.build/apps"
 mkdir -p "$work/$product" "$apps"
 
 permissions=(--socket=wayland --socket=fallback-x11 --share=ipc --device=dri)
+# A MenuBarExtra is a StatusNotifierItem: the host owns org.kde.StatusNotifierItem-<pid>-<n> on the
+# session bus and registers it with org.kde.StatusNotifierWatcher. The script can't tell whether
+# the app declares one (it's built inside the SDK), and the permissions cost an app without one
+# nothing, so they're always given. Flatpak matches a wildcard only after a dot, so the name the
+# item owns, which carries the sandbox's pid, is covered by org.kde.*.
+permissions+=(--talk-name=org.kde.StatusNotifierWatcher --own-name='org.kde.*')
 $network && permissions+=(--share=network)
 
 # The manifest: one module, this repository without its build products, built by this script
