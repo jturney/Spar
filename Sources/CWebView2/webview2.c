@@ -618,11 +618,19 @@ static HRESULT navigation_completed(void *data, void *sender, void *raw) {
     ICoreWebView2NavigationCompletedEventArgs *args = raw;
     BOOL succeeded = TRUE;
     COREWEBVIEW2_WEB_ERROR_STATUS status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
-    if (page->closed || !page->callbacks.navigation_failed
-        || FAILED(args->lpVtbl->get_IsSuccess(args, &succeeded)) || succeeded) {
+    if (page->closed || FAILED(args->lpVtbl->get_IsSuccess(args, &succeeded))) {
         return S_OK;
     }
-    args->lpVtbl->get_WebErrorStatus(args, &status);
+    if (!succeeded) {
+        args->lpVtbl->get_WebErrorStatus(args, &status);
+    }
+    if (page->callbacks.navigation_ended) {
+        page->callbacks.navigation_ended(
+            page->callbacks.context, succeeded ? 1 : 0, succeeded ? 0 : (int32_t)status);
+    }
+    if (!page->callbacks.navigation_failed || succeeded) {
+        return S_OK;
+    }
     // A refused navigation, or one a newer load replaced, isn't a failure.
     if (status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
         page->callbacks.navigation_failed(page->callbacks.context, (int32_t)status);
@@ -845,34 +853,36 @@ static void create_controller(Page *page) {
     }
 }
 
-void spar_wv2_navigate(void *raw, const char *url) {
+int32_t spar_wv2_navigate(void *raw, const char *url) {
     Page *page = raw;
     if (page->closed) {
-        return;
+        return 0;
     }
     if (!page->ready) {
         free(page->pending_url);
         page->pending_url = _strdup(url);
-        return;
+        return 0;
     }
     WCHAR *address = wide(url);
-    page->view->lpVtbl->Navigate(page->view, address);
+    HRESULT result = page->view->lpVtbl->Navigate(page->view, address);
     free(address);
+    return (int32_t)result;
 }
 
-void spar_wv2_navigate_to_string(void *raw, const char *html) {
+int32_t spar_wv2_navigate_to_string(void *raw, const char *html) {
     Page *page = raw;
     if (page->closed) {
-        return;
+        return 0;
     }
     if (!page->ready) {
         free(page->pending_html);
         page->pending_html = _strdup(html);
-        return;
+        return 0;
     }
     WCHAR *text = wide(html);
-    page->view->lpVtbl->NavigateToString(page->view, text);
+    HRESULT result = page->view->lpVtbl->NavigateToString(page->view, text);
     free(text);
+    return (int32_t)result;
 }
 
 void spar_wv2_add_user_agent(void *raw, const char *token) {

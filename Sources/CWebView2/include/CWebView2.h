@@ -42,6 +42,9 @@ typedef struct spar_wv2_callbacks {
     /// The page asked for a new window, for `uri`; no window opens. Optional: without it,
     /// `allows` hears of the request.
     void (*new_window)(void *context, const char *uri);
+    /// A navigation ended, whether it succeeded, was cancelled or failed, with WebView2's error
+    /// status (0 for a success). Optional.
+    void (*navigation_ended)(void *context, int ok, int32_t status);
 } spar_wv2_callbacks;
 
 /// Makes a page in a window: a WebView2 controller filling the window's client area, with the
@@ -50,11 +53,13 @@ typedef struct spar_wv2_callbacks {
 /// page's folder is the process's.
 void *spar_wv2_page_new(void *window, const char *user_data, const spar_wv2_callbacks *callbacks);
 
-/// Loads `url` in the page, now or once it's ready.
-void spar_wv2_navigate(void *page, const char *url);
+/// Loads `url` in the page, now or once it's ready. Returns WebView2's HRESULT for starting the
+/// navigation, 0 when it's only deferred.
+int32_t spar_wv2_navigate(void *page, const char *url);
 
-/// Shows HTML in the page, as a document of its own, now or once it's ready.
-void spar_wv2_navigate_to_string(void *page, const char *html);
+/// Shows HTML in the page, as a document of its own, now or once it's ready. Returns
+/// WebView2's HRESULT for starting the navigation, 0 when it's only deferred.
+int32_t spar_wv2_navigate_to_string(void *page, const char *html);
 
 /// Adds `token` to the end of the page's user agent, now or once it's ready.
 void spar_wv2_add_user_agent(void *page, const char *token);

@@ -338,6 +338,7 @@
             callbacks.new_window = Self.newWindow
             callbacks.title = Self.titleChanged
             callbacks.navigation_failed = Self.navigationFailed
+            callbacks.navigation_ended = Self.navigationEnded
             callbacks.process_failed = Self.processFailed
             page = spar_wv2_page_new(handle, app.userData.path, &callbacks)
             guard let page else { return }
@@ -362,14 +363,27 @@
             guard let page, let policy = app.policy else { return }
             hasLeft = false
             showsShellPage = false
-            spar_wv2_navigate(page, policy.server.absoluteString)
+            started("the server's page", spar_wv2_navigate(page, policy.server.absoluteString))
         }
 
         /// Shows a page the app made itself, such as the starting page.
         fileprivate func showShellPage(_ html: String) {
             guard let page else { return }
             showsShellPage = true
-            spar_wv2_navigate_to_string(page, html)
+            started("a page of the app's own", spar_wv2_navigate_to_string(page, html))
+        }
+
+        /// Notes that a navigation started, and says so when WebView2 refused to start it, which
+        /// would otherwise leave the window showing what it showed before.
+        private func started(_ what: String, _ result: Int32) {
+            PageServer.trace(
+                "window \(number) shows \(what): 0x\(String(UInt32(bitPattern: result), radix: 16))"
+            )
+            if result < 0 {
+                StandardError.write(
+                    "[Spar] error: WebView2 wouldn't show \(what): 0x\(String(UInt32(bitPattern: result), radix: 16))\n"
+                )
+            }
         }
 
         /// Gives the server's pages the bridge, once the server's address is known; it posts
@@ -377,17 +391,32 @@
         fileprivate func installBridge() {
             guard let page else { return }
             guard let policy = app.policy else {
-                spar_wv2_set_scripts(page, nil, 0)
+                withCStrings([Self.retryScript]) { pointers in
+                    spar_wv2_set_scripts(page, pointers, 1)
+                }
                 return
             }
             let bridge = policy.bridgeScript(
                 platform: "windows", nativeMenus: false,
                 join: identity == .first ? nil : identity,
                 post: "(message) => window.chrome.webview.postMessage(message)")
-            withCStrings([bridge]) { pointers in
-                spar_wv2_set_scripts(page, pointers, 1)
+            withCStrings([bridge, Self.retryScript]) { pointers in
+                spar_wv2_set_scripts(page, pointers, 2)
             }
         }
+
+        /// Makes the app's own pages ask for Try Again through the message channel rather than
+        /// by following ``RemotePolicy/retryLink``, so no navigation has to be cancelled and a
+        /// new one begun in its place. A page this doesn't reach still follows the link.
+        private static let retryScript = """
+            document.addEventListener('click', (event) => {
+              const link = event.target instanceof Element
+                ? event.target.closest('a[href="\(RemotePolicy.retryLink)"]') : null;
+              if (!link) return;
+              event.preventDefault();
+              window.chrome.webview.postMessage('\(RemotePolicy.retryLink)');
+            }, true);
+            """
 
         /// Runs a script in the page, and hands its result to `done` as text.
         package func evaluate(_ script: String, done: @escaping @MainActor (String?) -> Void) {
@@ -504,7 +533,11 @@
                 Task { @MainActor in app.restart() }
                 return false
             }
-            switch RemotePolicy.decide(url, under: app.policy) {
+            let decision = RemotePolicy.decide(url, under: app.policy)
+            PageServer.trace(
+                "window \(number) may load \(url?.absoluteString.prefix(80) ?? "nothing"): \(decision)"
+            )
+            switch decision {
             case .allow:
                 // A web page replaces the app's own.
                 if let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
@@ -518,6 +551,9 @@
                 }
                 return false
             case .refuse:
+                StandardError.write(
+                    "[Spar] error: a window won't load \(url?.absoluteString.prefix(80) ?? "nothing")\n"
+                )
                 return false
             }
         }
@@ -545,10 +581,9 @@
                     guard let window = windows[number] else { return }
                     window.isReady = ok != 0
                     if ok == 0 {
-                        FileHandle.standardError.write(
-                            Data(
-                                "[Spar] error: WebView2 couldn't make the web view: \(String(cString: spar_wv2_error()))\n"
-                                    .utf8))
+                        StandardError.write(
+                            "[Spar] error: WebView2 couldn't make the web view: \(String(cString: spar_wv2_error()))\n"
+                        )
                     }
                 }
             }
@@ -560,6 +595,13 @@
                     let number = Int(bitPattern: context)
                     let posted = String(cString: text)
                     MainActor.assumeIsolated {
+                        if posted == RemotePolicy.retryLink, let window = windows[number],
+                            window.showsShellPage
+                        {
+                            let app = window.app
+                            Task { @MainActor in app.restart() }
+                            return
+                        }
                         // WebView2 doesn't say which frame posted here, so only a page showing
                         // the server's own document is heard; the server's page has no frames,
                         // and the bridge is only ever in the top frame.
@@ -589,7 +631,8 @@
                     guard let window = windows[number], window.decide(url), let url,
                         let page = window.page
                     else { return }
-                    spar_wv2_navigate(page, url.absoluteString)
+                    window.started(
+                        "a link's page", spar_wv2_navigate(page, url.absoluteString))
                 }
             }
 
@@ -623,11 +666,25 @@
                 }
             }
 
+        private static let navigationEnded:
+            @convention(c) (UnsafeMutableRawPointer?, Int32, Int32) -> Void = {
+                context, ok, status in
+                let number = Int(bitPattern: context)
+                MainActor.assumeIsolated {
+                    PageServer.trace(
+                        "window \(number) navigation ended: ok \(ok), status \(status)")
+                    if ok == 0 {
+                        StandardError.write(
+                            "[Spar] warning: a window's navigation didn't finish: \(Win32RemoteApplication.describe(status))\n"
+                        )
+                    }
+                }
+            }
+
         private static let processFailed: @convention(c) (UnsafeMutableRawPointer?, Int32) -> Void =
             { _, kind in
                 MainActor.assumeIsolated {
-                    FileHandle.standardError.write(
-                        Data("[Spar] error: a WebView2 process failed (kind \(kind))\n".utf8))
+                    StandardError.write("[Spar] error: a WebView2 process failed (kind \(kind))\n")
                 }
             }
 
