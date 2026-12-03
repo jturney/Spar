@@ -95,9 +95,7 @@
                 userData: Win32AppWindow.userDataFolder(appName: name))
             remote.quitsWhenLastWindowCloses = true
             running = remote
-            _ = spar_instance_listen(
-                identifier,
-                { _ in MainActor.assumeIsolated { running?.secondLaunchArrived() } }, nil)
+            _ = spar_instance_listen(identifier, secondLaunchReceived, nil)
             remote.show()
             exit(MainLoop.run())
         }
@@ -105,6 +103,12 @@
         /// Called when a later launch of the app has asked this one to come forward, after its
         /// window has; tests watch it.
         package static var onSecondLaunch: (@MainActor () -> Void)?
+
+        private static let secondLaunchReceived: @convention(c) (UnsafeMutableRawPointer?) -> Void =
+            {
+                _ in
+                MainActor.assumeIsolated { Win32RemoteApplication.running?.secondLaunchArrived() }
+            }
 
         private func secondLaunchArrived() {
             guard !quitCoordinator.isQuitting else { return }

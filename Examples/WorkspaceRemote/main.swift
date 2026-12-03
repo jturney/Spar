@@ -12,6 +12,10 @@
 import Foundation
 import SparUI
 
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
 /// Writes a diagnostic to standard error.
 func report(_ text: String) {
     try? FileHandle.standardError.write(contentsOf: Data(text.utf8))
