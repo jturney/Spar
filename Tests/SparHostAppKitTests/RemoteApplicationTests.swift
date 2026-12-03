@@ -97,6 +97,14 @@
                 """, arguments: ["label": label], in: nil, contentWorld: .page)
         }
 
+        private func clickLink(_ label: String, in webView: WKWebView) async throws {
+            _ = try await webView.callAsyncJavaScript(
+                """
+                [...document.querySelectorAll('a')]
+                  .find((each) => each.innerText.startsWith(label)).click();
+                """, arguments: ["label": label], in: nil, contentWorld: .page)
+        }
+
         /// Waits until `check` holds.
         private func wait(
             for what: String, sourceLocation: SourceLocation = #_sourceLocation,
@@ -221,6 +229,71 @@
                 opened.map(\.absoluteString).sorted() == [
                     "https://docs.example/help", "https://news.example/",
                 ])
+            #expect(remote.webView.url?.host == "127.0.0.1")
+            try await waitForText("Signed in as anonymous", in: remote)
+        }
+
+        @Test func aLinkOpensInTheBrowserAndTheWindowStays() async throws {
+            let port = freePort()
+            try await startServer(port: port)
+            // The sign-in origin is allowed in the window, so only a link's own rule sends it out.
+            let remote = remote(port: port, allowing: ["https://login.example"])
+            var opened: [URL] = []
+            remote.openURL.launch = {
+                opened.append($0)
+                return true
+            }
+            remote.load()
+            try await waitForText("Signed in as anonymous", in: remote)
+            let anchors =
+                try await remote.webView.callAsyncJavaScript(
+                    """
+                    return [...document.querySelectorAll('a')].map((each) => [
+                      each.innerText, each.getAttribute('href'), each.getAttribute('target'),
+                      each.getAttribute('rel')]);
+                    """, arguments: [:], in: nil, contentWorld: .page) as? [[Any]]
+            #expect(anchors?.count == 3)
+            #expect(anchors?.first?[1] as? String == "https://docs.example/help")
+            #expect(anchors?.first?[2] as? String == "_blank")
+            #expect(anchors?.first?[3] as? String == "noopener noreferrer")
+            // The file link has no address, so it is inert.
+            #expect(anchors?.last?[1] is NSNull)
+
+            try await clickLink("Help link", in: remote.webView)
+            try await wait(for: "the help link to open") { opened.count == 1 }
+            // A link to an origin the window may load still opens outside.
+            try await clickLink("Sign-in link", in: remote.webView)
+            try await wait(for: "the sign-in link to open") { opened.count == 2 }
+            try await clickLink("File link", in: remote.webView)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(
+                opened.map(\.absoluteString) == [
+                    "https://docs.example/help", "https://login.example/start",
+                ])
+            #expect(remote.webView.url?.host == "127.0.0.1")
+            try await waitForText("Signed in as anonymous", in: remote)
+        }
+
+        @Test func aCommandClickedLinkOpensInTheBrowserAndTheWindowStays() async throws {
+            let port = freePort()
+            try await startServer(port: port)
+            let remote = remote(port: port)
+            var opened: [URL] = []
+            remote.openURL.launch = {
+                opened.append($0)
+                return true
+            }
+            remote.load()
+            try await waitForText("Signed in as anonymous", in: remote)
+            _ = try await remote.webView.callAsyncJavaScript(
+                """
+                const link = [...document.querySelectorAll('a')]
+                  .find((each) => each.innerText === 'Help link');
+                link.dispatchEvent(new MouseEvent('click', {
+                  bubbles: true, cancelable: true, metaKey: true, view: window }));
+                """, arguments: [:], in: nil, contentWorld: .page)
+            try await wait(for: "the link to open") { opened.count == 1 }
+            #expect(opened.map(\.absoluteString) == ["https://docs.example/help"])
             #expect(remote.webView.url?.host == "127.0.0.1")
             try await waitForText("Signed in as anonymous", in: remote)
         }

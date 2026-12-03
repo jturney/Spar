@@ -599,6 +599,15 @@
                 let url = URL(string: String(cString: raw))
                 let inWindow = spar_decision_is_navigation(type) != 0
                 let address = UInt(bitPattern: view)
+                // A link the user followed to a new window opens in the default browser, and the
+                // window stays where it is, even for the server's own address.
+                if spar_decision_is_link_window(decision, type) != 0 {
+                    MainActor.assumeIsolated {
+                        window(viewAt: address)?.openLink(url)
+                    }
+                    spar_decide(decision, 0)
+                    return 1
+                }
                 let allowed = MainActor.assumeIsolated { () -> Bool in
                     guard let window = window(viewAt: address) else { return false }
                     let allowed = window.decide(url)
@@ -707,6 +716,17 @@
             }
 
         // MARK: Navigation
+
+        /// Opens a link the user followed to a new window in the default browser; one that is not
+        /// a web page or a mail link is decided as any navigation is.
+        private func openLink(_ url: URL?) {
+            guard let url = RemotePolicy.outsideLink(url) else {
+                _ = decide(url)
+                return
+            }
+            let service = app.openURL
+            Task { _ = await service.open(url, allowsFiles: false) }
+        }
 
         /// Whether the web view may load `url`; a page it may not opens outside, if it's one.
         private func decide(_ url: URL?) -> Bool {

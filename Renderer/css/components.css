@@ -294,7 +294,7 @@
 }
 
 /* Keyboard focus: one ring for every control. */
-:is(.spar-button, .spar-textfield, .spar-disclosure-button):focus-visible,
+:is(.spar-button, .spar-textfield, .spar-disclosure-button, .spar-link):focus-visible,
 .spar-toggle:focus-visible::after {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
   outline-offset: var(--spar-focus-ring-offset);
@@ -417,6 +417,32 @@
 
 .spar-button-destructive:active {
   background-color: var(--spar-button-background-pressed, var(--spar-color-destructive-pressed));
+}
+
+/* Link: an anchor in the accent text color, underlined so color is not the only cue. It takes the
+   text color under a fine pointer, which keeps its underline. A link with no href, a disabled one
+   or one to an address that does not open, is secondary text with no underline and no pointer. */
+.spar-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spar-space-2);
+  border-radius: var(--spar-radius-sm);
+  color: var(--spar-color-text-accent);
+  text-decoration: underline;
+  cursor: pointer;
+  transition: color var(--spar-duration-fast) var(--spar-easing-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spar-link:hover {
+    color: var(--spar-color-text);
+  }
+}
+
+.spar-link:not([href]) {
+  color: var(--spar-color-text-secondary);
+  text-decoration: none;
+  cursor: default;
 }
 
 /* Disabled controls: secondary text on the control color, and no response to the pointer. */

@@ -169,6 +169,15 @@
                 }
                 let url = URL(string: String(cString: raw))
                 let address = UInt(bitPattern: view)
+                // A link the user followed to a new window opens in the default browser.
+                if spar_decision_is_link_window(decision, type) != 0 {
+                    MainActor.assumeIsolated {
+                        UnsafeMutableRawPointer(bitPattern: address).flatMap { pages[$0] }?.server
+                            .openLink(url)
+                    }
+                    spar_decide(decision, 0)
+                    return 1
+                }
                 // Refused and reported unless it stays within app://spar/; links that would open
                 // a new window are refused too.
                 let allowed = MainActor.assumeIsolated {

@@ -77,6 +77,8 @@
         /// How long the server waits before answering a fetch for frames: a stand-in for a slow
         /// connection, for tests. Frames that arrive meanwhile go out in the same answer.
         package var frameDelay: Duration = .zero
+        /// Where the links the user follows to a new window go, if the app has a place for them.
+        private let openURL: OpenURLService?
         /// Navigations the server refused, newest last.
         package private(set) var blockedNavigations: [URL] = []
         /// What the connection and the server reported, newest last.
@@ -106,8 +108,10 @@
             pluginDirectory: URL? = nil,
             extensions: DesktopExtensions? = nil,
             appAssets: AppAssets? = AppAssets.discover(),
+            openURL: OpenURLService? = nil,
             makeRoot: @escaping @MainActor () -> any View
         ) {
+            self.openURL = openURL
             #if DEBUG
                 DevTools.enable()
             #endif
@@ -578,6 +582,20 @@
         }
 
         // MARK: Navigation
+
+        /// Hands a link the user followed to a new window (a click, a middle click, a Ctrl or
+        /// Command click, or Enter on a `Link`) to the system, so it opens in the default browser
+        /// or mail app and the app's window stays where it is.
+        ///
+        /// A link the policy doesn't let open, or one in a server with nowhere to send it, is
+        /// refused and reported as any other navigation is. Either way no window opens.
+        package func openLink(_ url: URL?) {
+            guard let url, let openURL, OpenURLService.allows(url, allowsFiles: false) else {
+                _ = allows(url)
+                return
+            }
+            Task { _ = await openURL.open(url, allowsFiles: false) }
+        }
 
         /// Whether the page may navigate to a URL: only within `app://spar/`. Others are refused
         /// and reported.

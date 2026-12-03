@@ -46,6 +46,7 @@
             callbacks.request = Self.request
             callbacks.message = Self.message
             callbacks.allows = Self.allows
+            callbacks.link_window = Self.linkWindow
             callbacks.process_failed = Self.processFailed
             page = spar_wv2_page_new(window, userData.path, &callbacks)
             server.attach(self)
@@ -225,6 +226,15 @@
                 return MainActor.assumeIsolated {
                     pages[number]?.server.allows(url) == true ? 1 : 0
                 }
+            }
+
+        /// A link the user followed to a new window opens in the default browser.
+        private static let linkWindow:
+            @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void = {
+                context, uri in
+                let number = Int(bitPattern: context)
+                let url = uri.flatMap { URL(string: String(cString: $0)) }
+                MainActor.assumeIsolated { pages[number]?.server.openLink(url) }
             }
 
         /// Runs an editing command, such as `copy` or `undo`, in the page, as its keys would:

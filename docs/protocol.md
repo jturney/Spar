@@ -475,6 +475,8 @@ The page answers every call with a `sparopen` event on the root, whose detail is
   A desktop app built before this has no `openURL` in its bridge, would never answer, and is never asked: its page opens the tab itself, under the activation rule above.
 - A call the page has no answer to when it goes away is answered `opened: false`: a request the desktop app hasn't answered when the page closes, and, on the Swift side, every call still waiting when the page or session ends, and any made after.
   Each call is answered once, so a late answer is ignored.
+- A `Link` view uses none of this and adds no op, field, event or call: it is an `a` element with `href`, `target="_blank"` and `rel="noopener noreferrer"`, set with `setProp`, and the browser opens the tab itself on the user's click, with no activation rule to lose.
+  Swift sends an `href` only for an `http`, `https` or `mailto` address, and the `javascript:` check under `setProp` still applies.
 
 **Extension instance sessions.** An instance's session owns only its root, not the page:
 

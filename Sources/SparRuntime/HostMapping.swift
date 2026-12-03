@@ -311,6 +311,9 @@ private func baseRendering(
             content: disclosure.labelView,
             layout: .wrapper(forces: [], blocks: .compressesHorizontally))
     }
+    if let link = view as? any LinkProtocol {
+        return linkRendering(link, isDisabled: isDisabled, extraClasses: extraClasses)
+    }
     if let button = view as? any ButtonProtocol {
         let action = button.buttonAction
         var attributes: [String: PatchBatchBuilder.Value] = ["type": .string("button")]
@@ -1120,4 +1123,40 @@ private func patchValue(_ value: PluginValue) -> PatchBatchBuilder.Value {
         description: ElementDescription(
             kind: "img", classes: classes + extraClasses, attributes: attributes, styles: styles),
         layout: .fixed(fill), warnings: warnings)
+}
+
+/// The schemes a link opens: the ones `openURL` opens in a browser.
+private let linkSchemes: Set<String> = ["http", "https", "mailto"]
+
+/// An anchor that the browser or the desktop shell opens in a new tab or window.
+///
+/// A link with a scheme it may not open, or a disabled one, has no `href`, so it is inert. The
+/// graph reports a warning once for each message, so one scheme is reported once.
+@MainActor
+private func linkRendering(
+    _ link: any LinkProtocol, isDisabled: Bool, extraClasses: [String]
+) -> ElementRendering {
+    let destination = link.linkDestination
+    let scheme = destination.scheme?.lowercased() ?? ""
+    let allowed = linkSchemes.contains(scheme)
+    var attributes: [String: PatchBatchBuilder.Value] = [:]
+    if isDisabled {
+        attributes["aria-disabled"] = .string("true")
+    } else if allowed {
+        attributes["href"] = .string(destination.absoluteString)
+        attributes["target"] = .string("_blank")
+        attributes["rel"] = .string("noopener noreferrer")
+    }
+    var rendering = ElementRendering(
+        description: ElementDescription(
+            kind: "a", classes: ["spar-link"] + extraClasses, attributes: attributes),
+        content: link.labelView,
+        layout: .wrapper(forces: [], blocks: .compressesHorizontally))
+    if !allowed {
+        let name = scheme.isEmpty ? "no scheme" : "the scheme \(scheme)"
+        rendering.warnings = [
+            "a Link to an address with \(name) is inert: only http, https and mailto open"
+        ]
+    }
+    return rendering
 }

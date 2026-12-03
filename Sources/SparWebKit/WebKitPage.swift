@@ -134,16 +134,30 @@
             _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
         ) {
+            // A link the user followed to a new window, by a click, a middle click or a Command
+            // click, opens in the default browser; the window stays where it is.
+            if navigationAction.navigationType == .linkActivated,
+                navigationAction.targetFrame == nil || navigationAction.buttonNumber == 2
+                    || navigationAction.modifierFlags.contains(.command)
+            {
+                server?.openLink(navigationAction.request.url)
+                decisionHandler(.cancel)
+                return
+            }
             decisionHandler(
                 server?.allows(navigationAction.request.url) == true ? .allow : .cancel)
         }
 
-        /// Links that would open a new window are refused too.
+        /// Links that would open a new window open outside, and a script's window is refused.
         func webView(
             _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
             for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            _ = server?.allows(navigationAction.request.url)
+            if navigationAction.navigationType == .linkActivated {
+                server?.openLink(navigationAction.request.url)
+            } else {
+                _ = server?.allows(navigationAction.request.url)
+            }
             return nil
         }
     }

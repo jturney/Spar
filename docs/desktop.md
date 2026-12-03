@@ -212,9 +212,26 @@ One `OpenURLService` in SparNative does it for every host, and the three remote 
 - The bridge a remote shell gives a server's page says `openURL: true` (`RemotePolicy.bridgeScript`), which is how the page knows the app answers; without it the page opens a tab itself.
 - In the browser a new tab opens only while the user's click or key press is fresh, and a server's session or a page in a desktop app goes through the page and the desktop bridge (`docs/protocol.md`, "Opening a URL").
 
+### Links
+
+A `Link` is the other way to open an address, for a click that has to be the browser's own.
+It renders an anchor with `target="_blank"` and `rel="noopener noreferrer"`, which a browser opens in a new tab without the fresh-activation rule that `window.open` is under, so a server round trip can't lose it.
+It opens `http`, `https` and `mailto` addresses only; a link to any other scheme, or a disabled one, has no `href` and does nothing.
+A `Link` never calls the action in `\.openURL`: sending the click through Swift would lose the point.
+An app that overrides `\.openURL` with `.environment(\.openURL, ...)` changes `Button`'s calls and not a `Link`'s, which SwiftUI's `Link` honours; an app that needs to decide what an address does uses a `Button` that calls `openURL`.
+
+Every desktop host sends a link the user follows to a new window (a click on one with a target, a middle click, a Command click on macOS or a Control click elsewhere, or Enter on a focused link) through the same `OpenURLService` and its policy, so it opens in the default browser or mail app, no window opens, and the app's window stays where it is:
+
+- A page the app serves itself (`PageServer`) refuses every navigation outside `app://spar/`, and hands such a link to `PageServer.openLink` first.
+  WebKit's `decidePolicyFor` does it on macOS, from a link's navigation type and its target, mouse button and modifiers; WebKitGTK's `decide-policy` does it on Linux (`spar_decision_is_link_window`); WebView2's `NewWindowRequested` does it on Windows, when its `IsUserInitiated` says a person's click or key started it (`link_window` in `CWebView2.h`).
+  A script's `window.open` is still refused and reported, as it was.
+- A remote shell opens such a link outside through `RemotePolicy.outsideLink`, even when its address is the server's own or an allowed origin, which a navigation would load in the window.
+  A script's window still loads in the window when the policy allows it.
+
 A call still waiting when its page or session ends answers `false` (`PageURLs.finish`, called from `Runtime.pageEnded`), so nothing waits forever for an answer that can't come.
 
 Tests replace the service's `launch` so nothing opens: `OpenURLServiceTests` checks the scheme policy, `DesktopWindowTests` a view's call on macOS, each remote shell's tests the links a page opens and a session's requests through the bridge, and `Renderer/browser/openurl.spec.ts` the new tab and the activation rule in Chromium and WebKit.
+`LinkTests` checks a `Link`'s element, `Renderer/browser/link.spec.ts` that a click, Enter and a middle click open tabs by themselves and the styling reads its tokens, `DesktopWindowTests` and `RemoteApplicationTests` that a click on a link reaches the system and leaves the window, and `OpenURLServiceTests` the shared policy.
 
 ## Quitting
 

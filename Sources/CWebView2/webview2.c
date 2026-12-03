@@ -603,11 +603,16 @@ static HRESULT new_window_requested(void *data, void *sender, void *raw) {
     // Handled with no new window: nothing opens. The page hears of it, to report it or to load
     // it in place.
     args->lpVtbl->put_Handled(args, TRUE);
+    BOOL user_initiated = FALSE;
+    args->lpVtbl->get_IsUserInitiated(args, &user_initiated);
     LPWSTR uri = NULL;
     if (!page->closed && SUCCEEDED(args->lpVtbl->get_Uri(args, &uri))) {
         char *text = narrow(uri);
         CoTaskMemFree(uri);
-        if (page->callbacks.new_window) {
+        // A click, a middle click, a Ctrl-click or Enter on a link that opens a window.
+        if (user_initiated && page->callbacks.link_window) {
+            page->callbacks.link_window(page->callbacks.context, text);
+        } else if (page->callbacks.new_window) {
             page->callbacks.new_window(page->callbacks.context, text);
         } else if (page->callbacks.allows) {
             page->callbacks.allows(page->callbacks.context, text);

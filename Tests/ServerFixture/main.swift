@@ -140,6 +140,10 @@ struct FixtureLinks: View {
         ("Custom address", "slack://open"),
     ]
 
+    private static func address(_ text: String) -> URL {
+        URL(string: text) ?? URL(fileURLWithPath: "/")
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             ForEach(Self.links, id: \.0) { title, address in
@@ -151,6 +155,10 @@ struct FixtureLinks: View {
                     }
                 }
             }
+            // Anchors the browser, or the desktop shell, opens itself.
+            Link("Help link", destination: Self.address("https://docs.example/help"))
+            Link("Sign-in link", destination: Self.address("https://login.example/start"))
+            Link("File link", destination: Self.address("file:///etc/hosts"))
             Text(result)
         }
     }

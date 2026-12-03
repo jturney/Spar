@@ -42,6 +42,9 @@ typedef struct spar_wv2_callbacks {
     /// The page asked for a new window, for `uri`; no window opens. Optional: without it,
     /// `allows` hears of the request.
     void (*new_window)(void *context, const char *uri);
+    /// The user opened `uri` in a new window with a click or a key on a link; no window opens.
+    /// Optional: without it, `new_window` hears of the request, as of any other.
+    void (*link_window)(void *context, const char *uri);
     /// A navigation ended, whether it succeeded, was cancelled or failed, with WebView2's error
     /// status (0 for a success). Optional.
     void (*navigation_ended)(void *context, int ok, int32_t status);

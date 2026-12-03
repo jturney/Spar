@@ -244,7 +244,7 @@
         /// make the window.
         package init?(
             plugins: [any FrameworkPlugin.Type], extensions: DesktopExtensions?, userData: URL,
-            appAssets: AppAssets?, root: any View
+            appAssets: AppAssets?, openURL: OpenURLService? = nil, root: any View
         ) {
             number = Self.nextNumber
             Self.nextNumber += 1
@@ -261,7 +261,7 @@
             page = Win32Page(
                 server: PageServer(
                     focusedValues: FocusedValueStore(), plugins: plugins, extensions: extensions,
-                    appAssets: appAssets, makeRoot: { root }),
+                    appAssets: appAssets, openURL: openURL, makeRoot: { root }),
                 window: handle, userData: userData)
             Self.popups[number] = self
             page.load()
@@ -426,6 +426,7 @@
                 let popup = Win32Popup(
                     plugins: application.plugins, extensions: application.extensions,
                     userData: application.userData, appAssets: application.appAssets,
+                    openURL: openURL,
                     root: withExtraEnvironment(
                         content, application: application, openURL: openURL, quit: quit,
                         close: { owner.item?.close() },

@@ -1,5 +1,12 @@
 // Package-only access to the structure of views, for SparRuntime. Apps never see these.
 
+// Not full Foundation: on Wasm it links FoundationInternationalization and ICU data into every app.
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
+
 extension View {
     /// Whether this is a primitive view, one the runtime renders directly.
     package var isPrimitive: Bool { Body.self == Never.self }
@@ -210,6 +217,19 @@ extension AlertButton: ButtonProtocol {
     package var buttonAction: @MainActor () -> Void { action }
     package var buttonRole: ButtonRole? { role }
     package var isDefaultButton: Bool { isDefault }
+}
+
+/// A ``Link`` of any label type.
+@MainActor
+package protocol LinkProtocol {
+    var labelView: any View { get }
+    /// The address the link goes to.
+    var linkDestination: URL { get }
+}
+
+extension Link: LinkProtocol {
+    package var labelView: any View { label }
+    package var linkDestination: URL { destination }
 }
 
 /// A ``MeasuredBox`` of any content type.

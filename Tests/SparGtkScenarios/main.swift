@@ -575,6 +575,22 @@
             check.expect(
                 remote.address?.host == "127.0.0.1",
                 "the window went to \(String(describing: remote.address))")
+            // A Link is an anchor with a target: a click opens it outside, and the window stays.
+            opened = []
+            await run(
+                "[...document.querySelectorAll('a')].find((a) => a.innerText === 'Help link').click(); 'ok'"
+            )
+            await check.waitFor("the link to open outside") { opened.count == 1 }
+            await run(
+                "[...document.querySelectorAll('a')].find((a) => a.innerText === 'File link').click(); 'ok'"
+            )
+            try? await Task.sleep(for: .milliseconds(300))
+            check.expect(
+                opened.map(\.absoluteString) == ["https://docs.example/help"],
+                "the links opened \(opened)")
+            check.expect(
+                remote.address?.host == "127.0.0.1",
+                "a link moved the window to \(String(describing: remote.address))")
             // The app's own openURL crosses the page and the bridge to the desktop app, which
             // hands what its policy allows to the system (here, the seam) and answers.
             let click = { (label: String) async in

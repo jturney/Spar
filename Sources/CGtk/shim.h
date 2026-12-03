@@ -159,6 +159,26 @@ static inline gboolean spar_decision_is_navigation(int type) {
     return type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION;
 }
 
+/// Whether a policy decision is for a link the user followed to a new window: a click on a link
+/// that has a target, or a middle click or a Control click on any link. A script's own window is
+/// not one.
+static inline gboolean spar_decision_is_link_window(gpointer decision, int type) {
+    if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION
+        && type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+        return 0;
+    }
+    WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(
+        WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+    if (webkit_navigation_action_get_navigation_type(action) != WEBKIT_NAVIGATION_TYPE_LINK_CLICKED) {
+        return 0;
+    }
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+        return 1;
+    }
+    return webkit_navigation_action_get_mouse_button(action) == 2
+        || (webkit_navigation_action_get_modifiers(action) & GDK_CONTROL_MASK) != 0;
+}
+
 /// Adds `name/version` to the web view's user agent, as a remote app's web view tells its server
 /// it's in a desktop app.
 static inline void spar_web_view_add_user_agent(gpointer view, const char *name, const char *version) {

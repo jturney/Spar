@@ -1246,6 +1246,22 @@
             check.expect(
                 await text().contains("Hello from the server"), "the window left the server's page")
 
+            // A link that has a target opens outside too, and the window stays on the page.
+            opened = []
+            _ = await run(
+                """
+                document.body.insertAdjacentHTML('beforeend',
+                  '<a id="link" href="https://docs.example/link" target="_blank" rel="noopener noreferrer">A link</a>');
+                document.getElementById('link').click();
+                'ok'
+                """)
+            await check.waitFor("the link to open outside") { opened.count == 1 }
+            check.expect(
+                opened.map(\.absoluteString) == ["https://docs.example/link"],
+                "the link opened \(opened)")
+            check.expect(
+                await text().contains("Hello from the server"), "the window left the server's page")
+
             // A page asks the desktop app to open URLs through the bridge, as a session's app does
             // with openURL: what the policy allows reaches the system (here, the seam), and each
             // request is answered.

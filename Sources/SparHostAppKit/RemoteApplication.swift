@@ -561,19 +561,45 @@
             _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
         ) {
+            // A link the user followed to a new window, by a click on one with a target, a middle
+            // click or a Command click, opens in the default browser, and the window stays where
+            // it is, even for the server's own address.
+            if navigationAction.navigationType == .linkActivated,
+                navigationAction.targetFrame == nil || navigationAction.buttonNumber == 2
+                    || navigationAction.modifierFlags.contains(.command)
+            {
+                openLink(navigationAction.request.url)
+                decisionHandler(.cancel)
+                return
+            }
             decisionHandler(decide(navigationAction.request.url) ? .allow : .cancel)
         }
 
-        /// A link that would open a new window loads in this one if it may, and otherwise opens
-        /// outside.
+        /// A link the user followed to a new window opens outside; a script's window loads in
+        /// this one if it may, and otherwise opens outside.
         package func webView(
             _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
             for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            if decide(navigationAction.request.url), let url = navigationAction.request.url {
+            if navigationAction.navigationType == .linkActivated {
+                openLink(navigationAction.request.url)
+            } else if decide(navigationAction.request.url),
+                let url = navigationAction.request.url
+            {
                 webView.load(URLRequest(url: url))
             }
             return nil
+        }
+
+        /// Opens a link the user followed to a new window in the default browser; one that is not
+        /// a web page or a mail link is decided as any navigation is.
+        private func openLink(_ url: URL?) {
+            guard let url = RemotePolicy.outsideLink(url) else {
+                _ = decide(url)
+                return
+            }
+            let service = application.openURL
+            Task { _ = await service.open(url, allowsFiles: false) }
         }
 
         /// Whether the web view may load `url`; a page it may not opens outside, if it's one.

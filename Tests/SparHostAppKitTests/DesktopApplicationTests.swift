@@ -137,6 +137,8 @@
                 Button("Open missing file") {
                     open("file:///spar-no-such-file-\(UUID().uuidString)")
                 }
+                Link("Help link", destination: URL(string: "https://docs.example/help")!)
+                Link("Custom link", destination: URL(string: "slack://open")!)
             }
         }
 
@@ -302,6 +304,42 @@
                 opened.map(\.absoluteString) == [
                     "https://docs.example/help", "mailto:help@docs.example",
                 ])
+        }
+
+        @Test func aLinkOpensInTheBrowserThroughTheSystemAndTheWindowStays() async throws {
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: LinksScene())
+            var opened: [URL] = []
+            app.openURL.launch = {
+                opened.append($0)
+                return true
+            }
+            let main = try #require(app.openInitialWindow())
+            try await waitFor(main.host, shows("links none"))
+            let anchor = "[...document.querySelectorAll('a')].find((a) => a.textContent.trim() === "
+            // A plain click, then a Command click on the same link.
+            _ = try await run(main.host, "\(anchor)'Help link').click();")
+            for _ in 0..<400 where opened.isEmpty {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            _ = try await run(
+                main.host,
+                """
+                \(anchor)'Help link').dispatchEvent(new MouseEvent('click', {
+                  bubbles: true, cancelable: true, metaKey: true, view: window }));
+                """)
+            for _ in 0..<400 where opened.count < 2 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            // A link to a scheme the page can't open has no address, so a click does nothing.
+            _ = try await run(main.host, "\(anchor)'Custom link').click();")
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(
+                opened.map(\.absoluteString) == [
+                    "https://docs.example/help", "https://docs.example/help",
+                ])
+            #expect(main.host.blockedNavigations.isEmpty)
+            #expect(main.host.webView.url?.scheme == "app")
+            try await waitFor(main.host, shows("links none"))
         }
 
         @Test func aGroupsWindowReopensWhereItWas() throws {

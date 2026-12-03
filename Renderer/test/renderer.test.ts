@@ -340,6 +340,33 @@ describe("rejected ops leave everything unchanged", () => {
     assert.deepEqual(context.renderer.receive(b.frame()), []);
   });
 
+  test("a link is an anchor that opens its address in a new tab without handing the page to it", () => {
+    const context = makeRenderer();
+    const b = new FrameBuilder();
+    b.create(2, "a").text(3, "Docs").insert(2, 3).insert(1, 2);
+    b.prop(2, "href", b.str("https://docs.example/help"))
+      .prop(2, "target", b.str("_blank"))
+      .prop(2, "rel", b.str("noopener noreferrer"));
+    assert.deepEqual(context.renderer.receive(b.frame()), []);
+    const anchor = context.root.childNodes[0] as FakeElement;
+    assert.equal(anchor.localName, "a");
+    assert.equal(anchor.getAttribute("href"), "https://docs.example/help");
+    assert.equal(anchor.getAttribute("target"), "_blank");
+    assert.equal(anchor.getAttribute("rel"), "noopener noreferrer");
+    // The page sends nothing for the click: the browser follows an anchor by itself.
+    assert.equal(context.messages.length, 0);
+  });
+
+  test("a link whose address is a script is refused, so it can't run one", () => {
+    const context = makeRenderer();
+    const b = new FrameBuilder();
+    b.create(2, "a").insert(1, 2);
+    assert.deepEqual(context.renderer.receive(b.frame()), []);
+    b.prop(2, "href", b.str("javascript:alert(1)"));
+    assert.deepEqual(context.renderer.receive(b.frame()).map((error) => error.code), ["forbiddenProp"]);
+    assert.equal((context.root.childNodes[0] as FakeElement).getAttribute("href"), null);
+  });
+
   test("the rejects helper checks the message shape", () => {
     rejects(mounted(), [{ op: "remove", node: 99 }], "unknownNode");
   });

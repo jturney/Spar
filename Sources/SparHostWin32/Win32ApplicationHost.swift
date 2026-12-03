@@ -274,7 +274,7 @@
                 extensions: application.extensions, userData: application.userData,
                 placement: autosaves ? application.placements[groupID] : nil,
                 size: application.scenes.defaultSize(for: groupID),
-                appAssets: application.appAssets,
+                appAssets: application.appAssets, openURL: application.openURL,
                 root: withMenuBar(
                     menuBar,
                     withWindowEnvironment(
@@ -355,7 +355,8 @@
             title: String, plugins: [any FrameworkPlugin.Type],
             extensions: DesktopExtensions? = nil, userData: URL,
             placement: SavedWindowPlacement? = nil, size: Size? = nil,
-            appAssets: AppAssets? = AppAssets.discover(), root: any View
+            appAssets: AppAssets? = AppAssets.discover(), openURL: OpenURLService? = nil,
+            root: any View
         ) {
             number = Self.nextNumber
             Self.nextNumber += 1
@@ -378,7 +379,7 @@
             page = Win32Page(
                 server: PageServer(
                     focusedValues: focusedValues, plugins: plugins, extensions: extensions,
-                    appAssets: appAssets, makeRoot: { root }),
+                    appAssets: appAssets, openURL: openURL, makeRoot: { root }),
                 window: handle, userData: userData)
             Self.windows[number] = self
             spar_win_follow_theme(handle)

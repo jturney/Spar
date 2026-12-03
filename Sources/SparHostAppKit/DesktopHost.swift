@@ -53,13 +53,14 @@
             pluginDirectory: URL? = nil,
             extensions: DesktopExtensions? = nil,
             appAssets: AppAssets? = AppAssets.discover(),
+            openURL: OpenURLService? = nil,
             makeRoot: @escaping @MainActor () -> any View
         ) {
             page = WebKitPage(
                 server: PageServer(
                     scheduler: scheduler, logRenders: logRenders, focusedValues: focusedValues,
                     plugins: plugins, pluginDirectory: pluginDirectory, extensions: extensions,
-                    appAssets: appAssets, makeRoot: makeRoot))
+                    appAssets: appAssets, openURL: openURL, makeRoot: makeRoot))
         }
 
         /// Loads the page; the app mounts when the renderer says `hello`.

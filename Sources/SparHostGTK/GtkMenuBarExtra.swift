@@ -156,7 +156,7 @@
             let window = GtkAppWindow(
                 application: application.application, title: title, plugins: application.plugins,
                 extensions: application.extensions, appAssets: application.appAssets,
-                size: windowSize,
+                size: windowSize, openURL: application.openURL,
                 root: withExtraEnvironment(
                     content, application: application,
                     openURL: application.openURL, item: self))

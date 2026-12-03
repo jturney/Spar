@@ -45,6 +45,17 @@
             return OpenURLService.webSchemes.contains(scheme) ? .openOutside : .refuse
         }
 
+        /// The URL a link the user followed to a new window opens outside, which is every web
+        /// page or mail link, whether or not the web view may load it: a `Link` opens in the
+        /// browser and leaves the app's window where it is, even for the server's own address.
+        /// Anything else, such as a file or a custom scheme, is `nil`.
+        package static func outsideLink(_ url: URL?) -> URL? {
+            guard let url, let scheme = url.scheme?.lowercased(),
+                OpenURLService.webSchemes.contains(scheme)
+            else { return nil }
+            return url
+        }
+
         /// What becomes of a navigation under `policy`, or, before the server's address is
         /// known, under none: only a page the shell made itself (`about:blank`, `data:`) loads.
         package static func decide(_ url: URL?, under policy: RemotePolicy?) -> Decision {

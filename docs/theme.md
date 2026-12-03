@@ -78,6 +78,7 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
 
 ## Controls
 
+- **Link:** an anchor in `--spar-color-text-accent`, underlined, that takes `--spar-color-text` while a fine pointer hovers it (inside `@media (hover: hover) and (pointer: fine)`) and has the focus ring on keyboard focus; one with no `href` (a disabled link, or one to a scheme that doesn't open) is `--spar-color-text-secondary` with no underline and the default cursor.
 - **Button:** filled with the accent color, 32 px tall, with hover and pressed states.
   A cancel button is text on the control color; a destructive button is filled with the destructive color.
 - **Toggle:** the title, then a switch drawn in CSS; `aria-checked` sets its state.

@@ -336,6 +336,7 @@
             callbacks.message = Self.message
             callbacks.allows = Self.allows
             callbacks.new_window = Self.newWindow
+            callbacks.link_window = Self.linkWindow
             callbacks.title = Self.titleChanged
             callbacks.navigation_failed = Self.navigationFailed
             callbacks.navigation_ended = Self.navigationEnded
@@ -630,6 +631,24 @@
                     else { return }
                     window.started(
                         "a link's page", spar_wv2_navigate(page, url.absoluteString))
+                }
+            }
+
+        /// A link the user followed to a new window opens in the default browser, and the window
+        /// stays where it is.
+        private static let linkWindow:
+            @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void = {
+                context, uri in
+                let number = Int(bitPattern: context)
+                let url = uri.flatMap { URL(string: String(cString: $0)) }
+                MainActor.assumeIsolated {
+                    guard let window = windows[number] else { return }
+                    guard let url = RemotePolicy.outsideLink(url) else {
+                        _ = window.decide(url)
+                        return
+                    }
+                    let service = window.app.openURL
+                    Task { _ = await service.open(url, allowsFiles: false) }
                 }
             }
 

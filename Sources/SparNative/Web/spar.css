@@ -755,7 +755,7 @@
 .spar-tabular-nums {
   font-variant-numeric: tabular-nums;
 }
-:is(.spar-button, .spar-textfield, .spar-disclosure-button):focus-visible,
+:is(.spar-button, .spar-textfield, .spar-disclosure-button, .spar-link):focus-visible,
 .spar-toggle:focus-visible::after {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
   outline-offset: var(--spar-focus-ring-offset);
@@ -846,6 +846,26 @@
 }
 .spar-button-destructive:active {
   background-color: var(--spar-button-background-pressed, var(--spar-color-destructive-pressed));
+}
+.spar-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spar-space-2);
+  border-radius: var(--spar-radius-sm);
+  color: var(--spar-color-text-accent);
+  text-decoration: underline;
+  cursor: pointer;
+  transition: color var(--spar-duration-fast) var(--spar-easing-standard);
+}
+@media (hover: hover) and (pointer: fine) {
+  .spar-link:hover {
+    color: var(--spar-color-text);
+  }
+}
+.spar-link:not([href]) {
+  color: var(--spar-color-text-secondary);
+  text-decoration: none;
+  cursor: default;
 }
 .spar-button:disabled {
   background-color: var(--spar-color-control);

@@ -16,6 +16,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | a `ScrollView`'s content | `div`, holding the content | `spar-scroll-content` | none | none |
 | `ScrollViewReader` | none: its content, built from a `ScrollViewProxy` | none | none | none |
 | `Button` | `button`, holding its label | `spar-button` | `type="button"` | `click` runs the action |
+| `Link` | `a`, holding its label | `spar-link` | `href`, `target="_blank"` and `rel="noopener noreferrer"` for an `http`, `https` or `mailto` address; with `.disabled(true)`, no `href` and `aria-disabled="true"`; with any other scheme, no `href` and a warning, once for each message | none: the browser, or the desktop shell, follows the anchor itself |
 | `Toggle` | `button` with one text node | `spar-toggle`; `spar-toggle-checkbox` too under `.toggleStyle(.checkbox)` | `type="button"`, `role="switch"`, or `role="checkbox"` under `.toggleStyle(.checkbox)`, `aria-checked` | `click` flips the binding |
 | `Slider`, without labels | `input` | `spar-slider` | `type="range"`, `min`, `max`, `step` (`any` for a continuous slider; an integer slider steps by 1), `aria-label` the title; its value is set with `setInputValue` | `input` writes the binding, at most once a frame; `spar-editing` (`begin` or `end`) calls `onEditingChanged` |
 | `Slider`, with labels | `div` holding a `span.spar-slider-min`, the `input` and a `span.spar-slider-max` (a label that is an `EmptyView` is left out) | `spar-slider-row` | as above, on the `input`; the row has no role or label | as above, on the `input` |

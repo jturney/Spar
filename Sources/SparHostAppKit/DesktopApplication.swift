@@ -254,7 +254,8 @@
             let focusedValues = focusedValues
             host = DesktopHost(
                 focusedValues: focusedValues, plugins: application.plugins,
-                extensions: application.extensions, appAssets: application.appAssets
+                extensions: application.extensions, appAssets: application.appAssets,
+                openURL: application.openURL
             ) {
                 withWindowEnvironment(
                     content, actions.values, openURL: application.openURL,

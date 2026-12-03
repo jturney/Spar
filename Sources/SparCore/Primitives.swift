@@ -1,3 +1,10 @@
+// Not full Foundation: on Wasm it links FoundationInternationalization and ICU data into every app.
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
+
 /// A run of text.
 public struct Text: View, Equatable {
     /// The text to show.
@@ -138,6 +145,57 @@ extension Button where Label == Text {
         _ title: String, role: ButtonRole? = nil, action: @escaping @MainActor () -> Void
     ) {
         self.init(role: role, action: action) { Text(title) }
+    }
+}
+
+/// A control that opens a web address in the browser when the user activates it.
+///
+/// ```swift
+/// Link("Documentation", destination: docsAddress)
+/// ```
+///
+/// A link renders as a real anchor that opens a new tab or window, so the browser itself performs
+/// the click. That works where ``OpenURLAction`` may not: a browser lets a page open a tab only
+/// soon after the user's click, and a server's answer can arrive too late. In a desktop app the
+/// click goes to the user's default browser or mail app, and the app's window stays where it is.
+///
+/// - A link opens `http`, `https` and `mailto` addresses, the schemes ``OpenURLAction`` opens in a
+///   browser. For any other scheme, a link shows its label, does nothing when activated, and
+///   writes one warning for the scheme.
+/// - A link disabled with `.disabled(true)` shows its label, does nothing when activated, and says
+///   so to assistive technology.
+/// - A link does not call the action in `@Environment(\.openURL)`, and so an app's own `openURL`
+///   value doesn't change what it does: that would send the click through Swift and lose the
+///   fresh click that lets the browser open the address. Use a ``Button`` that calls `openURL`
+///   when the app needs to decide what an address does.
+public struct Link<Label: View>: View {
+    /// What the link shows.
+    package let label: Label
+    /// Where the link goes.
+    package let destination: URL
+
+    /// Creates a link with a custom label.
+    ///
+    /// - Parameters:
+    ///   - destination: The address to open.
+    ///   - label: What the link shows.
+    public init(destination: URL, @ViewBuilder label: () -> Label) {
+        self.destination = destination
+        self.label = label()
+    }
+
+    /// Primitive views have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+extension Link where Label == Text {
+    /// Creates a link with a text label.
+    ///
+    /// - Parameters:
+    ///   - title: The text the link shows.
+    ///   - destination: The address to open.
+    public init(_ title: String, destination: URL) {
+        self.init(destination: destination) { Text(title) }
     }
 }
 

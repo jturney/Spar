@@ -330,6 +330,7 @@
                 extensions: application.extensions, appAssets: application.appAssets,
                 size: (autosaves ? application.placements[groupID] : nil)
                     ?? SavedWindowPlacement(application.scenes.defaultSize(for: groupID)),
+                openURL: application.openURL,
                 root: withWindowEnvironment(
                     content, actions.values, openURL: application.openURL,
                     quit: application.quitAction))
@@ -410,13 +411,13 @@
             application: UnsafeMutableRawPointer?, title: String,
             plugins: [any FrameworkPlugin.Type], extensions: DesktopExtensions? = nil,
             appAssets: AppAssets? = AppAssets.discover(), size: SavedWindowPlacement? = nil,
-            root: any View
+            openURL: OpenURLService? = nil, root: any View
         ) {
             let focusedValues = self.focusedValues
             page = GtkPage(
                 server: PageServer(
                     focusedValues: focusedValues, plugins: plugins, extensions: extensions,
-                    appAssets: appAssets, makeRoot: { root }))
+                    appAssets: appAssets, openURL: openURL, makeRoot: { root }))
             guard let window = spar_window_new(application) else {
                 fatalError("GTK couldn't make a window")
             }

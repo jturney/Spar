@@ -138,7 +138,8 @@
             let owner = Owner()
             host = DesktopHost(
                 focusedValues: nil, plugins: application.plugins,
-                extensions: application.extensions, appAssets: assets
+                extensions: application.extensions, appAssets: assets,
+                openURL: application.openURL
             ) {
                 withExtraEnvironment(
                     content, application: application, openURL: application.openURL,

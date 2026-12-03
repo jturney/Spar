@@ -77,6 +77,51 @@
             #expect(recorder.launched == ["mailto:help@docs.example"])
         }
 
+        @Test func aLinkTheUserFollowsToANewWindowOpensOutsideWhateverTheOrigin() throws {
+            // The server's own address and an allowed origin load in the window for a navigation,
+            // but a link to either that opens a new window goes to the browser.
+            let policy = RemotePolicy(
+                server: try url("http://127.0.0.1:8770/"),
+                allowedOrigins: ["https://login.example"])
+            for address in [
+                "http://127.0.0.1:8770/docs", "https://login.example/start",
+                "https://docs.example/", "mailto:a@b.example",
+            ] {
+                #expect(RemotePolicy.outsideLink(try url(address)) != nil, "\(address)")
+            }
+            #expect(policy.decide(try url("https://login.example/start")) == .allow)
+            for address in ["file:///etc/hosts", "slack://open", "data:text/html,hi"] {
+                #expect(RemotePolicy.outsideLink(try url(address)) == nil, "\(address)")
+            }
+            #expect(RemotePolicy.outsideLink(nil) == nil)
+        }
+
+        @Test func aPageServerHandsALinkToTheSystemAndRefusesWhatThePolicyDoesnt() async throws {
+            let recorder = Recorder()
+            let server = PageServer(
+                focusedValues: nil, appAssets: nil, openURL: recorder.service
+            ) { EmptyView() }
+            server.openLink(try url("https://docs.example/help"))
+            server.openLink(try url("mailto:help@docs.example"))
+            server.openLink(try url("slack://open"))
+            server.openLink(try url("file:///etc/hosts"))
+            for _ in 0..<200 where recorder.launched.count < 2 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(recorder.launched == ["https://docs.example/help", "mailto:help@docs.example"])
+            // What isn't opened is reported as a blocked navigation, and nothing navigates.
+            #expect(
+                server.blockedNavigations.map(\.absoluteString) == [
+                    "slack://open", "file:///etc/hosts",
+                ])
+
+            // A server with nowhere to send links blocks them all.
+            let alone = PageServer(focusedValues: nil, appAssets: nil) { EmptyView() }
+            alone.openLink(try url("https://docs.example/help"))
+            #expect(
+                alone.blockedNavigations.map(\.absoluteString) == ["https://docs.example/help"])
+        }
+
         @Test func theRemotePolicyAndTheServiceAgreeOnWhichSchemesLeaveTheApp() throws {
             let policy = RemotePolicy(server: try url("http://127.0.0.1:8770/"))
             for address in ["https://docs.example/", "http://docs.example/", "mailto:a@b.example"] {
