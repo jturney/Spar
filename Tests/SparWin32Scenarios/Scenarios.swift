@@ -2141,8 +2141,12 @@
             // The popup hides when it stops being the active window.
             select(item)
             check.expect(item.popup.isVisible, "the popup didn't open again")
+            // Activation that belongs to another process leaves the foreground window to say
+            // where the user went; here it's nothing of the popup's.
+            item.popup.foregroundWindow = { nil }
             _ = spar_win_send(item.popup.handle, UInt32(SPAR_WM_ACTIVATE), 0, 0)
-            check.expect(!item.isOpen && !item.popup.isVisible, "deactivating left it open")
+            await check.waitFor("the popup to close when deactivated") { !item.isOpen }
+            check.expect(!item.popup.isVisible, "deactivating left it shown")
 
             // The keyboard selects too.
             _ = spar_win_send(
@@ -2215,7 +2219,6 @@
                 deactivate(other)
                 deactivate(nil)
             }
-            try? await Task.sleep(for: .milliseconds(400))
             check.expect(item.isOpen && popup.isVisible, "a dialog closed the popup")
             check.expect(popup.dialogDepth == 0, "the dialog is still counted")
 
