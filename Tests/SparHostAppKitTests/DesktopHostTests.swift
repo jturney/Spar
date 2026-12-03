@@ -388,7 +388,8 @@
             #expect(!host.reports.contains { $0.level == .error })
         }
 
-        @Test func assetImagesAreServedFromTheAppsFolderAndNothingElse() async throws {
+        @Test(.ownsImageCatalog)
+        func assetImagesAreServedFromTheAppsFolderAndNothingElse() async throws {
             let png =
                 "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mO4Y2SEFTEMLQkAbRlQAbXtpYcAAAAASUVORK5CYII="
             let svg =

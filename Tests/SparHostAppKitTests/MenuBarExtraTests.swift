@@ -107,7 +107,7 @@
     }
 
     @MainActor
-    @Suite(.serialized, .timeLimit(.minutes(1)))
+    @Suite(.serialized, .timeLimit(.minutes(1)), .ownsImageCatalog)
     struct MenuBarExtraTests {
         /// An `Assets` folder with a template image, drawn here, and its `@2x` version.
         private func assets() throws -> AppAssets {
