@@ -383,6 +383,41 @@
             return response == .OK ? panel.urls.map(\.path) : []
         }
 
+        /// Asks for files to open in a panel of its own, for a page that has no window.
+        static func openStandalone(types: [String], allowsMultiple: Bool) async -> [String] {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = allowsMultiple
+            if !types.isEmpty {
+                panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
+            }
+            let response = await showStandalone(panel)
+            return response == .OK ? panel.urls.map(\.path) : []
+        }
+
+        /// Asks where to save in a panel of its own; `nil` when the user cancels.
+        static func saveStandalone(name: String, types: [String]) async -> String? {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = name
+            if !types.isEmpty {
+                panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0) }
+            }
+            let response = await showStandalone(panel)
+            return response == .OK ? panel.url?.path : nil
+        }
+
+        /// Shows a panel over nothing. An accessory app isn't frontmost, and a panel behind the
+        /// other apps' windows can't be answered, so the app comes forward first.
+        private static func showStandalone(_ panel: NSSavePanel) async
+            -> NSApplication.ModalResponse
+        {
+            NSApplication.shared.activate()
+            return await withCheckedContinuation { continuation in
+                panel.begin { continuation.resume(returning: $0) }
+            }
+        }
+
         /// Asks where to save; `nil` when the user cancels.
         static func save(over window: NSWindow, name: String, types: [String]) async -> String? {
             let panel = NSSavePanel()

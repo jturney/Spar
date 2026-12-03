@@ -26,6 +26,37 @@
         }
     }
 
+    private struct PanelPage: View {
+        @Environment(\.openPanel) private var openPanel
+        @Environment(\.savePanel) private var savePanel
+        @State private var result = "nothing yet"
+
+        var body: some View {
+            VStack {
+                Text(result)
+                Button("Choose") {
+                    Task {
+                        let paths = await openPanel(types: ["json"], allowsMultiple: true)
+                        result = "opened " + paths.joined(separator: ",")
+                    }
+                }
+                Button("Save as") {
+                    Task {
+                        let path = await savePanel(suggestedName: "notes.json", types: ["json"])
+                        result = "saved " + (path ?? "none")
+                    }
+                }
+            }
+            .frame(width: 240)
+        }
+    }
+
+    private struct PanelTray: Scene {
+        var body: some Scene {
+            MenuBarExtra("Tray", image: "tray.png") { PanelPage() }
+        }
+    }
+
     private struct TrayOnly: Scene {
         let model: TrayModel
 
@@ -258,6 +289,79 @@
             try await waitUntil("the reply") { journal.entries.contains("reply true") }
             #expect(journal.entries == ["terminate", "reply true"])
             #expect(app.quitCoordinator.hasFinished)
+        }
+
+        /// Opens the item's popover and waits for its page.
+        private func openedPanelItem() async throws -> (DesktopApplication, MenuBarExtraItem) {
+            let app = try app(PanelTray())
+            app.syncMenuBarExtras()
+            let item = try #require(app.menuBarItems[0])
+            try hidden(item).click()
+            try await waitUntil("the page") { await pageText(item).contains("Choose") }
+            return (app, item)
+        }
+
+        @Test func aPopoversPageGetsThePathsTheOpenPanelReturns() async throws {
+            let (_, item) = try await openedPanelItem()
+            var seen: [String] = []
+            item.panels = PanelPresenter(
+                open: { types, multiple in
+                    seen.append("open \(types) \(multiple)")
+                    return ["/tmp/a.json", "/tmp/b.json"]
+                },
+                save: { _, _ in nil })
+            try await clickInPopover(item, "Choose")
+            try await waitUntil("the paths") {
+                await pageText(item).contains("opened /tmp/a.json,/tmp/b.json")
+            }
+            #expect(seen == ["open [\"json\"] true"])
+        }
+
+        @Test func aPopoversPageGetsThePathTheSavePanelReturns() async throws {
+            let (_, item) = try await openedPanelItem()
+            var seen: [String] = []
+            item.panels = PanelPresenter(
+                open: { _, _ in [] },
+                save: { name, types in
+                    seen.append("save \(name) \(types)")
+                    return "/tmp/notes.json"
+                })
+            try await clickInPopover(item, "Save as")
+            try await waitUntil("the path") {
+                await pageText(item).contains("saved /tmp/notes.json")
+            }
+            #expect(seen == ["save notes.json [\"json\"]"])
+        }
+
+        @Test func aCancelledPanelGivesThePageNothing() async throws {
+            let (_, item) = try await openedPanelItem()
+            item.panels = PanelPresenter(open: { _, _ in [] }, save: { _, _ in nil })
+            try await clickInPopover(item, "Choose")
+            try await waitUntil("the result") { await pageText(item).contains("opened") }
+            try await clickInPopover(item, "Save as")
+            try await waitUntil("the result") { await pageText(item).contains("saved none") }
+        }
+
+        @Test func thePopoverStaysOpenUnderAPanelAndIsTransientAgainAfterIt() async throws {
+            let (_, item) = try await openedPanelItem()
+            let surface = try hidden(item)
+            #expect(item.popover.behavior == .transient)
+            let shown = surface.presentations
+            var during: (NSPopover.Behavior, Bool)?
+            item.panels = PanelPresenter(
+                open: { _, _ in
+                    during = (item.popover.behavior, item.isOpen)
+                    return ["/tmp/a.json"]
+                },
+                save: { _, _ in nil })
+            try await clickInPopover(item, "Choose")
+            try await waitUntil("the paths") { await pageText(item).contains("opened") }
+            #expect(during?.0 == .applicationDefined)
+            #expect(during?.1 == true)
+            #expect(item.popover.behavior == .transient)
+            #expect(item.isOpen, "the popover stays open after the panel closes")
+            // The hidden item never shows the popover, so the panel's end shows it again.
+            #expect(surface.presentations == shown + 1)
         }
 
         @Test func aWindowsPageCanQuitToo() async throws {

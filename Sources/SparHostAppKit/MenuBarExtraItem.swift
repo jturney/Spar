@@ -100,6 +100,28 @@
         }
     }
 
+    /// What shows the file panels of a popover's page: the system's standalone panels, or, in
+    /// tests, something that shows nothing.
+    package struct PanelPresenter {
+        package var open: @MainActor (_ types: [String], _ allowsMultiple: Bool) async -> [String]
+        package var save: @MainActor (_ name: String, _ types: [String]) async -> String?
+
+        package init(
+            open: @escaping @MainActor ([String], Bool) async -> [String],
+            save: @escaping @MainActor (String, [String]) async -> String?
+        ) {
+            self.open = open
+            self.save = save
+        }
+
+        /// The system's panels, shown over no window.
+        package static let system = PanelPresenter(
+            open: { types, multiple in
+                await FilePanels.openStandalone(types: types, allowsMultiple: multiple)
+            },
+            save: { name, types in await FilePanels.saveStandalone(name: name, types: types) })
+    }
+
     /// One menu bar item of the app: its status item, and the popover with a page of its own.
     ///
     /// The page's runtime starts when the item is inserted and lives until it's removed, so the
@@ -122,6 +144,10 @@
         package private(set) var measuredSize: Size?
         /// Whether the popover is open.
         package private(set) var isOpen = false
+        /// What shows the page's file panels.
+        package var panels = PanelPresenter.system
+        /// How many panels are up; the popover stays open while there are any.
+        private var panelsUp = 0
         /// How tall the popover may be: the screen's visible height, less a margin.
         package var maximumHeight: () -> Double = {
             (NSScreen.main?.visibleFrame.height ?? 800) - 40
@@ -144,6 +170,8 @@
                 withExtraEnvironment(
                     content, application: application, openURL: application.openURL,
                     close: { owner.item?.close() },
+                    openPanel: { await owner.item?.openPanel(types: $0, allowsMultiple: $1) ?? [] },
+                    savePanel: { await owner.item?.savePanel(name: $0, types: $1) },
                     resized: { owner.item?.pageResized(to: $0) })
             }
             super.init()
@@ -185,6 +213,31 @@
             surface.dismiss(popover)
         }
 
+        /// Shows an open panel for the page, with the popover held open under it.
+        fileprivate func openPanel(types: [String], allowsMultiple: Bool) async -> [String] {
+            await whilePanelIsUp { await panels.open(types, allowsMultiple) }
+        }
+
+        /// Shows a save panel for the page, with the popover held open under it.
+        fileprivate func savePanel(name: String, types: [String]) async -> String? {
+            await whilePanelIsUp { await panels.save(name, types) }
+        }
+
+        /// Runs `show`, which shows a panel. A transient popover closes when the user interacts
+        /// outside it, and a panel is outside it, so the popover ignores that until the last
+        /// panel is gone. It stays open after, or opens again if the system closed it anyway.
+        private func whilePanelIsUp<Result>(_ show: () async -> Result) async -> Result {
+            if panelsUp == 0 { popover.behavior = .applicationDefined }
+            panelsUp += 1
+            let result = await show()
+            panelsUp -= 1
+            if panelsUp == 0 {
+                popover.behavior = .transient
+                if isOpen, !popover.isShown { surface.present(popover) }
+            }
+            return result
+        }
+
         /// Takes the item out of the menu bar and ends its page.
         package func remove() {
             close()
@@ -219,8 +272,15 @@
     private func withExtraEnvironment(
         _ content: any View, application: DesktopApplication, openURL: OpenURLService,
         close: @escaping @MainActor () -> Void,
+        openPanel: @escaping @MainActor ([String], Bool) async -> [String],
+        savePanel: @escaping @MainActor (String, [String]) async -> String?,
         resized: @escaping @MainActor (Size) -> Void
     ) -> any View {
+        let openPanelAction = OpenPanelAction { types, multiple in
+            await openPanel(types, multiple)
+        }
+        let savePanelAction = SavePanelAction { name, types in await savePanel(name, types) }
+        let files = LocalFiles.actions(openPanel: openPanelAction, savePanel: savePanelAction)
         func wrap<Content: View>(_ content: Content) -> any View {
             content
                 .environment(
@@ -228,6 +288,10 @@
                     OpenWindowAction { id, value in application.open(id: id, value: value) }
                 )
                 .environment(\.dismissWindow, DismissWindowAction { close() })
+                .environment(\.openPanel, openPanelAction)
+                .environment(\.savePanel, savePanelAction)
+                .environment(\.openFiles, files.0)
+                .environment(\.saveFile, files.1)
                 .environment(\.openURL, openURL.action)
                 .environment(\.quit, application.quitAction)
                 // The layer is exactly the content's box, so the width and the height it

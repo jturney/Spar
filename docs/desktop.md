@@ -53,7 +53,7 @@ On macOS:
   This needs no protocol change.
 - `isInserted` is read from the app's state and followed: `false` removes the item and ends its page, and `true` creates it again.
 - Views in the popover can use `openWindow`, `dismissWindow` (which closes the popover), `openURL` and `quit`.
-  The file panels need a window to attach to, so they aren't available in the popover yet.
+  The file panels work too (see "File panels").
 - An app with no `WindowGroup` runs as an accessory app: no Dock icon and no app menu.
   An app with windows is an ordinary app.
 - The browser ignores a `MenuBarExtra`, with one warning, so an app can share its scenes between platforms.
@@ -191,6 +191,9 @@ let paths = await openPanel(types: ["json"], allowsMultiple: false)
 ```
 
 They return paths, for apps that run on the user's own machine; `openFiles` and `saveFile` open and save the files themselves, a chunk at a time, and are meant to work wherever the app runs (`docs/files.md`).
+A view in a menu bar item's popover has no window to attach to, so its panels are standalone: the app comes forward first, since an accessory app isn't frontmost, and the panel is shown over nothing.
+While a panel is up the popover's behavior is `.applicationDefined`, so the click into the panel doesn't close it as a `.transient` popover would.
+When the last panel closes the popover is `.transient` again and stays open, and it is shown again if the system closed it anyway.
 The browser and a server's sessions don't support the panels, whose paths would be on another machine than the user's: they report a warning and return nothing.
 
 ## Opening a URL
