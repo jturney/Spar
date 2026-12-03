@@ -147,8 +147,8 @@
                     reason.contains("wasn't found")
                     ? "; run scripts/fetch-webview2.ps1, or put WebView2Loader.dll beside the app"
                     : ""
-                FileHandle.standardError.write(
-                    Data("[Spar] error: WebView2 couldn't load: \(reason)\(advice)\n".utf8))
+                StandardError.write(
+                    "[Spar] error: WebView2 couldn't load: \(reason)\(advice)\n")
             }
             loaded = ok
             return ok
@@ -172,10 +172,9 @@
                     page.isReady = ok != 0
                     if ok == 0 {
                         let reason = String(cString: spar_wv2_error())
-                        FileHandle.standardError.write(
-                            Data(
-                                "[Spar] error: WebView2 couldn't make the web view (0x\(String(UInt32(bitPattern: result), radix: 16))): \(reason)\n"
-                                    .utf8))
+                        StandardError.write(
+                            "[Spar] error: WebView2 couldn't make the web view (0x\(String(UInt32(bitPattern: result), radix: 16))): \(reason)\n"
+                        )
                     }
                     PageServer.trace("web view ready: \(ok != 0)")
                 }
@@ -240,8 +239,7 @@
         private static let processFailed: @convention(c) (UnsafeMutableRawPointer?, Int32) -> Void =
             { _, kind in
                 MainActor.assumeIsolated {
-                    FileHandle.standardError.write(
-                        Data("[Spar] error: a WebView2 process failed (kind \(kind))\n".utf8))
+                    StandardError.write("[Spar] error: a WebView2 process failed (kind \(kind))\n")
                 }
             }
 

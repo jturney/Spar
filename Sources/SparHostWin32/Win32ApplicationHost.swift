@@ -71,7 +71,7 @@
                     named: name,
                     report: { level, message in
                         let label = level == .error ? "error" : "warning"
-                        FileHandle.standardError.write(Data("[Spar] \(label): \(message)\n".utf8))
+                        StandardError.write("[Spar] \(label): \(message)\n")
                     })
             scenes = SceneContents(scene)
         }
@@ -152,7 +152,7 @@
         }
 
         private func report(_ message: String) {
-            FileHandle.standardError.write(Data("[Spar] warning: \(message)\n".utf8))
+            StandardError.write("[Spar] warning: \(message)\n")
         }
     }
 
@@ -496,8 +496,7 @@
             }
             guard count > 0, let paths else {
                 if count < 0 {
-                    FileHandle.standardError.write(
-                        Data("[Spar] error: \(String(cString: spar_wv2_error()))\n".utf8))
+                    StandardError.write("[Spar] error: \(String(cString: spar_wv2_error()))\n")
                 }
                 return []
             }
