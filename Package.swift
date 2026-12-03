@@ -210,6 +210,9 @@ let package = Package(
                 .linkedLibrary("oleaut32", .when(platforms: [.windows])),
                 .linkedLibrary("dwmapi", .when(platforms: [.windows])),
                 .linkedLibrary("advapi32", .when(platforms: [.windows])),
+                .linkedLibrary("gdi32", .when(platforms: [.windows])),
+                .linkedLibrary("shell32", .when(platforms: [.windows])),
+                .linkedLibrary("shcore", .when(platforms: [.windows])),
             ]),
         .target(
             name: "SparHostWin32",

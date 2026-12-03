@@ -11,11 +11,15 @@
 
 #include <windows.h>
 #include <dwmapi.h>
+#include <math.h>
 #include <objbase.h>
+#include <shellapi.h>
+#include <shellscalingapi.h>
 #include <shlwapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wincodec.h>
 
 #include "WebView2.h"
 
@@ -1491,6 +1495,393 @@ void spar_win_set_placement(void *window, int x, int y, int width, int height, i
     placement.rcNormalPosition.bottom = y + height;
     SetWindowPlacement(window, &placement);
 }
+
+// MARK: Window geometry
+
+int spar_win_bounds(void *window, int *x, int *y, int *width, int *height) {
+    RECT bounds;
+    if (!IsWindow(window) || !GetWindowRect(window, &bounds)) {
+        return 0;
+    }
+    *x = bounds.left;
+    *y = bounds.top;
+    *width = bounds.right - bounds.left;
+    *height = bounds.bottom - bounds.top;
+    return 1;
+}
+
+void spar_win_client_size(void *window, int *width, int *height) {
+    RECT client = {0};
+    GetClientRect(window, &client);
+    *width = client.right - client.left;
+    *height = client.bottom - client.top;
+}
+
+int spar_win_is_visible(void *window) { return IsWindowVisible(window) ? 1 : 0; }
+
+double spar_win_scale_of(void *window) {
+    UINT dpi = GetDpiForWindow(window);
+    return (dpi ? dpi : 96) / 96.0;
+}
+
+// MARK: Notification area icons
+
+// A window class for windows that are hidden or borderless: one name, one registration, the
+// shared window procedure.
+static ATOM register_utility_class(const WCHAR *name, ATOM *registered, int with_background) {
+    if (!*registered) {
+        WNDCLASSEXW description = {0};
+        description.cbSize = sizeof description;
+        description.lpfnWndProc = window_procedure;
+        description.hInstance = GetModuleHandleW(NULL);
+        description.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+        description.hbrBackground = with_background ? (HBRUSH)(COLOR_WINDOW + 1) : NULL;
+        description.lpszClassName = name;
+        *registered = RegisterClassExW(&description);
+    }
+    return *registered;
+}
+
+static void *new_utility_window(
+    const WCHAR *class_name, DWORD style, DWORD extended_style, int width, int height,
+    spar_win_procedure procedure, void *context) {
+    become_dpi_aware();
+    WindowContext *window_context = calloc(1, sizeof(WindowContext));
+    if (!window_context) {
+        return NULL;
+    }
+    window_context->procedure = procedure;
+    window_context->context = context;
+    HWND window = CreateWindowExW(
+        extended_style, class_name, L"", style, 0, 0, width, height, NULL, NULL,
+        GetModuleHandleW(NULL), window_context);
+    if (!window) {
+        set_error("Windows couldn't make a window (error %ld)", (long)GetLastError());
+        free(window_context);
+    }
+    return window;
+}
+
+void *spar_tray_window_new(spar_win_procedure procedure, void *context) {
+    static ATOM registered;
+    if (!register_utility_class(L"SparTray", &registered, 0)) {
+        set_error("Windows couldn't register a window class (error %ld)", (long)GetLastError());
+        return NULL;
+    }
+    // WS_POPUP and no WS_VISIBLE: top-level, so it hears the shell's broadcasts, and never shown.
+    return new_utility_window(L"SparTray", WS_POPUP, WS_EX_TOOLWINDOW, 0, 0, procedure, context);
+}
+
+uint32_t spar_tray_created_message(void) {
+    static UINT message;
+    if (!message) {
+        message = RegisterWindowMessageW(L"TaskbarCreated");
+    }
+    return message;
+}
+
+int spar_tray_add(void *window, uint32_t id, const char *tip, void *icon) {
+    NOTIFYICONDATAW data = {0};
+    data.cbSize = sizeof data;
+    data.hWnd = window;
+    data.uID = id;
+    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    data.uCallbackMessage = SPAR_WM_TRAY;
+    data.hIcon = icon;
+    WCHAR *text = wide(tip);
+    wcsncpy(data.szTip, text, (sizeof data.szTip / sizeof data.szTip[0]) - 1);
+    free(text);
+    if (!Shell_NotifyIconW(NIM_ADD, &data)) {
+        set_error("the shell wouldn't add the menu bar icon (error %ld)", (long)GetLastError());
+        return 0;
+    }
+    // Version 4 reports the icon's anchor and sends NIN_SELECT and NIN_KEYSELECT.
+    data.uVersion = NOTIFYICON_VERSION_4;
+    if (!Shell_NotifyIconW(NIM_SETVERSION, &data)) {
+        set_error(
+            "the shell wouldn't use version 4 for the menu bar icon (error %ld)",
+            (long)GetLastError());
+        Shell_NotifyIconW(NIM_DELETE, &data);
+        return 0;
+    }
+    return 1;
+}
+
+void spar_tray_remove(void *window, uint32_t id) {
+    NOTIFYICONDATAW data = {0};
+    data.cbSize = sizeof data;
+    data.hWnd = window;
+    data.uID = id;
+    Shell_NotifyIconW(NIM_DELETE, &data);
+}
+
+int spar_tray_rect(void *window, uint32_t id, int *left, int *top, int *right, int *bottom) {
+    NOTIFYICONIDENTIFIER identifier = {0};
+    identifier.cbSize = sizeof identifier;
+    identifier.hWnd = window;
+    identifier.uID = id;
+    RECT rect = {0};
+    HRESULT result = Shell_NotifyIconGetRect(&identifier, &rect);
+    if (FAILED(result)) {
+        set_error("the shell couldn't say where the menu bar icon is: 0x%08lx", (long)result);
+        return 0;
+    }
+    *left = rect.left;
+    *top = rect.top;
+    *right = rect.right;
+    *bottom = rect.bottom;
+    return 1;
+}
+
+int spar_cursor_in_rect(int left, int top, int right, int bottom) {
+    POINT cursor;
+    if (!GetCursorPos(&cursor)) {
+        return 0;
+    }
+    return cursor.x >= left && cursor.x < right && cursor.y >= top && cursor.y < bottom;
+}
+
+// MARK: Icons
+
+int spar_icon_size(void) {
+    become_dpi_aware();
+    return GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem());
+}
+
+// The WIC class and interface ids, and the pixel format the image is decoded to, written out
+// here so that nothing depends on which library defines them.
+static const GUID spar_clsid_wic_factory = {
+    0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
+static const GUID spar_iid_wic_factory = {
+    0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};
+static const GUID spar_pixel_format_pbgra = {
+    0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10}};
+
+static void icon_failed(const char *what, HRESULT result) {
+    char format[160];
+    snprintf(format, sizeof format, "the menu bar image %s: 0x%%08lx", what);
+    set_error(format, (long)result);
+}
+
+void *spar_icon_from_png(const void *bytes, size_t length, int size) {
+    if (!bytes || length == 0 || length > 0x7FFFFFFF || size <= 0 || size > 512) {
+        set_error("the menu bar image is empty or its size isn't usable (%ld)", (long)size);
+        return NULL;
+    }
+    // WIC is a COM API; this thread is in an apartment already when a page has loaded WebView2.
+    HRESULT started = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(started) && started != RPC_E_CHANGED_MODE) {
+        icon_failed("couldn't start COM", started);
+        return NULL;
+    }
+
+    IWICImagingFactory *factory = NULL;
+    IWICStream *stream = NULL;
+    IWICBitmapDecoder *decoder = NULL;
+    IWICBitmapFrameDecode *frame = NULL;
+    IWICFormatConverter *converter = NULL;
+    IWICBitmapScaler *scaler = NULL;
+    HBITMAP color = NULL;
+    HBITMAP mask = NULL;
+    unsigned char *mask_bits = NULL;
+    void *icon = NULL;
+    IWICBitmapSource *source = NULL;
+    UINT width = 0;
+    UINT height = 0;
+    BITMAPINFO info = {0};
+    void *pixels = NULL;
+    HDC screen = NULL;
+    UINT stride = 0;
+    size_t mask_stride = 0;
+    ICONINFO description = {0};
+    HRESULT result;
+
+    result = CoCreateInstance(
+        &spar_clsid_wic_factory, NULL, CLSCTX_INPROC_SERVER, &spar_iid_wic_factory,
+        (void **)&factory);
+    if (FAILED(result)) {
+        icon_failed("couldn't start the image decoder", result);
+        goto done;
+    }
+    result = factory->lpVtbl->CreateStream(factory, &stream);
+    if (FAILED(result)) {
+        icon_failed("couldn't be read", result);
+        goto done;
+    }
+    result = stream->lpVtbl->InitializeFromMemory(stream, (BYTE *)bytes, (DWORD)length);
+    if (FAILED(result)) {
+        icon_failed("couldn't be read", result);
+        goto done;
+    }
+    result = factory->lpVtbl->CreateDecoderFromStream(
+        factory, (IStream *)stream, NULL, WICDecodeMetadataCacheOnDemand, &decoder);
+    if (FAILED(result)) {
+        icon_failed("isn't an image Windows can read", result);
+        goto done;
+    }
+    result = decoder->lpVtbl->GetFrame(decoder, 0, &frame);
+    if (FAILED(result)) {
+        icon_failed("has no picture", result);
+        goto done;
+    }
+    result = factory->lpVtbl->CreateFormatConverter(factory, &converter);
+    if (FAILED(result)) {
+        icon_failed("couldn't be converted", result);
+        goto done;
+    }
+    result = converter->lpVtbl->Initialize(
+        converter, (IWICBitmapSource *)frame, &spar_pixel_format_pbgra, WICBitmapDitherTypeNone,
+        NULL, 0.0, WICBitmapPaletteTypeCustom);
+    if (FAILED(result)) {
+        icon_failed("couldn't be converted", result);
+        goto done;
+    }
+
+    source = (IWICBitmapSource *)converter;
+    result = source->lpVtbl->GetSize(source, &width, &height);
+    if (FAILED(result) || width == 0 || height == 0) {
+        icon_failed("has no size", FAILED(result) ? result : E_FAIL);
+        goto done;
+    }
+    if (width != (UINT)size || height != (UINT)size) {
+        result = factory->lpVtbl->CreateBitmapScaler(factory, &scaler);
+        if (SUCCEEDED(result)) {
+            result = scaler->lpVtbl->Initialize(
+                scaler, source, (UINT)size, (UINT)size, WICBitmapInterpolationModeFant);
+        }
+        if (FAILED(result)) {
+            icon_failed("couldn't be resized", result);
+            goto done;
+        }
+        source = (IWICBitmapSource *)scaler;
+    }
+
+    // A top-down 32-bit bitmap with premultiplied alpha, which is what an icon with an alpha
+    // channel is made from.
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = size;
+    info.bmiHeader.biHeight = -size;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    screen = GetDC(NULL);
+    color = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &pixels, NULL, 0);
+    ReleaseDC(NULL, screen);
+    if (!color || !pixels) {
+        icon_failed("couldn't be drawn", E_OUTOFMEMORY);
+        goto done;
+    }
+    stride = (UINT)size * 4;
+    result = source->lpVtbl->CopyPixels(source, NULL, stride, stride * (UINT)size, (BYTE *)pixels);
+    if (FAILED(result)) {
+        icon_failed("couldn't be drawn", result);
+        goto done;
+    }
+    // The mask is all zero: the color bitmap's alpha decides what shows.
+    mask_stride = (((size_t)size + 15) / 16) * 2;
+    mask_bits = calloc(mask_stride * (size_t)size, 1);
+    if (!mask_bits) {
+        icon_failed("couldn't be drawn", E_OUTOFMEMORY);
+        goto done;
+    }
+    mask = CreateBitmap(size, size, 1, 1, mask_bits);
+    if (!mask) {
+        icon_failed("couldn't be drawn", E_OUTOFMEMORY);
+        goto done;
+    }
+    description.fIcon = TRUE;
+    description.hbmMask = mask;
+    description.hbmColor = color;
+    icon = CreateIconIndirect(&description);
+    if (!icon) {
+        icon_failed("couldn't be made into an icon", HRESULT_FROM_WIN32(GetLastError()));
+        goto done;
+    }
+
+done:
+    if (color) {
+        DeleteObject(color);
+    }
+    if (mask) {
+        DeleteObject(mask);
+    }
+    free(mask_bits);
+    RELEASE(scaler);
+    RELEASE(converter);
+    RELEASE(frame);
+    RELEASE(decoder);
+    RELEASE(stream);
+    RELEASE(factory);
+    return icon;
+}
+
+void *spar_icon_default(void) { return LoadIconW(NULL, MAKEINTRESOURCEW(32512)); }
+
+void spar_icon_destroy(void *icon) {
+    if (icon) {
+        DestroyIcon(icon);
+    }
+}
+
+// MARK: Popups
+
+void *spar_popup_new(spar_win_procedure procedure, void *context) {
+    static ATOM registered;
+    if (!register_utility_class(L"SparPopup", &registered, 1)) {
+        set_error("Windows couldn't register a window class (error %ld)", (long)GetLastError());
+        return NULL;
+    }
+    HWND window = new_utility_window(
+        L"SparPopup", WS_POPUP | WS_BORDER, WS_EX_TOOLWINDOW | WS_EX_TOPMOST, 320, 200, procedure,
+        context);
+    if (window) {
+        // DWMWA_WINDOW_CORNER_PREFERENCE is 33 and DWMWCP_ROUND is 2; Windows 11 rounds the
+        // corners, and earlier versions ignore it.
+        DWORD rounded = 2;
+        DwmSetWindowAttribute(window, 33, &rounded, sizeof rounded);
+    }
+    return window;
+}
+
+static int clamp_int(int value, int low, int high) {
+    if (high < low) {
+        return low;
+    }
+    return value < low ? low : (value > high ? high : value);
+}
+
+void spar_popup_place(
+    void *raw, int left, int top, int right, int bottom, double width, double height, int show) {
+    HWND window = raw;
+    RECT icon = {left, top, right, bottom};
+    HMONITOR monitor = MonitorFromRect(&icon, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO monitor_info = {0};
+    monitor_info.cbSize = sizeof monitor_info;
+    if (!monitor || !GetMonitorInfoW(monitor, &monitor_info)) {
+        return;
+    }
+    UINT dpi_x = 96;
+    UINT dpi_y = 96;
+    if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y)) || dpi_x == 0) {
+        dpi_x = 96;
+    }
+    double scale = dpi_x / 96.0;
+    RECT size = {0, 0, (LONG)ceil(width * scale), (LONG)ceil(height * scale)};
+    AdjustWindowRectExForDpi(
+        &size, (DWORD)GetWindowLongW(window, GWL_STYLE), FALSE,
+        (DWORD)GetWindowLongW(window, GWL_EXSTYLE), dpi_x);
+    RECT work = monitor_info.rcWork;
+    int outer_width = (int)fmin(size.right - size.left, work.right - work.left);
+    int outer_height = (int)fmin(size.bottom - size.top, work.bottom - work.top);
+    int x = clamp_int((left + right) / 2 - outer_width / 2, work.left, work.right - outer_width);
+    int y = (top + bottom) / 2 >= (work.top + work.bottom) / 2 ? top - outer_height : bottom;
+    y = clamp_int(y, work.top, work.bottom - outer_height);
+    SetWindowPos(
+        window, HWND_TOPMOST, x, y, outer_width, outer_height,
+        SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : 0));
+}
+
+void spar_popup_hide(void *window) { ShowWindow(window, SW_HIDE); }
 
 // MARK: The About box
 

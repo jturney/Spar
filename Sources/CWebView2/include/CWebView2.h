@@ -169,6 +169,90 @@ intptr_t spar_win_send(void *window, uint32_t message, uintptr_t wparam, intptr_
 /// Posts a window a message, which the message loop delivers, as Windows does; for tests.
 void spar_win_post(void *window, uint32_t message, uintptr_t wparam, intptr_t lparam);
 
+// MARK: Window geometry
+
+/// The window's outer rectangle in screen pixels. Returns 1, or 0 when the window is gone.
+int spar_win_bounds(void *window, int *x, int *y, int *width, int *height);
+
+/// The size of the window's client area in pixels.
+void spar_win_client_size(void *window, int *width, int *height);
+
+/// Whether the window is shown, as `IsWindowVisible` says.
+int spar_win_is_visible(void *window);
+
+/// How many pixels a point is on the monitor the window is on.
+double spar_win_scale_of(void *window);
+
+// MARK: Notification area icons
+
+// The messages and notifications of a tray icon, by number.
+enum {
+    /// The message a tray icon sends its window, which carries the notification in the low word of
+    /// `lparam` and the icon's id in the high word (`NOTIFYICON_VERSION_4`).
+    SPAR_WM_TRAY = 0x8001,
+    /// The user selected the icon with the mouse.
+    SPAR_NIN_SELECT = 0x0400,
+    /// The user selected the icon with the keyboard.
+    SPAR_NIN_KEYSELECT = 0x0401,
+};
+
+/// A hidden top-level window to own tray icons and receive their messages and the shell's
+/// broadcasts; it takes `procedure` as a window made with `spar_win_new` does. It's top-level, not
+/// message-only, because a message-only window doesn't hear broadcasts. NULL when Windows
+/// couldn't make it.
+void *spar_tray_window_new(spar_win_procedure procedure, void *context);
+
+/// The number of the message the shell broadcasts when its taskbar is created again, as after
+/// Explorer restarts, which loses every icon.
+uint32_t spar_tray_created_message(void);
+
+/// Puts an icon in the notification area: `window` hears `SPAR_WM_TRAY` for it, under `id`, and
+/// `tip` is its tooltip. Returns 1, or 0 when the shell refused, which it does while Explorer
+/// isn't running; `spar_wv2_error` says why.
+int spar_tray_add(void *window, uint32_t id, const char *tip, void *icon);
+
+/// Takes the icon out of the notification area.
+void spar_tray_remove(void *window, uint32_t id);
+
+/// Where the icon is on the screen, in pixels. Returns 1, or 0 when the shell can't say, as when
+/// the icon is hidden in the overflow area.
+int spar_tray_rect(void *window, uint32_t id, int *left, int *top, int *right, int *bottom);
+
+/// Whether the mouse cursor is inside a rectangle of screen pixels.
+int spar_cursor_in_rect(int left, int top, int right, int bottom);
+
+// MARK: Icons
+
+/// How many pixels square a notification area icon is at the system's scale.
+int spar_icon_size(void);
+
+/// Makes an icon from PNG data, scaled to `size` pixels square, with its alpha. Returns NULL
+/// when it can't, and `spar_wv2_error` says why. Free with `spar_icon_destroy`.
+void *spar_icon_from_png(const void *bytes, size_t length, int size);
+
+/// The system's default application icon, which the caller doesn't free.
+void *spar_icon_default(void);
+
+/// Frees an icon `spar_icon_from_png` made.
+void spar_icon_destroy(void *icon);
+
+// MARK: Popups
+
+/// A popup window with a thin border and no title bar, hidden, with no taskbar button, above
+/// other windows. It takes `procedure` as a window made with `spar_win_new` does. NULL when Windows
+/// couldn't make it.
+void *spar_popup_new(spar_win_procedure procedure, void *context);
+
+/// Gives the popup the client size `width` by `height` points, at the scale of the monitor the
+/// icon rectangle is on, and puts it beside that rectangle: above it when the rectangle is in
+/// the lower half of the monitor's work area, below it otherwise, centered on it and kept inside
+/// the work area, which the popup's size is limited to as well. Shows it when `show` is not 0.
+void spar_popup_place(
+    void *window, int left, int top, int right, int bottom, double width, double height, int show);
+
+/// Hides the popup.
+void spar_popup_hide(void *window);
+
 // MARK: The About box
 
 /// Shows the app's About box over `window`.
