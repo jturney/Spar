@@ -116,6 +116,12 @@ jobs:
         timeout-minutes: 3
         run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkWindowTests
 
+      # The session bus is dbus-run-session's own, so the tests' fake StatusNotifierWatcher is the
+      # only one on it (dbus-x11 installs dbus-run-session).
+      - name: "GTK: menu bar items, against a fake watcher on the session bus"
+        timeout-minutes: 3
+        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkMenuBarExtraTests
+
       - name: "GTK: an extension sealed with the publisher's key"
         timeout-minutes: 3
         run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkExtensionTests
