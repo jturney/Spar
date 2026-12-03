@@ -312,6 +312,23 @@ extension WindowGroup: WindowGroupProtocol {
     package func makeView(for value: AnyHashable?) -> (any View)? { makeContent(value) }
 }
 
+/// A ``MenuBarExtra`` of any content type.
+@MainActor
+package protocol MenuBarExtraProtocol {
+    var extraTitle: String { get }
+    var extraImage: String { get }
+    /// Whether the app wants the item in the menu bar now; reads the app's state.
+    var extraIsInserted: Bool { get }
+    func makeExtraView() -> any View
+}
+
+extension MenuBarExtra: MenuBarExtraProtocol {
+    package var extraTitle: String { title }
+    package var extraImage: String { image }
+    package var extraIsInserted: Bool { isInserted.wrappedValue }
+    package func makeExtraView() -> any View { makeContent() }
+}
+
 /// A scene with commands added.
 @MainActor
 package protocol CommandsSceneProtocol {

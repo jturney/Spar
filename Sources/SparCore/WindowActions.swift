@@ -94,6 +94,32 @@ public struct SavePanelAction: Sendable {
     }
 }
 
+/// Quits the app, from ``EnvironmentValues/quit``.
+///
+/// ```swift
+/// @Environment(\.quit) private var quit
+/// ...
+/// Button("Quit") { quit() }
+/// ```
+///
+/// It runs the same quit as the Quit command and Command-Q do: the app's pages are told they're
+/// leaving, the app's quit handlers run against their deadlines, and then the app ends. It's for
+/// any app's own Quit button, and the only way out of an app that has a ``MenuBarExtra`` and no
+/// windows, which has no menu bar. On the macOS desktop it works; the browser has nothing to
+/// quit, so there it reports a warning and does nothing.
+public struct QuitAction: Sendable {
+    package let handler: @MainActor @Sendable () -> Void
+
+    package init(handler: @escaping @MainActor @Sendable () -> Void) {
+        self.handler = handler
+    }
+
+    /// Starts the quit. A quit already running isn't started again.
+    @MainActor public func callAsFunction() {
+        handler()
+    }
+}
+
 private func unsupported(_ what: String) {
     print("[Spar] warning: \(what) isn't available on this platform")
 }
@@ -120,7 +146,17 @@ private struct SavePanelKey: EnvironmentKey {
     }
 }
 
+private struct QuitKey: EnvironmentKey {
+    static let defaultValue = QuitAction { unsupported("quitting") }
+}
+
 extension EnvironmentValues {
+    /// Quits the app; see ``QuitAction``.
+    public var quit: QuitAction {
+        get { self[QuitKey.self] }
+        set { self[QuitKey.self] = newValue }
+    }
+
     /// Opens windows; see ``OpenWindowAction``.
     public var openWindow: OpenWindowAction {
         get { self[OpenWindowKey.self] }

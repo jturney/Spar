@@ -90,6 +90,7 @@ extension App {
     /// Returns `nil`, having said why, when the app has no such group.
     @MainActor package static func browserRoot() -> (@MainActor (Runtime) -> any View)? {
         let scenes = SceneContents(Self().body)
+        MenuBarExtraWarning.warnOnce(about: scenes)
         guard let group = scenes.windowGroups.first(where: { $0.groupValueType == nil }) else {
             print("[Spar] error: \(Self.self) has no WindowGroup without a value type to show")
             return nil

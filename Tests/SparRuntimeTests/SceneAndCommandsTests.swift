@@ -189,3 +189,60 @@ private struct SizedScenes: Scene {
         #expect(SceneContents.standardWindowSize == Size(width: 1000, height: 720))
     }
 }
+
+@MainActor @Observable private final class TrayState {
+    var isInserted = true
+}
+
+private struct TrayScenes: Scene {
+    let state: TrayState
+
+    var body: some Scene {
+        WindowGroup("Main") { Text("main") }
+        MenuBarExtra("First", image: "first.png", isInserted: Bindable(state).isInserted) {
+            Text("first page")
+        }
+        .commands { CommandMenu("Tray") { Button("Do") {} } }
+        MenuBarExtra("Second", image: "second.png") { Text("second page") }
+            .defaultSize(width: 10, height: 10)
+    }
+}
+
+@MainActor
+@Suite(.serialized) struct MenuBarExtraSceneTests {
+    @Test func extrasAreReadInOrderBesideTheGroupsAndThroughModifiers() {
+        let state = TrayState()
+        let scenes = SceneContents(TrayScenes(state: state))
+        #expect(scenes.windowGroups.map(\.groupID) == ["Main"])
+        #expect(scenes.menuBarExtras.map(\.extraTitle) == ["First", "Second"])
+        #expect(scenes.menuBarExtras.map(\.extraImage) == ["first.png", "second.png"])
+        #expect(scenes.commandSources.count == 1, "the commands on an extra are still read")
+        #expect(scenes.menuBarExtras[0].makeExtraView() is Text)
+    }
+
+    @Test func isInsertedIsReadFromTheAppsStateEachTime() {
+        let state = TrayState()
+        let scenes = SceneContents(TrayScenes(state: state))
+        #expect(scenes.menuBarExtras.map(\.extraIsInserted) == [true, true], "it's the default")
+        state.isInserted = false
+        #expect(scenes.menuBarExtras.map(\.extraIsInserted) == [false, true])
+    }
+
+    @Test func aSceneWithoutExtrasHasNone() {
+        #expect(SceneContents(Gallery()).menuBarExtras.isEmpty)
+    }
+
+    @Test func theBrowserSaysOnceThatItIgnoresThem() {
+        MenuBarExtraWarning.given = false
+        let scenes = SceneContents(TrayScenes(state: TrayState()))
+        var said: [String] = []
+        MenuBarExtraWarning.warnOnce(about: scenes) { said.append($0) }
+        MenuBarExtraWarning.warnOnce(about: scenes) { said.append($0) }
+        #expect(said.count == 1)
+        #expect(said.first?.contains("MenuBarExtra") == true)
+        MenuBarExtraWarning.given = false
+        MenuBarExtraWarning.warnOnce(about: SceneContents(Gallery())) { said.append($0) }
+        #expect(said.count == 1, "an app without extras has nothing to warn about")
+        MenuBarExtraWarning.given = false
+    }
+}

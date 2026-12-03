@@ -6,6 +6,8 @@ package struct SceneContents {
     package var windowGroups: [any WindowGroupProtocol] = []
     /// Each builds its commands again when called, so menus can follow the app's state.
     package var commandSources: [@MainActor () -> any Commands] = []
+    /// The app's menu bar items, in order.
+    package var menuBarExtras: [any MenuBarExtraProtocol] = []
     /// Whether the browser shows the app's menu bar, from `.browserMenuBar(_:)`.
     package var browserMenuBar: Visibility = .automatic
     /// The size each group's windows open at the first time, by group id, from
@@ -27,6 +29,8 @@ package struct SceneContents {
             }
         } else if let group = scene as? any WindowGroupProtocol {
             windowGroups.append(group)
+        } else if let extra = scene as? any MenuBarExtraProtocol {
+            menuBarExtras.append(extra)
         } else if let sized = scene as? any DefaultSizeSceneProtocol {
             let before = windowGroups.count
             read(sized.baseScene)
@@ -62,5 +66,23 @@ package struct SceneContents {
         guard let value else { return windowGroups.first { $0.groupValueType == nil } }
         let valueType = type(of: value.base)
         return windowGroups.first { $0.groupValueType.map { $0 == valueType } ?? false }
+    }
+}
+
+/// What a host that shows no menu bar items says about the app's.
+package enum MenuBarExtraWarning {
+    /// Whether the warning has been given in this process.
+    @MainActor package static var given = false
+
+    /// Says once, through `emit`, that `scenes`' menu bar items are ignored; nothing when it has
+    /// none, or has already said so.
+    @MainActor package static func warnOnce(
+        about scenes: SceneContents, emit: (String) -> Void = { print($0) }
+    ) {
+        guard !scenes.menuBarExtras.isEmpty, !given else { return }
+        given = true
+        emit(
+            "[Spar] warning: MenuBarExtra isn't shown in the browser; the app's menu bar items are ignored"
+        )
     }
 }

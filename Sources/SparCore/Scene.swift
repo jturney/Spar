@@ -101,6 +101,60 @@ public struct WindowGroup<Content: View>: Scene {
     public var body: Never { primitiveBody(of: Self.self) }
 }
 
+/// An icon in the system's menu bar that shows a page of the app's when the user clicks it.
+///
+/// ```swift
+/// var body: some Scene {
+///     MenuBarExtra("Timer", image: "timer.png") {
+///         TimerView().frame(width: 280)
+///     }
+/// }
+/// ```
+///
+/// Only the window style exists: the content is a page, shown in a popover under the icon, not a
+/// menu of actions. The page's width is the one its content gives itself with a frame width; its
+/// height follows the content.
+///
+/// `image` names a PNG in the app's `Assets` folder, the same folder ``Image`` reads. If a file
+/// of the same name with `@2x` before its extension is there too (`timer@2x.png`), it's the
+/// sharper version for high-resolution screens. The system draws it as a template image, a
+/// single color that follows the menu bar's appearance, so draw it in black with transparency.
+///
+/// An app with only a `MenuBarExtra` and no ``WindowGroup`` has no windows and no Dock icon;
+/// it keeps running until a view calls ``EnvironmentValues/quit``. An app with windows quits when
+/// the last one closes and no extra is inserted.
+///
+/// macOS shows it. The browser ignores it, with a warning once, so an app can share its scenes
+/// between platforms. The Windows and Linux desktop hosts don't show it yet.
+public struct MenuBarExtra<Content: View>: Scene {
+    package let title: String
+    package let image: String
+    package let isInserted: Binding<Bool>
+    package let makeContent: @MainActor () -> Content
+
+    /// Creates a menu bar item.
+    ///
+    /// - Parameters:
+    ///   - title: The item's name, for accessibility and as its text when its image can't be
+    ///     loaded.
+    ///   - image: The name of a PNG in the app's `Assets` folder, such as `"timer.png"`.
+    ///   - isInserted: Whether the item is in the menu bar. Setting it to `false` removes the
+    ///     item, and to `true` adds it again; it's inserted by default.
+    ///   - content: The page the popover shows.
+    public init(
+        _ title: String, image: String, isInserted: Binding<Bool> = .constant(true),
+        @ViewBuilder content: @escaping @MainActor () -> Content
+    ) {
+        self.title = title
+        self.image = image
+        self.isInserted = isInserted
+        makeContent = content
+    }
+
+    /// Primitive scenes have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
 /// A scene with menu commands added. Apply it with ``Scene/commands(content:)``.
 public struct CommandsScene<Base: Scene, Content: Commands>: Scene {
     package let base: Base
