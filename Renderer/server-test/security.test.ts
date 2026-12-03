@@ -974,6 +974,9 @@ describe("the client's address behind a trusted proxy", () => {
   test("a page sees its address change when it comes back from another one", async () => {
     const ada = await signIn(trusting, "ada", { headers: { "X-Forwarded-For": "203.0.113.7" } });
     await ada.shows("Address 203.0.113.7");
+    // The page's first frame is followed by a second, which names the frontmost window. Counting
+    // before it arrives would leave it to be replayed.
+    await ada.shows("Frontmost: Main");
     const frames = ada.frames;
     await ada.close(4000);
 
