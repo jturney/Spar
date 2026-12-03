@@ -25,6 +25,61 @@ var body: some Scene {
 - In the browser, the page shows the first group without a value type, and opening a window reports a warning.
 - A desktop app showing a server's app opens windows, and draws its menus, as these hosts do (`docs/server.md`, "Menus and windows").
 
+## Menu bar items
+
+`MenuBarExtra("Timer", image: "timer.png") { TimerView().frame(width: 280) }` is a scene that puts an icon in the system's menu bar and shows a page of the app's when the user clicks it.
+Only the window style exists: the content is a page, not a menu of actions.
+
+```swift
+var body: some Scene {
+    MenuBarExtra("Timer", image: "timer.png", isInserted: $showsTimer) {
+        TimerView().frame(width: 280)
+        Button("Quit") { quit() }
+    }
+}
+```
+
+On macOS:
+
+- The item is an `NSStatusItem` of variable length, and its page is an `NSPopover` with `.transient` behavior, so it closes when the user clicks elsewhere.
+  The popover holds a `DesktopHost` with a runtime of its own, built from the content as a window's is.
+  The runtime starts when the item is inserted and keeps its state while the popover is closed.
+- `image` is a PNG in the app's `Assets` folder (`AppAssets`, "Images from the app").
+  If `timer@2x.png` is beside it, that is the sharper representation.
+  The 1x file's pixel size is the icon's size in points, and the system draws it as a template image, so draw it in black with transparency.
+  A name that isn't there is reported on standard error, and the item shows its title as text instead of staying invisible.
+- The popover is as wide as the content makes itself, with `.frame(width:)`, and as tall as the content.
+  The host puts an element behind the content that is exactly the content's box, and sets the popover's `contentSize` from the `resize` events it reports (`docs/protocol.md`, "Messages"), so the height follows the content as it changes, up to the screen's visible height.
+  This needs no protocol change.
+- `isInserted` is read from the app's state and followed: `false` removes the item and ends its page, and `true` creates it again.
+- Views in the popover can use `openWindow`, `dismissWindow` (which closes the popover), `openURL` and `quit`.
+  The file panels need a window to attach to, so they aren't available in the popover yet.
+- An app with no `WindowGroup` runs as an accessory app: no Dock icon and no app menu.
+  An app with windows is an ordinary app.
+- The browser ignores a `MenuBarExtra`, with one warning, so an app can share its scenes between platforms.
+  A server's session shows only its windows.
+- Windows and Linux don't show menu bar items yet; their hosts read the scene and ignore it.
+
+### Quitting from a view
+
+`@Environment(\.quit)` is a `QuitAction` that starts the same quit as Command-Q and the Quit command: the app's `QuitCoordinator` runs, and AppKit's `terminate` is answered once it's done.
+A quit already running isn't started again.
+It is a general action, for an ordinary app's own Quit button, and the only way out of an app that has only a menu bar item, which has no menu bar.
+The browser has nothing to quit, so there it reports a warning, and so do the Windows and Linux hosts for now.
+
+### When the app quits without windows
+
+The app quits when its last window closes and no menu bar item is inserted.
+An app with an item inserted keeps running with no windows, and an app with only an item has none to close.
+When the last item is removed and no window is open, the app quits too, since nothing is left to show and nothing to quit it by.
+`MenuBarExtraTests` covers each case, replacing the host's `terminate` and `replyToTerminate` as the remote app's quit tests do.
+
+### Tests keep the status bar clear
+
+An app made with `showsWindows: false`, as every test does, uses a `HiddenStatusItem` instead of the system's status item, so no icon appears on the screen of the machine running the tests.
+It records the image and title the system's item would have been given, the clicks, and how often the popover would have been shown, and the popover's page is a real web view whose size and text the tests read.
+`DesktopApplication.makeStatusItem` is the seam; nothing in the tests creates an `NSStatusItem`, so the real item is checked by hand.
+
 ## Menus
 
 `.commands { }` on a scene adds commands to the menu bar: `CommandMenu` for a menu of its own, and `CommandGroup(before:after:replacing:)` next to a standard group (`.appInfo`, `.newItem`, `.saveItem`, `.help`).
@@ -132,6 +187,7 @@ Windows ends a process as soon as every app has returned from `WM_ENDSESSION`, s
 Microsoft documents 5 seconds for each of `WM_QUERYENDSESSION` and `WM_ENDSESSION`, after which Windows shows the user the apps holding the session open, and ends an app without a visible window ("Shutdown Changes for Windows Vista" and the two messages' pages, checked on 2026-12-02); the 2-second cap stays well inside that.
 
 Apps of the ordinary hosts run no code at quit yet.
+On macOS they reach the same sequence, with no handlers: Command-Q, the last window closing and `@Environment(\.quit)` all go through the app's `QuitCoordinator` (see "Menu bar items").
 
 ## Saved settings
 
@@ -297,6 +353,7 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 
 - menus: commands appear among the standard menus, follow their model, run their actions, and follow the key window's focused values, including a value going away with its view;
 - windows: groups open windows, a value finds its window, views open and close windows through their environment, a group's window reopens where it was, the title bar is unified with the page starting below it, and a split view's sidebar is clear over the window's vibrancy while its detail stays opaque;
+- menu bar items: the item exists with a template image and its `@2x` version, a click opens the popover with the page and the popover follows the content's size, `isInserted` removes and restores the item, and the lifetime rule and `quit` hold as above;
 - a `SizeReader` gets the window's size, and the Debug menu's Show Layout turns on the overlay and checks itself;
 - a sheet opens as a modal dialog below the title bar, takes the focus, closes on Escape and gives the focus back;
 - the Edit menu's copy, cut, paste and undo in a text field, with the binding following (the test saves and restores the clipboard);
