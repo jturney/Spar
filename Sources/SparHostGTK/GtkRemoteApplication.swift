@@ -632,7 +632,13 @@
                 }
                 let url = URL(string: String(cString: raw))
                 let address = UInt(bitPattern: view)
+                let isLink = spar_navigation_action_is_link(action) != 0
                 MainActor.assumeIsolated {
+                    // A link the user followed opens outside, as from "decide-policy".
+                    if isLink {
+                        window(viewAt: address)?.openLink(url)
+                        return
+                    }
                     guard let window = window(viewAt: address), window.decide(url), let url
                     else { return }
                     spar_web_view_load(window.webView, url.absoluteString)

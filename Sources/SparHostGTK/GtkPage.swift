@@ -43,6 +43,9 @@
             spar_signal_connect(
                 view, "decide-policy", unsafeBitCast(GtkPage.decidePolicy, to: GCallback.self),
                 view)
+            // A window the page asks for comes here when "decide-policy" doesn't decide it.
+            spar_signal_connect(
+                view, "create", unsafeBitCast(GtkPage.create, to: GCallback.self), view)
             if PageServer.traces {
                 spar_signal_connect(
                     view, "load-changed", unsafeBitCast(GtkPage.loadChanged, to: GCallback.self),
@@ -186,6 +189,32 @@
                 }
                 spar_decide(decision, allowed && spar_decision_is_navigation(type) != 0 ? 1 : 0)
                 return 1
+            }
+
+        /// A new window the page asked for: none is made. A link the user followed opens in the
+        /// default browser, and anything else is refused and reported.
+        private static let create:
+            @convention(c) (
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?
+            ) -> UnsafeMutableRawPointer? = { _, action, view in
+                guard let action, let view, let raw = spar_navigation_action_uri(action) else {
+                    return nil
+                }
+                let url = URL(string: String(cString: raw))
+                let isLink = spar_navigation_action_is_link(action) != 0
+                let address = UInt(bitPattern: view)
+                MainActor.assumeIsolated {
+                    guard
+                        let server = UnsafeMutableRawPointer(bitPattern: address)
+                            .flatMap({ pages[$0] })?.server
+                    else { return }
+                    if isLink {
+                        server.openLink(url)
+                    } else {
+                        _ = server.allows(url)
+                    }
+                }
+                return nil
             }
 
         private static let loadChanged:

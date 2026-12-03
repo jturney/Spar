@@ -179,6 +179,12 @@ static inline gboolean spar_decision_is_link_window(gpointer decision, int type)
         || (webkit_navigation_action_get_modifiers(action) & GDK_CONTROL_MASK) != 0;
 }
 
+/// Whether a navigation action is the user following a link, rather than a script's own window.
+static inline gboolean spar_navigation_action_is_link(gpointer action) {
+    return webkit_navigation_action_get_navigation_type((WebKitNavigationAction *)action)
+        == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED;
+}
+
 /// Adds `name/version` to the web view's user agent, as a remote app's web view tells its server
 /// it's in a desktop app.
 static inline void spar_web_view_add_user_agent(gpointer view, const char *name, const char *version) {

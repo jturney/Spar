@@ -245,6 +245,7 @@
             }
             remote.load()
             try await waitForText("Signed in as anonymous", in: remote)
+            try await waitForText("File link", in: remote)
             let anchors =
                 try await remote.webView.callAsyncJavaScript(
                     """
@@ -285,6 +286,7 @@
             }
             remote.load()
             try await waitForText("Signed in as anonymous", in: remote)
+            try await waitForText("File link", in: remote)
             _ = try await remote.webView.callAsyncJavaScript(
                 """
                 const link = [...document.querySelectorAll('a')]
