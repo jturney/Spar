@@ -235,6 +235,7 @@
         }
         let files = LocalFiles.actions(openPanel: openPanel, savePanel: savePanel)
         let quit = application.quitAction
+        let openSettings = application.openSettingsAction
         func wrap<Content: View>(_ content: Content) -> any View {
             content
                 .environment(
@@ -253,6 +254,7 @@
                 .environment(\.saveFile, files.1)
                 .environment(\.openURL, openURL.action)
                 .environment(\.quit, quit)
+                .environment(\.openSettings, openSettings)
                 // The layer is exactly the content's box, so the width and the height it
                 // reports are the content's.
                 .background {

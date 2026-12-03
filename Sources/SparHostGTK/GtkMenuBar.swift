@@ -24,6 +24,8 @@
         private let appName: String
         private let commandSources: [@MainActor () -> any Commands]
         package let keyWindow: KeyWindowValues
+        /// Opens the app's settings window, when it has one: the menu gets its item.
+        private let openSettings: (@MainActor () -> Void)?
         /// The page of the window that's active, for the Edit menu's commands.
         package var activePage: @MainActor () -> GtkPage? = { nil }
         /// Carries out a standard command before the menu bar does, returning whether it did, as
@@ -47,12 +49,14 @@
         package init(
             application: UnsafeMutableRawPointer, appName: String,
             commandSources: [@MainActor () -> any Commands],
-            keyWindow: KeyWindowValues = KeyWindowValues()
+            keyWindow: KeyWindowValues = KeyWindowValues(),
+            openSettings: (@MainActor () -> Void)? = nil
         ) {
             self.application = application
             self.appName = appName
             self.commandSources = commandSources
             self.keyWindow = keyWindow
+            self.openSettings = openSettings
             rebuild()
         }
 
@@ -68,7 +72,8 @@
                 show(
                     MenuLayout.build(
                         CommandsDescription(commandSources.map { $0() }), appName: appName,
-                        keyWindow: keyWindow, platform: .linux))
+                        keyWindow: keyWindow, platform: .linux,
+                        openSettings: openSettings))
             } onChange: { [weak self] in
                 Task { @MainActor in self?.rebuild() }
             }

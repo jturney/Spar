@@ -127,6 +127,11 @@
             QuitAction { [weak self] in self?.quitCoordinator.requestQuit() }
         }
 
+        /// What a view's ``EnvironmentValues/openSettings`` does.
+        package var openSettingsAction: OpenSettingsAction {
+            OpenSettingsAction { [weak self] in self?.openSettings() }
+        }
+
         package init(
             name: String, application: UnsafeMutableRawPointer,
             plugins: [any FrameworkPlugin.Type] = [], placements: WindowPlacements,
@@ -136,10 +141,14 @@
             self.name = name
             self.application = application
             self.appAssets = appAssets
-            // The pages have nothing to tell the app's sessions yet, and the app has no quit
-            // handlers, so the quit ends the application at once.
+            let contents = SceneContents(scene)
+            scenes = contents
+            // The pages have nothing to tell the app's sessions yet, so the quit runs the app's
+            // handlers, if any, and ends the application.
             quitCoordinator = QuitCoordinator(
-                handlers: [],
+                handlers: contents.quitHandlers.map {
+                    QuitHandler(timeout: $0.timeout, action: $0.action)
+                },
                 leave: { done in done() },
                 quit: { spar_application_quit(application) })
             self.plugins = plugins
@@ -163,10 +172,19 @@
                 // from here, and Wayland finds it through the desktop entry of the same name.
                 gtk_window_set_default_icon_name(ApplicationID.forApp(named: name))
             }
-            scenes = SceneContents(scene)
+            // The menu's item reaches the app through a box, set once it exists.
+            let owner = GtkApplicationOwner()
+            var openSettings: (@MainActor () -> Void)?
+            if contents.settings != nil {
+                openSettings = { owner.application?.openSettings() }
+            }
             menuBar = GtkMenuBar(
-                application: application, appName: name, commandSources: scenes.commandSources,
-                keyWindow: keyWindow)
+                application: application, appName: name, commandSources: contents.commandSources,
+                keyWindow: keyWindow, openSettings: openSettings)
+            owner.application = self
+            if contents.ignoredSettingsCount > 0 {
+                report("an app has one Settings scene; the others are ignored")
+            }
             menuBar.activePage = { [weak self] in
                 guard let self else { return nil }
                 return (windows.first { $0.window.isActive } ?? windows.last)?.window.page
@@ -178,6 +196,12 @@
                 return true
             }
         }
+
+        /// The open windows other than the settings window, which doesn't keep the app alive.
+        package var nonSettingsWindows: [GtkDesktopWindow] { windows.filter { !$0.isSettings } }
+
+        /// The settings window, while it's open.
+        package var settingsWindow: GtkDesktopWindow? { windows.first { $0.isSettings } }
 
         /// Holds the `GtkApplication`, so that it keeps running with no window, and makes the app
         /// quit itself once it has no window and no menu bar item: the last window closing with
@@ -228,7 +252,7 @@
             }
             if value != nil,
                 let existing = windows.first(where: {
-                    $0.groupID == group.groupID && $0.value == value
+                    !$0.isSettings && $0.groupID == group.groupID && $0.value == value
                 })
             {
                 existing.window.present()
@@ -239,8 +263,33 @@
                 return nil
             }
             let window = GtkDesktopWindow(
-                application: self, gtkApplication: application, group: group, value: value,
-                content: content, autosaves: !windows.contains { $0.groupID == group.groupID })
+                application: self, gtkApplication: application, groupID: group.groupID,
+                title: group.groupTitle, defaultSize: scenes.defaultSize(for: group.groupID),
+                value: value, content: content,
+                autosaves: !windows.contains { !$0.isSettings && $0.groupID == group.groupID })
+            windows.append(window)
+            return window
+        }
+
+        /// The id the settings window saves its placement under.
+        package static let settingsGroupID = "settings"
+
+        /// Opens the settings window, or brings it to the front if it's open; an app with no
+        /// `Settings` scene says so, once, and opens nothing.
+        @discardableResult
+        package func openSettings() -> GtkDesktopWindow? {
+            guard let settings = scenes.settings else {
+                OpenSettingsAction.warnOfMissingSettings { StandardError.write($0 + "\n") }
+                return nil
+            }
+            if let existing = settingsWindow {
+                existing.window.present()
+                return existing
+            }
+            let window = GtkDesktopWindow(
+                application: self, gtkApplication: application, groupID: Self.settingsGroupID,
+                title: "Settings", defaultSize: scenes.settingsWindowSize, value: nil,
+                content: settings.makeSettingsView(), autosaves: true, isSettings: true)
             windows.append(window)
             return window
         }
@@ -290,7 +339,7 @@
         /// Quits when the app has no window, no open page and no menu bar item that needs it:
         /// nothing is left to show, and nothing to quit it by.
         package func quitIfNothingLeft() {
-            guard quitsWhenNothingIsLeft, windows.isEmpty, !hasOpenMenuBarExtraPage,
+            guard quitsWhenNothingIsLeft, nonSettingsWindows.isEmpty, !hasOpenMenuBarExtraPage,
                 !hasInsertedMenuBarExtra
             else { return }
             quitCoordinator.requestQuit()
@@ -313,27 +362,29 @@
         package let window: GtkAppWindow
         package let groupID: String
         package let value: AnyHashable?
+        /// Whether this is the app's settings window.
+        package let isSettings: Bool
         private let groupTitle: String
 
         fileprivate init(
             application: GtkDesktopApplication, gtkApplication: UnsafeMutableRawPointer,
-            group: any WindowGroupProtocol, value: AnyHashable?, content: any View,
-            autosaves: Bool
+            groupID: String, title: String, defaultSize: Size, value: AnyHashable?,
+            content: any View, autosaves: Bool, isSettings: Bool = false
         ) {
-            groupID = group.groupID
-            groupTitle = group.groupTitle
+            self.groupID = groupID
+            groupTitle = title
             self.value = value
+            self.isSettings = isSettings
             let actions = WindowEnvironment()
-            let groupID = group.groupID
             let window = GtkAppWindow(
-                application: gtkApplication, title: group.groupTitle, plugins: application.plugins,
+                application: gtkApplication, title: title, plugins: application.plugins,
                 extensions: application.extensions, appAssets: application.appAssets,
                 size: (autosaves ? application.placements[groupID] : nil)
-                    ?? SavedWindowPlacement(application.scenes.defaultSize(for: groupID)),
+                    ?? SavedWindowPlacement(defaultSize),
                 openURL: application.openURL,
                 root: withWindowEnvironment(
                     content, actions.values, openURL: application.openURL,
-                    quit: application.quitAction))
+                    quit: application.quitAction, openSettings: application.openSettingsAction))
             self.window = window
             actions.bind(to: self, application: application)
 
@@ -604,7 +655,7 @@
     private func withWindowEnvironment(
         _ content: any View,
         _ actions: (OpenWindowAction, DismissWindowAction, OpenPanelAction, SavePanelAction),
-        openURL: OpenURLService, quit: QuitAction
+        openURL: OpenURLService, quit: QuitAction, openSettings: OpenSettingsAction
     ) -> any View {
         // The panels choose files, which are read and written on this machine.
         let files = LocalFiles.actions(openPanel: actions.2, savePanel: actions.3)
@@ -618,7 +669,14 @@
                 .environment(\.saveFile, files.1)
                 .environment(\.openURL, openURL.action)
                 .environment(\.quit, quit)
+                .environment(\.openSettings, openSettings)
         }
         return wrap(content)
+    }
+
+    /// Reaches the app from the closures its menu holds, which are made before it exists.
+    @MainActor
+    private final class GtkApplicationOwner {
+        weak var application: GtkDesktopApplication?
     }
 #endif
