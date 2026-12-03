@@ -25,10 +25,15 @@
                 placements: WindowPlacements(
                     file: WindowPlacements.localAppDataFile(appName: name)),
                 userData: Win32AppWindow.userDataFolder(appName: name), scene: makeScene())
-            desktop.onLastWindowClosed = { spar_win_quit(0) }
             running = desktop
-            guard desktop.openInitialWindow() != nil else { exit(1) }
-            exit(MainLoop.run())
+            let opened = desktop.openInitialWindow()
+            desktop.syncMenuBarExtras()
+            // An app with no window and no menu bar item has nothing to show.
+            guard opened != nil || desktop.hasInsertedMenuBarExtra else { exit(1) }
+            let code = MainLoop.run()
+            // The shell keeps an icon whose app ended until the mouse crosses it.
+            desktop.removeMenuBarItems()
+            exit(code)
         }
     }
 
@@ -36,12 +41,15 @@
     ///
     /// Each window has its own page and runtime; windows share state through the app's models.
     /// The first window group without a value type opens at launch; the others open through
-    /// ``EnvironmentValues/openWindow``.
+    /// ``EnvironmentValues/openWindow``. Each ``MenuBarExtra`` the app declares is an icon in the
+    /// notification area, with a popup that holds a page of its own.
     @MainActor
     package final class Win32DesktopApplication {
         package let name: String
         package let scenes: SceneContents
         package private(set) var windows: [Win32DesktopWindow] = []
+        /// The menu bar items now in the notification area, by their place in the app's scenes.
+        package private(set) var menuBarItems: [Int: Win32MenuBarExtraItem] = [:]
         package let plugins: [any FrameworkPlugin.Type]
         /// Each group's first window's saved placement.
         package let placements: WindowPlacements
@@ -51,13 +59,26 @@
         package let extensions: DesktopExtensions
         /// Opens the URLs the app's views ask for; tests replace its `launch` to watch it instead.
         package let openURL = OpenURLService.system()
-        /// Called when the app's last window has closed; the app quits.
-        package var onLastWindowClosed: @MainActor () -> Void = {}
+        /// The app's `Assets` folder, where the menu bar items' images are.
+        package let appAssets: AppAssets?
+        /// The notification area the menu bar items' icons go in; tests replace it with one that
+        /// shows nothing.
+        package var trayShell: any TrayShell = SystemTrayShell()
+        /// How the app quits, whether the Quit command, the last window or a view asks: it closes
+        /// the windows, runs the app's quit handlers, and ends the message loop, which tests
+        /// replace through the coordinator's `quit` to watch it instead.
+        package let quitCoordinator: QuitCoordinator
+        /// Starts the app's quit; tests watch it instead.
+        package var terminate: @MainActor () -> Void = {}
+        /// What a view's ``EnvironmentValues/quit`` does.
+        package var quitAction: QuitAction {
+            QuitAction { [weak self] in self?.terminate() }
+        }
 
         package init(
             name: String, plugins: [any FrameworkPlugin.Type] = [],
             placements: WindowPlacements, userData: URL, extensions: DesktopExtensions? = nil,
-            scene: any Scene
+            appAssets: AppAssets? = AppAssets.discover(), scene: any Scene
         ) {
             self.name = name
             self.plugins = plugins
@@ -73,8 +94,23 @@
                         let label = level == .error ? "error" : "warning"
                         StandardError.write("[Spar] \(label): \(message)\n")
                     })
+            self.appAssets = appAssets
             scenes = SceneContents(scene)
+            // The coordinator's closures reach the app through a box, set once it exists.
+            let owner = Win32ApplicationOwner()
+            quitCoordinator = QuitCoordinator(
+                handlers: [],
+                leave: { done in
+                    owner.application?.closeWindowsForQuit()
+                    done()
+                },
+                quit: { spar_win_quit(0) })
+            owner.application = self
+            terminate = { [weak self] in self?.quitCoordinator.requestQuit() }
         }
+
+        /// Whether any menu bar item is in the notification area now.
+        package var hasInsertedMenuBarExtra: Bool { !menuBarItems.isEmpty }
 
         /// The window that's active, or the newest when none is.
         package var activeWindow: Win32DesktopWindow? {
@@ -84,6 +120,8 @@
         /// Opens the first window group without a value type.
         @discardableResult
         package func openInitialWindow() -> Win32DesktopWindow? {
+            // An app that is only menu bar items has no window to open.
+            if scenes.windowGroups.isEmpty && !scenes.menuBarExtras.isEmpty { return nil }
             guard let group = scenes.windowGroups.first(where: { $0.groupValueType == nil }) else {
                 report("the app has no WindowGroup without a value type to open at launch")
                 return nil
@@ -120,10 +158,55 @@
             return window
         }
 
+        /// Puts each menu bar item in the notification area while its `isInserted` is true, and
+        /// takes it out while it's false, and follows the app's state from then on.
+        ///
+        /// An app left with no window and no item has nothing to show and nothing to quit it by,
+        /// so it quits, as it does when the last window closes.
+        package func syncMenuBarExtras() {
+            guard !quitCoordinator.isQuitting else { return }
+            var removed = false
+            for (index, extra) in scenes.menuBarExtras.enumerated() {
+                let inserted = withObservationTracking {
+                    extra.extraIsInserted
+                } onChange: { [weak self] in
+                    Task { @MainActor in self?.syncMenuBarExtras() }
+                }
+                if inserted, menuBarItems[index] == nil {
+                    menuBarItems[index] = Win32MenuBarExtraItem(
+                        extra: extra, application: self, shell: trayShell)
+                } else if !inserted, let item = menuBarItems.removeValue(forKey: index) {
+                    item.remove()
+                    removed = true
+                }
+            }
+            if removed && windows.isEmpty && !hasInsertedMenuBarExtra {
+                terminate()
+            }
+        }
+
+        /// Takes every menu bar item out of the notification area.
+        package func removeMenuBarItems() {
+            let items = menuBarItems.values
+            menuBarItems = [:]
+            for item in items {
+                item.remove()
+            }
+        }
+
+        /// The quit's first step: the windows close, as their close buttons do, so each saves
+        /// where it is, and the menu bar items' icons leave the notification area.
+        private func closeWindowsForQuit() {
+            for window in windows {
+                window.close()
+            }
+            removeMenuBarItems()
+        }
+
         fileprivate func didClose(_ window: Win32DesktopWindow) {
             windows.removeAll { $0 === window }
-            if windows.isEmpty {
-                onLastWindowClosed()
+            if windows.isEmpty && !hasInsertedMenuBarExtra {
+                terminate()
             }
         }
 
@@ -138,9 +221,7 @@
             case .paste: window.window.page.edit("paste")
             case .selectAll: window.window.page.edit("selectAll")
             case .quit:
-                for open in windows {
-                    open.close()
-                }
+                terminate()
             case .close:
                 window.close()
             case .about:
@@ -193,9 +274,12 @@
                 extensions: application.extensions, userData: application.userData,
                 placement: autosaves ? application.placements[groupID] : nil,
                 size: application.scenes.defaultSize(for: groupID),
+                appAssets: application.appAssets,
                 root: withMenuBar(
                     menuBar,
-                    withWindowEnvironment(content, actions.values, openURL: application.openURL)))
+                    withWindowEnvironment(
+                        content, actions.values, openURL: application.openURL,
+                        quit: application.quitAction)))
             self.window = window
             actions.bind(to: self, application: application)
             window.becomeKey(of: menuBarValues)
@@ -270,7 +354,8 @@
         package init(
             title: String, plugins: [any FrameworkPlugin.Type],
             extensions: DesktopExtensions? = nil, userData: URL,
-            placement: SavedWindowPlacement? = nil, size: Size? = nil, root: any View
+            placement: SavedWindowPlacement? = nil, size: Size? = nil,
+            appAssets: AppAssets? = AppAssets.discover(), root: any View
         ) {
             number = Self.nextNumber
             Self.nextNumber += 1
@@ -293,7 +378,7 @@
             page = Win32Page(
                 server: PageServer(
                     focusedValues: focusedValues, plugins: plugins, extensions: extensions,
-                    makeRoot: { root }),
+                    appAssets: appAssets, makeRoot: { root }),
                 window: handle, userData: userData)
             Self.windows[number] = self
             spar_win_follow_theme(handle)
@@ -460,7 +545,7 @@
     private func withWindowEnvironment(
         _ content: any View,
         _ actions: (OpenWindowAction, DismissWindowAction, OpenPanelAction, SavePanelAction),
-        openURL: OpenURLService
+        openURL: OpenURLService, quit: QuitAction
     ) -> any View {
         // The panels choose files, which are read and written on this machine.
         let files = LocalFiles.actions(openPanel: actions.2, savePanel: actions.3)
@@ -473,8 +558,15 @@
                 .environment(\.openFiles, files.0)
                 .environment(\.saveFile, files.1)
                 .environment(\.openURL, openURL.action)
+                .environment(\.quit, quit)
         }
         return wrap(content)
+    }
+
+    /// Reaches the app from the closures its quit holds, which are made before it exists.
+    @MainActor
+    private final class Win32ApplicationOwner {
+        weak var application: Win32DesktopApplication?
     }
 
     /// The system's file dialogs, over a window.

@@ -1,0 +1,533 @@
+// A menu bar item on Windows: an icon in the notification area and, when the user selects it, a
+// popup beside the icon that holds a page of the app's.
+
+#if os(Windows)
+    import CWebView2
+    import Foundation
+    import SparCore
+    import SparNative
+    import SparRuntime
+
+    /// A rectangle in screen pixels, as the shell reports where a tray icon is.
+    package struct TrayRect: Equatable, Sendable {
+        package var left: Int
+        package var top: Int
+        package var right: Int
+        package var bottom: Int
+
+        package init(left: Int, top: Int, right: Int, bottom: Int) {
+            self.left = left
+            self.top = top
+            self.right = right
+            self.bottom = bottom
+        }
+    }
+
+    /// An icon for the notification area: made from the app's PNG, or the system's default
+    /// application icon.
+    package final class TrayIcon {
+        /// The `HICON`.
+        package let handle: UnsafeMutableRawPointer?
+        /// Whether it's the system's default icon, which isn't freed, because the image couldn't
+        /// be used.
+        package let isDefault: Bool
+
+        private init(handle: UnsafeMutableRawPointer?, isDefault: Bool) {
+            self.handle = handle
+            self.isDefault = isDefault
+        }
+
+        deinit {
+            if !isDefault {
+                spar_icon_destroy(handle)
+            }
+        }
+
+        /// The system's default application icon.
+        package static func standard() -> TrayIcon {
+            TrayIcon(handle: spar_icon_default(), isDefault: true)
+        }
+
+        /// The icon for the PNG `name` names in the app's `Assets`: the `@2x` file where the
+        /// display's scale is 150% or more, and otherwise the 1x file, scaled to the size the
+        /// notification area uses. `nil` when there's no such file or Windows can't read it.
+        @MainActor
+        package static func load(_ name: String, from assets: AppAssets?) -> TrayIcon? {
+            guard name.lowercased().hasSuffix(".png"), let assets else { return nil }
+            var files: [URL] = []
+            if spar_win_scale() >= 1.5, let sharper = assets.highResolutionFile(for: name) {
+                files.append(sharper)
+            }
+            if let file = assets.file(named: name) {
+                files.append(file)
+            }
+            let size = Int32(spar_icon_size())
+            for file in files {
+                guard let data = try? Data(contentsOf: file), !data.isEmpty else { continue }
+                let handle = data.withUnsafeBytes {
+                    spar_icon_from_png($0.baseAddress, $0.count, size)
+                }
+                if let handle {
+                    return TrayIcon(handle: handle, isDefault: false)
+                }
+            }
+            return nil
+        }
+    }
+
+    /// Where a menu bar item's icon sits: the shell's notification area, or, in tests, nothing on
+    /// the screen.
+    @MainActor
+    package protocol TrayShell: AnyObject {
+        /// Puts the icon in the notification area, and returns whether the shell took it.
+        func add(window: UnsafeMutableRawPointer, id: UInt32, tip: String, icon: TrayIcon) -> Bool
+        /// Takes the icon out.
+        func remove(window: UnsafeMutableRawPointer, id: UInt32)
+        /// Where the icon is, if the shell says.
+        func rect(of window: UnsafeMutableRawPointer, id: UInt32) -> TrayRect?
+    }
+
+    /// The shell's notification area.
+    @MainActor
+    package final class SystemTrayShell: TrayShell {
+        package init() {}
+
+        package func add(
+            window: UnsafeMutableRawPointer, id: UInt32, tip: String, icon: TrayIcon
+        ) -> Bool {
+            spar_tray_add(window, id, tip, icon.handle) != 0
+        }
+
+        package func remove(window: UnsafeMutableRawPointer, id: UInt32) {
+            spar_tray_remove(window, id)
+        }
+
+        package func rect(of window: UnsafeMutableRawPointer, id: UInt32) -> TrayRect? {
+            var left: Int32 = 0
+            var top: Int32 = 0
+            var right: Int32 = 0
+            var bottom: Int32 = 0
+            guard spar_tray_rect(window, id, &left, &top, &right, &bottom) != 0 else {
+                return nil
+            }
+            return TrayRect(left: Int(left), top: Int(top), right: Int(right), bottom: Int(bottom))
+        }
+    }
+
+    /// A notification area that shows nothing: what an app runs with under test, so no icon
+    /// appears on the screen of the machine running it, and one that works without Explorer. It
+    /// records what the shell would have been given.
+    @MainActor
+    package final class RecordingTrayShell: TrayShell {
+        /// How many times an icon was added, including after the taskbar was created again.
+        package private(set) var adds = 0
+        /// How many times an icon was removed.
+        package private(set) var removes = 0
+        /// Whether an icon is in the notification area now.
+        package private(set) var isAdded = false
+        /// The tooltip of the icon last added.
+        package private(set) var tip = ""
+        /// The icon last added.
+        package private(set) var icon: TrayIcon?
+        /// Where the shell says the icon is.
+        package var anchor = TrayRect(left: 1000, top: 740, right: 1016, bottom: 756)
+
+        package init() {}
+
+        /// Forgets the icon, as the shell does when Explorer restarts.
+        package func loseIcons() {
+            isAdded = false
+        }
+
+        package func add(
+            window: UnsafeMutableRawPointer, id: UInt32, tip: String, icon: TrayIcon
+        ) -> Bool {
+            adds += 1
+            isAdded = true
+            self.tip = tip
+            self.icon = icon
+            return true
+        }
+
+        package func remove(window: UnsafeMutableRawPointer, id: UInt32) {
+            removes += 1
+            isAdded = false
+        }
+
+        package func rect(of window: UnsafeMutableRawPointer, id: UInt32) -> TrayRect? {
+            anchor
+        }
+    }
+
+    /// A borderless window that holds a page of its own and is shown beside a tray icon.
+    @MainActor
+    package final class Win32Popup {
+        package let page: Win32Page
+        /// The `HWND`.
+        package let handle: UnsafeMutableRawPointer
+        /// Called when the popup stops being the active window, or is asked to close.
+        package var onDeactivate: (@MainActor () -> Void)?
+        private let number: Int
+        private var isClosed = false
+
+        /// Each popup, by the number its procedure carries.
+        private static var popups: [Int: Win32Popup] = [:]
+        private static var nextNumber = 1
+
+        /// Makes a hidden popup showing `root`, and starts its page. `nil` when Windows can't
+        /// make the window.
+        package init?(
+            plugins: [any FrameworkPlugin.Type], extensions: DesktopExtensions?, userData: URL,
+            appAssets: AppAssets?, root: any View
+        ) {
+            number = Self.nextNumber
+            Self.nextNumber += 1
+            guard
+                let handle = spar_popup_new(
+                    Self.procedure, UnsafeMutableRawPointer(bitPattern: number))
+            else {
+                StandardError.write(
+                    "[Spar] warning: Windows couldn't make a popup: \(String(cString: spar_wv2_error()))\n"
+                )
+                return nil
+            }
+            self.handle = handle
+            page = Win32Page(
+                server: PageServer(
+                    focusedValues: FocusedValueStore(), plugins: plugins, extensions: extensions,
+                    appAssets: appAssets, makeRoot: { root }),
+                window: handle, userData: userData)
+            Self.popups[number] = self
+            page.load()
+        }
+
+        /// Whether the window is shown.
+        package var isVisible: Bool { spar_win_is_visible(handle) != 0 }
+
+        /// The window's outer rectangle in screen pixels.
+        package var bounds: TrayRect? {
+            var x: Int32 = 0
+            var y: Int32 = 0
+            var width: Int32 = 0
+            var height: Int32 = 0
+            guard spar_win_bounds(handle, &x, &y, &width, &height) != 0 else { return nil }
+            return TrayRect(
+                left: Int(x), top: Int(y), right: Int(x) + Int(width), bottom: Int(y) + Int(height)
+            )
+        }
+
+        /// The size of the window's client area in pixels.
+        package var clientSize: (width: Int, height: Int) {
+            var width: Int32 = 0
+            var height: Int32 = 0
+            spar_win_client_size(handle, &width, &height)
+            return (Int(width), Int(height))
+        }
+
+        /// How many pixels a point is where the window is.
+        package var scale: Double { spar_win_scale_of(handle) }
+
+        /// Gives the window the client size `size` in points and puts it beside `anchor`, and
+        /// shows it if `show` is true.
+        package func place(beside anchor: TrayRect, size: Size, show: Bool) {
+            spar_popup_place(
+                handle, Int32(clamping: anchor.left), Int32(clamping: anchor.top),
+                Int32(clamping: anchor.right), Int32(clamping: anchor.bottom), size.width,
+                size.height, show ? 1 : 0)
+        }
+
+        /// Gives the window the keyboard focus, so it hears when the user goes elsewhere.
+        package func activate() {
+            spar_win_focus(handle)
+        }
+
+        package func hide() {
+            spar_popup_hide(handle)
+        }
+
+        /// Closes the window at once and stops serving its page.
+        package func close() {
+            guard !isClosed else { return }
+            spar_win_destroy(handle)
+        }
+
+        private func finish() {
+            guard !isClosed else { return }
+            isClosed = true
+            Self.popups[number] = nil
+            page.close()
+        }
+
+        private static let procedure:
+            @convention(c) (
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UInt32, UInt, Int,
+                UnsafeMutablePointer<Int32>?
+            ) -> Int = { context, _, message, wparam, _, handled in
+                let number = Int(bitPattern: context)
+                let answer = MainActor.assumeIsolated { () -> Int? in
+                    guard let popup = popups[number] else { return nil }
+                    switch message {
+                    case UInt32(SPAR_WM_SIZE):
+                        popup.page.fit()
+                    case UInt32(SPAR_WM_SETFOCUS):
+                        popup.page.focus()
+                    case UInt32(SPAR_WM_ACTIVATE):
+                        // The low word is WA_INACTIVE (0) when the window stops being active.
+                        if wparam & 0xFFFF == 0 {
+                            popup.onDeactivate?()
+                        }
+                    case UInt32(SPAR_WM_CLOSE):
+                        // A close from the keyboard hides the popup; the item owns its life.
+                        popup.onDeactivate?()
+                        return 0
+                    case UInt32(SPAR_WM_DESTROY):
+                        popup.finish()
+                    default:
+                        break
+                    }
+                    return nil
+                }
+                guard let answer else { return 0 }
+                handled?.pointee = 1
+                return answer
+            }
+    }
+
+    /// One menu bar item of the app: its icon in the notification area, and the popup with a
+    /// page of its own.
+    ///
+    /// The page's runtime starts when the item is inserted and lives until it's removed, so the
+    /// popup opens at once and keeps its state while it's hidden. The popup is as wide as the
+    /// content makes itself and as tall as the content is, which the page reports through the
+    /// `resize` event of an element behind the content (`docs/desktop.md`).
+    @MainActor
+    package final class Win32MenuBarExtraItem {
+        /// The size a popup has until the page has reported the content's size, in points.
+        package static let initialSize = Size(width: 320, height: 200)
+        /// The least height a popup has, in points, so an empty page doesn't close it up.
+        package static let minimumHeight: Double = 1
+        /// How long after the user's click on the icon dismissed the popup that a selection of
+        /// the icon is taken for that same click, and ignored, so the click doesn't open it again.
+        package static var clickGuard: Duration = .milliseconds(500)
+        private static let trayID: UInt32 = 1
+
+        package let title: String
+        package let imageName: String
+        package let shell: any TrayShell
+        package let popup: Win32Popup
+        /// The hidden window that owns the icon and hears its messages.
+        package let trayHandle: UnsafeMutableRawPointer
+        package let icon: TrayIcon
+        /// The size the page reported for its content, once it has.
+        package private(set) var measuredSize: Size?
+        /// Whether the popup is open.
+        package private(set) var isOpen = false
+        /// Whether the shell has the icon now.
+        package private(set) var isIconAdded = false
+        private var anchor: TrayRect?
+        private var ignoresSelectionUntil: ContinuousClock.Instant?
+        private let number: Int
+
+        /// Each item, by the number its tray window's procedure carries.
+        private static var items: [Int: Win32MenuBarExtraItem] = [:]
+        private static var nextNumber = 1
+
+        /// Puts the item's icon in the notification area, and starts the page. `nil` when
+        /// Windows can't make the item's windows.
+        package init?(
+            extra: any MenuBarExtraProtocol, application: Win32DesktopApplication,
+            shell: any TrayShell
+        ) {
+            title = extra.extraTitle
+            imageName = extra.extraImage
+            self.shell = shell
+            number = Self.nextNumber
+            Self.nextNumber += 1
+            guard
+                let tray = spar_tray_window_new(
+                    Self.procedure, UnsafeMutableRawPointer(bitPattern: number))
+            else {
+                StandardError.write(
+                    "[Spar] warning: Windows couldn't make a window for the menu bar item \(extra.extraTitle): \(String(cString: spar_wv2_error()))\n"
+                )
+                return nil
+            }
+            let owner = ExtraOwner()
+            let content = extra.makeExtraView()
+            let quit = application.quitAction
+            let openURL = application.openURL
+            guard
+                let popup = Win32Popup(
+                    plugins: application.plugins, extensions: application.extensions,
+                    userData: application.userData, appAssets: application.appAssets,
+                    root: withExtraEnvironment(
+                        content, application: application, openURL: openURL, quit: quit,
+                        close: { owner.item?.close() },
+                        resized: { owner.item?.pageResized(to: $0) }))
+            else {
+                spar_win_destroy(tray)
+                return nil
+            }
+            trayHandle = tray
+            self.popup = popup
+            let loaded = TrayIcon.load(extra.extraImage, from: application.appAssets)
+            if loaded == nil {
+                StandardError.write(
+                    "[Spar] warning: the menu bar image \(extra.extraImage) isn't in the app's Assets or can't be read; showing the default icon, with \(extra.extraTitle) as its tooltip\n"
+                )
+            }
+            icon = loaded ?? TrayIcon.standard()
+            owner.item = self
+            Self.items[number] = self
+            popup.onDeactivate = { [weak self] in self?.popupDeactivated() }
+            addIcon()
+        }
+
+        /// Puts the icon in the notification area, as when the item is inserted, and again when
+        /// the shell has lost it.
+        private func addIcon() {
+            isIconAdded = shell.add(
+                window: trayHandle, id: Self.trayID, tip: title, icon: icon)
+            if !isIconAdded {
+                StandardError.write(
+                    "[Spar] warning: the shell wouldn't take the menu bar icon for \(title); it is added again when the taskbar is created\n"
+                )
+            }
+        }
+
+        /// The size the popup has now, in points.
+        private var contentSize: Size {
+            let size = measuredSize ?? Self.initialSize
+            return Size(width: size.width, height: max(size.height, Self.minimumHeight))
+        }
+
+        /// The user selected the icon, with the mouse or the keyboard: the popup opens if it's
+        /// closed, and closes if it's open. `point` is where the shell says the selection was,
+        /// for when it can't say where the icon is.
+        package func select(near point: TrayRect? = nil) {
+            if let until = ignoresSelectionUntil {
+                ignoresSelectionUntil = nil
+                if ContinuousClock.now < until { return }
+            }
+            isOpen ? close() : open(near: point)
+        }
+
+        package func open(near point: TrayRect? = nil) {
+            guard !isOpen else { return }
+            let rect =
+                shell.rect(of: trayHandle, id: Self.trayID) ?? point
+                ?? TrayRect(left: 0, top: 0, right: 0, bottom: 0)
+            anchor = rect
+            isOpen = true
+            popup.place(beside: rect, size: contentSize, show: true)
+            popup.activate()
+        }
+
+        package func close() {
+            guard isOpen else { return }
+            isOpen = false
+            popup.hide()
+        }
+
+        /// Takes the icon out of the notification area and ends the item's page.
+        package func remove() {
+            close()
+            Self.items[number] = nil
+            shell.remove(window: trayHandle, id: Self.trayID)
+            spar_win_destroy(trayHandle)
+            popup.close()
+        }
+
+        /// The popup stopped being the active window: it closes. If the user did that by clicking
+        /// the item's own icon, the selection that click is about to send mustn't open it again.
+        private func popupDeactivated() {
+            guard isOpen else { return }
+            if let anchor,
+                spar_cursor_in_rect(
+                    Int32(clamping: anchor.left), Int32(clamping: anchor.top),
+                    Int32(clamping: anchor.right), Int32(clamping: anchor.bottom)) != 0
+            {
+                ignoresSelectionUntil = ContinuousClock.now + Self.clickGuard
+            }
+            close()
+        }
+
+        /// The page reported the size of its content: the popup takes it.
+        fileprivate func pageResized(to size: Size) {
+            guard size.width.isFinite, size.height.isFinite, size.width > 0 else { return }
+            measuredSize = size
+            if isOpen, let anchor {
+                popup.place(beside: anchor, size: contentSize, show: false)
+            }
+        }
+
+        // MARK: Messages
+
+        /// What the icon's window hears: the icon's notifications, and the shell's broadcast that
+        /// its taskbar was created again.
+        private func heard(_ message: UInt32, wparam: UInt, lparam: Int) {
+            if message == UInt32(SPAR_WM_TRAY) {
+                switch UInt32(truncatingIfNeeded: lparam) & 0xFFFF {
+                case UInt32(SPAR_NIN_SELECT), UInt32(SPAR_NIN_KEYSELECT):
+                    // Version 4 puts the click's position in `wparam`, a signed word each.
+                    let x = Int(Int16(truncatingIfNeeded: wparam & 0xFFFF))
+                    let y = Int(Int16(truncatingIfNeeded: (wparam >> 16) & 0xFFFF))
+                    select(near: TrayRect(left: x, top: y, right: x, bottom: y))
+                default:
+                    break
+                }
+            } else if message == spar_tray_created_message() {
+                // Explorer started again, and every icon is gone.
+                addIcon()
+            }
+        }
+
+        private static let procedure:
+            @convention(c) (
+                UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UInt32, UInt, Int,
+                UnsafeMutablePointer<Int32>?
+            ) -> Int = { context, _, message, wparam, lparam, _ in
+                let number = Int(bitPattern: context)
+                MainActor.assumeIsolated {
+                    if let item = items[number] {
+                        item.heard(message, wparam: wparam, lparam: lparam)
+                    }
+                }
+                return 0
+            }
+    }
+
+    /// Reaches an item from the closures its page holds, which are made before it exists.
+    @MainActor
+    private final class ExtraOwner {
+        weak var item: Win32MenuBarExtraItem?
+    }
+
+    /// A popup's content with the actions a page in it can use, and an element behind it that
+    /// reports the content's size.
+    @MainActor
+    private func withExtraEnvironment(
+        _ content: any View, application: Win32DesktopApplication, openURL: OpenURLService,
+        quit: QuitAction, close: @escaping @MainActor () -> Void,
+        resized: @escaping @MainActor (Size) -> Void
+    ) -> any View {
+        func wrap<Content: View>(_ content: Content) -> any View {
+            content
+                .environment(
+                    \.openWindow,
+                    OpenWindowAction { [weak application] id, value in
+                        application?.open(id: id, value: value)
+                    }
+                )
+                .environment(\.dismissWindow, DismissWindowAction { close() })
+                .environment(\.openURL, openURL.action)
+                .environment(\.quit, quit)
+                // The layer is exactly the content's box, so the width and the height it
+                // reports are the content's.
+                .background {
+                    MeasuredBox<EmptyView>(onResize: resized, content: nil)
+                }
+        }
+        return wrap(content)
+    }
+#endif

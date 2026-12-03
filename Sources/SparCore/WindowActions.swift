@@ -105,8 +105,8 @@ public struct SavePanelAction: Sendable {
 /// It runs the same quit as the Quit command and Command-Q do: the app's pages are told they're
 /// leaving, the app's quit handlers run against their deadlines, and then the app ends. It's for
 /// any app's own Quit button, and the only way out of an app that has a ``MenuBarExtra`` and no
-/// windows, which has no menu bar. On the macOS desktop it works; the browser has nothing to
-/// quit, so there it reports a warning and does nothing.
+/// windows, which has no menu bar. On the macOS and Windows desktops it works; the browser has
+/// nothing to quit, so there it reports a warning and does nothing.
 public struct QuitAction: Sendable {
     package let handler: @MainActor @Sendable () -> Void
 

@@ -58,14 +58,38 @@ On macOS:
   An app with windows is an ordinary app.
 - The browser ignores a `MenuBarExtra`, with one warning, so an app can share its scenes between platforms.
   A server's session shows only its windows.
-- Windows and Linux don't show menu bar items yet; their hosts read the scene and ignore it.
+- Linux doesn't show menu bar items yet; its host reads the scene and ignores it.
+
+On Windows:
+
+- The item is an icon in the notification area, added with `Shell_NotifyIconW` on a hidden window that owns the icon's callback message, with `NOTIFYICON_VERSION_4`.
+  The shell's `TaskbarCreated` broadcast, which follows an Explorer restart, adds the icon again, since the restart loses every icon.
+  The icon's tooltip is the item's title.
+- Selecting the icon with the mouse (`NIN_SELECT`) or the keyboard (`NIN_KEYSELECT`) opens a borderless popup window that holds a WebView2 page with a runtime of its own, built as a window's page is.
+  The runtime starts when the item is inserted and keeps its state while the popup is hidden.
+  The popup is placed beside the icon, using `Shell_NotifyIconGetRect`: above it when the icon is in the lower half of its monitor's work area, below it otherwise, and always inside the work area.
+  Selecting the icon again closes it, and so does the popup ceasing to be the active window (`WM_ACTIVATE`).
+  A click on the icon that closes the popup by deactivating it isn't taken as a second click that opens it again.
+- `image` is a PNG in the app's `Assets` folder, decoded with the Windows Imaging Component (a system API, so no dependency) and made into an icon with `CreateIconIndirect`, with its alpha.
+  The `@2x` file is used when the display's scale is 150% or more, and the picture is scaled to the size the notification area uses (`SM_CXSMICON` at the system's DPI), so draw it square.
+  Windows has no template images, so the icon is drawn as the PNG is: pick colors that show on both light and dark taskbars.
+  A name that isn't there, or a file Windows can't read, is reported on standard error, and the item shows the default application icon, with its title as the tooltip.
+- The popup is as wide as the content makes itself, with `.frame(width:)`, and as tall as the content, up to the work area's height, from the same `resize` reports as on macOS.
+  The page can't measure itself while the popup is hidden, so the first time it opens it may show for a moment at its starting size, 320 by 200 points, before it takes the content's.
+- `isInserted` is followed: `false` removes the icon and ends the popup's page, and `true` adds a new one.
+- Views in the popup can use `openWindow`, `dismissWindow` (which hides the popup), `openURL` and `quit`.
+- Windows 11 may put a new icon in the overflow area until the user pins it to the taskbar.
+  Nothing in the app can change that.
+- An app with no window group has no window to open at launch, and keeps running until a view calls `quit`.
 
 ### Quitting from a view
 
 `@Environment(\.quit)` is a `QuitAction` that starts the same quit as Command-Q and the Quit command: the app's `QuitCoordinator` runs, and AppKit's `terminate` is answered once it's done.
 A quit already running isn't started again.
 It is a general action, for an ordinary app's own Quit button, and the only way out of an app that has only a menu bar item, which has no menu bar.
-The browser has nothing to quit, so there it reports a warning, and so do the Windows and Linux hosts for now.
+The browser has nothing to quit, so there it reports a warning, and so does the Linux host for now.
+On Windows the same `QuitCoordinator` runs: the windows close as their close buttons do, so each saves where it is, the items' icons leave the notification area, and the message loop ends.
+The Quit command in a window's menu bar starts it too.
 
 ### When the app quits without windows
 
@@ -75,6 +99,9 @@ When the last item is removed and no window is open, the app quits too, since no
 `MenuBarExtraTests` covers each case, replacing the host's `terminate` and `replyToTerminate` as the remote app's quit tests do.
 
 ### Tests keep the status bar clear
+
+On Windows, `Win32DesktopApplication.trayShell` plays that part: the scenarios give it a `RecordingTrayShell`, which records each add and removal and answers where the icon is, so no icon appears in the notification area and the scenarios don't depend on Explorer running.
+The icon's window is real, and the scenarios send it the messages the shell would, `SPAR_WM_TRAY` with `NIN_SELECT` and the `TaskbarCreated` broadcast, so the code that handles them runs.
 
 An app made with `showsWindows: false`, as every test does, uses a `HiddenStatusItem` instead of the system's status item, so no icon appears on the screen of the machine running the tests.
 It records the image and title the system's item would have been given, the clicks, and how often the popover would have been shown, and the popover's page is a real web view whose size and text the tests read.
@@ -187,7 +214,7 @@ Windows ends a process as soon as every app has returned from `WM_ENDSESSION`, s
 Microsoft documents 5 seconds for each of `WM_QUERYENDSESSION` and `WM_ENDSESSION`, after which Windows shows the user the apps holding the session open, and ends an app without a visible window ("Shutdown Changes for Windows Vista" and the two messages' pages, checked on 2026-12-02); the 2-second cap stays well inside that.
 
 Apps of the ordinary hosts run no code at quit yet.
-On macOS they reach the same sequence, with no handlers: Command-Q, the last window closing and `@Environment(\.quit)` all go through the app's `QuitCoordinator` (see "Menu bar items").
+On macOS and Windows they reach the same sequence, with no handlers: the Quit command, the last window closing and `@Environment(\.quit)` all go through the app's `QuitCoordinator` (see "Menu bar items").
 
 ## Saved settings
 
@@ -394,6 +421,7 @@ Each runs in a CI step of its own with a time limit:
 - groups open windows, a value finds its window, views open and close windows through their environment, a group's first window reopens where it was, and the title and the Go menu follow the stack;
 - the page's menu bar follows Windows' conventions and the model, with Alt and F10, choosing an item runs its command, and a command's shortcut works, while the page keeps Ctrl+C;
 - the Edit menu's Select All, Cut, Paste, Undo and Redo, chosen from the page's bar, act on the text field the user was in, with the binding following;
+- a menu bar item adds its icon (from the PNG, or the default one without it) and adds it again on `TaskbarCreated`; selecting it shows the popup with the page, whose client size follows the content's width and height; `isInserted` removes the icon and adds it back; an app with only an item stays alive, an app whose last item leaves with no window quits, and an app without an item quits when its last window closes; and `@Environment(\.quit)` runs the app's quit path from the popup and from a window;
 - the open and save dialogs answer the view that asked: a helper thread operates the real dialogs through UI Automation, as assistive technology does, typing a path and pressing Open or Save, or pressing Cancel.
 
 `scripts/windows-screenshots.ps1` captures the examples' windows in light and dark, and CI uploads them for review.
