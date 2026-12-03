@@ -12,7 +12,13 @@ enum BadgeEvent: Codable {
     case awarded(name: String)
 }
 
+extension AppStorageKey where Value == Int {
+    /// How many times the user pressed Greet, kept between visits to the page.
+    static let greetings = AppStorageKey("greetings", default: 0)
+}
+
 struct Greeting: View {
+    @AppStorage(.greetings) private var greetings
     @State private var badges: ExtensionStatus = .loading
     @State private var awarded: String?
 
@@ -30,6 +36,8 @@ struct Greeting: View {
             )
             .frame(height: 100)
             Text(badgeLine)
+            Button("Greet") { greetings += 1 }
+            Text("Greeted \(greetings) times")
         }
         .padding()
     }

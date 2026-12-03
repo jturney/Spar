@@ -34,10 +34,15 @@
 
         /// Starts the app whose root view `makeRoot` returns for the page's runtime, which a root
         /// that reads the page's focused values or history needs.
+        ///
+        /// `appName` names the app's settings in the page's `localStorage`, which several Spar
+        /// apps on one origin share (`spar:<app name>:<key>`).
         package static func run(
             plugins: [any FrameworkPlugin.Type] = [],
+            appName: String = "app",
             withRuntime makeRoot: @escaping @MainActor (Runtime) -> any View
         ) {
+            SettingsBackend.current = LocalStorageSettings(appName: appName)
             JavaScriptEventLoop.installGlobalExecutor()
             #if DEBUG
                 DevTools.enable()

@@ -88,3 +88,37 @@ test("a debug page offers the development tools' renderer", () => {
   expect(parsed.module).toBe("Greeter.wasm");
   expect(Object.keys(parsed.plugins).sort()).toEqual(["charts", "datagrid", "devtools", "forms"]);
 });
+
+test("a setting the app keeps with AppStorage is still there after a reload, in localStorage", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  await expect(browserPage.getByText("Greeted 0 times", { exact: true })).toBeVisible();
+  await browserPage.getByRole("button", { name: "Greet" }).click();
+  await browserPage.getByRole("button", { name: "Greet" }).click();
+  await expect(browserPage.getByText("Greeted 2 times", { exact: true })).toBeVisible();
+  // Kept under the app's name, so other apps on the origin don't collide.
+  expect(await browserPage.evaluate(() => localStorage.getItem("spar:Greeter:greetings"))).toBe("2");
+
+  await browserPage.reload();
+  await expect(browserPage.getByText("Greeted 2 times", { exact: true })).toBeVisible();
+
+  // A value of another type, as another version of the app might have left, reads as the default.
+  await browserPage.evaluate(() => localStorage.setItem("spar:Greeter:greetings", '"many"'));
+  await browserPage.reload();
+  await expect(browserPage.getByText("Greeted 0 times", { exact: true })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("an app still runs, and keeps its settings for the page's life, where localStorage throws", async ({ page: browserPage }) => {
+  // As a browser with blocked site data does: reading the property throws.
+  await browserPage.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("blocked", "SecurityError");
+      },
+    });
+  });
+  await open(browserPage);
+  await expect(browserPage.getByText("Greeted 0 times", { exact: true })).toBeVisible();
+  await browserPage.getByRole("button", { name: "Greet" }).click();
+  await expect(browserPage.getByText("Greeted 1 times", { exact: true })).toBeVisible();
+});

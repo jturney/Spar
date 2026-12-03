@@ -26,15 +26,20 @@ extension App {
     @MainActor public static func main() {
         #if os(WASI)
             guard let root = browserRoot() else { return }
-            WasmHost.run(plugins: Self.plugins, withRuntime: root)
+            WasmHost.run(plugins: Self.plugins, appName: Self.appName, withRuntime: root)
         #elseif os(macOS)
             registerAssetsSource()
+            SettingsBackend.current = UserDefaultsSettings()
             DesktopApplication.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #elseif os(Linux)
             registerAssetsSource()
+            SettingsBackend.current = SettingsFile(
+                file: SettingsFile.configFile(appName: Self.appName))
             GtkApplicationHost.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #elseif os(Windows)
             registerAssetsSource()
+            SettingsBackend.current = SettingsFile(
+                file: SettingsFile.appDataFile(appName: Self.appName))
             Win32ApplicationHost.run(name: Self.appName, plugins: Self.plugins) { Self().body }
         #else
             print(
