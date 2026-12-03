@@ -33,6 +33,10 @@ typedef struct SparSni {
     /// Whether the item couldn't own its name, and is registered by its connection's unique name.
     gboolean use_unique_name;
     gboolean watcher_present;
+    /// What registering with the watcher came to: -1 not known yet, 0 refused, 1 accepted.
+    int registration;
+    /// Whether the watcher has a host that shows its items: -1 not known yet, 0 none, 1 one.
+    int host;
     char *bus_name;
     char *id;
     char *title;
@@ -44,6 +48,7 @@ typedef struct SparSni {
     guint owner_id;
     guint watch_id;
     guint object_id;
+    guint host_signals[2];
     SparSniActivate activate;
     SparSniState state;
     gpointer data;
@@ -161,21 +166,82 @@ static void spar_sni_method_call(
     }
 }
 
+/// Says whether the item is shown, as soon as that is known: it is when the watcher took it and
+/// has a host to show it, and it isn't when either is known to fail. A watcher with no host
+/// shows nothing, so the item isn't shown, whatever the watcher accepted.
+static void spar_sni_report(SparSni *item) {
+    if (item->closed || !item->state || !item->watcher_present) {
+        return;
+    }
+    if (item->registration == 0 || item->host == 0) {
+        item->state(item->data, 0);
+    } else if (item->registration == 1 && item->host == 1) {
+        item->state(item->data, 1);
+    }
+}
+
 static void spar_sni_registered(GObject *source, GAsyncResult *result, gpointer data) {
     SparSni *item = data;
     GError *error = NULL;
     GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
-    gboolean registered = reply != NULL;
     if (reply) {
         g_variant_unref(reply);
     }
     if (error) {
         g_error_free(error);
     }
-    if (!item->closed && item->state) {
-        item->state(item->data, registered ? 1 : 0);
+    if (item->watcher_present) {
+        item->registration = reply != NULL ? 1 : 0;
+    }
+    spar_sni_report(item);
+    spar_sni_unref(item);
+}
+
+static void spar_sni_host_read(GObject *source, GAsyncResult *result, gpointer data) {
+    SparSni *item = data;
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
+    if (error) {
+        g_error_free(error);
+    }
+    if (!item->closed && item->watcher_present) {
+        // A watcher that doesn't answer is taken to have a host, as before the property was read.
+        item->host = 1;
+        if (reply) {
+            GVariant *value = NULL;
+            g_variant_get(reply, "(v)", &value);
+            if (value && g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN)) {
+                item->host = g_variant_get_boolean(value) ? 1 : 0;
+            }
+            if (value) {
+                g_variant_unref(value);
+            }
+        }
+        spar_sni_report(item);
+    }
+    if (reply) {
+        g_variant_unref(reply);
     }
     spar_sni_unref(item);
+}
+
+/// Reads whether the watcher has a host.
+static void spar_sni_read_host(SparSni *item) {
+    g_atomic_int_inc(&item->refs);
+    g_dbus_connection_call(
+        item->connection, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+        "org.freedesktop.DBus.Properties", "Get",
+        g_variant_new("(ss)", "org.kde.StatusNotifierWatcher", "IsStatusNotifierHostRegistered"),
+        G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, spar_sni_host_read, item);
+}
+
+static void spar_sni_host_signal(
+    GDBusConnection *connection, const gchar *sender, const gchar *object_path,
+    const gchar *interface_name, const gchar *signal_name, GVariant *parameters, gpointer data) {
+    SparSni *item = data;
+    if (!item->closed && item->watcher_present) {
+        spar_sni_read_host(item);
+    }
 }
 
 /// Asks the watcher to show the item, once the item is reachable and a watcher exists.
@@ -200,6 +266,19 @@ static void spar_sni_watcher_appeared(
     GDBusConnection *connection, const gchar *name, const gchar *name_owner, gpointer data) {
     SparSni *item = data;
     item->watcher_present = TRUE;
+    item->registration = -1;
+    item->host = -1;
+    if (!item->host_signals[0]) {
+        static const char *const signals[] = {
+            "StatusNotifierHostRegistered", "StatusNotifierHostUnregistered"};
+        for (int i = 0; i < 2; i++) {
+            item->host_signals[i] = g_dbus_connection_signal_subscribe(
+                item->connection, "org.kde.StatusNotifierWatcher", "org.kde.StatusNotifierWatcher",
+                signals[i], "/StatusNotifierWatcher", NULL, G_DBUS_SIGNAL_FLAGS_NONE,
+                spar_sni_host_signal, item, NULL);
+        }
+    }
+    spar_sni_read_host(item);
     spar_sni_register(item);
 }
 
@@ -207,6 +286,8 @@ static void spar_sni_watcher_vanished(
     GDBusConnection *connection, const gchar *name, gpointer data) {
     SparSni *item = data;
     item->watcher_present = FALSE;
+    item->registration = -1;
+    item->host = -1;
     if (!item->closed && item->state) {
         item->state(item->data, 0);
     }
@@ -259,6 +340,8 @@ static inline gpointer spar_sni_new(
     SparSniState state, gpointer data) {
     SparSni *item = g_new0(SparSni, 1);
     item->refs = 1;
+    item->registration = -1;
+    item->host = -1;
     item->bus_name = g_strdup_printf(
         "org.kde.StatusNotifierItem-%d-%d", (int)getpid(), g_atomic_int_add(&spar_sni_serial, 1) + 1);
     item->id = g_strdup(id);
@@ -375,6 +458,12 @@ static inline gboolean spar_sni_start(gpointer pointer) {
 static inline void spar_sni_close(gpointer pointer) {
     SparSni *item = pointer;
     item->closed = TRUE;
+    for (int i = 0; i < 2; i++) {
+        if (item->host_signals[i]) {
+            g_dbus_connection_signal_unsubscribe(item->connection, item->host_signals[i]);
+            item->host_signals[i] = 0;
+        }
+    }
     if (item->watch_id) {
         g_bus_unwatch_name(item->watch_id);
         item->watch_id = 0;
@@ -418,6 +507,8 @@ static const char spar_test_watcher_xml[] =
     "    <method name='RegisterStatusNotifierItem'>"
     "      <arg type='s' name='service' direction='in'/>"
     "    </method>"
+    "    <signal name='StatusNotifierHostRegistered'/>"
+    "    <signal name='StatusNotifierHostUnregistered'/>"
     "    <property name='IsStatusNotifierHostRegistered' type='b' access='read'/>"
     "    <property name='ProtocolVersion' type='i' access='read'/>"
     "    <property name='RegisteredStatusNotifierItems' type='as' access='read'/>"
@@ -430,6 +521,8 @@ typedef struct SparTestBus {
     guint owner_id;
     guint object_id;
     gboolean has_name;
+    /// What the watcher answers for IsStatusNotifierHostRegistered.
+    gboolean host_registered;
     /// The id of a name the bus owns for a test, to keep the item from owning it.
     guint taken_id;
     /// The services the watcher was asked to show, as strings.
@@ -465,6 +558,7 @@ static inline gpointer spar_test_bus_new(void) {
     }
     SparTestBus *bus = g_new0(SparTestBus, 1);
     bus->connection = connection;
+    bus->host_registered = TRUE;
     bus->registered = g_ptr_array_new_with_free_func(g_free);
     bus->senders = g_ptr_array_new_with_free_func(g_free);
     return bus;
@@ -491,7 +585,7 @@ static GVariant *spar_test_watcher_get_property(
     GDBusConnection *connection, const gchar *sender, const gchar *object_path,
     const gchar *interface_name, const gchar *property_name, GError **error, gpointer data) {
     if (strcmp(property_name, "IsStatusNotifierHostRegistered") == 0) {
-        return g_variant_new_boolean(TRUE);
+        return g_variant_new_boolean(((SparTestBus *)data)->host_registered);
     }
     if (strcmp(property_name, "ProtocolVersion") == 0) {
         return g_variant_new_int32(0);
@@ -539,6 +633,19 @@ static inline gboolean spar_test_watcher_start(gpointer pointer) {
         bus->connection, "org.kde.StatusNotifierWatcher", G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE,
         spar_test_watcher_name_acquired, NULL, bus, NULL);
     return TRUE;
+}
+
+/// Sets whether the watcher has a host, and says so with the signal the spec gives for it, when
+/// the watcher is on the bus.
+static inline void spar_test_watcher_set_host(gpointer pointer, int registered) {
+    SparTestBus *bus = pointer;
+    bus->host_registered = registered != 0;
+    if (bus->object_id) {
+        g_dbus_connection_emit_signal(
+            bus->connection, NULL, "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher",
+            registered ? "StatusNotifierHostRegistered" : "StatusNotifierHostUnregistered", NULL,
+            NULL);
+    }
 }
 
 /// Whether the watcher owns its name yet.

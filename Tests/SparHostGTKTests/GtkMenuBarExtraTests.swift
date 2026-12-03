@@ -365,6 +365,47 @@
             await finish(app, bus)
         }
 
+        @Test func aWatcherWithNoHostDoesNotShowTheItemAndThePageOpensAsAWindow() async throws {
+            let bus = try makeBus()
+            spar_test_watcher_set_host(bus, 0)
+            await startWatcher(bus)
+            let app = app(TrayOnly(model: TrayModel()))
+            app.syncMenuBarExtras()
+            let item = try #require(app.menuBarItems[0])
+            await pump("the registration") { registrations(bus) == 1 }
+            await pump("the item to find no host") { item.presence == .absent }
+            #expect(!item.hasBeenShown)
+            let page = try #require(item.page, "the page opens as a window")
+            await waitFor(page, toShow: "tray page")
+            #expect(!app.hasInsertedMenuBarExtra, "an item nothing shows keeps nothing alive")
+            #expect(app.hasOpenMenuBarExtraPage)
+            await finish(app, bus)
+        }
+
+        @Test func aHostThatRegistersLaterShowsTheItem() async throws {
+            let bus = try makeBus()
+            spar_test_watcher_set_host(bus, 0)
+            await startWatcher(bus)
+            let app = app(TrayOnly(model: TrayModel()))
+            app.syncMenuBarExtras()
+            let item = try #require(app.menuBarItems[0])
+            await pump("the item to find no host") { item.presence == .absent }
+            #expect(item.page != nil)
+
+            spar_test_watcher_set_host(bus, 1)
+            await pump("the item to be shown") { item.presence == .shown }
+            #expect(item.hasBeenShown)
+            #expect(registrations(bus) == 1, "the item registered once, and stays registered")
+
+            // A host that leaves again takes the item's place with it, and one returning restores it.
+            spar_test_watcher_set_host(bus, 0)
+            await pump("the item to lose its host") { item.presence == .absent }
+            #expect(item.keepsAppAlive, "a host that restarts brings the item back")
+            spar_test_watcher_set_host(bus, 1)
+            await pump("the item to be shown again") { item.presence == .shown }
+            await finish(app, bus)
+        }
+
         @Test func aMissingImageIsReportedAndTheItemStillRegisters() async throws {
             let bus = try makeBus()
             await startWatcher(bus)

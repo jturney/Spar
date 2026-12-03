@@ -89,6 +89,9 @@ On Linux:
   It owns `org.kde.StatusNotifierItem-<pid>-<n>`, exports the `org.kde.StatusNotifierItem` object at `/StatusNotifierItem` with `Title`, `Id`, `Category`, `Status` and `IconPixmap`, and registers with `org.kde.StatusNotifierWatcher`.
 - KDE, and desktops with an AppIndicator extension, run a watcher and show the item.
   Stock GNOME has none, so the item isn't shown, and its page opens as an ordinary window at launch, which keeps the app reachable.
+- A watcher counts only when it has a host to show its items, so the item reads the watcher's `IsStatusNotifierHostRegistered` once the watcher appears, and again on its `StatusNotifierHostRegistered` and `StatusNotifierHostUnregistered` signals.
+  With no host the item isn't shown, as with no watcher, and its page opens as an ordinary window.
+  The item stays registered meanwhile, and is shown as soon as a host registers.
 - `image` is the same PNG as on macOS, decoded with GDK and sent as ARGB32 in network byte order, with the `@2x` file beside it as a second size.
   A name that isn't there is reported on standard error, and the item shows a theme icon instead.
 - Activating the item, with any click, opens its page.
@@ -98,7 +101,7 @@ On Linux:
 - `isInserted` false takes the item off the bus, which makes the watcher drop it, and true puts it back under a new name.
 - A watcher that goes away after it has shown the item, as a shell does when it restarts, is waited for: the app keeps running, and the item registers again when a watcher returns.
 - A Flatpak needs `--talk-name=org.kde.StatusNotifierWatcher` to reach the watcher.
-- `GtkMenuBarExtraTests` covers the item against a fake watcher on a private session bus (`dbus-run-session`).
+- `GtkMenuBarExtraTests` covers the item against a fake watcher on a private session bus (`dbus-run-session`), including a watcher with no host and a host that registers later.
 
 ### Quitting from a view
 
