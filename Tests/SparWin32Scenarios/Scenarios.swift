@@ -2555,7 +2555,11 @@
             await closeAll(app, check)
 
             // A default size on the scene sizes the window; 640 by 300 points.
-            let sized = makeApp(SizedSettingsApp())
+            // With nothing saved, which the window above did on closing.
+            let sized = Win32DesktopApplication(
+                name: "Test", placements: WindowPlacements(file: nil), userData: userDataFolder,
+                scene: SizedSettingsApp())
+            sized.quitCoordinator.quit = {}
             if let window = sized.openSettings() {
                 let placement = window.window.placement
                 let expected = SavedWindowPlacement(
