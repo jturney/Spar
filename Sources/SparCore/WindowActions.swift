@@ -199,7 +199,7 @@ extension EnvironmentValues {
     }
 
     /// Opens the settings window; see ``OpenSettingsAction``.
-    public var openSettings: OpenSettingsAction {
+    public package(set) var openSettings: OpenSettingsAction {
         get { self[OpenSettingsKey.self] }
         set { self[OpenSettingsKey.self] = newValue }
     }

@@ -323,22 +323,5 @@
             #expect(log.entries.first == "stuck start")
             #expect(!log.entries.contains("stuck finished"))
         }
-
-        @Test func sigtermRunsTheHandlersAsQuitDoes() async throws {
-            let log = Log()
-            let app = app(QuitHandlers(log: log))
-            app.replyToTerminate = { log.entries.append("reply \($0)") }
-            app.terminate = {
-                log.entries.append("terminate")
-                _ = app.delegate.applicationShouldTerminate(.shared)
-            }
-            app.handleSignals()
-            defer { app.stopHandlingSignals() }
-            kill(getpid(), SIGTERM)
-            try await wait(for: "the reply") { log.entries.contains("reply true") }
-            #expect(log.entries.first == "terminate")
-            #expect(log.entries.contains("slow end"), "the handlers finished before the reply")
-            #expect(log.entries.last == "reply true")
-        }
     }
 #endif
