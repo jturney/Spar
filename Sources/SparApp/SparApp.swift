@@ -91,6 +91,7 @@ extension App {
     @MainActor package static func browserRoot() -> (@MainActor (Runtime) -> any View)? {
         let scenes = SceneContents(Self().body)
         MenuBarExtraWarning.warnOnce(about: scenes)
+        SettingsSceneWarning.warnOnce(about: scenes)
         guard let group = scenes.windowGroups.first(where: { $0.groupValueType == nil }) else {
             print("[Spar] error: \(Self.self) has no WindowGroup without a value type to show")
             return nil

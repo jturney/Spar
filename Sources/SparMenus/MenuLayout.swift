@@ -88,10 +88,33 @@ package struct MenuLayoutMenu {
 /// The menu bar for a set of commands, the key window and a platform.
 @MainActor
 package enum MenuLayout {
+    /// The title of the settings window's menu item, by platform: "Settings…" on macOS,
+    /// "Preferences" on Linux and "Settings" on Windows. The browser has none.
+    package static func settingsTitle(for platform: MenuPlatform) -> String? {
+        switch platform {
+        case .macOS: "Settings…"
+        case .linux: "Preferences"
+        case .windows: "Settings"
+        case .web: nil
+        }
+    }
+
+    /// - Parameter openSettings: Opens the app's settings window, when the app has a `Settings`
+    ///   scene: the layout gets its item (Command-comma, shown as Ctrl-comma elsewhere), after
+    ///   About in the app menu on macOS and above Quit or Exit in File on Linux and Windows. A
+    ///   command entry, not a standard command: the host has nothing of its own to do for it.
     package static func build(
         _ commands: CommandsDescription, appName: String, keyWindow: KeyWindowValues,
-        platform: MenuPlatform
+        platform: MenuPlatform, openSettings: (@MainActor () -> Void)? = nil
     ) -> [MenuLayoutMenu] {
+        let settingsEntry: MenuEntry? = settingsTitle(for: platform).flatMap { title in
+            openSettings.map { open in
+                .command(
+                    MenuItemDescription(
+                        kind: .action(open), title: title, shortcut: KeyboardShortcut(","),
+                        isEnabled: true))
+            }
+        }
         func around(_ placement: CommandGroupPlacement, standard: [MenuEntry]) -> [MenuEntry] {
             let entries = { (items: [MenuItemDescription]) in items.map(MenuEntry.command) }
             let replaced = commands.items(.replacing, placement).map(entries)
@@ -111,10 +134,12 @@ package enum MenuLayout {
         var bar: [MenuLayoutMenu] = []
         let about = standard(.about, "About \(appName)")
         if platform == .macOS {
+            // Settings follows About, in a group of its own.
+            let settings: [MenuEntry] = settingsEntry.map { [.separator, $0] } ?? []
             bar.append(
                 MenuLayoutMenu(
                     title: appName,
-                    entries: around(.appInfo, standard: [about]) + [
+                    entries: around(.appInfo, standard: [about]) + settings + [
                         .separator,
                         standard(.hide, "Hide \(appName)", "h"),
                         standard(.hideOthers, "Hide Others", "h", [.command, .option]),
@@ -139,8 +164,12 @@ package enum MenuLayout {
                 + (saveItems.isEmpty ? [] : [.separator] + saveItems)
             switch platform {
             case .macOS, .web: break
-            case .linux: file += [.separator, standard(.quit, "Quit", "q")]
-            case .windows: file += [.separator, standard(.quit, "Exit")]
+            case .linux:
+                file += [.separator] + (settingsEntry.map { [$0, .separator] } ?? [])
+                file.append(standard(.quit, "Quit", "q"))
+            case .windows:
+                file += [.separator] + (settingsEntry.map { [$0, .separator] } ?? [])
+                file.append(standard(.quit, "Exit"))
             }
             bar.append(MenuLayoutMenu(title: "File", entries: file))
         }

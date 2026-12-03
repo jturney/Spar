@@ -41,7 +41,12 @@
         package var quitAction: QuitAction {
             QuitAction { [weak self] in self?.terminate() }
         }
+        /// What a view's ``EnvironmentValues/openSettings`` does.
+        package var openSettingsAction: OpenSettingsAction {
+            OpenSettingsAction { [weak self] in self?.openSettings() }
+        }
         package let delegate = ApplicationDelegate()
+        private var signalSources: [DispatchSourceSignal] = []
         /// The plugin modules the app uses, registered by each window's runtime.
         package let plugins: [any FrameworkPlugin.Type]
         /// The extensions every window's page can use, one helper each for the whole app.
@@ -69,23 +74,40 @@
             self.extensions = extensions ?? Self.defaultExtensions(name: name)
             self.appAssets = appAssets
             scenes = SceneContents(scene)
+            // The menu's and the coordinator's closures reach the app through a box, set once it
+            // exists.
+            let owner = Owner()
+            var openSettings: (@MainActor () -> Void)?
+            if scenes.settings != nil {
+                openSettings = { owner.application?.openSettings() }
+            }
             menuBar = MenuBar(
-                appName: name, commandSources: scenes.commandSources, keyWindow: keyWindow)
+                appName: name, commandSources: scenes.commandSources, keyWindow: keyWindow,
+                openSettings: openSettings)
             self.showsWindows = showsWindows
             if showsWindows {
                 makeStatusItem = { SystemStatusItem() }
             } else {
                 makeStatusItem = { HiddenStatusItem() }
             }
-            // The coordinator's closures reach the app through a box, set once it exists.
-            let owner = Owner()
             quitCoordinator = QuitCoordinator(
-                handlers: [],
+                handlers: scenes.quitHandlers.map {
+                    QuitHandler(timeout: $0.timeout, action: $0.action)
+                },
                 leave: { done in done() },
                 quit: { owner.application?.replyToTerminate(true) })
             owner.application = self
             delegate.application = self
+            if scenes.ignoredSettingsCount > 0 {
+                report("an app has one Settings scene; the others are ignored")
+            }
         }
+
+        /// The open windows other than the settings window, which doesn't keep the app alive.
+        package var nonSettingsWindows: [DesktopWindow] { windows.filter { !$0.isSettings } }
+
+        /// The settings window, while it's open.
+        package var settingsWindow: DesktopWindow? { windows.first { $0.isSettings } }
 
         /// The activation policy an app with these scenes runs under: with no window group it
         /// has no windows to show, so no Dock icon and no app menu, and with windows it's an
@@ -108,10 +130,50 @@
             application.delegate = desktop.delegate
             running = desktop
             desktop.menuBar.install(in: application)
+            desktop.handleSignals()
             desktop.openInitialWindow()
             desktop.syncMenuBarExtras()
             application.activate()
             application.run()
+        }
+
+        /// Quits on SIGTERM and SIGINT as Quit does, through ``terminate``, so the app's quit
+        /// handlers run; a second one while the quit runs ends the app at once.
+        package func handleSignals() {
+            for number in [SIGTERM, SIGINT] {
+                signal(number, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+                source.setEventHandler { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.quitCoordinator.signalled(number) { [weak self] in
+                            self?.terminateOutsideTheMainQueue()
+                        }
+                    }
+                }
+                source.resume()
+                signalSources.append(source)
+            }
+        }
+
+        /// Calls ``terminate`` from the run loop, not from the main queue's callout that the
+        /// signal source's handler runs in: `terminate:` answers `.terminateLater` by running a
+        /// nested loop until the quit replies, and a nested loop can't drain the main queue
+        /// while it is inside one of its callouts.
+        private func terminateOutsideTheMainQueue() {
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated { self?.terminate() }
+            }
+        }
+
+        /// Stops handling SIGTERM and SIGINT, which end the process again; for tests.
+        package func stopHandlingSignals() {
+            for source in signalSources {
+                source.cancel()
+            }
+            signalSources = []
+            signal(SIGTERM, SIG_DFL)
+            signal(SIGINT, SIG_DFL)
         }
 
         /// Opens the first window group without a value type.
@@ -138,7 +200,7 @@
             }
             if value != nil,
                 let existing = windows.first(where: {
-                    $0.groupID == group.groupID && $0.value == value
+                    !$0.isSettings && $0.groupID == group.groupID && $0.value == value
                 })
             {
                 if showsWindows {
@@ -151,12 +213,39 @@
                 return nil
             }
             let window = DesktopWindow(
-                application: self, group: group, value: value, content: content,
-                autosaves: !windows.contains { $0.groupID == group.groupID })
+                application: self, groupID: group.groupID, title: group.groupTitle,
+                size: scenes.defaultSize(for: group.groupID), value: value, content: content,
+                autosaves: !windows.contains { !$0.isSettings && $0.groupID == group.groupID })
             windows.append(window)
             window.show(onScreen: showsWindows)
             return window
         }
+
+        /// Opens the settings window, or brings it to the front if it's open; an app with no
+        /// `Settings` scene says so, once, and opens nothing.
+        @discardableResult
+        package func openSettings() -> DesktopWindow? {
+            guard let settings = scenes.settings else {
+                OpenSettingsAction.warnOfMissingSettings { StandardError.write($0 + "\n") }
+                return nil
+            }
+            if let existing = settingsWindow {
+                if showsWindows {
+                    existing.window.makeKeyAndOrderFront(nil)
+                }
+                return existing
+            }
+            let window = DesktopWindow(
+                application: self, groupID: Self.settingsGroupID, title: "Settings",
+                size: scenes.settingsWindowSize, value: nil, content: settings.makeSettingsView(),
+                autosaves: true, isSettings: true)
+            windows.append(window)
+            window.show(onScreen: showsWindows)
+            return window
+        }
+
+        /// The id the settings window saves its frame under: `Spar settings`.
+        package static let settingsGroupID = "settings"
 
         /// Puts each menu bar item in the status bar while its `isInserted` is true, and takes it
         /// out while it's false, and follows the app's state from then on.
@@ -180,7 +269,7 @@
                     removed = true
                 }
             }
-            if removed && windows.isEmpty && !hasInsertedMenuBarExtra {
+            if removed && nonSettingsWindows.isEmpty && !hasInsertedMenuBarExtra {
                 terminate()
             }
         }
@@ -188,6 +277,12 @@
         fileprivate func didClose(_ window: DesktopWindow) {
             window.host.detachExtensions()
             windows.removeAll { $0 === window }
+            // The settings window doesn't keep the app alive: with the last other window gone,
+            // and no menu bar item to keep the app running, it closes too, and AppKit, finding
+            // no window left, quits.
+            if nonSettingsWindows.isEmpty, !hasInsertedMenuBarExtra {
+                settingsWindow?.close()
+            }
         }
 
         /// The app's extensions: shipped in its bundle, or installed later, and signed by its
@@ -226,6 +321,8 @@
         package let host: DesktopHost
         package let groupID: String
         package let value: AnyHashable?
+        /// Whether this is the app's settings window.
+        package let isSettings: Bool
         private let groupTitle: String
         /// The title bar's strip, above the web view, which moves the window.
         private let titleBar = TitleBarStrip()
@@ -236,16 +333,16 @@
         /// The name a group's first window saves its frame under.
         package static func autosaveName(for groupID: String) -> String { "Spar \(groupID)" }
 
+        /// - Parameter size: The size, the first time; a saved frame, restored below, wins.
         fileprivate init(
-            application: DesktopApplication, group: any WindowGroupProtocol, value: AnyHashable?,
-            content: any View, autosaves: Bool
+            application: DesktopApplication, groupID: String, title: String, size: Size,
+            value: AnyHashable?, content: any View, autosaves: Bool, isSettings: Bool = false
         ) {
             self.application = application
-            groupID = group.groupID
-            groupTitle = group.groupTitle
+            self.groupID = groupID
+            groupTitle = title
             self.value = value
-            // The group's default size, the first time; a saved frame, restored below, wins.
-            let size = application.scenes.defaultSize(for: group.groupID)
+            self.isSettings = isSettings
             window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: size.width, height: size.height),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -259,11 +356,11 @@
             ) {
                 withWindowEnvironment(
                     content, actions.values, openURL: application.openURL,
-                    quit: application.quitAction)
+                    quit: application.quitAction, openSettings: application.openSettingsAction)
             }
             super.init()
 
-            window.title = group.groupTitle
+            window.title = title
             window.titlebarAppearsTransparent = true
             window.toolbarStyle = .unified
             window.isReleasedWhenClosed = false
@@ -286,7 +383,7 @@
             window.center()
             if autosaves {
                 // Restores the frame saved for this group, if there is one.
-                window.setFrameAutosaveName(Self.autosaveName(for: group.groupID))
+                window.setFrameAutosaveName(Self.autosaveName(for: groupID))
             }
             actions.bind(to: self, application: application)
             observeTitle()
@@ -467,7 +564,7 @@
     private func withWindowEnvironment(
         _ content: any View,
         _ actions: (OpenWindowAction, DismissWindowAction, OpenPanelAction, SavePanelAction),
-        openURL: OpenURLService, quit: QuitAction
+        openURL: OpenURLService, quit: QuitAction, openSettings: OpenSettingsAction
     ) -> any View {
         // The panels choose files, which are read and written on this machine.
         let files = LocalFiles.actions(openPanel: actions.2, savePanel: actions.3)
@@ -481,6 +578,7 @@
                 .environment(\.saveFile, files.1)
                 .environment(\.openURL, openURL.action)
                 .environment(\.quit, quit)
+                .environment(\.openSettings, openSettings)
         }
         return wrap(content)
     }
@@ -497,10 +595,12 @@
     package final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         weak var application: DesktopApplication?
 
+        /// The settings window doesn't keep the app alive, so only the other windows count.
         package func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication)
             -> Bool
         {
-            !(application?.hasInsertedMenuBarExtra ?? false)
+            guard let application else { return true }
+            return application.nonSettingsWindows.isEmpty && !application.hasInsertedMenuBarExtra
         }
 
         /// Starts the quit, which answers once it has run.

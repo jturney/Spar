@@ -349,6 +349,30 @@ extension MenuBarExtra: MenuBarExtraProtocol {
     package func makeExtraView() -> any View { makeContent() }
 }
 
+/// A ``Settings`` scene of any content type.
+@MainActor
+package protocol SettingsSceneProtocol {
+    func makeSettingsView() -> any View
+}
+
+extension Settings: SettingsSceneProtocol {
+    package func makeSettingsView() -> any View { makeContent() }
+}
+
+/// A scene with a handler that runs when the app quits.
+@MainActor
+package protocol OnQuitSceneProtocol {
+    var baseScene: any Scene { get }
+    var quitTimeout: Duration { get }
+    var quitAction: @MainActor () async -> Void { get }
+}
+
+extension OnQuitScene: OnQuitSceneProtocol {
+    package var baseScene: any Scene { base }
+    package var quitTimeout: Duration { timeout }
+    package var quitAction: @MainActor () async -> Void { action }
+}
+
 /// A scene with commands added.
 @MainActor
 package protocol CommandsSceneProtocol {

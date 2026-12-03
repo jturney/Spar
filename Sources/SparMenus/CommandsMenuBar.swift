@@ -18,19 +18,22 @@ package struct CommandsMenuBar: View {
     let keyWindow: KeyWindowValues
     let performStandard: @MainActor (StandardCommand) -> Void
     let isShown: Bool
+    let openSettings: (@MainActor () -> Void)?
 
     /// - Parameters:
     ///   - platform: `.web` in the browser; `.windows` in the Windows host.
     ///   - keyWindow: The page's focused values, history and tools.
     ///   - performStandard: Carries out a standard command the host owns, such as Copy or Exit.
     ///   - isShown: Whether the bar shows; a hidden bar's commands keep their shortcuts.
+    ///   - openSettings: Opens the app's settings window, when it has one: the menu gets its item.
     package init(
         appName: String, commandSources: [@MainActor () -> any Commands], platform: MenuPlatform,
         keyWindow: KeyWindowValues,
         performStandard: @escaping @MainActor (StandardCommand) -> Void = { _ in },
-        isShown: Bool = true
+        isShown: Bool = true, openSettings: (@MainActor () -> Void)? = nil
     ) {
         self.isShown = isShown
+        self.openSettings = openSettings
         self.appName = appName
         self.commandSources = commandSources
         self.platform = platform
@@ -51,7 +54,7 @@ package struct CommandsMenuBar: View {
         defer { FocusedValueStore.current = nil }
         let layout = MenuLayout.build(
             CommandsDescription(commandSources.map { $0() }), appName: appName,
-            keyWindow: keyWindow, platform: platform)
+            keyWindow: keyWindow, platform: platform, openSettings: openSettings)
         let perform = performStandard
         return layout.map { menu in
             MenuBarStrip.Menu(

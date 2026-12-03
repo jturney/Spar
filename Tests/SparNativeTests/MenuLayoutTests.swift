@@ -104,4 +104,69 @@ import Testing
             linuxGo.flatMap { shortcut($0, "Forward") }
                 == KeyboardShortcut(.rightArrow, modifiers: .option))
     }
+    // MARK: Settings
+
+    private func layout(_ platform: MenuPlatform, opening: @escaping @MainActor () -> Void)
+        -> [MenuLayoutMenu]
+    {
+        MenuLayout.build(
+            CommandsDescription([Mail()]), appName: "Post", keyWindow: KeyWindowValues(),
+            platform: platform, openSettings: opening)
+    }
+
+    private func settingsCommand(_ menu: MenuLayoutMenu) -> MenuItemDescription? {
+        for entry in menu.entries {
+            if case .command(let item) = entry, item.shortcut == KeyboardShortcut(",") {
+                return item
+            }
+        }
+        return nil
+    }
+
+    @Test func macOSPutsSettingsAfterAboutInTheAppMenu() throws {
+        var opened = 0
+        let bar = layout(.macOS) { opened += 1 }
+        #expect(
+            titles(bar[0]) == [
+                "About Post", "-", "Settings…", "-", "Hide Post", "Hide Others", "Show All", "-",
+                "Quit Post",
+            ])
+        let item = try #require(settingsCommand(bar[0]))
+        #expect(item.shortcut == KeyboardShortcut(",", modifiers: .command))
+        guard case .action(let action) = item.kind else {
+            Issue.record("it is a command that runs an action, not a standard command")
+            return
+        }
+        action()
+        #expect(opened == 1)
+    }
+
+    @Test func linuxPutsPreferencesInFileAboveQuit() throws {
+        let bar = layout(.linux) {}
+        #expect(
+            titles(bar[0]) == ["New Message", "-", "Close", "-", "Preferences", "-", "Quit"])
+        let item = try #require(settingsCommand(bar[0]))
+        #expect(item.shortcut == KeyboardShortcut(",", modifiers: .command), "Ctrl on Linux")
+    }
+
+    @Test func windowsPutsSettingsInFileAboveExit() throws {
+        let bar = layout(.windows) {}
+        #expect(titles(bar[0]) == ["New Message", "-", "Close", "-", "Settings", "-", "Exit"])
+        #expect(try #require(settingsCommand(bar[0])).isEnabled)
+    }
+
+    @Test func anAppWithoutSettingsGetsNoItemOnAnyPlatform() {
+        for platform in [MenuPlatform.macOS, .linux, .windows, .web] {
+            let bar = layout(platform)
+            for menu in bar {
+                #expect(settingsCommand(menu) == nil)
+                #expect(!titles(menu).contains { $0.hasPrefix("Settings") || $0 == "Preferences" })
+            }
+        }
+    }
+
+    @Test func theWebNeverGetsASettingsItem() {
+        let bar = layout(.web) {}
+        #expect(bar.allSatisfy { settingsCommand($0) == nil })
+    }
 }

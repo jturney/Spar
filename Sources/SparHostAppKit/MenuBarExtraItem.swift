@@ -294,6 +294,7 @@
                 .environment(\.saveFile, files.1)
                 .environment(\.openURL, openURL.action)
                 .environment(\.quit, application.quitAction)
+                .environment(\.openSettings, application.openSettingsAction)
                 // The layer is exactly the content's box, so the width and the height it
                 // reports are the content's.
                 .background {

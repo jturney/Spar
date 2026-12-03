@@ -19,16 +19,20 @@
         private let appName: String
         private let commandSources: [@MainActor () -> any Commands]
         private let keyWindow: KeyWindowValues
+        /// Opens the app's settings window, when it has one: the menu gets its item.
+        private let openSettings: (@MainActor () -> Void)?
         private var actions: [MenuAction] = []
         private weak var application: NSApplication?
 
         package init(
             appName: String, commandSources: [@MainActor () -> any Commands],
-            keyWindow: KeyWindowValues = KeyWindowValues()
+            keyWindow: KeyWindowValues = KeyWindowValues(),
+            openSettings: (@MainActor () -> Void)? = nil
         ) {
             self.appName = appName
             self.commandSources = commandSources
             self.keyWindow = keyWindow
+            self.openSettings = openSettings
             rebuild()
         }
 
@@ -72,7 +76,8 @@
             var actions: [MenuAction] = []
             let bar = NSMenu()
             let layout = MenuLayout.build(
-                commands, appName: appName, keyWindow: keyWindow, platform: .macOS)
+                commands, appName: appName, keyWindow: keyWindow, platform: .macOS,
+                openSettings: openSettings)
             for menu in layout {
                 bar.addItem(
                     submenu(menu.title, menu.entries.map { entry($0, &actions) }))

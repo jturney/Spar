@@ -246,3 +246,105 @@ private struct TrayScenes: Scene {
         MenuBarExtraWarning.given = false
     }
 }
+
+private struct SettingsScenes: Scene {
+    let log: SettingsLog
+
+    var body: some Scene {
+        WindowGroup("Main") { Text("main") }
+            .onQuit { self.log.entries.append("outer") }
+        Settings { Text("settings page") }
+            .defaultSize(width: 640, height: 300)
+            .onQuit(timeout: .seconds(1)) { self.log.entries.append("inner") }
+    }
+}
+
+private struct PlainSettings: Scene {
+    var body: some Scene {
+        WindowGroup("Main") { Text("main") }
+            .defaultSize(width: 900, height: 600)
+        Settings { Text("settings page") }
+    }
+}
+
+private struct TwoSettingsScenes: Scene {
+    var body: some Scene {
+        Settings { Text("first") }
+        Settings { Text("second") }
+    }
+}
+
+@MainActor private final class SettingsLog {
+    var entries: [String] = []
+}
+
+@MainActor
+@Suite(.serialized) struct SettingsSceneContentsTests {
+    @Test func aSettingsSceneIsReadBesideTheGroupsAndThroughModifiers() {
+        let scenes = SceneContents(SettingsScenes(log: SettingsLog()))
+        #expect(scenes.windowGroups.map(\.groupID) == ["Main"], "settings is not a window group")
+        #expect(scenes.settings?.makeSettingsView() is Text)
+        #expect(scenes.ignoredSettingsCount == 0)
+    }
+
+    @Test func settingsOpensAt520By420UnlessItsSceneSaysOtherwise() {
+        #expect(SceneContents(PlainSettings()).settingsWindowSize == Size(width: 520, height: 420))
+        #expect(
+            SceneContents(SettingsScenes(log: SettingsLog())).settingsWindowSize
+                == Size(width: 640, height: 300))
+    }
+
+    @Test func aDefaultSizeOnAGroupDoesNotSizeTheSettingsWindow() {
+        let scenes = SceneContents(PlainSettings())
+        #expect(scenes.defaultSize(for: "Main") == Size(width: 900, height: 600))
+        #expect(scenes.settingsDefaultSize == nil)
+    }
+
+    @Test func aSecondSettingsSceneIsCountedAndTheFirstKept() throws {
+        let scenes = SceneContents(TwoSettingsScenes())
+        #expect(scenes.ignoredSettingsCount == 1)
+        let text = try #require(scenes.settings?.makeSettingsView() as? Text)
+        #expect("\(text)".contains("first"))
+    }
+
+    @Test func anAppWithoutSettingsHasNone() {
+        #expect(SceneContents(Gallery()).settings == nil)
+    }
+
+    @Test func quitHandlersAreReadThroughModifiersWithTheirTimeouts() async {
+        let log = SettingsLog()
+        let scenes = SceneContents(SettingsScenes(log: log))
+        #expect(scenes.quitHandlers.map(\.timeout) == [.seconds(3), .seconds(1)])
+        for handler in scenes.quitHandlers {
+            await handler.action()
+        }
+        #expect(log.entries == ["outer", "inner"])
+    }
+
+    @Test func anAppWithoutQuitHandlersHasNone() {
+        #expect(SceneContents(Gallery()).quitHandlers.isEmpty)
+    }
+
+    @Test func theBrowserSaysOnceThatItIgnoresSettings() {
+        SettingsSceneWarning.given = false
+        let scenes = SceneContents(PlainSettings())
+        var said: [String] = []
+        SettingsSceneWarning.warnOnce(about: scenes) { said.append($0) }
+        SettingsSceneWarning.warnOnce(about: scenes) { said.append($0) }
+        #expect(said.count == 1)
+        #expect(said.first?.contains("Settings") == true)
+        SettingsSceneWarning.given = false
+        SettingsSceneWarning.warnOnce(about: SceneContents(Gallery())) { said.append($0) }
+        #expect(said.count == 1, "an app without settings has nothing to warn about")
+        SettingsSceneWarning.given = false
+    }
+
+    @Test func theWarningForAnAppWithNoSettingsComesOnce() {
+        OpenSettingsAction.warnedOfMissingSettings = false
+        var said: [String] = []
+        OpenSettingsAction.warnOfMissingSettings { said.append($0) }
+        OpenSettingsAction.warnOfMissingSettings { said.append($0) }
+        #expect(said.count == 1)
+        OpenSettingsAction.warnedOfMissingSettings = false
+    }
+}

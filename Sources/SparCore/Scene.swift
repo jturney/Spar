@@ -158,6 +158,95 @@ public struct MenuBarExtra<Content: View>: Scene {
     public var body: Never { primitiveBody(of: Self.self) }
 }
 
+/// The app's settings window: a single window, titled "Settings", that the user opens from the
+/// menu or the app opens with ``EnvironmentValues/openSettings``.
+///
+/// ```swift
+/// var body: some Scene {
+///     WindowGroup("Library") { LibraryView() }
+///     Settings { PreferencesView() }
+/// }
+/// ```
+///
+/// Its content is an ordinary view in this process, so it reads the app's models like any other
+/// window. It opens at 520 by 420 points unless a ``Scene/defaultSize(width:height:)`` on the
+/// scene says otherwise, and remembers where the user left it. Opening it again brings the
+/// window already open to the front, so there is never more than one.
+///
+/// The menu has an item for it: "Settings…" with Command-comma after About in the app menu on
+/// macOS, "Preferences" with Ctrl-comma in the File menu above Quit on Linux, and "Settings"
+/// with Ctrl-comma in the File menu above Exit on Windows. An app with no `Settings` has no such
+/// item, and ``EnvironmentValues/openSettings`` reports a warning and does nothing.
+///
+/// The settings window does not keep the app open: when the last other window closes, the app
+/// quits and the settings window with it. An app with a ``MenuBarExtra`` still in the menu bar
+/// keeps running, as it does without settings, and keeps the settings window too.
+///
+/// An app has one `Settings`; a second is ignored, with a warning. The browser, WebAssembly and a
+/// server's sessions ignore it, as they ignore ``MenuBarExtra``, so an app can share its scenes
+/// between platforms.
+public struct Settings<Content: View>: Scene {
+    package let makeContent: @MainActor () -> Content
+
+    /// Creates the settings scene.
+    ///
+    /// - Parameter content: The view the settings window shows.
+    public init(@ViewBuilder content: @escaping @MainActor () -> Content) {
+        makeContent = content
+    }
+
+    /// Primitive scenes have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+/// A scene with a handler that runs when the app quits. Apply it with
+/// ``Scene/onQuit(timeout:perform:)``.
+public struct OnQuitScene<Content: Scene>: Scene {
+    package let base: Content
+    package let timeout: Duration
+    package let action: @MainActor () async -> Void
+
+    /// Primitive scenes have no body.
+    public var body: Never { primitiveBody(of: Self.self) }
+}
+
+extension Scene {
+    /// Runs `action` when the app is about to quit, and waits for it, up to `timeout`.
+    ///
+    /// Use it to stop what the app started, such as a local server:
+    ///
+    /// ```swift
+    /// WindowGroup("Library") { LibraryView() }
+    ///     .onQuit { await server.stop() }
+    /// ```
+    ///
+    /// The handler runs however the app quits: the Quit command, ``EnvironmentValues/quit``, the
+    /// last window closing, SIGTERM or SIGINT on macOS and Linux, and the user logging out or
+    /// shutting down on Windows. The app's pages are told they're leaving first. Every handler
+    /// of the app runs then, together, on the main actor, each against its own `timeout`. The
+    /// app ends when every handler has finished or its `timeout` has passed, whichever is first;
+    /// a handler still running then is cancelled and abandoned. A handler cannot stop the app
+    /// from quitting.
+    ///
+    /// The deadline is enforced from another thread, so a handler that blocks the main actor
+    /// still ends: the app writes a warning and exits a second after the longest timeout. Work
+    /// that blocks belongs off the main actor, in `Task.detached` or on a background queue. When
+    /// the user's session ends on Windows the app has less time than `timeout`, about two
+    /// seconds.
+    ///
+    /// The browser, WebAssembly and a server's sessions ignore it: a page can't promise to run
+    /// code when it closes, and a server's session ends when its client does.
+    ///
+    /// - Parameters:
+    ///   - timeout: How long the app waits for `action`; three seconds by default.
+    ///   - action: What to run.
+    public func onQuit(
+        timeout: Duration = .seconds(3), perform action: @escaping @MainActor () async -> Void
+    ) -> OnQuitScene<Self> {
+        OnQuitScene(base: self, timeout: timeout, action: action)
+    }
+}
+
 /// A scene with menu commands added. Apply it with ``Scene/commands(content:)``.
 public struct CommandsScene<Base: Scene, Content: Commands>: Scene {
     package let base: Base

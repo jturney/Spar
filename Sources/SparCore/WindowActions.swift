@@ -120,6 +120,43 @@ public struct QuitAction: Sendable {
     }
 }
 
+/// Opens the app's settings window, from ``EnvironmentValues/openSettings``.
+///
+/// ```swift
+/// @Environment(\.openSettings) private var openSettings
+/// ...
+/// Button("Settings") { openSettings() }
+/// ```
+///
+/// On desktop, it opens the window of the app's ``Settings`` scene, or brings it to the front if
+/// it is already open. An app with no `Settings` scene gets a warning, once, and nothing opens;
+/// the browser and a server's sessions have no settings window, so there it reports a warning
+/// and does nothing.
+public struct OpenSettingsAction: Sendable {
+    package let handler: @MainActor @Sendable () -> Void
+
+    package init(handler: @escaping @MainActor @Sendable () -> Void) {
+        self.handler = handler
+    }
+
+    /// Opens the settings window.
+    @MainActor public func callAsFunction() {
+        handler()
+    }
+
+    /// Whether the warning for an app with no settings has been given in this process.
+    @MainActor package static var warnedOfMissingSettings = false
+
+    /// Says once, through `emit`, that the app has no ``Settings`` scene to open.
+    @MainActor package static func warnOfMissingSettings(
+        emit: (String) -> Void = { print($0) }
+    ) {
+        guard !warnedOfMissingSettings else { return }
+        warnedOfMissingSettings = true
+        emit("[Spar] warning: openSettings() does nothing: the app has no Settings scene")
+    }
+}
+
 private func unsupported(_ what: String) {
     print("[Spar] warning: \(what) isn't available on this platform")
 }
@@ -146,6 +183,10 @@ private struct SavePanelKey: EnvironmentKey {
     }
 }
 
+private struct OpenSettingsKey: EnvironmentKey {
+    static let defaultValue = OpenSettingsAction { unsupported("the settings window") }
+}
+
 private struct QuitKey: EnvironmentKey {
     static let defaultValue = QuitAction { unsupported("quitting") }
 }
@@ -155,6 +196,12 @@ extension EnvironmentValues {
     public var quit: QuitAction {
         get { self[QuitKey.self] }
         set { self[QuitKey.self] = newValue }
+    }
+
+    /// Opens the settings window; see ``OpenSettingsAction``.
+    public var openSettings: OpenSettingsAction {
+        get { self[OpenSettingsKey.self] }
+        set { self[OpenSettingsKey.self] = newValue }
     }
 
     /// Opens windows; see ``OpenWindowAction``.
