@@ -488,6 +488,14 @@
             await pump("the window to close") { app.windows.isEmpty }
         }
 
+        @Test func aTerminationSignalQuitsThroughTheQuitCoordinator() async throws {
+            let (app, quits) = running(WindowOnly())
+            GtkApplicationHost.quit(onSignal: 15, running: app)
+            #expect(app.quitCoordinator.isQuitting, "the signal starts the coordinator's quit")
+            await pump("the quit") { quits.count == 1 }
+            await pump("the quit to finish") { app.quitCoordinator.hasFinished }
+        }
+
         @Test func aViewInTheItemsPageQuitsTheAppThroughItsEnvironment() async throws {
             let bus = try makeBus()
             await startWatcher(bus)

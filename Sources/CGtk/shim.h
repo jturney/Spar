@@ -524,6 +524,15 @@ static inline void spar_application_quit(gpointer application) {
     g_application_quit(G_APPLICATION(application));
 }
 
+/// Quits the process's default application, the one spar_application_run made, for a signal
+/// that arrives before the app has activated.
+static inline void spar_default_application_quit(void) {
+    GApplication *application = g_application_get_default();
+    if (application) {
+        g_application_quit(application);
+    }
+}
+
 /// Keeps the application running when its last window goes, until spar_application_quit; the
 /// app then quits in its own time.
 static inline void spar_application_hold(gpointer application) {

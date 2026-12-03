@@ -30,8 +30,28 @@
             MainLoop.runMainQueueInGTK()
             let identifier = ApplicationID.forApp(named: name)
             let status = spar_application_run(
-                identifier, unsafeBitCast(activate, to: GCallback.self), nil)
+                identifier, unsafeBitCast(activate, to: GCallback.self), signalReceived)
             exit(status)
+        }
+
+        /// SIGTERM and SIGINT, on GTK's main loop: the app quits through its quit coordinator, as
+        /// its Quit command does.
+        private static let signalReceived: @convention(c) (Int32) -> Void = { number in
+            MainActor.assumeIsolated {
+                quit(onSignal: number, running: running)
+            }
+        }
+
+        /// Ends the app for a signal: through `desktop`'s quit coordinator, so its windows, menu
+        /// bar items and quit handlers wind down in order, and a second signal while that runs
+        /// ends the process at once. Before the app has activated there is nothing to wind down,
+        /// so the `GtkApplication` quits itself.
+        package static func quit(onSignal number: Int32, running desktop: GtkDesktopApplication?) {
+            guard let desktop else {
+                spar_default_application_quit()
+                return
+            }
+            desktop.quitCoordinator.signalled(number)
         }
 
         /// GTK activates the app when it starts, and again each time it's launched while it
