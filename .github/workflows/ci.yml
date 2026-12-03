@@ -112,6 +112,10 @@ jobs:
         timeout-minutes: 3
         run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkMenuTests
 
+      - name: "GTK: a toolbar sits below the safe area and its buttons reach Swift"
+        timeout-minutes: 3
+        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkToolbarTests
+
       - name: "GTK: windows"
         timeout-minutes: 3
         run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkWindowTests
@@ -246,6 +250,11 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 4
         run: swift test --skip-build --filter "theEditMenuWorksInTextFields"
+
+      - name: "WebView2: a toolbar sits below the safe area and its buttons reach Swift"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: swift test --skip-build --filter aToolbarSitsBelowTheSafeAreaAndItsButtonsReachSwift
 
       - name: "WebView2: the menu bar covers nothing"
         if: ${{ !cancelled() }}
