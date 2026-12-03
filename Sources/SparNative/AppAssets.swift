@@ -139,6 +139,22 @@
         /// extension, and names a regular file that, with links followed, is inside the folder.
         package func file(named name: String) -> URL? {
             guard AssetName.isPlain(name), ImageType(fileName: name) != nil else { return nil }
+            return regularFile(named: name)
+        }
+
+        /// The high-resolution version of a plain image name, `logo@2x.png` for `logo.png`, if
+        /// the folder has it. The page never asks for it by that name: only a native host, which
+        /// hands the system both versions of an icon, reads it. The same rules for what's inside
+        /// the folder apply.
+        package func highResolutionFile(for name: String) -> URL? {
+            guard AssetName.isPlain(name), ImageType(fileName: name) != nil,
+                let dot = name.lastIndex(of: ".")
+            else { return nil }
+            return regularFile(named: String(name[..<dot]) + "@2x" + String(name[dot...]))
+        }
+
+        /// The regular file `name` names inside the folder, with links followed.
+        private func regularFile(named name: String) -> URL? {
             let candidate = folder.appendingPathComponent(name)
             let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
             let prefix = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"

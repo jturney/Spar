@@ -37,6 +37,20 @@
         private static let svg =
             #"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"></svg>"#
 
+        @Test func aHighResolutionVersionIsFoundBesideTheImageAndNeverServedByName() throws {
+            let tree = try Tree()
+            defer { tree.remove() }
+            try tree.write("tray.png", "one")
+            try tree.write("tray@2x.png", "two")
+            try tree.write("lone.png", "one")
+            let assets = try #require(AppAssets(folder: tree.folder))
+            #expect(assets.highResolutionFile(for: "tray.png")?.lastPathComponent == "tray@2x.png")
+            #expect(assets.highResolutionFile(for: "lone.png") == nil)
+            #expect(assets.highResolutionFile(for: "../tray.png") == nil)
+            #expect(assets.file(named: "tray@2x.png") == nil, "the page can't ask for it")
+            #expect(assets.names == ["lone.png", "tray.png"])
+        }
+
         @Test func plainImageNamesAreServed() throws {
             let tree = try Tree()
             defer { tree.remove() }

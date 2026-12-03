@@ -10,7 +10,8 @@
     ///
     /// Each window is a ``DesktopHost`` of its own, with its own runtime; windows share state
     /// through the app's models. The first window group without a value type opens at launch;
-    /// the others open through ``EnvironmentValues/openWindow``.
+    /// the others open through ``EnvironmentValues/openWindow``. Each ``MenuBarExtra`` the app
+    /// declares is an item in the status bar, with a popover that holds a page of its own.
     @MainActor
     public final class DesktopApplication {
         /// The running app, kept alive for as long as it runs.
@@ -20,7 +21,27 @@
         package let menuBar: MenuBar
         package let keyWindow = KeyWindowValues()
         package private(set) var windows: [DesktopWindow] = []
+        /// The menu bar items now in the status bar, by their place in the app's scenes.
+        package private(set) var menuBarItems: [Int: MenuBarExtraItem] = [:]
         private let showsWindows: Bool
+        fileprivate let appAssets: AppAssets?
+        /// Makes the surface of a menu bar item: the system's status bar, or, while windows are
+        /// kept offscreen, one that shows nothing on the screen. Tests replace it.
+        package var makeStatusItem: @MainActor () -> any StatusItemSurface
+        /// How the app quits, whether the Quit command, the last window or a view asks.
+        package let quitCoordinator: QuitCoordinator
+        /// Answers AppKit's question whether to terminate, once the quit has run; tests watch it
+        /// instead.
+        package var replyToTerminate: @MainActor (Bool) -> Void = {
+            NSApplication.shared.reply(toApplicationShouldTerminate: $0)
+        }
+        /// Asks AppKit to quit, as Command-Q does; tests watch it instead.
+        package var terminate: @MainActor () -> Void = { NSApplication.shared.terminate(nil) }
+        /// What a view's ``EnvironmentValues/quit`` does.
+        package var quitAction: QuitAction {
+            QuitAction { [weak self] in self?.terminate() }
+        }
+        package let delegate = ApplicationDelegate()
         /// The plugin modules the app uses, registered by each window's runtime.
         package let plugins: [any FrameworkPlugin.Type]
         /// The extensions every window's page can use, one helper each for the whole app.
@@ -37,18 +58,44 @@
         ///   - extensions: The extensions its pages can use; by default, those in the app's
         ///     `Contents/PlugIns` and in `~/Library/Application Support/<name>/Extensions`,
         ///     signed by the app's own team.
+        ///   - appAssets: The app's `Assets` folder, where the menu bar items' images are.
         ///   - scene: The app's scenes.
         package init(
             name: String, showsWindows: Bool = true, plugins: [any FrameworkPlugin.Type] = [],
-            extensions: DesktopExtensions? = nil, scene: any Scene
+            extensions: DesktopExtensions? = nil, appAssets: AppAssets? = AppAssets.discover(),
+            scene: any Scene
         ) {
             self.plugins = plugins
             self.extensions = extensions ?? Self.defaultExtensions(name: name)
+            self.appAssets = appAssets
             scenes = SceneContents(scene)
             menuBar = MenuBar(
                 appName: name, commandSources: scenes.commandSources, keyWindow: keyWindow)
             self.showsWindows = showsWindows
+            if showsWindows {
+                makeStatusItem = { SystemStatusItem() }
+            } else {
+                makeStatusItem = { HiddenStatusItem() }
+            }
+            // The coordinator's closures reach the app through a box, set once it exists.
+            let owner = Owner()
+            quitCoordinator = QuitCoordinator(
+                handlers: [],
+                leave: { done in done() },
+                quit: { owner.application?.replyToTerminate(true) })
+            owner.application = self
+            delegate.application = self
         }
+
+        /// The activation policy an app with these scenes runs under: with no window group it
+        /// has no windows to show, so no Dock icon and no app menu, and with windows it's an
+        /// ordinary app.
+        package var activationPolicy: NSApplication.ActivationPolicy {
+            scenes.windowGroups.isEmpty && !scenes.menuBarExtras.isEmpty ? .accessory : .regular
+        }
+
+        /// Whether any menu bar item is in the status bar now.
+        package var hasInsertedMenuBarExtra: Bool { !menuBarItems.isEmpty }
 
         /// Runs an app until the user quits. Doesn't return.
         public static func run(
@@ -56,20 +103,22 @@
             _ makeScene: @escaping @MainActor () -> any Scene
         ) {
             let application = NSApplication.shared
-            application.setActivationPolicy(.regular)
-            let delegate = ApplicationDelegate()
-            application.delegate = delegate
             let desktop = DesktopApplication(name: name, plugins: plugins, scene: makeScene())
+            application.setActivationPolicy(desktop.activationPolicy)
+            application.delegate = desktop.delegate
             running = desktop
             desktop.menuBar.install(in: application)
             desktop.openInitialWindow()
+            desktop.syncMenuBarExtras()
             application.activate()
-            withExtendedLifetime(delegate) { application.run() }
+            application.run()
         }
 
         /// Opens the first window group without a value type.
         @discardableResult
         package func openInitialWindow() -> DesktopWindow? {
+            // An app that is only menu bar items has no window to open.
+            if scenes.windowGroups.isEmpty && !scenes.menuBarExtras.isEmpty { return nil }
             guard let group = scenes.windowGroups.first(where: { $0.groupValueType == nil }) else {
                 report("the app has no WindowGroup without a value type to open at launch")
                 return nil
@@ -107,6 +156,33 @@
             windows.append(window)
             window.show(onScreen: showsWindows)
             return window
+        }
+
+        /// Puts each menu bar item in the status bar while its `isInserted` is true, and takes it
+        /// out while it's false, and follows the app's state from then on.
+        ///
+        /// An app left with no window and no item has nothing to show and nothing to quit it by,
+        /// so it quits, as it does when the last window closes.
+        package func syncMenuBarExtras() {
+            var removed = false
+            for (index, extra) in scenes.menuBarExtras.enumerated() {
+                let inserted = withObservationTracking {
+                    extra.extraIsInserted
+                } onChange: { [weak self] in
+                    Task { @MainActor in self?.syncMenuBarExtras() }
+                }
+                if inserted, menuBarItems[index] == nil {
+                    menuBarItems[index] = MenuBarExtraItem(
+                        extra: extra, surface: makeStatusItem(), application: self,
+                        assets: appAssets)
+                } else if !inserted, let item = menuBarItems.removeValue(forKey: index) {
+                    item.remove()
+                    removed = true
+                }
+            }
+            if removed && windows.isEmpty && !hasInsertedMenuBarExtra {
+                terminate()
+            }
         }
 
         fileprivate func didClose(_ window: DesktopWindow) {
@@ -178,9 +254,11 @@
             let focusedValues = focusedValues
             host = DesktopHost(
                 focusedValues: focusedValues, plugins: application.plugins,
-                extensions: application.extensions
+                extensions: application.extensions, appAssets: application.appAssets
             ) {
-                withWindowEnvironment(content, actions.values, openURL: application.openURL)
+                withWindowEnvironment(
+                    content, actions.values, openURL: application.openURL,
+                    quit: application.quitAction)
             }
             super.init()
 
@@ -353,7 +431,7 @@
     private func withWindowEnvironment(
         _ content: any View,
         _ actions: (OpenWindowAction, DismissWindowAction, OpenPanelAction, SavePanelAction),
-        openURL: OpenURLService
+        openURL: OpenURLService, quit: QuitAction
     ) -> any View {
         // The panels choose files, which are read and written on this machine.
         let files = LocalFiles.actions(openPanel: actions.2, savePanel: actions.3)
@@ -366,14 +444,36 @@
                 .environment(\.openFiles, files.0)
                 .environment(\.saveFile, files.1)
                 .environment(\.openURL, openURL.action)
+                .environment(\.quit, quit)
         }
         return wrap(content)
     }
 
+    /// Reaches the app from the closures its quit holds, which are made before it exists.
     @MainActor
-    private final class ApplicationDelegate: NSObject, NSApplicationDelegate {
-        func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-            true
+    private final class Owner {
+        weak var application: DesktopApplication?
+    }
+
+    /// Ends the app when its last window closes, unless a menu bar item is in the status bar, and
+    /// runs every quit through the app's ``QuitCoordinator``.
+    @MainActor
+    package final class ApplicationDelegate: NSObject, NSApplicationDelegate {
+        weak var application: DesktopApplication?
+
+        package func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication)
+            -> Bool
+        {
+            !(application?.hasInsertedMenuBarExtra ?? false)
+        }
+
+        /// Starts the quit, which answers once it has run.
+        package func applicationShouldTerminate(_ sender: NSApplication)
+            -> NSApplication.TerminateReply
+        {
+            guard let application else { return .terminateNow }
+            application.quitCoordinator.requestQuit()
+            return .terminateLater
         }
     }
 #endif
