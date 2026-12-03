@@ -11,6 +11,9 @@
 #include <libsoup/soup.h>
 #include <webkit/webkit.h>
 
+// The tray item of a MenuBarExtra: a StatusNotifierItem over D-Bus.
+#include "statusnotifier.h"
+
 
 /// Connects a signal handler, as the g_signal_connect macro does.
 static inline gulong spar_signal_connect(
@@ -274,6 +277,14 @@ static inline void spar_window_maximize(gpointer window) { gtk_window_maximize(G
 /// The size the window opens at, which GTK keeps as the window's size while it's not maximized.
 static inline void spar_window_default_size(gpointer window, int *width, int *height) {
     gtk_window_get_default_size(GTK_WINDOW(window), width, height);
+}
+
+/// How much of the window's height is its own chrome, such as the title bar: what the window is
+/// taller than `child` by, or 0 before both have been laid out.
+static inline int spar_window_chrome_height(gpointer window, gpointer child) {
+    int total = gtk_widget_get_height(GTK_WIDGET(window));
+    int inner = gtk_widget_get_height(GTK_WIDGET(child));
+    return inner > 0 && total > inner ? total - inner : 0;
 }
 
 static inline void spar_window_set_default_size(gpointer window, int width, int height) {

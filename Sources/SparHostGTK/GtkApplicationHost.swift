@@ -6,6 +6,7 @@
     import Foundation
     import Observation
     import SparCore
+    import SparMenus
     import SparNative
     import SparRuntime
 
@@ -55,23 +56,32 @@
                                 file: WindowPlacements.stateFile(appName: name)),
                             scene: makeScene())
                         running = desktop
+                        // The app ends itself, through its quit, once it has nothing left to show.
+                        desktop.keepRunning()
                         desktop.activate()
+                        desktop.syncMenuBarExtras()
+                        desktop.quitIfNothingLeft()
                         PageServer.trace("activate done")
                     }
                 }
     }
 
-    /// A Spar app on Linux: its window groups, its open windows, and its menu bar.
+    /// A Spar app on Linux: its window groups, its open windows, its menu bar, and its menu bar
+    /// items.
     ///
     /// Each window has its own page and runtime; windows share state through the app's models.
     /// The first window group without a value type opens at launch; the others open through
-    /// ``EnvironmentValues/openWindow``.
+    /// ``EnvironmentValues/openWindow``. Each ``MenuBarExtra`` the app declares is an item in the
+    /// desktop's tray, where there is one, with a page of its own in a window.
     @MainActor
     package final class GtkDesktopApplication {
+        package let name: String
         package let scenes: SceneContents
         package let keyWindow = KeyWindowValues()
         package let menuBar: GtkMenuBar
         package private(set) var windows: [GtkDesktopWindow] = []
+        /// The menu bar items now on the bus, by their place in the app's scenes.
+        package private(set) var menuBarItems: [Int: GtkMenuBarExtraItem] = [:]
         package let plugins: [any FrameworkPlugin.Type]
         /// Each group's first window's saved placement.
         package let placements: WindowPlacements
@@ -79,15 +89,39 @@
         package let extensions: DesktopExtensions
         /// Opens the URLs the app's views ask for; tests replace its `launch` to watch it instead.
         package let openURL = OpenURLService.system()
+        /// The app's `Assets` folder, where the menu bar items' images are.
+        package let appAssets: AppAssets?
+        /// How the app quits, whether the Quit command, the last window or a view asks.
+        package let quitCoordinator: QuitCoordinator
+        /// Whether the app quits, through ``quitCoordinator``, once no window and no menu bar item
+        /// is left; set by ``keepRunning()``, which holds the `GtkApplication` so that GTK
+        /// doesn't quit first.
+        package var quitsWhenNothingIsLeft = false
+        /// Whether ``keepRunning()`` has held the `GtkApplication`.
+        package private(set) var isHolding = false
         /// The `GtkApplication`, registered.
-        private let application: UnsafeMutableRawPointer
+        package let application: UnsafeMutableRawPointer
+
+        /// What a view's ``EnvironmentValues/quit`` does.
+        package var quitAction: QuitAction {
+            QuitAction { [weak self] in self?.quitCoordinator.requestQuit() }
+        }
 
         package init(
             name: String, application: UnsafeMutableRawPointer,
             plugins: [any FrameworkPlugin.Type] = [], placements: WindowPlacements,
-            extensions: DesktopExtensions? = nil, scene: any Scene
+            extensions: DesktopExtensions? = nil, appAssets: AppAssets? = AppAssets.discover(),
+            scene: any Scene
         ) {
+            self.name = name
             self.application = application
+            self.appAssets = appAssets
+            // The pages have nothing to tell the app's sessions yet, and the app has no quit
+            // handlers, so the quit ends the application at once.
+            quitCoordinator = QuitCoordinator(
+                handlers: [],
+                leave: { done in done() },
+                quit: { spar_application_quit(application) })
             self.plugins = plugins
             self.placements = placements
             // Shipped beside the app or installed in the user's data, sealed with its publisher's
@@ -98,7 +132,7 @@
                     named: name,
                     report: { level, message in
                         let label = level == .error ? "error" : "warning"
-                        FileHandle.standardError.write(Data("[Spar] \(label): \(message)\n".utf8))
+                        StandardError.write("[Spar] \(label): \(message)\n")
                     })
             let program = CommandLine.arguments.first.map {
                 URL(fileURLWithPath: $0).lastPathComponent
@@ -117,13 +151,34 @@
                 guard let self else { return nil }
                 return (windows.first { $0.window.isActive } ?? windows.last)?.window.page
             }
+            // Quit runs the app's quit, as a view's quit action does.
+            menuBar.performStandard = { [weak self] command in
+                guard case .quit = command else { return false }
+                self?.quitCoordinator.requestQuit()
+                return true
+            }
+        }
+
+        /// Holds the `GtkApplication`, so that it keeps running with no window, and makes the app
+        /// quit itself once it has no window and no menu bar item: the last window closing with
+        /// no item inserted, and the last item removed with no window open, both end it.
+        package func keepRunning() {
+            guard !isHolding else { return }
+            isHolding = true
+            spar_application_hold(application)
+            quitsWhenNothingIsLeft = true
         }
 
         /// What GTK's activation asks: the first window when none is open, or else the most
-        /// recent one, brought forward.
+        /// recent one, brought forward. An app that is only menu bar items has no window to open,
+        /// so it shows the first item's page.
         package func activate() {
             if let last = windows.last {
                 last.window.present()
+            } else if scenes.windowGroups.isEmpty,
+                let first = menuBarItems.sorted(by: { $0.key < $1.key }).first
+            {
+                first.value.showPage()
             } else {
                 openInitialWindow()
             }
@@ -132,6 +187,8 @@
         /// Opens the first window group without a value type.
         @discardableResult
         package func openInitialWindow() -> GtkDesktopWindow? {
+            // An app that is only menu bar items has no window to open.
+            if scenes.windowGroups.isEmpty && !scenes.menuBarExtras.isEmpty { return nil }
             guard let group = scenes.windowGroups.first(where: { $0.groupValueType == nil }) else {
                 report("the app has no WindowGroup without a value type to open at launch")
                 return nil
@@ -168,12 +225,64 @@
             return window
         }
 
+        /// Puts each menu bar item on the bus while its `isInserted` is true, and takes it off
+        /// while it's false, and follows the app's state from then on.
+        package func syncMenuBarExtras() {
+            for index in scenes.menuBarExtras.indices {
+                sync(extraAt: index)
+            }
+        }
+
+        private func sync(extraAt index: Int) {
+            let extra = scenes.menuBarExtras[index]
+            let inserted = withObservationTracking {
+                extra.extraIsInserted
+            } onChange: { [weak self] in
+                Task { @MainActor in self?.sync(extraAt: index) }
+            }
+            if inserted, menuBarItems[index] == nil {
+                let item = GtkMenuBarExtraItem(
+                    extra: extra, id: index == 0 ? name : "\(name)-\(index + 1)",
+                    application: self, assets: appAssets)
+                menuBarItems[index] = item
+                item.begin()
+            } else if !inserted, let item = menuBarItems.removeValue(forKey: index) {
+                item.remove()
+                quitIfNothingLeft()
+            }
+        }
+
+        /// Whether any menu bar item needs the app to keep running.
+        package var hasInsertedMenuBarExtra: Bool {
+            menuBarItems.values.contains { $0.keepsAppAlive }
+        }
+
+        /// Whether any menu bar item's page is open in a window.
+        package var hasOpenMenuBarExtraPage: Bool {
+            menuBarItems.values.contains { $0.page != nil }
+        }
+
+        /// A menu bar item was shown, hidden or closed its page.
+        package func menuBarItemChanged() {
+            quitIfNothingLeft()
+        }
+
+        /// Quits when the app has no window, no open page and no menu bar item that needs it:
+        /// nothing is left to show, and nothing to quit it by.
+        package func quitIfNothingLeft() {
+            guard quitsWhenNothingIsLeft, windows.isEmpty, !hasOpenMenuBarExtraPage,
+                !hasInsertedMenuBarExtra
+            else { return }
+            quitCoordinator.requestQuit()
+        }
+
         fileprivate func didClose(_ window: GtkDesktopWindow) {
             windows.removeAll { $0 === window }
+            quitIfNothingLeft()
         }
 
         private func report(_ message: String) {
-            FileHandle.standardError.write(Data("[Spar] warning: \(message)\n".utf8))
+            StandardError.write("[Spar] warning: \(message)\n")
         }
     }
 
@@ -198,10 +307,12 @@
             let groupID = group.groupID
             let window = GtkAppWindow(
                 application: gtkApplication, title: group.groupTitle, plugins: application.plugins,
-                extensions: application.extensions,
+                extensions: application.extensions, appAssets: application.appAssets,
                 size: (autosaves ? application.placements[groupID] : nil)
                     ?? SavedWindowPlacement(application.scenes.defaultSize(for: groupID)),
-                root: withWindowEnvironment(content, actions.values, openURL: application.openURL))
+                root: withWindowEnvironment(
+                    content, actions.values, openURL: application.openURL,
+                    quit: application.quitAction))
             self.window = window
             actions.bind(to: self, application: application)
 
@@ -278,13 +389,14 @@
         package init(
             application: UnsafeMutableRawPointer?, title: String,
             plugins: [any FrameworkPlugin.Type], extensions: DesktopExtensions? = nil,
-            size: SavedWindowPlacement? = nil, root: any View
+            appAssets: AppAssets? = AppAssets.discover(), size: SavedWindowPlacement? = nil,
+            root: any View
         ) {
             let focusedValues = self.focusedValues
             page = GtkPage(
                 server: PageServer(
                     focusedValues: focusedValues, plugins: plugins, extensions: extensions,
-                    makeRoot: { root }))
+                    appAssets: appAssets, makeRoot: { root }))
             guard let window = spar_window_new(application) else {
                 fatalError("GTK couldn't make a window")
             }
@@ -327,6 +439,12 @@
             return SavedWindowPlacement(
                 width: Int(width), height: Int(height),
                 isMaximized: spar_window_is_maximized(window) != 0)
+        }
+
+        /// How much of the window's height is the window's own chrome, such as its title bar,
+        /// once it has been laid out; zero before.
+        package var chromeHeight: Int {
+            Int(spar_window_chrome_height(window, page.webView))
         }
 
         /// Sets the size the window has when it's not maximized.
@@ -465,7 +583,7 @@
     private func withWindowEnvironment(
         _ content: any View,
         _ actions: (OpenWindowAction, DismissWindowAction, OpenPanelAction, SavePanelAction),
-        openURL: OpenURLService
+        openURL: OpenURLService, quit: QuitAction
     ) -> any View {
         // The panels choose files, which are read and written on this machine.
         let files = LocalFiles.actions(openPanel: actions.2, savePanel: actions.3)
@@ -478,6 +596,7 @@
                 .environment(\.openFiles, files.0)
                 .environment(\.saveFile, files.1)
                 .environment(\.openURL, openURL.action)
+                .environment(\.quit, quit)
         }
         return wrap(content)
     }
