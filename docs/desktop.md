@@ -58,8 +58,6 @@ On macOS:
   An app with windows is an ordinary app.
 - The browser ignores a `MenuBarExtra`, with one warning, so an app can share its scenes between platforms.
   A server's session shows only its windows.
-- Linux doesn't show menu bar items yet; its host reads the scene and ignores it.
-
 On Windows:
 
 - The item is an icon in the notification area, added with `Shell_NotifyIconW` on a hidden window that owns the icon's callback message, with `NOTIFYICON_VERSION_4`.
@@ -82,18 +80,38 @@ On Windows:
   Nothing in the app can change that.
 - An app with no window group has no window to open at launch, and keeps running until a view calls `quit`.
 
+On Linux:
+
+- GTK 4 has no tray API, so the item is a StatusNotifierItem on the session bus, through GIO, with no library beyond GTK's own.
+  It owns `org.kde.StatusNotifierItem-<pid>-<n>`, exports the `org.kde.StatusNotifierItem` object at `/StatusNotifierItem` with `Title`, `Id`, `Category`, `Status` and `IconPixmap`, and registers with `org.kde.StatusNotifierWatcher`.
+- KDE, and desktops with an AppIndicator extension, run a watcher and show the item.
+  Stock GNOME has none, so the item isn't shown, and its page opens as an ordinary window at launch, which keeps the app reachable.
+- `image` is the same PNG as on macOS, decoded with GDK and sent as ARGB32 in network byte order, with the `@2x` file beside it as a second size.
+  A name that isn't there is reported on standard error, and the item shows a theme icon instead.
+- Activating the item, with any click, opens its page.
+  The page is a window of the host with a runtime of its own, built from the content as a window's is, and the compositor places it, since GTK 4 on Wayland can't.
+  It is as wide as the content makes itself, with `.frame(width:)`, and as tall as the content, from the same `resize` events as on macOS, up to the screen's height.
+  Closing it ends its runtime, and the next click opens a new one.
+- `isInserted` false takes the item off the bus, which makes the watcher drop it, and true puts it back under a new name.
+- A watcher that goes away after it has shown the item, as a shell does when it restarts, is waited for: the app keeps running, and the item registers again when a watcher returns.
+- A Flatpak needs `--talk-name=org.kde.StatusNotifierWatcher` to reach the watcher.
+- `GtkMenuBarExtraTests` covers the item against a fake watcher on a private session bus (`dbus-run-session`).
+
 ### Quitting from a view
 
 `@Environment(\.quit)` is a `QuitAction` that starts the same quit as Command-Q and the Quit command: the app's `QuitCoordinator` runs, and AppKit's `terminate` is answered once it's done.
 A quit already running isn't started again.
 It is a general action, for an ordinary app's own Quit button, and the only way out of an app that has only a menu bar item, which has no menu bar.
-The browser has nothing to quit, so there it reports a warning, and so does the Linux host for now.
+The browser has nothing to quit, so there it reports a warning.
 On Windows the same `QuitCoordinator` runs: the windows close as their close buttons do, so each saves where it is, the items' icons leave the notification area, and the message loop ends.
 The Quit command in a window's menu bar starts it too.
+On Linux the Quit command and the action start the app's `QuitCoordinator`, which ends the `GtkApplication` once it's done.
 
 ### When the app quits without windows
 
 The app quits when its last window closes and no menu bar item is inserted.
+On Linux the app holds its `GtkApplication` with `spar_application_hold`, as the remote app does, and starts the quit itself when nothing is left.
+An item that no watcher shows doesn't count as inserted, so closing its page window, the only way to reach it, ends the app.
 An app with an item inserted keeps running with no windows, and an app with only an item has none to close.
 When the last item is removed and no window is open, the app quits too, since nothing is left to show and nothing to quit it by.
 `MenuBarExtraTests` covers each case, replacing the host's `terminate` and `replyToTerminate` as the remote app's quit tests do.
