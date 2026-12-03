@@ -554,17 +554,15 @@
                 // one unhandled, and nothing here replaces what Windows does, except the two
                 // about the session ending, which the app answers.
                 let number = Int(bitPattern: context)
-                return MainActor.assumeIsolated {
-                    guard let window = windows[number] else { return 0 }
+                let answer = MainActor.assumeIsolated { () -> Int? in
+                    guard let window = windows[number] else { return nil }
                     switch message {
                     case UInt32(SPAR_WM_QUERYENDSESSION):
                         // The app never holds the session open; it quits on WM_ENDSESSION.
-                        handled?.pointee = 1
                         return 1
                     case UInt32(SPAR_WM_ENDSESSION):
                         // wParam is TRUE when the session is ending, and FALSE when another app
                         // kept it open.
-                        handled?.pointee = 1
                         if wparam != 0 {
                             window.onSessionEnd?()
                         }
@@ -587,8 +585,13 @@
                     default:
                         break
                     }
-                    return 0
+                    return nil
                 }
+                // A message Swift answers carries its result; any other goes on to Windows'
+                // default handling.
+                guard let answer else { return 0 }
+                handled?.pointee = 1
+                return answer
             }
     }
 
