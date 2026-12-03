@@ -78,7 +78,7 @@
             "a-toolbar-sits-below-the-safe-area-and-its-buttons-reach-swift":
                 toolbarSitsBelowTheSafeArea,
             "a-drag-moves-an-item-between-lists": dragMovesAnItemBetweenLists,
-        ].merging(more) { first, _ in first }
+        ].merging(more) { first, _ in first }.merging(tray) { first, _ in first }
 
         static let userDataFolder = FileManager.default.temporaryDirectory
             .appendingPathComponent("spar-win32-scenarios", isDirectory: true)
@@ -637,9 +637,12 @@
             .appendingPathComponent("spar-scenario-windows-\(UUID().uuidString).json")
 
         fileprivate static func makeApp(_ scene: any Scene) -> Win32DesktopApplication {
-            Win32DesktopApplication(
+            let app = Win32DesktopApplication(
                 name: "Test", placements: WindowPlacements(file: placementsFile),
                 userData: userDataFolder, scene: scene)
+            // The last window closing starts the quit, which must not end the scenario's loop.
+            app.quitCoordinator.quit = {}
+            return app
         }
 
         fileprivate static func waitToShow(
@@ -1711,6 +1714,7 @@
             let app = Win32DesktopApplication(
                 name: "Test", placements: WindowPlacements(file: nil), userData: userDataFolder,
                 extensions: extensions, scene: PassportScene())
+            app.quitCoordinator.quit = {}
             guard let window = app.openInitialWindow() else {
                 return check.expect(false, "no window")
             }
@@ -1724,6 +1728,346 @@
             )
             await waitToShow(window, "last stamp: Kyoto", check)
             await closeAll(app, check)
+        }
+    }
+
+    // MARK: Menu bar items
+
+    @MainActor
+    @Observable
+    final class TrayModel {
+        var isInserted = true
+        var tall = false
+    }
+
+    private struct TrayPage: View {
+        let model: TrayModel
+        @Environment(\.quit) private var quit
+
+        var body: some View {
+            VStack {
+                Text("tray page")
+                if model.tall {
+                    Text("second line")
+                    Text("third line")
+                    Text("fourth line")
+                }
+                Button("Quit now") { quit() }
+            }
+            .frame(width: 240)
+        }
+    }
+
+    private struct TrayOnly: Scene {
+        let model: TrayModel
+
+        var body: some Scene {
+            MenuBarExtra("Tray", image: "tray.png", isInserted: Bindable(model).isInserted) {
+                TrayPage(model: model)
+            }
+        }
+    }
+
+    private struct WindowAndTray: Scene {
+        let model: TrayModel
+
+        var body: some Scene {
+            WindowGroup("Main", id: "spar-test-tray-main") { Text("main window") }
+            MenuBarExtra("Tray", image: "tray.png", isInserted: Bindable(model).isInserted) {
+                TrayPage(model: model)
+            }
+        }
+    }
+
+    private struct QuitView: View {
+        @Environment(\.quit) private var quit
+
+        var body: some View {
+            Button("Quit from window") { quit() }
+        }
+    }
+
+    private struct WindowOnly: Scene {
+        var body: some Scene {
+            WindowGroup("Main", id: "spar-test-tray-main") { QuitView() }
+        }
+    }
+
+    private struct MissingImage: Scene {
+        var body: some Scene {
+            MenuBarExtra("Tray", image: "missing.png") { Text("tray page") }
+        }
+    }
+
+    /// What the app did that a scenario watches, in order.
+    @MainActor
+    private final class TrayJournal {
+        var entries: [String] = []
+    }
+
+    extension Scenarios {
+        static let tray: [String: @MainActor (Check) async -> Void] = [
+            "a-menu-bar-item-puts-its-icon-in-the-notification-area": trayIconIsAdded,
+            "selecting-the-icon-shows-the-popup-and-its-size-follows-the-content": trayPopupShows,
+            "isinserted-removes-the-icon-and-adds-it-back": trayIsInserted,
+            "an-app-with-only-an-item-stays-and-one-without-an-item-quits": trayLifetime,
+            "a-views-quit-runs-the-apps-quit-path": trayQuit,
+        ]
+
+        /// A 8 by 8 PNG, drawn in red, as an item's image.
+        private static let trayPNG =
+            "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mO4Y2SEFTEMLQkAbRlQAbXtpYcAAAAASUVORK5CYII="
+
+        /// An app with the scene, an `Assets` folder with `tray.png`, and a notification area that
+        /// shows nothing; quitting records `quit` instead of ending the message loop.
+        private static func trayApp(
+            _ scene: any Scene, _ journal: TrayJournal, _ check: Check
+        ) -> (Win32DesktopApplication, RecordingTrayShell)? {
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-tray-\(UUID().uuidString)")
+                .appendingPathComponent("Assets")
+            guard
+                (try? FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true)) != nil,
+                (try? Data(base64Encoded: trayPNG)?.write(
+                    to: folder.appendingPathComponent("tray.png"))) != nil,
+                let assets = AppAssets(folder: folder)
+            else {
+                check.expect(false, "couldn't make the Assets folder")
+                return nil
+            }
+            let app = Win32DesktopApplication(
+                name: "Test", placements: WindowPlacements(file: nil), userData: userDataFolder,
+                appAssets: assets, scene: scene)
+            let shell = RecordingTrayShell()
+            app.trayShell = shell
+            app.quitCoordinator.quit = { journal.entries.append("quit") }
+            return (app, shell)
+        }
+
+        /// Selects the item's icon as the shell tells its window, with the mouse.
+        private static func select(_ item: Win32MenuBarExtraItem) {
+            _ = spar_win_send(
+                item.trayHandle, UInt32(SPAR_WM_TRAY), 0,
+                Int(SPAR_NIN_SELECT) | (1 << 16))
+        }
+
+        /// Waits for the popup's page to show `text`.
+        private static func waitToShow(
+            _ item: Win32MenuBarExtraItem, _ text: String, _ check: Check, line: Int = #line
+        ) async {
+            await check.waitFor("the web view", seconds: 90, line: line) {
+                item.popup.page.isReady != nil
+            }
+            check.expect(item.popup.page.isReady == true, "WebView2 couldn't make the web view")
+            await check.waitFor("the popup's page to show \(text)", line: line) {
+                await evaluate(item.popup.page, "document.body.innerText")?.contains(text) == true
+            }
+        }
+
+        static func trayIconIsAdded(_ check: Check) async {
+            let journal = TrayJournal()
+            guard let (app, shell) = trayApp(TrayOnly(model: TrayModel()), journal, check) else {
+                return
+            }
+            check.expect(app.openInitialWindow() == nil, "an app with only an item has no window")
+            app.syncMenuBarExtras()
+            guard let item = app.menuBarItems[0] else {
+                return check.expect(false, "no item")
+            }
+            check.expect(shell.adds == 1 && shell.isAdded, "added \(shell.adds) times")
+            check.expect(item.isIconAdded, "the item thinks its icon isn't added")
+            check.expect(shell.tip == "Tray", "the tooltip is \(shell.tip)")
+            check.expect(shell.icon != nil, "no icon was added")
+            check.expect(shell.icon?.isDefault == false, "the PNG didn't become an icon")
+            check.expect(shell.icon?.handle != nil, "the icon has no handle")
+
+            // Explorer restarted: the shell lost the icon, and says its taskbar was created.
+            shell.loseIcons()
+            _ = spar_win_send(item.trayHandle, spar_tray_created_message(), 0, 0)
+            check.expect(shell.adds == 2 && shell.isAdded, "added \(shell.adds) times after it")
+
+            // An image that isn't in the Assets leaves the default icon, and the title as tooltip.
+            let missingJournal = TrayJournal()
+            if let (missingApp, missingShell) = trayApp(MissingImage(), missingJournal, check) {
+                missingApp.syncMenuBarExtras()
+                check.expect(missingShell.icon?.isDefault == true, "the missing image has an icon")
+                check.expect(missingShell.tip == "Tray", "the tooltip is \(missingShell.tip)")
+                missingApp.removeMenuBarItems()
+            }
+
+            app.removeMenuBarItems()
+            check.expect(shell.removes == 1 && !shell.isAdded, "removed \(shell.removes) times")
+        }
+
+        static func trayPopupShows(_ check: Check) async {
+            let journal = TrayJournal()
+            let model = TrayModel()
+            guard let (app, _) = trayApp(TrayOnly(model: model), journal, check) else {
+                return
+            }
+            app.syncMenuBarExtras()
+            guard let item = app.menuBarItems[0] else {
+                return check.expect(false, "no item")
+            }
+            check.expect(!item.isOpen && !item.popup.isVisible, "the popup shows before a click")
+
+            // The shell's notification reaches the item through its window's procedure.
+            select(item)
+            check.expect(item.isOpen, "selecting the icon didn't open the popup")
+            check.expect(item.popup.isVisible, "the popup isn't shown")
+            await waitToShow(item, "tray page", check)
+            await check.waitFor("the content's size") { item.measuredSize != nil }
+            guard let first = item.measuredSize else { return }
+            check.expect(first.width == 240, "the content is \(first.width) wide")
+            // The popup's client area is the content's size at its monitor's scale.
+            let scale = item.popup.scale
+            await check.waitFor("the popup's width to follow the content") {
+                item.popup.clientSize.width == Int((240 * scale).rounded(.up))
+            }
+            await check.waitFor("the popup's height to follow the content") {
+                item.popup.clientSize.height == Int((first.height * scale).rounded(.up))
+            }
+            check.expect(item.popup.bounds != nil, "the popup has no bounds")
+
+            // More content makes the popup taller, and its width stays.
+            model.tall = true
+            await check.waitFor("the taller content") {
+                (item.measuredSize?.height ?? 0) > first.height
+            }
+            if let taller = item.measuredSize {
+                check.expect(taller.width == 240, "the content is \(taller.width) wide now")
+                await check.waitFor("the popup's height to follow the taller content") {
+                    item.popup.clientSize.height == Int((taller.height * scale).rounded(.up))
+                }
+            }
+            noReports(item.popup.page, check)
+
+            // A second selection closes it.
+            select(item)
+            check.expect(!item.isOpen && !item.popup.isVisible, "a second selection left it open")
+
+            // The popup hides when it stops being the active window.
+            select(item)
+            check.expect(item.popup.isVisible, "the popup didn't open again")
+            _ = spar_win_send(item.popup.handle, UInt32(SPAR_WM_ACTIVATE), 0, 0)
+            check.expect(!item.isOpen && !item.popup.isVisible, "deactivating left it open")
+
+            // The keyboard selects too.
+            _ = spar_win_send(
+                item.trayHandle, UInt32(SPAR_WM_TRAY), 0, Int(SPAR_NIN_KEYSELECT) | (1 << 16))
+            check.expect(item.isOpen, "a keyboard selection didn't open the popup")
+            app.removeMenuBarItems()
+        }
+
+        static func trayIsInserted(_ check: Check) async {
+            let journal = TrayJournal()
+            let model = TrayModel()
+            guard let (app, shell) = trayApp(WindowAndTray(model: model), journal, check) else {
+                return
+            }
+            app.terminate = { journal.entries.append("terminate") }
+            guard app.openInitialWindow() != nil else { return check.expect(false, "no window") }
+            app.syncMenuBarExtras()
+            guard let first = app.menuBarItems[0] else { return check.expect(false, "no item") }
+            check.expect(shell.adds == 1 && shell.isAdded, "added \(shell.adds) times")
+
+            model.isInserted = false
+            await check.waitFor("the item's removal") { app.menuBarItems.isEmpty }
+            check.expect(shell.removes == 1 && !shell.isAdded, "removed \(shell.removes) times")
+
+            model.isInserted = true
+            await check.waitFor("the item again") { app.menuBarItems[0] != nil }
+            check.expect(app.menuBarItems[0] !== first, "the same item came back")
+            check.expect(shell.adds == 2 && shell.isAdded, "added \(shell.adds) times")
+            // A window is open throughout, so none of it quits the app.
+            check.expect(journal.entries.isEmpty, "the app did \(journal.entries)")
+            await closeAll(app, check)
+            app.removeMenuBarItems()
+        }
+
+        static func trayLifetime(_ check: Check) async {
+            // An app with only an item has no window to close, and stays until the item is gone.
+            let onlyJournal = TrayJournal()
+            let onlyModel = TrayModel()
+            if let (only, _) = trayApp(TrayOnly(model: onlyModel), onlyJournal, check) {
+                only.terminate = { onlyJournal.entries.append("terminate") }
+                check.expect(only.openInitialWindow() == nil, "an item-only app has a window")
+                only.syncMenuBarExtras()
+                try? await Task.sleep(for: .milliseconds(200))
+                check.expect(
+                    onlyJournal.entries.isEmpty && only.hasInsertedMenuBarExtra,
+                    "an item-only app did \(onlyJournal.entries)")
+                // The last item removed with no window open quits it.
+                onlyModel.isInserted = false
+                await check.waitFor("the quit after the last item") {
+                    onlyJournal.entries == ["terminate"]
+                }
+            }
+
+            // With a window, closing the last one leaves the app running while an item is in.
+            let mixedJournal = TrayJournal()
+            let mixedModel = TrayModel()
+            if let (mixed, _) = trayApp(WindowAndTray(model: mixedModel), mixedJournal, check) {
+                mixed.terminate = { mixedJournal.entries.append("terminate") }
+                guard mixed.openInitialWindow() != nil else {
+                    return check.expect(false, "no window")
+                }
+                mixed.syncMenuBarExtras()
+                await closeAll(mixed, check)
+                try? await Task.sleep(for: .milliseconds(200))
+                check.expect(
+                    mixedJournal.entries.isEmpty,
+                    "the app did \(mixedJournal.entries) with an item inserted")
+                mixedModel.isInserted = false
+                await check.waitFor("the quit once the item left") {
+                    mixedJournal.entries == ["terminate"]
+                }
+            }
+
+            // Without an item, the last window closing quits.
+            let plainJournal = TrayJournal()
+            if let (plain, _) = trayApp(WindowOnly(), plainJournal, check) {
+                plain.terminate = { plainJournal.entries.append("terminate") }
+                guard plain.openInitialWindow() != nil else {
+                    return check.expect(false, "no window")
+                }
+                plain.syncMenuBarExtras()
+                await closeAll(plain, check)
+                check.expect(
+                    plainJournal.entries == ["terminate"], "the app did \(plainJournal.entries)")
+            }
+        }
+
+        static func trayQuit(_ check: Check) async {
+            // A page in the popup quits the app through the app's quit path, which also takes the
+            // icon out of the notification area.
+            let journal = TrayJournal()
+            guard let (app, shell) = trayApp(TrayOnly(model: TrayModel()), journal, check) else {
+                return
+            }
+            app.syncMenuBarExtras()
+            guard let item = app.menuBarItems[0] else { return check.expect(false, "no item") }
+            select(item)
+            await waitToShow(item, "Quit now", check)
+            await click(item.popup.page, "Quit now")
+            await check.waitFor("the quit") { journal.entries == ["quit"] }
+            check.expect(app.quitCoordinator.hasFinished, "the quit didn't finish")
+            check.expect(app.menuBarItems.isEmpty, "an item is still in")
+            check.expect(shell.removes == 1 && !shell.isAdded, "removed \(shell.removes) times")
+
+            // So does a page in a window, once, though closing the last window asks again.
+            let windowJournal = TrayJournal()
+            guard let (windowApp, _) = trayApp(WindowOnly(), windowJournal, check) else { return }
+            guard let window = windowApp.openInitialWindow() else {
+                return check.expect(false, "no window")
+            }
+            await waitToShow(window, "Quit from window", check)
+            await click(window.window.page, "Quit from window")
+            await check.waitFor("the window's quit") { windowJournal.entries == ["quit"] }
+            await check.waitFor("the window to close") { windowApp.windows.isEmpty }
+            try? await Task.sleep(for: .milliseconds(300))
+            check.expect(windowJournal.entries == ["quit"], "the app did \(windowJournal.entries)")
         }
     }
 #endif

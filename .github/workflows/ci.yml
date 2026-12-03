@@ -271,6 +271,11 @@ jobs:
         timeout-minutes: 6
         run: swift test --skip-build --filter "closingTheLastWindowRunsTheQuitHandler|theSessionEndingRunsTheQuitHandlerWithinTheCap"
 
+      - name: "WebView2: menu bar items: the icon, the popup, isInserted, the app's lifetime and quit"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: swift test --skip-build --filter "aMenuBarItemPutsItsIconInTheNotificationArea|selectingTheIconShowsThePopupAndItsSizeFollowsTheContent|isInsertedRemovesTheIconAndAddsItBack|anAppWithOnlyAnItemStaysAndOneWithoutAnItemQuits|aViewsQuitRunsTheAppsQuitPath"
+
       - name: "WebView2: open and save dialogs answer the view that asked"
         if: ${{ !cancelled() }}
         timeout-minutes: 4

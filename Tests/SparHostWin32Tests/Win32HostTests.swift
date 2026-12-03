@@ -142,6 +142,26 @@
             try await run("the-session-ending-runs-the-quit-handler-within-the-cap")
         }
 
+        @Test func aMenuBarItemPutsItsIconInTheNotificationArea() async throws {
+            try await run("a-menu-bar-item-puts-its-icon-in-the-notification-area")
+        }
+
+        @Test func selectingTheIconShowsThePopupAndItsSizeFollowsTheContent() async throws {
+            try await run("selecting-the-icon-shows-the-popup-and-its-size-follows-the-content")
+        }
+
+        @Test func isInsertedRemovesTheIconAndAddsItBack() async throws {
+            try await run("isinserted-removes-the-icon-and-adds-it-back")
+        }
+
+        @Test func anAppWithOnlyAnItemStaysAndOneWithoutAnItemQuits() async throws {
+            try await run("an-app-with-only-an-item-stays-and-one-without-an-item-quits")
+        }
+
+        @Test func aViewsQuitRunsTheAppsQuitPath() async throws {
+            try await run("a-views-quit-runs-the-apps-quit-path")
+        }
+
         @Test func openAndSaveDialogsAnswerTheViewThatAsked() async throws {
             try await run("dialogs-answer-the-view-that-asked")
         }
