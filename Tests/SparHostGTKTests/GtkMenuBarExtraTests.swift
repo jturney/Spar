@@ -268,6 +268,37 @@
             await finish(app, bus)
         }
 
+        @Test func anItemThatCannotOwnItsNameRegistersByItsUniqueName() async throws {
+            let bus = try makeBus()
+            await startWatcher(bus)
+            let app = app(TrayOnly(model: TrayModel()))
+            // The item exists before it's on the bus, so its name can be taken first, as a
+            // sandbox without permission to own it would leave it.
+            let item = GtkMenuBarExtraItem(
+                extra: app.scenes.menuBarExtras[0], id: "Test", application: app, assets: assets)
+            let name = try #require(item.busName)
+            spar_test_name_take(bus, name)
+            await pump("the name to be taken") { hasOwner(bus, name) }
+            item.begin()
+            await pump("the registration") { registrations(bus) == 1 }
+            let registered = try #require(service(bus, 0))
+            let sender = try #require(take(spar_test_watcher_sender(bus, 0)))
+            #expect(registered.hasPrefix(":"), "\(registered) is the connection's unique name")
+            #expect(registered == sender, "the unique name is the sender's")
+            await pump("the item to be shown") { item.presence == .shown }
+
+            let title = await property(bus, registered, "Title")
+            #expect(title == "Tray", "the item answers at its unique name")
+            item.remove()
+            await pump("the item to go") { item.busName == nil }
+            for window in app.windows {
+                window.window.close()
+            }
+            await pump("every window to close") { app.windows.isEmpty }
+            await stopWatcher(bus)
+            spar_test_bus_free(bus)
+        }
+
         @Test func activatingTheItemShowsThePageInAWindowSizedToItsContent() async throws {
             let bus = try makeBus()
             await startWatcher(bus)

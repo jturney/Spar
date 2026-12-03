@@ -1,7 +1,9 @@
 // A StatusNotifierItem over D-Bus, through GIO, which GTK already links: the tray icon of a
 // MenuBarExtra on Linux. Included by shim.h, so it takes and returns plain pointers like the rest.
 //
-// The item owns org.kde.StatusNotifierItem-<pid>-<n> on the session bus, exports the
+// The item owns org.kde.StatusNotifierItem-<pid>-<n> on the session bus (or, where it may not, as
+// in a sandbox that can talk to the watcher but not own names, is known to the watcher by its
+// connection's unique name), exports the
 // org.kde.StatusNotifierItem interface at /StatusNotifierItem, watches for
 // org.kde.StatusNotifierWatcher, and registers with it whenever it appears. Desktops with a
 // watcher (KDE, and GNOME with an AppIndicator extension) show the item; stock GNOME has none.
@@ -28,6 +30,8 @@ typedef struct SparSni {
     gint refs;
     gboolean closed;
     gboolean name_owned;
+    /// Whether the item couldn't own its name, and is registered by its connection's unique name.
+    gboolean use_unique_name;
     gboolean watcher_present;
     char *bus_name;
     char *id;
@@ -174,16 +178,21 @@ static void spar_sni_registered(GObject *source, GAsyncResult *result, gpointer 
     spar_sni_unref(item);
 }
 
-/// Asks the watcher to show the item, once the item has its name and a watcher exists.
+/// Asks the watcher to show the item, once the item is reachable and a watcher exists.
 static void spar_sni_register(SparSni *item) {
-    if (item->closed || !item->name_owned || !item->watcher_present) {
+    if (item->closed || !(item->name_owned || item->use_unique_name) || !item->watcher_present) {
         return;
     }
+    // A watcher takes a name starting with ':' as the sender's unique name, with the item at
+    // /StatusNotifierItem.
+    const gchar *service = item->use_unique_name
+        ? g_dbus_connection_get_unique_name(item->connection)
+        : item->bus_name;
     g_atomic_int_inc(&item->refs);
     g_dbus_connection_call(
         item->connection, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
         "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem",
-        g_variant_new("(s)", item->bus_name), NULL, G_DBUS_CALL_FLAGS_NONE, 5000, NULL,
+        g_variant_new("(s)", service), NULL, G_DBUS_CALL_FLAGS_NONE, 5000, NULL,
         spar_sni_registered, item);
 }
 
@@ -203,6 +212,17 @@ static void spar_sni_watcher_vanished(
     }
 }
 
+/// Starts watching for the watcher, which registers the item as soon as one is found.
+static void spar_sni_watch(SparSni *item) {
+    if (item->watch_id) {
+        return;
+    }
+    g_atomic_int_inc(&item->refs);
+    item->watch_id = g_bus_watch_name_on_connection(
+        item->connection, "org.kde.StatusNotifierWatcher", G_BUS_NAME_WATCHER_FLAGS_NONE,
+        spar_sni_watcher_appeared, spar_sni_watcher_vanished, item, spar_sni_release);
+}
+
 static void spar_sni_name_acquired(
     GDBusConnection *connection, const gchar *name, gpointer data) {
     SparSni *item = data;
@@ -211,16 +231,23 @@ static void spar_sni_name_acquired(
     }
     item->name_owned = TRUE;
     // Watching starts only now, so a watcher found at once is told the name it can reach.
-    g_atomic_int_inc(&item->refs);
-    item->watch_id = g_bus_watch_name_on_connection(
-        item->connection, "org.kde.StatusNotifierWatcher", G_BUS_NAME_WATCHER_FLAGS_NONE,
-        spar_sni_watcher_appeared, spar_sni_watcher_vanished, item, spar_sni_release);
+    spar_sni_watch(item);
 }
 
 static void spar_sni_name_lost(GDBusConnection *connection, const gchar *name, gpointer data) {
     SparSni *item = data;
+    if (item->closed) {
+        return;
+    }
     item->name_owned = FALSE;
-    if (!item->closed && item->state) {
+    if (!item->watch_id) {
+        // The name was never ours, as in a sandbox that may talk to the watcher but not own
+        // names, so the watcher is told the connection's unique name instead.
+        item->use_unique_name = TRUE;
+        spar_sni_watch(item);
+        return;
+    }
+    if (item->state) {
         item->state(item->data, 0);
     }
 }
@@ -403,8 +430,12 @@ typedef struct SparTestBus {
     guint owner_id;
     guint object_id;
     gboolean has_name;
+    /// The id of a name the bus owns for a test, to keep the item from owning it.
+    guint taken_id;
     /// The services the watcher was asked to show, as strings.
     GPtrArray *registered;
+    /// The senders of those registrations, one for each.
+    GPtrArray *senders;
     /// The text of the last call's result, or NULL while it runs.
     char *result;
 } SparTestBus;
@@ -435,6 +466,7 @@ static inline gpointer spar_test_bus_new(void) {
     SparTestBus *bus = g_new0(SparTestBus, 1);
     bus->connection = connection;
     bus->registered = g_ptr_array_new_with_free_func(g_free);
+    bus->senders = g_ptr_array_new_with_free_func(g_free);
     return bus;
 }
 
@@ -447,6 +479,7 @@ static void spar_test_watcher_method_call(
         const gchar *service = NULL;
         g_variant_get(parameters, "(&s)", &service);
         g_ptr_array_add(bus->registered, g_strdup(service));
+        g_ptr_array_add(bus->senders, g_strdup(sender));
         g_dbus_method_invocation_return_value(invocation, NULL);
     } else {
         g_dbus_method_invocation_return_error(
@@ -526,6 +559,23 @@ static inline char *spar_test_watcher_service(gpointer pointer, int index) {
     return g_strdup(g_ptr_array_index(bus->registered, index));
 }
 
+/// The unique name of the connection that registered the `index`th service, to be freed with
+/// g_free.
+static inline char *spar_test_watcher_sender(gpointer pointer, int index) {
+    SparTestBus *bus = pointer;
+    if (index < 0 || (guint)index >= bus->senders->len) {
+        return NULL;
+    }
+    return g_strdup(g_ptr_array_index(bus->senders, index));
+}
+
+/// Owns `name` on the bus, so that nothing else can.
+static inline void spar_test_name_take(gpointer pointer, const char *name) {
+    SparTestBus *bus = pointer;
+    bus->taken_id = g_bus_own_name_on_connection(
+        bus->connection, name, G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE, NULL, NULL, NULL, NULL);
+}
+
 /// Gives the watcher's name up, which makes the bus tell its watchers it's gone.
 static inline void spar_test_watcher_stop(gpointer pointer) {
     SparTestBus *bus = pointer;
@@ -550,6 +600,7 @@ static inline void spar_test_bus_free(gpointer pointer) {
         g_dbus_node_info_unref(bus->node);
     }
     g_ptr_array_free(bus->registered, TRUE);
+    g_ptr_array_free(bus->senders, TRUE);
     g_free(bus->result);
     g_free(bus);
 }
