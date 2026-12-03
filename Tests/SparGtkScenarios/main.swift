@@ -578,11 +578,11 @@
             // A Link is an anchor with a target: a click opens it outside, and the window stays.
             opened = []
             await run(
-                "[...document.querySelectorAll('a')].find((a) => a.innerText === 'Help link').click(); 'ok'"
+                "[...document.querySelectorAll('a')].find((a) => a.innerText.startsWith('Help link')).click(); 'ok'"
             )
             await check.waitFor("the link to open outside") { opened.count == 1 }
             await run(
-                "[...document.querySelectorAll('a')].find((a) => a.innerText === 'File link').click(); 'ok'"
+                "[...document.querySelectorAll('a')].find((a) => a.innerText.startsWith('File link')).click(); 'ok'"
             )
             try? await Task.sleep(for: .milliseconds(300))
             check.expect(

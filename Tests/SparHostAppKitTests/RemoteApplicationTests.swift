@@ -290,7 +290,7 @@
             _ = try await remote.webView.callAsyncJavaScript(
                 """
                 const link = [...document.querySelectorAll('a')]
-                  .find((each) => each.innerText === 'Help link');
+                  .find((each) => each.innerText.startsWith('Help link'));
                 link.dispatchEvent(new MouseEvent('click', {
                   bubbles: true, cancelable: true, metaKey: true, view: window }));
                 """, arguments: [:], in: nil, contentWorld: .page)
