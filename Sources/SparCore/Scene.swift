@@ -124,8 +124,9 @@ public struct WindowGroup<Content: View>: Scene {
 /// it keeps running until a view calls ``EnvironmentValues/quit``. An app with windows quits when
 /// the last one closes and no extra is inserted.
 ///
-/// macOS and Windows show it. The browser ignores it, with a warning once, so an app can share
-/// its scenes between platforms. The Linux desktop host doesn't show it yet.
+/// macOS, Windows and Linux show it; on Linux, a desktop with no StatusNotifierItem watcher opens
+/// its page as a window instead. The browser ignores it, with a warning once, so an app can share
+/// its scenes between platforms.
 public struct MenuBarExtra<Content: View>: Scene {
     package let title: String
     package let image: String
