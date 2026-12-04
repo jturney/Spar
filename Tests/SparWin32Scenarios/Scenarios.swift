@@ -1774,8 +1774,8 @@
                 return check.expect(false, "no cookie for \(server)")
             }
             // Before the web view is ready, as the app sets it.
-            remote.setCookie(cookie)
             _ = app.openInitialWindow()
+            remote.setCookie(cookie)
             await check.waitFor("the page's WebSocket", seconds: 90) {
                 remote.windowTitle == "Socket open"
             }
