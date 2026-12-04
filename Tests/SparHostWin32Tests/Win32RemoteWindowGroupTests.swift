@@ -56,6 +56,13 @@
             try await run("a-default-size-sizes-the-first-remote-window-which-saves-its-size")
         }
 
+        /// The server's sign-in page hands the sign-in to the default browser, which the scenario
+        /// plays against a real loopback listener: a good callback signs the window in; another
+        /// state, a declined sign-in, Cancel and a timeout don't.
+        @Test func aRemoteAppSignsInThroughTheBrowser() async throws {
+            try await run("a-remote-app-signs-in-through-the-browser")
+        }
+
         @Test func aRemotePageCantReachTheAppsOwnScheme() async throws {
             try await run("a-remote-page-cant-reach-the-apps-own-scheme")
         }

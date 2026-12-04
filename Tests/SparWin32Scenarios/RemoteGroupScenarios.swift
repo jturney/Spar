@@ -103,6 +103,7 @@
             "a-default-size-sizes-the-first-remote-window-which-saves-its-size":
                 defaultSizeSizesAndSavesRemoteWindow,
             "a-remote-page-cant-reach-the-apps-own-scheme": remotePageCantReachAppScheme,
+            "a-remote-app-signs-in-through-the-browser": remoteAppSignsInThroughTheBrowser,
         ]
 
         private static func running(
@@ -328,6 +329,246 @@
             app.quitCoordinator.requestQuit()
             await check.waitFor("the quit") { log.quits == 1 }
             check.expect(log.entries == ["page had left"], "the handler saw \(log.entries)")
+            await closeAll(app, check)
+        }
+
+        // MARK: Signing in
+
+        /// A server with a sign-in, as the fixture server has it, for the Windows host, which
+        /// has no Spar server of its own: its page hands the sign-in to the desktop app, its
+        /// sign-in address sends the code back to the app's callback, and its completion route
+        /// checks the PKCE verifier against the challenge, as Spar's does.
+        private static let signInServer = #"""
+            import base64, hashlib, http.server, secrets, sys, urllib.parse
+
+            codes = {}
+
+            PAGE = b'''<!doctype html><html><head><meta charset="utf-8"><title>Sign in</title></head>
+            <body><h1>Sign in to the fixture</h1><button id="go">Sign in</button>
+            <script>
+            document.getElementById("go").addEventListener("click", function () {
+              if (window.sparDesktop && window.sparDesktop.signIn) { window.sparDesktop.signIn(); }
+            });
+            </script></body></html>'''
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, *args):
+                    pass
+
+                def reply(self, status, body=b'', headers=()):
+                    self.send_response(status)
+                    for name, value in headers:
+                        self.send_header(name, value)
+                    self.send_header('Content-Length', str(len(body)))
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def do_GET(self):
+                    url = urllib.parse.urlsplit(self.path)
+                    query = urllib.parse.parse_qs(url.query)
+                    signed_in = 'user=ada' in self.headers.get('Cookie', '')
+                    html = [('Content-Type', 'text/html; charset=utf-8')]
+                    if url.path == '/':
+                        if signed_in:
+                            self.reply(200, b'<!doctype html><title>App</title><p>Signed in as Ada</p><p>Client desktop</p>', html)
+                        else:
+                            self.reply(303, b'', [('Location', '/sign-in?return=/')])
+                    elif url.path == '/sign-in' and 'redirect_uri' in query:
+                        code = secrets.token_hex(16)
+                        codes[code] = query['code_challenge'][0]
+                        target = query['redirect_uri'][0] + '?' + urllib.parse.urlencode({'code': code, 'state': query['state'][0]})
+                        self.reply(303, b'', [('Location', target)])
+                    elif url.path == '/sign-in':
+                        self.reply(200, PAGE, html)
+                    elif url.path == '/spar/sign-in':
+                        challenge = codes.pop(query.get('code', [''])[0], None)
+                        verifier = query.get('code_verifier', [''])[0]
+                        digest = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+                        if challenge is not None and challenge == digest:
+                            self.reply(303, b'', [('Location', '/'), ('Set-Cookie', 'user=ada; Path=/; HttpOnly')])
+                        else:
+                            self.reply(400, b'expired', html)
+                    else:
+                        self.reply(404)
+
+            http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), Handler).serve_forever()
+            """#
+
+        /// What the user's browser does with the sign-in address the app hands it.
+        private enum BrowserMode {
+            /// Signs in on the server's page and goes to the app's callback.
+            case approve
+            /// Does so with another state.
+            case forgedState
+            /// Does so with an error, as when the user declines.
+            case declined
+            /// First asks the listener for another path, which it must refuse.
+            case otherPathFirst
+            /// Opens, and the user takes their time: no callback comes.
+            case wait
+        }
+
+        /// Doesn't follow a redirect, and keeps where it led, so the callback in it can be read.
+        private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+            private let lock = NSLock()
+            private var target: URL?
+
+            var location: URL? { lock.withLock { target } }
+
+            func urlSession(
+                _ session: URLSession, task: URLSessionTask,
+                willPerformHTTPRedirection response: HTTPURLResponse,
+                newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+            ) {
+                lock.withLock { target = request.url }
+                completionHandler(nil)
+            }
+        }
+
+        /// The user's browser, as the scenario plays it: it asks the server's sign-in page for the
+        /// callback, as the browser would without the app's cookies, and goes to the app's
+        /// loopback listener with it.
+        private static func browse(_ url: URL, mode: BrowserMode, _ check: Check) {
+            guard mode != .wait else { return }
+            Task.detached {
+                let catcher = NoRedirect()
+                let browser = URLSession(
+                    configuration: .ephemeral, delegate: catcher, delegateQueue: nil)
+                _ = try? await browser.data(from: url)
+                guard let location = catcher.location,
+                    var callback = URLComponents(url: location, resolvingAgainstBaseURL: false)
+                else {
+                    await MainActor.run { check.expect(false, "the sign-in page sent no callback") }
+                    return
+                }
+                if mode == .forgedState {
+                    callback.queryItems = callback.queryItems?.map {
+                        $0.name == "state" ? URLQueryItem(name: "state", value: "forged") : $0
+                    }
+                }
+                if mode == .declined {
+                    callback.queryItems = [URLQueryItem(name: "error", value: "access_denied")]
+                }
+                if mode == .otherPathFirst, let port = callback.port,
+                    let other = URL(string: "http://127.0.0.1:\(port)/other")
+                {
+                    let status = (try? await URLSession.shared.data(from: other))
+                        .flatMap { ($0.1 as? HTTPURLResponse)?.statusCode }
+                    await MainActor.run {
+                        let got = String(describing: status)
+                        check.expect(status == 404, "another path got \(got)")
+                    }
+                }
+                if let callbackURL = callback.url {
+                    _ = try? await URLSession.shared.data(from: callbackURL)
+                }
+            }
+        }
+
+        /// A desktop app whose server has a sign-in: a window that isn't signed in is at the
+        /// server's sign-in page, whose button hands the sign-in to the default browser, which
+        /// the scenario plays; a callback of another state, an error, a Cancel and a timeout each
+        /// leave the window signed out, and a good one signs it in.
+        static func remoteAppSignsInThroughTheBrowser(_ check: Check) async {
+            guard let python = serverPython else {
+                return check.expect(false, "Python isn't on PATH to serve the page")
+            }
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-remote-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let script = folder.appendingPathComponent("server.py")
+            do {
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true)
+                try Data(signInServer.utf8).write(to: script)
+            } catch {
+                return check.expect(false, "couldn't write the server: \(error)")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let address = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let server = Process()
+            server.executableURL = python
+            server.arguments = [script.path, "\(port)"]
+            do {
+                try server.run()
+            } catch {
+                return check.expect(false, "the server didn't start: \(error)")
+            }
+            defer { server.terminate() }
+            await check.waitFor("the server") {
+                (try? await URLSession.shared.data(from: address)) != nil
+            }
+            let app = running(RemoteWindowGroup(server: address), Log())
+            _ = app.openInitialWindow()
+            guard let remote = app.remote else {
+                return check.expect(false, "the app has no remote group")
+            }
+            let window = remote.firstWindow
+            var opened: [URL] = []
+            var mode = BrowserMode.approve
+            remote.openURL.launch = { url in
+                opened.append(url)
+                browse(url, mode: mode, check)
+                return true
+            }
+            let clickSignIn = {
+                _ = await run("document.querySelector('button').click(); 'ok'", in: window)
+            }
+            let tryAgain = {
+                _ = await run("document.querySelector('a.spar-button').click(); 'ok'", in: window)
+                await waitFor(window, toShow: "Sign in to the fixture", check)
+            }
+            await waitFor(window, toShow: "Sign in to the fixture", check)
+
+            // A callback with another state signs nobody in.
+            mode = .forgedState
+            await clickSignIn()
+            await waitFor(window, toShow: "The sign-in didn't come back to this window.", check)
+            await tryAgain()
+
+            // A declined sign-in neither.
+            mode = .declined
+            await clickSignIn()
+            await waitFor(window, toShow: "The sign-in was declined.", check)
+            await tryAgain()
+
+            // The listener refuses another path, and goes on waiting for the callback.
+            mode = .otherPathFirst
+            await clickSignIn()
+            await waitFor(window, toShow: "Signed in as Ada", check)
+            check.expect(!remote.signIn.isActive, "the sign-in is still running")
+            check.expect(opened.count == 3, "the browser was asked to open \(opened.count) pages")
+            if let first = opened.first {
+                let items = URLComponents(url: first, resolvingAgainstBaseURL: false)?.queryItems
+                let redirect = items?.first { $0.name == "redirect_uri" }?.value ?? ""
+                check.expect(first.path == "/sign-in", "it opened \(first.path)")
+                check.expect(
+                    redirect.hasPrefix("http://127.0.0.1:") && redirect.hasSuffix("/spar-callback"),
+                    "the redirect was \(redirect)")
+                check.expect(
+                    items?.contains { $0.name == "code_verifier" } == false,
+                    "the verifier went to the browser")
+            }
+
+            // A user who takes too long, and one who cancels, are signed out.
+            remote.signIn.timeout = .milliseconds(1500)
+            mode = .wait
+            _ = await run("location.assign('/sign-in'); 'ok'", in: window)
+            await waitFor(window, toShow: "Sign in to the fixture", check)
+            await clickSignIn()
+            await waitFor(window, toShow: "Continue signing in in your browser", check)
+            await waitFor(window, toShow: "The sign-in took too long.", check)
+            check.expect(!remote.signIn.isActive, "the sign-in is still running after the timeout")
+            await tryAgain()
+            remote.signIn.timeout = .seconds(600)
+            await clickSignIn()
+            await waitFor(window, toShow: "Continue signing in in your browser", check)
+            _ = await run("location.href = 'spar-remote:cancel'; 'ok'", in: window)
+            await waitFor(window, toShow: "The sign-in was cancelled.", check)
+            check.expect(!remote.signIn.isActive, "the sign-in is still running after Cancel")
             await closeAll(app, check)
         }
 

@@ -41,6 +41,10 @@
         /// Where the web views may go; `nil` until the server's address is known.
         package var policy: RemotePolicy? { launch.policy }
         package let windows: RemoteWindows<Win32RemoteWindow>
+        /// Signs a window in through the default browser, with a listener on the loopback
+        /// address for the callback. The browser is opened through ``openURL``, so a test that
+        /// replaces its `launch` stands in for it.
+        package let signIn: RemoteSignIn
         /// The size the first window opens at the first time, from the scene's `.defaultSize`.
         package let defaultSize: Size?
         package private(set) weak var application: Win32DesktopApplication?
@@ -77,6 +81,10 @@
             launch = RemoteLaunch(scene.remoteServer, allowedOrigins: scene.remoteAllowedNavigation)
             // The windows' callbacks reach the group through a box, set once it exists.
             let owner = Win32RemoteOwner()
+            let browser = application.openURL
+            signIn = RemoteSignIn(appName: name) {
+                try LoopbackSignInSession { url in await browser.open(url, allowsFiles: false) }
+            }
             windows = RemoteWindows(
                 openURL: application.openURL,
                 makeWindow: { identity, group, title in
@@ -89,9 +97,11 @@
                 // The server's page draws the menu bar, and asks the app to carry out its
                 // standard commands, such as Cut or Exit.
                 showMenus: { _ in },
-                perform: { command, window in owner.group?.perform(command, in: window) })
+                perform: { command, window in owner.group?.perform(command, in: window) },
+                signIn: { path, window in owner.group?.beginSignIn(path: path, in: window) })
             owner.group = self
             launch.restart = { owner.group?.restart() }
+            launch.beginSignIn = { owner.group?.signInAgain() }
             launch.observe { state in owner.group?.launchChanged(state) }
         }
 
@@ -111,6 +121,7 @@
         /// over.
         package func restart() {
             guard !quitCoordinator.isQuitting else { return }
+            signIn.stop()
             leaveAll { [self] in
                 guard !quitCoordinator.isQuitting, let first = windows.windows.first else { return }
                 for window in windows.windows where window !== first {
@@ -119,6 +130,24 @@
                 first.identity = .first
                 launch.start()
             }
+        }
+
+        // MARK: Signing in
+
+        /// The server's sign-in page asked, from `window`, to sign in through the default
+        /// browser: the window waits, and loads the server's completion when the callback comes.
+        fileprivate func beginSignIn(path: String, in window: Win32RemoteWindow) {
+            guard !quitCoordinator.isQuitting, let policy else { return }
+            launch.signInPath = path
+            signIn.begin(path: path, server: policy.server, in: window)
+        }
+
+        /// The app's own "Sign In Again": from the active window, or the first, at the sign-in
+        /// page the server last named; nothing before it has named one.
+        fileprivate func signInAgain() {
+            guard let path = launch.signInPath else { return }
+            guard let window = windows.key ?? windows.windows.first else { return }
+            beginSignIn(path: path, in: window)
         }
 
         private func launchChanged(_ state: RemoteLaunch.State) {
@@ -146,6 +175,7 @@
 
         /// The quit's first step: every page leaves, and the secret's cookie goes, best effort.
         func leaveForQuit(then done: @escaping @MainActor () -> Void) {
+            signIn.stop()
             if let cookie = launch.cookie {
                 removeCookie(cookie)
             }
@@ -202,6 +232,7 @@
         }
 
         fileprivate func didClose(_ window: Win32RemoteWindow) {
+            signIn.windowClosed(window)
             windows.remove(window)
             application?.remoteWindowClosed()
         }
@@ -390,8 +421,16 @@
             started("the server's page", spar_wv2_navigate(page, policy.server.absoluteString))
         }
 
+        /// Loads an address of the server's, as the sign-in's completion is.
+        package func load(_ url: URL) {
+            guard let page else { return }
+            hasLeft = false
+            showsShellPage = false
+            started("the server's page", spar_wv2_navigate(page, url.absoluteString))
+        }
+
         /// Shows a page the app made itself, such as the starting page.
-        fileprivate func showShellPage(_ html: String) {
+        package func showShellPage(_ html: String) {
             guard let page else { return }
             showsShellPage = true
             started("a page of the app's own", spar_wv2_navigate_to_string(page, html))
@@ -577,6 +616,11 @@
             case .settings:
                 let remote = remote
                 Task { @MainActor in _ = remote.application?.openSettings() }
+                return false
+            case .cancel:
+                // Shows a page, so it waits for the handler that is cancelling this navigation.
+                let remote = remote
+                Task { @MainActor in remote.signIn.cancel() }
                 return false
             case nil:
                 break
