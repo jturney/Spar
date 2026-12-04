@@ -4,7 +4,7 @@
 //   ServerFixture --port <n> [--reconnect-window <s>] [--rate <n>] [--burst <n>]
 //       [--sessions-per-user <n>] [--sessions <n>] [--idle <s>] [--memory <bytes>]
 //       [--message-size <bytes>] [--file-rate <bytes>] [--open-files <n>]
-//       [--reauthenticate <s>] [--signed-out <file>]
+//       [--reauthenticate <s>] [--signed-out <file>] [--idle-limit <s>]
 //       [--allowed-origin <origin>] [--extensions <folder>] [--open]
 //       [--trusted-proxy <address or range>]... [--forwarded-header <name>]
 //       [--settings-directory <folder>]
@@ -15,6 +15,8 @@
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
+// `--idle-limit` makes the hook refuse a session whose user did nothing for that many seconds,
+// counted from the later of their first admission and the request's `lastUserInput`.
 // `--require-address` makes the hook refuse a client whose resolved address is another.
 // `--desktop-secret` and `--exit-with-parent` set the configuration's fields of those names, as a
 // desktop app that starts its own server does; a real app never puts the secret on a command line.
@@ -202,6 +204,7 @@ struct FixtureView: View {
             Text("Session \(ServerSession.current?.id ?? "none")")
             Text("Client \(session?.client.rawValue ?? "none")")
             Text("Address \(session?.remoteAddress ?? "none")")
+            Text("Input \(session?.lastUserInput == nil ? "none" : "seen")")
             Button("Count \(count)") { count += 1 }
             Button("Sign out") {
                 if let session { session.endSessions(of: session.user.id) }
@@ -376,12 +379,35 @@ func fixtureRoutes() -> [ServerRoute] {
     return routes
 }
 
+/// When each user was first admitted, for `--idle-limit`'s hook, which, like an app's, measures
+/// from the later of that and the session's last user input.
+final class SignInTimes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var times: [String: Date] = [:]
+
+    func first(of id: String) -> Date {
+        lock.withLock {
+            if let time = times[id] { return time }
+            let now = Date()
+            times[id] = now
+            return now
+        }
+    }
+}
+
+let signInTimes = SignInTimes()
+/// With `--idle-limit <s>`, the hook refuses a session whose user hasn't done anything for that long.
+let idleLimit = number("--idle-limit").map { TimeInterval($0) }
 let signedOut = value("--signed-out")
 let requiredAddress = value("--require-address")
 let authenticate: SparServer.Authenticate = { request in
     counts.authenticated()
     guard let id = request.cookies["fixture-user"], !id.isEmpty else { return nil }
     if let requiredAddress, request.remoteAddress != requiredAddress { return nil }
+    if let idleLimit {
+        let since = max(request.lastUserInput ?? .distantPast, signInTimes.first(of: id))
+        if Date().timeIntervalSince(since) > idleLimit { return nil }
+    }
     if let signedOut,
         let list = try? String(contentsOfFile: signedOut, encoding: .utf8),
         list.split(separator: "\n").contains(Substring(id))

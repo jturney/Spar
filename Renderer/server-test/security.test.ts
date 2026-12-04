@@ -478,6 +478,119 @@ describe("the limits on sessions", () => {
   });
 });
 
+describe("the time of a session's last user input", () => {
+  /** Waits until the session's code has seen user input, which its page shows as `Input seen`. */
+  async function seen(client: Client): Promise<void> {
+    await client.shows("Input seen");
+  }
+
+  test("a session that only reports sizes and hovers is signed out at the idle limit, and one that clicks isn't", async () => {
+    const { port } = await startServer(["--idle-limit", "3", "--reauthenticate", "1"]);
+    const start = Date.now();
+    const quiet = await signIn(port, "ada");
+    const busy = await signIn(port, "grace");
+    // Both pages are alive throughout, which the supervisor's own idle time counts; only
+    // grace's user does anything.
+    const timer = setInterval(() => {
+      if (quiet.closedWith === undefined) {
+        quiet.send({ t: "sizes", sizes: [] });
+        quiet.send({ t: "left", nodes: [] });
+        quiet.send({ t: "event", h: quiet.handler("Count"), kind: "pointerenter" });
+        quiet.send({ t: "event", h: quiet.handler("Count"), kind: "focus" });
+      }
+      busy.send({ t: "sizes", sizes: [] });
+      if (Date.now() - start < 7000) {
+        busy.click("Count");
+      }
+    }, 300);
+    try {
+      assert.equal(await quiet.refusal(12_000), "You've been signed out.");
+      assert.ok(Date.now() - start >= 3000, "she was signed out before the limit");
+      assert.ok(!quiet.text.includes("Input seen"));
+      await busy.until(() => Date.now() - start > 6000, "the limit to pass");
+      assert.equal(busy.closedWith, undefined);
+      await seen(busy);
+    } finally {
+      clearInterval(timer);
+    }
+    await busy.close();
+  });
+
+  test("a session's code sees input of the kinds that count, from any handler, and of none of the others", async () => {
+    const { port } = await startServer();
+    const counted = [
+      "click",
+      "dblclick",
+      "contextmenu",
+      "pointerdown",
+      "keydown",
+      "input",
+      "beforeinput",
+      "change",
+      "submit",
+      "paste",
+      "cut",
+      "wheel",
+      "spar-dragstart",
+      "spar-drop",
+    ];
+    for (const kind of counted) {
+      const page = await signIn(port, "ada");
+      assert.ok(page.text.includes("Input none"));
+      // A handler the session doesn't know still counts: the page is the user's own.
+      page.send({ t: "event", h: 999_999, kind });
+      await seen(page);
+      await page.close();
+    }
+    const uncounted = [
+      "scroll",
+      "pointerenter",
+      "pointerleave",
+      "pointermove",
+      "focus",
+      "blur",
+      "keyup",
+      "popstate",
+      "spar-dragenter",
+      "spar-dragleave",
+      "spar-dragend",
+      "clicks",
+      "",
+    ];
+    const page = await signIn(port, "ada");
+    for (const kind of uncounted) {
+      page.send({ t: "event", h: page.handler("Count"), kind });
+    }
+    page.send({ t: "sizes", sizes: [] });
+    page.send({ t: "left", nodes: [] });
+    // A kind that isn't plainly the second field, or is escaped, isn't read as one that counts.
+    page.send('{"t":"event","h":1,"kind":"cl\\u0069ck"}');
+    page.send('{"t":"event","kind":"click","h":1}');
+    page.send('{"kind":"click","t":"event","h":1}');
+    page.send('{"t":"event","h":1,"value":"\\",\\"kind\\":\\"click\\"","kind":"focus"}');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.ok(page.text.includes("Input none"), page.text);
+    // The session handles messages in order, so a later click shows the earlier ones didn't count.
+    page.click("Count");
+    await seen(page);
+    await page.close();
+  });
+
+  test("a desktop app's menu command counts, and its window becoming key doesn't", async () => {
+    const { port } = await startServer();
+    const page = new Client(port, { user: "ada", userAgent: "Mozilla/5.0 AppleWebKit/605.1.15 SparDesktop/1" });
+    await page.desktopHello();
+    await page.hello();
+    await page.shows("Signed in as Ada");
+    page.send({ desktop: { key: true } });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.ok(page.text.includes("Input none"));
+    page.send({ desktop: { command: "no-such-command" } });
+    await seen(page);
+    await page.close();
+  });
+});
+
 describe("signing out", () => {
   test("a session can end all of its user's sessions, and no one else's", async () => {
     const { port } = await startServer();
