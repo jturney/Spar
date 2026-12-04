@@ -63,6 +63,12 @@
             try await run("a-remote-app-signs-in-through-the-browser")
         }
 
+        /// The session's menus are merged with the app's own and handed back to the page to draw,
+        /// and an item of the app's the page asks for runs in the app.
+        @Test func aRemotePagesMenuBarIsTheSessionsMergedWithTheAppsOwn() async throws {
+            try await run("a-remote-pages-menu-bar-is-the-sessions-merged-with-the-apps-own")
+        }
+
         @Test func aRemotePageCantReachTheAppsOwnScheme() async throws {
             try await run("a-remote-page-cant-reach-the-apps-own-scheme")
         }

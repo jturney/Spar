@@ -32,6 +32,9 @@
         case closeWindow(String)
         /// A standard command chosen in a menu bar the page draws, as on Windows.
         case perform(StandardCommand)
+        /// One of the desktop app's own items, chosen in the merged menu bar the page draws, by
+        /// the id the desktop app gave it.
+        case appCommand(String)
         /// The page's session has gone.
         case ended
         /// One of the app's file calls, which the desktop app runs with its own panels.
@@ -93,6 +96,11 @@
                 guard let name = value as? String, let command = StandardCommand(rawValue: name)
                 else { return nil }
                 self = .perform(command)
+            case "appCommand":
+                guard let id = value as? String, id.hasPrefix(MergedMenuBar.idPrefix) else {
+                    return nil
+                }
+                self = .appCommand(id)
             case "desktop":
                 guard let fields = value as? [String: Any], fields.count == 1,
                     let path = fields["signIn"] as? String, RemoteSignInAttempt.isSignInPath(path)
@@ -130,7 +138,8 @@
         /// provider's, gets nothing. `post` is the expression that sends a string to the desktop
         /// app, such as `window.webkit.messageHandlers.sparDesktop.postMessage`.
         package func bridgeScript(
-            platform: String, nativeMenus: Bool, join: RemoteWindowIdentity?, post: String
+            platform: String, nativeMenus: Bool, drawsBar: Bool = false,
+            join: RemoteWindowIdentity?, post: String
         ) -> String {
             let joining =
                 join.flatMap { join in
@@ -143,7 +152,7 @@
                   const post = \(post);
                   const bridge = {
                     version: 1, platform: \(Self.jsonString(platform)), menus: \(nativeMenus),
-                    windows: true, files: true, openURL: true, join: \(joining),
+                    \(drawsBar ? "drawsBar: true, " : "")windows: true, files: true, openURL: true, join: \(joining),
                     post: (message) => post(String(message)),
                     signIn: () => post(JSON.stringify({ desktop: { signIn: location.pathname } })),
                     receive: undefined,
@@ -216,6 +225,8 @@
         private let showMenus: @MainActor (RemoteMenuBar) -> Void
         /// Carries out a standard command a window's page asks for.
         private let perform: @MainActor (StandardCommand, Window) -> Void
+        /// Runs one of the app's own menu items, which the merged bar's drawing page asks for.
+        private let appCommand: @MainActor (String, Window) -> Void
         /// Signs a window in through the system's browser, from the server's sign-in page at the
         /// path its page named.
         private let signIn: @MainActor (String, Window) -> Void
@@ -225,13 +236,15 @@
             makeWindow: @escaping @MainActor (RemoteWindowIdentity, String, String) -> Window?,
             showMenus: @escaping @MainActor (RemoteMenuBar) -> Void,
             perform: @escaping @MainActor (StandardCommand, Window) -> Void,
-            signIn: @escaping @MainActor (String, Window) -> Void = { _, _ in }
+            signIn: @escaping @MainActor (String, Window) -> Void = { _, _ in },
+            appCommand: @escaping @MainActor (String, Window) -> Void = { _, _ in }
         ) {
             self.openURL = openURL
             self.makeWindow = makeWindow
             self.showMenus = showMenus
             self.perform = perform
             self.signIn = signIn
+            self.appCommand = appCommand
         }
 
         /// A window the shell made; the first is the one it starts with.
@@ -304,6 +317,8 @@
                 perform(command, window)
             case .signIn(let path):
                 signIn(path, window)
+            case .appCommand(let id):
+                appCommand(id, window)
             case .files(let call):
                 self.files(for: window).run(call)
             case .openURL(let id, let url):

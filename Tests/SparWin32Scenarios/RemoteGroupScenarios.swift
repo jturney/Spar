@@ -74,6 +74,29 @@
         }
     }
 
+    /// What the app's own menu item reads and does.
+    @MainActor
+    @Observable
+    private final class MenuTools {
+        var runs = 0
+        var label = "Local Tool"
+    }
+
+    /// A remote group with a menu of the app's own.
+    private struct WithCommands: Scene {
+        let server: URL
+        let tools: MenuTools
+
+        var body: some Scene {
+            RemoteWindowGroup(server: server)
+                .commands {
+                    CommandMenu("Tools") {
+                        Button(tools.label) { tools.runs += 1 }
+                    }
+                }
+        }
+    }
+
     private struct Sized: Scene {
         var body: some Scene {
             // Small enough for a CI machine's screen, which Windows shrinks a larger window to.
@@ -104,6 +127,8 @@
                 defaultSizeSizesAndSavesRemoteWindow,
             "a-remote-page-cant-reach-the-apps-own-scheme": remotePageCantReachAppScheme,
             "a-remote-app-signs-in-through-the-browser": remoteAppSignsInThroughTheBrowser,
+            "a-remote-pages-menu-bar-is-the-sessions-merged-with-the-apps-own":
+                remoteMenuBarIsMerged,
         ]
 
         private static func running(
@@ -329,6 +354,118 @@
             app.quitCoordinator.requestQuit()
             await check.waitFor("the quit") { log.quits == 1 }
             check.expect(log.entries == ["page had left"], "the handler saw \(log.entries)")
+            await closeAll(app, check)
+        }
+
+        // MARK: The menu bar
+
+        /// A page that stands in for a session's: the Windows host has no Spar server of its own,
+        /// so it sends the menus a session would, and keeps the bars the app hands back.
+        private static let menusPage = """
+            <!doctype html><html><head><meta charset="utf-8"><title>Menus</title></head>
+            <body><p>Menus test</p><script>
+            window.bars = [];
+            window.sparDesktop.receive = (message) => { if (message.bar) window.bars.push(message.bar); };
+            window.sparDesktop.post(JSON.stringify({ ready: true }));
+            window.sparDesktop.post(JSON.stringify({ menus: { version: 3, menus: [
+              { title: "File", items: [
+                { command: "3.0", title: "Session Item", enabled: true, checked: false },
+                { separator: true },
+                { standard: "quit", title: "Exit" }] },
+              { title: "Help", items: [] }] } }));
+            </script></body></html>
+            """
+
+        /// The window says it draws the bar, and so gets the session's menus' merge with the
+        /// app's own: the session's items keep their ids, the app's are in the `app:` namespace
+        /// and run in the app when the page asks, an id the app never issued runs nothing, and a
+        /// change to what the app's commands read sends the bar again.
+        static func remoteMenuBarIsMerged(_ check: Check) async {
+            guard let python = serverPython else {
+                return check.expect(false, "Python isn't on PATH to serve the page")
+            }
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-remote-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            do {
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true)
+                try Data(menusPage.utf8).write(to: folder.appendingPathComponent("index.html"))
+            } catch {
+                return check.expect(false, "couldn't write the page: \(error)")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let address = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let server = Process()
+            server.executableURL = python
+            server.arguments = [
+                "-m", "http.server", "\(port)", "--bind", "127.0.0.1", "--directory", folder.path,
+            ]
+            do {
+                try server.run()
+            } catch {
+                return check.expect(false, "the page's server didn't start: \(error)")
+            }
+            defer { server.terminate() }
+            await check.waitFor("the page's server") {
+                (try? await URLSession.shared.data(from: address)) != nil
+            }
+            let tools = MenuTools()
+            let app = running(WithCommands(server: address, tools: tools), Log())
+            _ = app.openInitialWindow()
+            guard let remote = app.remote else {
+                return check.expect(false, "the app has no remote group")
+            }
+            let window = remote.firstWindow
+            let last = "window.bars[window.bars.length - 1]"
+            let titles = "window.bars.length ? \(last).menus.map(m => m.title).join(',') : ''"
+            var seen = ""
+            let merged = await check.waitFor("the merged bar", seconds: 90) {
+                seen = await run(titles, in: window) ?? ""
+                return seen == "File,Tools,Help"
+            }
+            guard merged else {
+                print("[scenario] the page's bars have the menus \(seen)")
+                return await closeAll(app, check)
+            }
+            let says = await run("String(window.sparDesktop.drawsBar)", in: window)
+            check.expect(says == "true", "the bridge's drawsBar is \(String(describing: says))")
+            let version = await run("String(\(last).version)", in: window)
+            check.expect(
+                version == "3", "the bar has the session's version, \(String(describing: version))")
+            let commands =
+                await run(
+                    "\(last).menus.flatMap(m => m.items).filter(i => i.command).map(i => i.command).join(',')",
+                    in: window) ?? ""
+            let ids = commands.split(separator: ",").map(String.init)
+            check.expect(
+                ids.count == 2 && ids[0] == "3.0" && ids[1].hasPrefix("app:"),
+                "the commands are \(commands)")
+            guard ids.count == 2 else { return await closeAll(app, check) }
+
+            // The app's item runs here, once; nothing else the page names does.
+            let ask = { (id: String) async in
+                _ = await run(
+                    "window.sparDesktop.post(JSON.stringify({ appCommand: '\(id)' })); 'ok'",
+                    in: window)
+            }
+            await ask(ids[1])
+            await check.waitFor("the app's command to run") { tools.runs == 1 }
+            await ask("app:9.9")
+            await ask(ids[0])
+            await idle(1)
+            check.expect(tools.runs == 1, "the app's command ran \(tools.runs) times")
+
+            // What the app's commands read changed: the bar is sent again, as the session's.
+            tools.label = "Renamed Tool"
+            await check.waitFor("the renamed command's bar", seconds: 30) {
+                await run("String(JSON.stringify(\(last)).includes('Renamed Tool'))", in: window)
+                    == "true"
+            }
+            let after = await run("String(\(last).version)", in: window)
+            check.expect(after == "3", "the renamed bar has version \(String(describing: after))")
             await closeAll(app, check)
         }
 

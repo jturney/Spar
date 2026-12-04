@@ -86,6 +86,8 @@
             var made: [FakeWindow] = []
             var drawn: [RemoteMenuBar] = []
             var performed: [StandardCommand] = []
+            /// The app's own items the pages asked for, with the window.
+            var appCommands: [(id: String, window: FakeWindow)] = []
             /// The sign-ins the pages asked for: the path, and the window.
             var signIns: [(path: String, window: FakeWindow)] = []
             var windows: RemoteWindows<FakeWindow>!
@@ -109,6 +111,9 @@
                     perform: { [unowned self] command, _ in performed.append(command) },
                     signIn: { [unowned self] path, window in
                         signIns.append((path, window))
+                    },
+                    appCommand: { [unowned self] id, window in
+                        appCommands.append((id, window))
                     })
                 windows.add(first)
             }
@@ -120,6 +125,20 @@
                 try message(#"{"desktop":{"signIn":"/sign-in"}}"#), from: shell.first)
             #expect(shell.signIns.map(\.path) == ["/sign-in"])
             #expect(shell.signIns.first?.window === shell.first)
+        }
+
+        @Test func anAppItemChosenInThePagesBarReachesTheShellWithItsWindow() throws {
+            let shell = Shell()
+            shell.windows.received(try message(#"{"appCommand":"app:2.5"}"#), from: shell.first)
+            #expect(shell.appCommands.map(\.id) == ["app:2.5"])
+            #expect(shell.appCommands.first?.window === shell.first)
+            // Only the app's own ids are its to run: the session's are the session's.
+            for json in [
+                #"{"appCommand":"3.1"}"#, #"{"appCommand":5}"#,
+                #"{"appCommand":"app:1","ready":true}"#,
+            ] {
+                #expect(RemoteBridgeMessage(json: json) == nil, "\(json)")
+            }
         }
 
         private func message(_ json: String) throws -> RemoteBridgeMessage {
@@ -369,6 +388,13 @@
             // The desktop app opens and saves the app's files with its own panels.
             #expect(script.contains("files: true"))
             #expect(script.contains("openURL: true"))
+            // Only a Windows desktop app says it draws the bar in the page.
+            #expect(!script.contains("drawsBar"))
+            let drawing = policy.bridgeScript(
+                platform: "windows", nativeMenus: false, drawsBar: true, join: nil,
+                post: "window.chrome.webview.postMessage")
+            #expect(drawing.contains("menus: false,"))
+            #expect(drawing.contains("drawsBar: true, windows: true"))
             #expect(policy.isServerPage(URL(string: "https://stations.example/a")))
             #expect(!policy.isServerPage(URL(string: "https://login.example/")))
             #expect(!policy.isServerPage(URL(string: "http://stations.example/")))

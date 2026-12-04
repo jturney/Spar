@@ -611,7 +611,7 @@ struct LibraryApp: App {
 - The app quits when its last window closes, counting its own windows and the server's together, and never the settings window.
 - On macOS, Linux and Windows, `RemoteApp.run` is this: an app whose only scene is a `RemoteWindowGroup`.
   On Windows, an app with a `RemoteWindowGroup` runs once per user session, holding the single-instance mutex, and the remote windows keep their WebView2 profile in a folder of their own, apart from the app's own windows'.
-- On Windows, the remote windows show the session's own menu bar, drawn in each window's page, without the app's own commands and Settings item: the merged bar of macOS and Linux isn't there yet.
+- On Windows, the remote windows show the session's menus merged with the app's own commands and Settings item, as on macOS and Linux, drawn in each window's page.
   The app's Settings opens from the can't-start page's button and from the app's own views.
 
 ### The desktop secret
@@ -674,6 +674,7 @@ The session then behaves as the desktop hosts do:
 - **The menu bar is the desktop app's own.** On macOS and Linux, the session builds the menu bar from the app's commands with the platform's conventions, under the same Observation tracking as a native host, and sends it whenever what it shows changes; the desktop app draws it natively and sends back the command the user chooses.
   The page draws no menu bar, so the menu's key equivalents reach the commands.
   On Windows, each window's page draws the bar with Windows' conventions, as the Windows host does, and asks the desktop app to carry out its standard commands, such as Cut or Exit.
+  A Windows desktop app that says `drawsBar` in its hello gets the menus too, merges them with its own commands and hands the bar back for the pages to draw (`docs/desktop.md`, "Menus"); one that doesn't gets the session's own bar.
 - **Menus follow the frontmost window.** The desktop app tells the session which window is key, and the commands' `@FocusedValue`s read that window's values.
 - **`openWindow` opens a window**, of the group the id or value names, whose page joins the session; a value whose window is open brings that window to the front.
   The windows share the session's models, as a desktop app's windows do, and `dismissWindow` closes the window it's called in.

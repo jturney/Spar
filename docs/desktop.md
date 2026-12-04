@@ -82,7 +82,7 @@ struct ViewerApp: App {
   The remote windows share that profile, so their sign-in cookies and the desktop cookie stay shared, and share none of the app's own.
 - The last-window rule counts the app's own windows and the remote ones together, and never the settings window: closing the last remote window with only Settings open quits the app, and a `MenuBarExtra` in the menu bar keeps it running, as without remote windows.
 - macOS, Linux and Windows show it.
-  On Windows the remote windows' menu bar is the session's own, drawn in each window's page as `RemoteApp` always drew it, without the app's commands or Settings item: the server's page draws it, and the merged bar of macOS and Linux is not there yet.
+  On Windows the remote windows' menu bar is the session's menus merged with the app's own, as on macOS and Linux, and still drawn by the server's page in each window (see "Menus").
   An app's Settings is reachable on Windows from the can't-start page's button, from its own windows' bar and from a view's `openSettings`.
   The browser, WebAssembly and a server's sessions ignore it, so an app whose only scene is a `RemoteWindowGroup` reports in the browser that it has no `WindowGroup` to show.
 
@@ -237,7 +237,7 @@ The standard menus are always there: the app menu (About, Hide, Hide Others, Sho
 The Edit commands work in text fields, and the Swift binding follows each one.
 A `Settings` scene adds its own item to these (see "Settings"): after About in the app menu on macOS, and above Quit or Exit in File on Linux and Windows.
 
-In an app with a `RemoteWindowGroup` (see "Remote windows beside local ones"), the bar follows the kind of window that is key, on macOS and Linux; on Windows each remote window's page draws the session's own bar, without the app's commands.
+In an app with a `RemoteWindowGroup` (see "Remote windows beside local ones"), the bar follows the kind of window that is key, on macOS and Linux; on Windows each remote window's page draws the merged bar, as below.
 While one of the app's own windows is key, settings included, it's the app's own bar.
 While a remote window is key, it's the session's menus, converted once to the same layout the app's own bar is rendered from, with the app's commands spliced in:
 
@@ -247,6 +247,16 @@ While a remote window is key, it's the session's menus, converted once to the sa
 
 The app's other command groups (`.newItem`, `.saveItem`, `.help`, and anything `before` or `replacing`) stay in its own windows' bar, since the session's menus have their own commands in those places.
 A command's `@FocusedValue` is `nil` while a remote window is key: remote windows publish no focused values to this process.
+
+On Windows the merge is the same, `MenuLayout.merge` with Windows' conventions, but the bar stays in the page, as every Windows window's bar does, so it follows dark mode.
+The desktop app's pages say `drawsBar: true` in the bridge, so the session sends them its menus as it does a native bar, and `Win32RemoteGroup` merges each with the app's commands (`MergedMenuBar`) under Observation tracking, and hands every remote window's page the result, which the page passes to its session as `{"desktop":{"bar":…}}`.
+The session draws that bar in every window of the session (`SessionDrawnMenuBar`), and until the first arrives, its own, so a slow or older desktop app still has a bar.
+The session's items keep their ids and run in the session; the app's items have ids `app:<generation>.<index>`, and choosing one, or pressing its shortcut, sends `{"desktop":{"appCommand":"app:…"}}` back, which the page passes to the app, which runs it; an id from neither of the last two bars is reported and ignored.
+Standard commands go back through `perform`, as before.
+A bar merged from menus older than the session's latest is dropped, and the app sends a newer one.
+When an app item has the shortcut of one of the session's items, the session's wins: the app's item stays without its keys, and the session reports it once.
+Every change to the session's menus costs a round trip through the app before the bar updates.
+The app's commands read no focused values in a remote window, as on the other platforms.
 
 ### Menus in the browser
 

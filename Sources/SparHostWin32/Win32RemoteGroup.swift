@@ -18,8 +18,9 @@
     /// app, `window.sparDesktop`, through which the session asks for more windows, each of which
     /// joins the session. Each window's page draws the menu bar, as the Windows host does, and
     /// asks the app to carry out its standard commands, such as Cut or Exit; the app tells the
-    /// session which window is active. The page's bar has the session's commands only, not the
-    /// app's own.
+    /// session which window is active. The page's bar is the session's menus merged with the
+    /// app's own, as macOS and Linux show, which the app merges and hands back to every page
+    /// (``MergedMenuBar``) and runs the app's items of when the page asks.
     ///
     /// The server's address is fixed, or comes from a closure, while the first window shows a
     /// starting page (``RemoteLaunch``). The app's quit tells every page it's leaving before its
@@ -56,6 +57,8 @@
         package let userData: URL
         private let quitCoordinator: QuitCoordinator
         private let hasSettings: Bool
+        /// The session's menus merged with the app's own, for every page to draw.
+        private let mergedBar: MergedMenuBar
 
         /// The window the group starts with.
         package var firstWindow: Win32RemoteWindow { windows.windows[0] }
@@ -81,6 +84,13 @@
             launch = RemoteLaunch(scene.remoteServer, allowedOrigins: scene.remoteAllowedNavigation)
             // The windows' callbacks reach the group through a box, set once it exists.
             let owner = Win32RemoteOwner()
+            var openSettings: (@MainActor () -> Void)?
+            if hasSettings {
+                openSettings = { [weak application] in application?.openSettings() }
+            }
+            mergedBar = MergedMenuBar(
+                commandSources: application.scenes.commandSources, keyWindow: KeyWindowValues(),
+                openSettings: openSettings, send: { bar in owner.group?.sendBar(bar) })
             let browser = application.openURL
             signIn = RemoteSignIn(appName: name) {
                 try LoopbackSignInSession { url in await browser.open(url, allowsFiles: false) }
@@ -94,15 +104,17 @@
                     window.show()
                     return window
                 },
-                // The server's page draws the menu bar, and asks the app to carry out its
-                // standard commands, such as Cut or Exit.
-                showMenus: { _ in },
+                // The server's page draws the menu bar, which has the session's menus merged
+                // with the app's own, and asks the app to carry out its standard commands, such
+                // as Cut or Exit, and its own items.
+                showMenus: { bar in owner.group?.mergedBar.update(session: bar) },
                 perform: { command, window in owner.group?.perform(command, in: window) },
                 // It shows a page, so it waits for the handler of the message that asked: WebView2
                 // can drop a navigation begun inside one.
                 signIn: { path, window in
                     Task { @MainActor in owner.group?.beginSignIn(path: path, in: window) }
-                })
+                },
+                appCommand: { id, _ in owner.group?.perform(appCommand: id) })
             owner.group = self
             launch.restart = { owner.group?.restart() }
             launch.beginSignIn = { owner.group?.signInAgain() }
@@ -265,6 +277,28 @@
             case .hide, .hideOthers, .showAll, .minimize, .zoom, .bringAllToFront:
                 // macOS's alone; Windows' layout has none of them.
                 break
+            }
+        }
+
+        // MARK: The menu bar
+
+        /// Hands every remote window's page the merged menu bar to draw, which passes it to its
+        /// session.
+        fileprivate func sendBar(_ bar: RemoteMenuBar) {
+            guard let data = try? JSONEncoder().encode(bar),
+                let object = try? JSONSerialization.jsonObject(with: data)
+            else { return }
+            for window in windows.windows {
+                window.deliver(["bar": object])
+            }
+        }
+
+        /// Runs one of the app's own items, which a page's drawn bar asks for by the id the
+        /// merged bar gave it; an id that isn't in the last two bars is reported and ignored.
+        fileprivate func perform(appCommand id: String) {
+            if !mergedBar.perform(id) {
+                StandardError.write(
+                    "[Spar] warning: ignoring a menu command that isn't in the menu bar: \(id)\n")
             }
         }
 
@@ -464,7 +498,7 @@
                 return
             }
             let bridge = policy.bridgeScript(
-                platform: "windows", nativeMenus: false,
+                platform: "windows", nativeMenus: false, drawsBar: true,
                 join: identity == .first ? nil : identity,
                 post: "(message) => window.chrome.webview.postMessage(message)")
             withCStrings([bridge, Self.shellLinksScript]) { pointers in
