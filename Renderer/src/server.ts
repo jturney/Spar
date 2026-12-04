@@ -38,6 +38,12 @@ export interface DesktopBridge {
   readonly files?: boolean;
   /** Whether it opens the URLs the session asks for, and answers each; an older app doesn't, so the page opens them itself. */
   readonly openURL?: boolean;
+  /**
+   * Signs the user in through the system's authentication session or browser, for the sign-in
+   * page the server names; the app's own sign-in page calls it, not this renderer
+   * (`docs/server.md`, "Signing in"). An older desktop app doesn't have it.
+   */
+  readonly signIn?: () => void;
   /** For a window the session opened, the session and window the page joins. */
   readonly join?: { readonly session: string; readonly window: string };
   /** Sends the desktop app a message, as JSON text. */
@@ -66,6 +72,8 @@ export interface ServerOptions {
   status?: HTMLElement;
   /** The desktop app the page is in, if it's in one. Defaults to `window.sparDesktop`. */
   desktop?: DesktopBridge;
+  /** Goes to a same-origin address, as the page does when the server names its sign-in page. Defaults to `location.assign`. */
+  navigate?: (url: string) => void;
 }
 
 /** How many sent messages the page keeps for the server to ask for again after a reconnect. */
@@ -76,7 +84,7 @@ type Control =
   | { session: string }
   | { resume: { received: number } }
   | { expired: true }
-  | { refused: string };
+  | { refused: string; signIn?: string };
 
 /** A text message from the page's session: counted, as its frames are. */
 type SessionText =
@@ -386,7 +394,7 @@ export class ServerConnection {
     } else if ("expired" in message) {
       this.restart();
     } else if ("refused" in message) {
-      this.refuse(message.refused);
+      this.refuse(message.refused, message.signIn);
     }
   }
 
@@ -443,13 +451,23 @@ export class ServerConnection {
     }, delay);
   }
 
-  /** The server turned the page away: it stops, and says why until the person reloads it. */
-  private refuse(reason: string): void {
+  /**
+   * The server turned the page away: it stops, and says why until the person reloads it. When the
+   * server names its sign-in page, as it does for a client that isn't signed in, the page goes
+   * there, with the page it was on as `return`; a path that isn't on the server's own origin is
+   * ignored.
+   */
+  private refuse(reason: string, signIn?: string): void {
     this.isClosed = true;
     this.isLive = false;
     clearTimeout(this.statusTimer);
     this.status.textContent = reason;
     this.status.hidden = false;
+    if (signIn !== undefined && isSameOriginPath(signIn)) {
+      const here = globalThis.location as Location | undefined;
+      const back = encodeURIComponent(here === undefined ? "/" : `${here.pathname}${here.search}`);
+      (this.options.navigate ?? ((url) => globalThis.location.assign(url)))(`${signIn}?return=${back}`);
+    }
   }
 
   private restart(): void {
@@ -483,6 +501,11 @@ function statusElement(document: Document): HTMLElement {
   status.textContent = "Reconnecting…";
   document.body.append(status);
   return status;
+}
+
+/** Whether `path` stays on the page's own origin: it begins with a single `/`, with no backslash or control character. */
+export function isSameOriginPath(path: string): boolean {
+  return /^\/(?![/\\])[^\\\u0000- \u007f]*$/.test(path);
 }
 
 /** The session endpoint on the server that served the page, over TLS when the page was. */

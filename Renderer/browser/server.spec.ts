@@ -116,3 +116,52 @@ test("Workspace on a server: a page that comes back after its session ended star
   await expect(reconnecting(page)).toBeHidden();
   expect(problems).toEqual([]);
 });
+
+/** The fixture server with a sign-in (`--sign-in`), where the cookie `fixture-user` admits a client. */
+const signInServer = process.env["SPAR_SIGNIN_SERVER"] ?? "http://127.0.0.1:8771";
+
+test("a tab that isn't signed in is sent to the sign-in page, signs in there, and comes back to the page it asked for", async ({
+  page,
+}) => {
+  await page.goto(`${signInServer}/?from=tab`);
+  // The page's own request was refused: the sign-in page, told where the tab was going.
+  await expect(page.getByRole("heading", { name: "Sign in to the fixture" })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/sign-in");
+  expect(new URL(page.url()).searchParams.get("return")).toBe("/?from=tab");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("Signed in as Ada")).toBeVisible();
+  expect(new URL(page.url()).search).toBe("?from=tab");
+});
+
+/** Answers the page's session with a refusal, as a server does for a session it no longer admits. */
+async function refuseSession(page: Page, signIn: string): Promise<void> {
+  await page.routeWebSocket(/\/session/, (route) => {
+    route.onMessage(() => {});
+    route.send(JSON.stringify({ refused: "You're not signed in.", signIn }));
+  });
+}
+
+test("a session refused as not signed in sends the tab to the sign-in page, with where it was as a same-origin return", async ({
+  page,
+  context,
+}) => {
+  await context.addCookies([{ name: "fixture-user", value: "ada", url: signInServer }]);
+  await refuseSession(page, "/sign-in");
+  await page.goto(`${signInServer}/?room=7`);
+  await expect(page.getByRole("heading", { name: "Sign in to the fixture" })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/sign-in");
+  expect(new URL(page.url()).searchParams.get("return")).toBe("/?room=7");
+});
+
+for (const offOrigin of ["https://evil.example/sign-in", "//evil.example/sign-in", "/\\evil.example/sign-in"]) {
+  test(`a refusal naming ${offOrigin} doesn't take the tab there`, async ({ page, context }) => {
+    await context.addCookies([{ name: "fixture-user", value: "ada", url: signInServer }]);
+    await context.route("https://evil.example/**", (route) => route.fulfill({ body: "evil" }));
+    await refuseSession(page, offOrigin);
+    await page.goto(`${signInServer}/`);
+    await expect(page.getByRole("status").filter({ hasText: "You're not signed in." })).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(new URL(page.url()).origin).toBe(signInServer);
+    expect(new URL(page.url()).pathname).toBe("/");
+  });
+}

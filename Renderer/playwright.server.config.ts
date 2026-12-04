@@ -13,9 +13,11 @@ import { defineConfig, devices } from "@playwright/test";
 const port = 8765;
 const atlasPort = 8768;
 const fixturePort = 8770;
+const signInPort = 8771;
 const bin = process.env["SPAR_SERVER_BIN"] ?? "../.build/debug";
 const extensions = process.env["SPAR_SERVER_EXTENSIONS"] ?? "../.build/server-extensions";
 process.env["SPAR_FIXTURE_SERVER"] = `http://127.0.0.1:${fixturePort}`;
+process.env["SPAR_SIGNIN_SERVER"] = `http://127.0.0.1:${signInPort}`;
 process.env["SPAR_EXAMPLE_SERVERS"] = JSON.stringify({
   Workspace: `http://127.0.0.1:${port}`,
   Atlas: `http://127.0.0.1:${atlasPort}`,
@@ -63,6 +65,14 @@ export default defineConfig({
     {
       command: `${bin}/AtlasServer --port ${atlasPort} --extensions ${extensions}`,
       url: `http://127.0.0.1:${atlasPort}/`,
+      reuseExistingServer: !process.env["CI"],
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      // A server with a sign-in (browser/server.spec.ts): its pages are for signed-in clients.
+      command: `${bin}/ServerFixture --port ${signInPort} --sign-in`,
+      url: `http://127.0.0.1:${signInPort}/sign-in`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",
       stderr: "pipe",

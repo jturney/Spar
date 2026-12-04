@@ -194,6 +194,54 @@ describe("server transport", () => {
     assert.equal(status.textContent, "You've been signed out.");
   });
 
+  describe("a refusal that names the sign-in page", () => {
+    /** Runs `body` with a page location, as a browser's `location` is. */
+    async function onPage(body: () => Promise<void>): Promise<void> {
+      Object.defineProperty(globalThis, "location", {
+        value: { pathname: "/a b", search: "?x=1&y=2" },
+        configurable: true,
+      });
+      try {
+        await body();
+      } finally {
+        Reflect.deleteProperty(globalThis, "location");
+      }
+    }
+
+    test("the page goes there, with where it was as the return", async () => {
+      await onPage(async () => {
+        const navigate = mock.fn();
+        const { status, latest } = await start({ navigate });
+        latest().open();
+        latest().control({ refused: "You're not signed in.", signIn: "/sign-in" });
+        assert.equal(status.textContent, "You're not signed in.");
+        assert.deepEqual(navigate.mock.calls.map((call) => call.arguments), [["/sign-in?return=%2Fa%20b%3Fx%3D1%26y%3D2"]]);
+      });
+    });
+
+    test("a refusal without one stays put, and so does one that isn't a path on the server's own origin", async () => {
+      await onPage(async () => {
+        const navigate = mock.fn();
+        for (const signIn of [
+          undefined,
+          "https://evil.example/sign-in",
+          "//evil.example/sign-in",
+          "/\\evil.example",
+          "sign-in",
+          "/sign in",
+          "javascript:alert(1)",
+          "",
+        ]) {
+          const { status, latest } = await start({ navigate });
+          latest().open();
+          latest().control(signIn === undefined ? { refused: "No." } : { refused: "No.", signIn });
+          assert.equal(status.textContent, "No.", String(signIn));
+        }
+        assert.equal(navigate.mock.callCount(), 0);
+      });
+    });
+  });
+
   test("closing the connection ends it for good", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const { sockets, connection, latest } = await start();

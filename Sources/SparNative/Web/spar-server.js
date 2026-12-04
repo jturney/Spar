@@ -6382,7 +6382,7 @@ var ServerConnection = class {
     } else if ("expired" in message) {
       this.restart();
     } else if ("refused" in message) {
-      this.refuse(message.refused);
+      this.refuse(message.refused, message.signIn);
     }
   }
   /** The server has the first `received` messages: the page sends the rest, and goes live. */
@@ -6433,13 +6433,23 @@ var ServerConnection = class {
       }
     }, delay);
   }
-  /** The server turned the page away: it stops, and says why until the person reloads it. */
-  refuse(reason) {
+  /**
+   * The server turned the page away: it stops, and says why until the person reloads it. When the
+   * server names its sign-in page, as it does for a client that isn't signed in, the page goes
+   * there, with the page it was on as `return`; a path that isn't on the server's own origin is
+   * ignored.
+   */
+  refuse(reason, signIn) {
     this.isClosed = true;
     this.isLive = false;
     clearTimeout(this.statusTimer);
     this.status.textContent = reason;
     this.status.hidden = false;
+    if (signIn !== void 0 && isSameOriginPath(signIn)) {
+      const here = globalThis.location;
+      const back = encodeURIComponent(here === void 0 ? "/" : `${here.pathname}${here.search}`);
+      (this.options.navigate ?? ((url) => globalThis.location.assign(url)))(`${signIn}?return=${back}`);
+    }
   }
   restart() {
     this.close();
@@ -6463,6 +6473,9 @@ function statusElement(document2) {
   status2.textContent = "Reconnecting\u2026";
   document2.body.append(status2);
   return status2;
+}
+function isSameOriginPath(path) {
+  return /^\/(?![/\\])[^\\\u0000- \u007f]*$/.test(path);
 }
 function sessionURL() {
   const location = globalThis.location;
