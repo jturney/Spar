@@ -497,6 +497,9 @@ typedef struct Page {
     WCHAR **script_ids;
     int script_id_count;
     unsigned generation;
+    // The id of the newest navigation WebView2 let start, so a completion of an older one, which
+    // WebView2 reports as aborted when a newer one replaces it, isn't taken for a failure.
+    UINT64 latest_navigation;
     struct Page *next_waiting;
 } Page;
 
@@ -632,6 +635,11 @@ static HRESULT navigation_starting(void *data, void *sender, void *raw) {
     CoTaskMemFree(uri);
     if (!page->callbacks.allows || !page->callbacks.allows(page->callbacks.context, text)) {
         args->lpVtbl->put_Cancel(args, TRUE);
+    } else {
+        UINT64 id = 0;
+        if (SUCCEEDED(args->lpVtbl->get_NavigationId(args, &id))) {
+            page->latest_navigation = id;
+        }
     }
     free(text);
     return S_OK;
@@ -678,6 +686,13 @@ static HRESULT navigation_completed(void *data, void *sender, void *raw) {
             page->callbacks.context, succeeded ? 1 : 0, succeeded ? 0 : (int32_t)status);
     }
     if (!page->callbacks.navigation_failed || succeeded) {
+        return S_OK;
+    }
+    // A navigation a newer one replaced ends as aborted, not canceled. Taking that for a failure
+    // showed the unreachable page, which replaced the newer navigation in turn, and so on for
+    // good.
+    UINT64 id = 0;
+    if (SUCCEEDED(args->lpVtbl->get_NavigationId(args, &id)) && id != page->latest_navigation) {
         return S_OK;
     }
     // A refused navigation, or one a newer load replaced, isn't a failure.

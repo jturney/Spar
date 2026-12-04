@@ -808,7 +808,11 @@
             @convention(c) (UnsafeMutableRawPointer?, Int32) -> Void = { context, status in
                 let number = Int(bitPattern: context)
                 MainActor.assumeIsolated {
-                    guard let window = windows[number], let policy = window.remote.policy else {
+                    // A page of the app's own that fails to load isn't the server's being
+                    // unreachable, and showing another such page would only fail the same way.
+                    guard let window = windows[number], let policy = window.remote.policy,
+                        !window.showsShellPage
+                    else {
                         return
                     }
                     let retriesClosure =

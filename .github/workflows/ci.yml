@@ -294,7 +294,7 @@ jobs:
       - name: "WebView2: a desktop app whose server comes from a closure"
         if: ${{ !cancelled() }}
         timeout-minutes: 4
-        run: swift test --skip-build --filter aClosureAppStartsFailsTriesAgainAndRestarts
+        run: swift test --skip-build --filter "aClosureAppStartsFailsTriesAgainAndRestarts|aPageANewerLoadReplacesIsNotAFailure"
 
       - name: "WebView2: a remote window group beside local windows and settings"
         if: ${{ !cancelled() }}

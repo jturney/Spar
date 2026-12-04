@@ -632,6 +632,7 @@
             "a-remote-app-opens-the-windows-its-page-asks-for": remoteAppOpensWindows,
             "the-desktop-cookie-goes-with-the-page-and-its-websocket": desktopCookieGoesWithThePage,
             "a-closure-app-starts-fails-tries-again-and-restarts": closureAppStartsAndRestarts,
+            "a-page-a-newer-load-replaces-is-not-a-failure": aReplacedPageIsNotAFailure,
             "closing-the-last-window-runs-the-quit-handler": lastWindowRunsTheQuitHandler,
             "the-session-ending-runs-the-quit-handler-within-the-cap": sessionEndRunsTheQuitHandler,
             "a-second-launch-starts-no-second-server": secondLaunchStartsNoSecondServer,
@@ -1529,6 +1530,80 @@
             if !loadedAgain {
                 let address = await run("location.href") ?? "nothing"
                 print("[scenario] the window shows \(address): \(await text())")
+            }
+            remote.close()
+        }
+
+        /// A page of the app's own replaced by the server's before it has finished, as when a
+        /// closure's server answers just after the starting page began. WebView2 ends the
+        /// replaced navigation as aborted, which must not show the unreachable page over the
+        /// server's.
+        static func aReplacedPageIsNotAFailure(_ check: Check) async {
+            guard let python else {
+                return check.expect(false, "Python isn't on PATH to serve the page")
+            }
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-remote-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            do {
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true)
+                try Data(
+                    """
+                    <!doctype html><html><head><meta charset="utf-8"><title>Remote test</title></head>
+                    <body><p>Hello from the server</p></body></html>
+                    """.utf8
+                ).write(to: folder.appendingPathComponent("index.html"))
+            } catch {
+                return check.expect(false, "couldn't write the page: \(error)")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let address = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let server = Process()
+            server.executableURL = python
+            server.arguments = [
+                "-m", "http.server", "\(port)", "--bind", "127.0.0.1", "--directory", folder.path,
+            ]
+            do {
+                try server.run()
+            } catch {
+                return check.expect(false, "the page's server didn't start: \(error)")
+            }
+            defer { server.terminate() }
+            let app = remoteApp(FixedRemote(server: address))
+            guard let remote = app.remote else {
+                return check.expect(false, "the app has no remote group")
+            }
+            let text = { () async -> String in
+                await withCheckedContinuation { done in
+                    remote.evaluate("document.body ? document.body.innerText : ''") {
+                        done.resume(returning: $0 ?? "")
+                    }
+                }
+            }
+            await check.waitFor("the page's server") {
+                (try? await URLSession.shared.data(from: address)) != nil
+            }
+            _ = app.openInitialWindow()
+            await check.waitFor("the server's page") {
+                await text().contains("Hello from the server")
+            }
+            // Several times over, each replacing the app's page in the turn that shows it.
+            for attempt in 1...5 {
+                let window = remote.firstWindow
+                window.showShellPage(RemotePolicy.startingPage(app: "Fixture"))
+                window.load()
+                let loaded = await check.waitFor(
+                    "the server's page after replacement \(attempt)", seconds: 20
+                ) {
+                    await text().contains("Hello from the server")
+                }
+                if !loaded {
+                    print("[scenario] the window shows: \(await text())")
+                    break
+                }
             }
             remote.close()
         }

@@ -134,6 +134,10 @@
             try await run("a-closure-app-starts-fails-tries-again-and-restarts")
         }
 
+        @Test func aPageANewerLoadReplacesIsNotAFailure() async throws {
+            try await run("a-page-a-newer-load-replaces-is-not-a-failure")
+        }
+
         @Test func aSecondLaunchStartsNoSecondServer() async throws {
             try await run("a-second-launch-starts-no-second-server")
         }
