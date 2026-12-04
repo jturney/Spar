@@ -26,18 +26,29 @@ package enum UserInput {
     /// renderer writes an event as `{"t":"event","h":<handler>,"kind":"<kind>",…}`, so the kind
     /// is within the message's first bytes, and a message not written that way doesn't count.
     package static func counts(message text: String) -> Bool {
-        let head = String(decoding: text.utf8.prefix(limit), as: UTF8.self)
-        if head.hasPrefix(eventPrefix) {
-            guard let marker = head.range(of: #","kind":""#) else { return false }
-            let rest = head[marker.upperBound...]
-            guard let end = rest.firstIndex(of: "\"") else { return false }
-            return counts(kind: String(rest[..<end]))
+        let head = Array(text.utf8.prefix(limit))
+        if head.starts(with: eventPrefix) {
+            guard let start = Self.end(of: kindMarker, in: head),
+                let end = head[start...].firstIndex(of: UInt8(ascii: "\""))
+            else { return false }
+            return counts(kind: String(decoding: head[start..<end], as: UTF8.self))
         }
-        return head.hasPrefix(commandPrefix)
+        return head.starts(with: commandPrefix)
     }
 
-    private static let eventPrefix = #"{"t":"event","h":"#
-    private static let commandPrefix = #"{"desktop":{"command":""#
+    /// Where the first occurrence of `marker` in `bytes` ends.
+    private static func end(of marker: [UInt8], in bytes: [UInt8]) -> Int? {
+        guard bytes.count >= marker.count else { return nil }
+        for start in 0...(bytes.count - marker.count)
+        where bytes[start..<(start + marker.count)].elementsEqual(marker) {
+            return start + marker.count
+        }
+        return nil
+    }
+
+    private static let eventPrefix = Array(#"{"t":"event","h":"#.utf8)
+    private static let kindMarker = Array(#","kind":""#.utf8)
+    private static let commandPrefix = Array(#"{"desktop":{"command":""#.utf8)
     /// How much of a message is read: the handler's number and the kind's name fit in it.
     private static let limit = 96
 }
