@@ -29,6 +29,13 @@ public struct PatchBatchBuilder: Sendable {
     /// Creates a builder for a new session.
     public init() {}
 
+    /// Forgets the ops not yet taken and every string defined, as for a renderer that starts again
+    /// with an empty string table: the next ops define the strings they need from the first id.
+    package mutating func restart() {
+        ops = []
+        strings = StringTable()
+    }
+
     /// Returns the ops appended so far as a frame and starts the next one.
     ///
     /// An `animate` that changes nothing before the next one or the frame's end is left out,

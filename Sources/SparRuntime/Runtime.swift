@@ -165,7 +165,7 @@ public final class Runtime {
 
     /// Sets a property of a tool's element.
     package func setToolProperty(_ host: NodeID, key: String, value: PatchBatchBuilder.Value) {
-        graph.builder.setProp(host, key: key, value: value)
+        graph.setOwnedProperty(host, key: key, value: value)
     }
 
     /// Forwards an event on a tool's element.
@@ -314,6 +314,25 @@ public final class Runtime {
     /// Frees the elements the page reports have finished their exit transitions.
     package func finishLeaving(_ elements: [NodeID]) {
         graph.finishLeaving(elements)
+        flush()
+    }
+
+    /// Writes the whole tree again in one frame, for a page that has forgotten it, as a first mount
+    /// into an empty root would, with the same ids and the text inputs hold. The string table
+    /// starts again, and the frames after it carry on from this one. `@State` is unchanged, and
+    /// what the user typed, which the page was never sent back, is in the frame.
+    ///
+    /// The page's own state that isn't in the tree is lost: focus, scroll positions, text typed
+    /// into a secure field, and what an extension instance shows.
+    package func remount() {
+        if graph.hasPendingUpdates {
+            passCount += 1
+            graph.runPass()
+        }
+        // The root's title and overlay are written again.
+        publishedTitle = nil
+        publishedOverlay = false
+        graph.remount()
         flush()
     }
 

@@ -267,6 +267,13 @@ final class ViewGraph: DependencyReader {
     private var rootKeyHandler: HandlerID?
     /// The handlers of each runtime-owned element's listeners.
     private var ownedHandlers: [NodeID: [HandlerID]] = [:]
+    /// The runtime-owned elements, in the order they were made, with their properties and the
+    /// events they listen for, so a page given the tree again gets them back.
+    private var ownedElements: [(host: NodeID, kind: String)] = []
+    private var ownedProperties: [NodeID: [String: PatchBatchBuilder.Value]] = [:]
+    private var ownedListens: [NodeID: [(event: String, handler: HandlerID)]] = [:]
+    /// The events the root listens for besides keys, such as `popstate`.
+    private var rootListens: [(event: String, handler: HandlerID)] = []
     /// Other listeners on the root, such as `popstate`, by handler.
     private var rootHandlers: [HandlerID: @MainActor (EventPayload) -> Void] = [:]
     /// `focus` and `blur` calls, sent at the end of the frame, once every element they name is
@@ -1045,6 +1052,98 @@ final class ViewGraph: DependencyReader {
         }
     }
 
+    /// Writes the whole tree again, for a page that has forgotten it: the frame a first mount into
+    /// an empty root would send, from what the graph holds now, with the elements' ids, their
+    /// handler ids and the text inputs hold. The string table starts again, so the frame defines
+    /// every string it uses, and the frames after it carry on from it.
+    ///
+    /// What lasts in the page is written: the elements and their text, properties, styles,
+    /// classes, listeners and text values, the root's listeners, shortcuts and runtime-owned
+    /// elements, and the dialogs and popovers that are open. What acts once is not: focus, scrolls
+    /// and animations, and elements still playing an exit are let go.
+    func remount() {
+        // A page that has forgotten them can't report them left.
+        finishLeaving(Array(leaving.keys))
+        builder.restart()
+        openingDialogs = []
+        openingPopovers = []
+        focusCalls = []
+        for entry in rootListens {
+            builder.listen(.root, event: entry.event, handler: entry.handler)
+        }
+        if !publishedShortcuts.isEmpty {
+            builder.setProp(.root, key: "data-spar-shortcuts", value: .string(publishedShortcuts))
+        }
+        if let handler = rootKeyHandler {
+            builder.listen(.root, event: "keydown", handler: handler)
+        }
+        if let root {
+            remount(root, into: .root)
+        }
+        for entry in ownedElements {
+            builder.create(entry.host, kind: entry.kind)
+            for key in (ownedProperties[entry.host] ?? [:]).keys.sorted() {
+                builder.setProp(
+                    entry.host, key: key, value: ownedProperties[entry.host]?[key] ?? .null)
+            }
+            for listen in ownedListens[entry.host] ?? [] {
+                builder.listen(entry.host, event: listen.event, handler: listen.handler)
+            }
+            builder.insert(entry.host, into: .root)
+        }
+    }
+
+    /// Writes a subtree's elements into `hostParent`, in order, as mounting does: an element's
+    /// own properties and listeners, then its content, then its classes, then its place.
+    private func remount(_ index: NodeIndex, into hostParent: NodeID) {
+        guard let node = nodes[index.raw] else { return }
+        guard case .element(let element) = node.kind else {
+            for child in node.children {
+                remount(child, into: hostParent)
+            }
+            return
+        }
+        let host = element.host
+        let description = element.description
+        builder.create(host, kind: description.kind)
+        for key in description.attributes.keys.sorted() {
+            builder.setProp(host, key: key, value: description.attributes[key] ?? .null)
+        }
+        for key in description.styles.keys.sorted() {
+            builder.setStyle(host, key: key, value: description.styles[key] ?? .null)
+        }
+        if let textNode = element.textNode, let text = description.text {
+            builder.createText(textNode, text: text)
+            builder.insert(textNode, into: host)
+        }
+        if let value = description.inputValue {
+            builder.setInputValue(host, value: value, seq: element.inputSeq)
+        }
+        for event in element.handlers.keys.sorted() {
+            if let handler = element.handlers[event] {
+                builder.listen(host, event: event, handler: handler)
+            }
+        }
+        for child in node.children {
+            remount(child, into: host)
+        }
+        if !element.wireClasses.isEmpty {
+            builder.setClass(host, classes: element.wireClasses)
+        }
+        for key in element.tracks.keys.sorted() {
+            builder.setStyle(host, key: key, value: element.tracks[key] ?? .null)
+        }
+        builder.insert(host, into: hostParent)
+        if description.kind == "dialog" {
+            openingDialogs.append(host)
+        } else if description.isPopover {
+            openingPopovers.append(host)
+        }
+        if description.wantsFocus {
+            focusCalls.append((host, "focus"))
+        }
+    }
+
     private func emitInitialProperties(of element: inout Element) {
         let host = element.host
         let description = element.description
@@ -1521,6 +1620,7 @@ final class ViewGraph: DependencyReader {
         let handler = HandlerID(nextHandlerID)
         nextHandlerID += 1
         rootHandlers[handler] = action
+        rootListens.append((event, handler))
         builder.listen(.root, event: event, handler: handler)
     }
 
@@ -2227,7 +2327,14 @@ final class ViewGraph: DependencyReader {
         let host = nextNode()
         builder.create(host, kind: kind)
         builder.insert(host, into: .root)
+        ownedElements.append((host, kind))
         return host
+    }
+
+    /// Sets a property of a runtime-owned element.
+    func setOwnedProperty(_ host: NodeID, key: String, value: PatchBatchBuilder.Value) {
+        ownedProperties[host, default: [:]][key] = value
+        builder.setProp(host, key: key, value: value)
     }
 
     /// Forwards an event on a runtime-owned element to `action`.
@@ -2238,6 +2345,7 @@ final class ViewGraph: DependencyReader {
         nextHandlerID += 1
         rootHandlers[handler] = action
         ownedHandlers[host, default: []].append(handler)
+        ownedListens[host, default: []].append((event, handler))
         builder.listen(host, event: event, handler: handler)
     }
 
@@ -2246,6 +2354,9 @@ final class ViewGraph: DependencyReader {
         for handler in ownedHandlers.removeValue(forKey: host) ?? [] {
             rootHandlers[handler] = nil
         }
+        ownedElements.removeAll { $0.host == host }
+        ownedProperties[host] = nil
+        ownedListens[host] = nil
         builder.remove(host)
     }
 

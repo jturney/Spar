@@ -467,7 +467,33 @@ public final class HeadlessHost {
 
     // MARK: Frames
 
+    /// The frames a remount sends, while one is under way.
+    private var remounted: [PatchFrame]?
+
+    /// Has the runtime write its whole tree again into a page that has forgotten it, as a window
+    /// that comes back from a suspension gets it: the host's tree becomes a new one, built from
+    /// the frames the remount sends alone, and the runtime's later frames carry on from it.
+    /// Returns the tree the host had before.
+    package func remount() throws(HeadlessError) -> HeadlessTree {
+        let before = tree
+        remounted = []
+        runtime?.remount()
+        let sent = remounted ?? []
+        remounted = nil
+        tree = HeadlessTree()
+        for frame in sent {
+            apply(frame)
+        }
+        try check()
+        return before
+    }
+
     private func receive(_ frame: PatchFrame) {
+        if remounted != nil {
+            remounted?.append(frame)
+            frames.append(frame)
+            return
+        }
         frames.append(frame)
         switch delivery {
         case .immediate: apply(frame)
