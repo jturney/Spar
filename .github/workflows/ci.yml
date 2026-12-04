@@ -510,14 +510,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      # Keeps flatpak-builder from asking Flathub about runtimes the cache already holds.
-      SPAR_FLATPAK_NO_UPDATES: 1
+      # Keeps flatpak-builder from asking Flathub about runtimes the cache already holds. The nightly
+      # run installs and updates everything from Flathub, so a Flathub or runtime change shows up there.
+      SPAR_FLATPAK_NO_UPDATES: ${{ github.event_name != 'schedule' && '1' || '' }}
     steps:
       - uses: actions/checkout@v7
 
       # The user installation holds the GNOME Platform and SDK, the Freedesktop runtime and Swift
       # extension they pull, and org.flatpak.Builder. A hit skips installing them from Flathub; the key
       # follows the branches scripts/package-linux.sh builds with, and the week, so they refresh weekly.
+      # There is no fallback key: a stale installation restored under a new key would never update.
       - name: Find the runtime branches
         id: branches
         run: |
@@ -527,11 +529,11 @@ jobs:
 
       - name: Cache the Flatpak runtimes
         id: flatpak-cache
+        if: github.event_name != 'schedule'
         uses: actions/cache@v5
         with:
           path: ~/.local/share/flatpak
           key: flatpak-${{ runner.os }}-${{ steps.branches.outputs.key }}-builder-v1
-          restore-keys: flatpak-${{ runner.os }}-
 
       - name: Install Flatpak, Flathub and its flatpak-builder, and a virtual display and X11's tools for the launch check
         run: |
