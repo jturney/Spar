@@ -4,6 +4,7 @@
 
 #if !os(WASI)
     import Foundation
+    import SparCore
 
     /// The server a remote shell shows, and whether it's known yet.
     ///
@@ -13,14 +14,8 @@
     /// secret.
     @MainActor
     package final class RemoteLaunch {
-        /// Where the server comes from.
-        package enum Source {
-            /// A server at a fixed address.
-            case fixed(URL)
-            /// A closure that starts or finds the server, given a new secret, and returns its
-            /// address.
-            case closure(@MainActor (_ secret: String) async throws -> URL)
-        }
+        /// Where the server comes from: a fixed address, or a closure that starts or finds it.
+        package typealias Source = RemoteServerSource
 
         /// What the shell shows.
         package enum State: Equatable, Sendable {

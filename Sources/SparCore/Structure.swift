@@ -359,6 +359,29 @@ extension Settings: SettingsSceneProtocol {
     package func makeSettingsView() -> any View { makeContent() }
 }
 
+#if !os(WASI)
+    /// Where a remote window group's server is.
+    package enum RemoteServerSource {
+        /// A server at a fixed address.
+        case fixed(URL)
+        /// A closure that starts or finds the server, given a new secret, and returns its
+        /// address.
+        case closure(@MainActor (_ secret: String) async throws -> URL)
+    }
+
+    /// A `RemoteWindowGroup`, which SparApp declares and the native hosts show, read here so
+    /// `SceneContents` can find it without seeing the hosts.
+    @MainActor
+    package protocol RemoteWindowGroupProtocol {
+        /// The windows' title until the page sets one; `nil` for the app's name.
+        var remoteTitle: String? { get }
+        /// The origins the windows may load besides the server's.
+        var remoteAllowedNavigation: [String] { get }
+        /// Where the server is.
+        var remoteServer: RemoteServerSource { get }
+    }
+#endif
+
 /// A scene with a handler that runs when the app quits.
 @MainActor
 package protocol OnQuitSceneProtocol {

@@ -21,6 +21,19 @@ package struct SceneContents {
     /// The size the settings window opens at the first time, from `.defaultSize(width:height:)`
     /// on its scene.
     package var settingsDefaultSize: Size?
+    #if !os(WASI)
+        /// The app's remote window group, from its `RemoteWindowGroup`; the first one, if there
+        /// are several.
+        package var remoteGroup: (any RemoteWindowGroupProtocol)?
+        /// How many `RemoteWindowGroup` scenes after the first were ignored.
+        package var ignoredRemoteGroupCount = 0
+        /// Whether the remote group opens its window at launch: no `WindowGroup` without a value
+        /// type comes before it.
+        package var remoteGroupOpensAtLaunch = false
+        /// The size the remote group's first window opens at the first time, from
+        /// `.defaultSize(width:height:)` on its scene.
+        package var remoteDefaultSize: Size?
+    #endif
     /// What runs when the app quits, from `.onQuit(timeout:perform:)`: the innermost scene's
     /// first.
     package var quitHandlers: [(timeout: Duration, action: @MainActor () async -> Void)] = []
@@ -45,6 +58,8 @@ package struct SceneContents {
             windowGroups.append(group)
         } else if let extra = scene as? any MenuBarExtraProtocol {
             menuBarExtras.append(extra)
+        } else if readRemoteGroup(scene) {
+            return
         } else if let settings = scene as? any SettingsSceneProtocol {
             if self.settings == nil {
                 self.settings = settings
@@ -57,6 +72,9 @@ package struct SceneContents {
         } else if let sized = scene as? any DefaultSizeSceneProtocol {
             let before = windowGroups.count
             let hadSettings = settings != nil
+            #if !os(WASI)
+                let hadRemoteGroup = remoteGroup != nil
+            #endif
             read(sized.baseScene)
             let size = sized.defaultWindowSize
             // A size that isn't one, such as zero, leaves the standard size.
@@ -69,6 +87,11 @@ package struct SceneContents {
             if !hadSettings, settings != nil, settingsDefaultSize == nil {
                 settingsDefaultSize = size
             }
+            #if !os(WASI)
+                if !hadRemoteGroup, remoteGroup != nil, remoteDefaultSize == nil {
+                    remoteDefaultSize = size
+                }
+            #endif
         } else if let menuBar = scene as? any BrowserMenuBarSceneProtocol {
             browserMenuBar = menuBar.menuBarVisibility
             read(menuBar.baseScene)
@@ -78,6 +101,23 @@ package struct SceneContents {
         } else if !scene.isPrimitiveScene {
             read(scene.erasedSceneBody)
         }
+    }
+
+    /// Reads `scene` if it's a `RemoteWindowGroup`: the first is the app's, and the others are
+    /// counted and ignored.
+    private mutating func readRemoteGroup(_ scene: any Scene) -> Bool {
+        #if os(WASI)
+            return false
+        #else
+            guard let group = scene as? any RemoteWindowGroupProtocol else { return false }
+            if remoteGroup == nil {
+                remoteGroup = group
+                remoteGroupOpensAtLaunch = !windowGroups.contains { $0.groupValueType == nil }
+            } else {
+                ignoredRemoteGroupCount += 1
+            }
+            return true
+        #endif
     }
 
     /// The size a group's windows open at the first time.
