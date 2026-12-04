@@ -100,6 +100,8 @@
             var hasEnded = false
             /// When a page last sent a message, or connected.
             var lastActive = NIODeadline.now()
+            /// When a page last sent a message that counts as the user's input, if one has.
+            var lastUserInput: Date?
             /// The request the client's latest connection opened with, for reauthentication.
             var request: ServerRequest
             var rate: MessageRate
@@ -227,6 +229,10 @@
         /// The request the client's latest connection opened with.
         var request: ServerRequest { state.withLockedValue { $0.request } }
 
+        /// When a page last sent a message that counts as the user's input: `nil` before the
+        /// first. A reconnect leaves it as it was.
+        var lastUserInput: Date? { state.withLockedValue { $0.lastUserInput } }
+
         /// Whether no page has sent anything since `deadline`.
         func isIdle(since deadline: NIODeadline) -> Bool {
             state.withLockedValue { $0.lastActive < deadline }
@@ -336,6 +342,7 @@
         /// are counted against the file rate.
         func receive(_ message: String, from window: String) -> Bool {
             let isFileRead = PageMessage.isFileRead(message)
+            let isUserInput = !isFileRead && UserInput.counts(message: message)
             let allowed = state.withLockedValue { state in
                 guard state.windows[window] != nil else { return true }
                 let now = NIODeadline.now()
@@ -346,6 +353,9 @@
                     state.windows[window]?.received += 1
                 }
                 state.lastActive = .now()
+                if isUserInput {
+                    state.lastUserInput = Date()
+                }
                 return true
             }
             guard allowed else { return false }

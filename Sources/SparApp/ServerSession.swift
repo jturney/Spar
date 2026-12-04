@@ -2,6 +2,13 @@
 // Here, not in SparServer, so an app's views can read it in every build, Wasm included, where
 // it's always nil.
 
+// Not full Foundation: on Wasm it links FoundationInternationalization and ICU data into every app.
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
+
 /// Someone a Spar server admitted: what its authentication hook returned for their request.
 public struct ServerUser: Sendable, Hashable, Codable {
     /// Who they are, as the app's sign-in knows them; the server compares users by it.
@@ -69,6 +76,16 @@ public struct ServerSession: Sendable, Hashable, Codable {
     /// address.
     @MainActor public var remoteAddress: String? { Self.connection.address }
 
+    /// When the user last did something in the session: a click, a key press, typing, a paste, a
+    /// wheel scroll, a drag, or a menu command in a desktop app. `nil` outside a server and until
+    /// the first input; hovering, focus, size reports and a reconnect aren't input.
+    ///
+    /// It changes as the user works, and a view or model that read it is updated, as it is for an
+    /// `@Observable` model, so an app can warn before an inactivity limit its server's
+    /// authentication hook enforces (its request's `lastUserInput`). The session process
+    /// serves one client, so every ``ServerSession`` value reports the same time.
+    @MainActor public var lastUserInput: Date? { Self.connection.lastUserInput }
+
     /// The state of the session's connection that changes while the session runs, which
     /// ``remoteAddress`` reads so that what read it is told of a change.
     @MainActor package static let connection = ServerConnection()
@@ -89,6 +106,7 @@ public struct ServerSession: Sendable, Hashable, Codable {
 @MainActor @Observable
 package final class ServerConnection {
     package var address: String?
+    package var lastUserInput: Date?
 
     package init() {}
 }

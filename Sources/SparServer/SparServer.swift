@@ -303,6 +303,17 @@
         public var remoteAddress: String?
         /// The connection's own address: the client's, or the proxy's in front of it.
         public var peerAddress: String?
+        /// When the user last did something in the session, during a pass of
+        /// ``SparServer/Configuration/reauthenticateEvery``; `nil` when a connection opens or
+        /// reconnects, and for a session with no input since it opened.
+        ///
+        /// Input is a click, a key press, typing, a paste, a wheel scroll, a drag or a menu
+        /// command in a desktop app; hovering, focus, size reports and reconnecting aren't. An
+        /// app that ends a session after a period of inactivity compares it with the clock in
+        /// its hook, and with its own sign-in time when it is `nil`. It differs from
+        /// ``SparServer/Limits/idleTime``, which counts every message from the page, so that it
+        /// reclaims abandoned sessions.
+        public package(set) var lastUserInput: Date?
 
         /// Creates a request. `peerAddress` is `remoteAddress` unless given.
         public init(

@@ -145,6 +145,7 @@
                     .warning, "ignoring a message for window \(window), which the session hasn't")
                 return
             }
+            recordUserInput(in: text)
             switch message {
             case .renderer:
                 connection(for: window)?.receive(text)
@@ -157,6 +158,14 @@
             case .instance(let session, let text):
                 guard PageServer.isSessionID(session), let extensions else { return }
                 extensions.receive(text, session: session, page: page(for: window, in: extensions))
+            }
+        }
+
+        /// Notes the time of the user's input if the message is one, as the supervisor does for
+        /// the session's ``ServerRequest/lastUserInput``.
+        static func recordUserInput(in text: String) {
+            if UserInput.counts(message: text) {
+                ServerSession.connection.lastUserInput = Date()
             }
         }
 

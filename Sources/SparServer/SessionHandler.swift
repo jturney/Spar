@@ -249,7 +249,9 @@
         func reauthenticate() async {
             let open = sessions.withLockedValue { Array($0.values) }
             for session in open {
-                let user = await authenticate(session.request)
+                var request = session.request
+                request.lastUserInput = session.lastUserInput
+                let user = await authenticate(request)
                 if user?.id != session.description.user.id {
                     end(session, reason: Self.signedOut)
                 }
