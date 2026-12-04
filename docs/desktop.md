@@ -86,6 +86,30 @@ struct ViewerApp: App {
   An app's Settings is reachable on Windows from the can't-start page's button, from its own windows' bar and from a view's `openSettings`.
   The browser, WebAssembly and a server's sessions ignore it, so an app whose only scene is a `RemoteWindowGroup` reports in the browser that it has no `WindowGroup` to show.
 
+## Signing in to a server
+
+A server's sign-in page (`docs/server.md`, "Signing in") signs a remote window in through the system's authentication session or default browser, where the user's passkeys, password manager and browser sign-ins are available.
+This is the native-app pattern of RFC 8252: an external user agent, a redirect back to the app, a state and PKCE (RFC 7636).
+
+- The server's page calls `window.sparDesktop.signIn()`, which only the server's own pages have, and the window shows "Continue signing in in your browser" with a Cancel link.
+- The app makes a 128-bit state and a 256-bit verifier with the system's secure random source, and opens `<server><page>?redirect_uri=…&state=…&code_challenge=…&code_challenge_method=S256`.
+  - **macOS** uses `ASWebAuthenticationSession`, with the callback scheme `spar-<bundle id, lowercased>` (a character a scheme can't hold becomes `-`), over the window that asked, and not ephemeral, so the user's own sessions and passkeys are there.
+    The session captures the callback itself, so the scheme needs no `Info.plist` entry and no other app receives it.
+  - **Linux and Windows** open the default browser, the way `openURL` does, with a listener on `127.0.0.1` and a port the system chose.
+    It answers only `GET /spar-callback` with `Host: 127.0.0.1:<port>`; any other request is a 404.
+    The callback gets a small page, "You're signed in. You can close this tab.", and the listener closes.
+- A callback is accepted when its state matches, compared in constant time, and it has a code and no `error`.
+  Anything else shows the can't-sign-in page, which has Try Again.
+- Then the window loads `<server>/spar/sign-in?code=…&code_verifier=…`, whose `303` sets the cookies in the store every remote window shares, and the page loads and connects.
+- Cancel, closing the window, a 10-minute timeout, or quitting ends the attempt: the session is cancelled or the listener closes, and, but for a closed window or a quit, the window shows the can't-sign-in page.
+- One attempt runs at a time; a second request brings the browser forward, on Linux and Windows, and starts nothing.
+- The code and the verifier are never logged, and the verifier goes only to the server, in the completion request.
+- A server on this machine (the `server` closure) works unchanged.
+- `RemoteApp.connection.signIn()` starts the same flow from the app's own code, such as a "Sign In Again" command, at the sign-in page the server last named; it does nothing before one has.
+
+A real passkey ceremony can't run in the tests.
+Each host's tests stand in for the system: macOS replaces the session, and Linux and Windows replace the default browser's launch, so the whole flow runs offscreen, the loopback listener included.
+
 ## Menu bar items
 
 `MenuBarExtra("Timer", image: "timer.png") { TimerView().frame(width: 280) }` is a scene that puts an icon in the system's menu bar and shows a page of the app's when the user clicks it.

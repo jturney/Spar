@@ -327,6 +327,58 @@ A request that names no origin isn't from a browser, and only the authentication
 
 A client turned away gets a reason, which the page shows in place of "Reconnecting…", and stops: `You're not signed in.`, `You've been signed out.`, or the limit it met.
 
+## Signing in
+
+An app that serves its own sign-in page gives the server a `SignIn`, and the server sends clients who aren't signed in to it.
+A desktop app's window can't use a passkey in its own web view, so it signs in through the system's authentication session or default browser instead (`docs/desktop.md`, "Signing in to a server").
+
+```swift
+SparServer.run(
+    WorkspaceApp.self,
+    configuration: .init(
+        authenticate: { request in await accounts.user(signedInWith: request.cookies["session"]) },
+        routes: [
+            // The system's browser doesn't have the desktop app's cookie.
+            ServerRoute(methods: [.get], path: "/sign-in", requiresDesktopSecret: false) { request in
+                guard let start = SignInStart(request: request) else { return try await signInPage(request) }
+                let code = await accounts.issueCode(for: user(of: request), challenge: start.codeChallenge)
+                return RouteResponse(status: 303, headers: [("Location", start.redirect(code: code).absoluteString)])
+            }
+        ],
+        signIn: SignIn(path: "/sign-in") { code in
+            guard let challenge = await accounts.redeem(code.code), code.verifies(challenge: challenge)
+            else { return nil }
+            return [try ServerCookie(name: "__Host-session", value: await accounts.newSession())]
+        }))
+```
+
+- **The page's own request is checked.**
+  With `signIn` set, a request for `/` runs `authenticate`, with `ServerRequest.purpose` set to `.page`, and a client it refuses gets a `303` to `<path>?return=<the path and query it asked for>`.
+  Session requests have purpose `.session`, so a hook that is costly or counts attempts can tell the two apart.
+  Without `signIn`, the page is served to everyone, as before.
+- **A refused session names the sign-in page.**
+  A WebSocket refused as not signed in, at connection, at a `reauthenticateEvery` pass or by `endSessions`, gets the path in its `refused` message (`docs/protocol.md`), and the page goes there with `?return=` its own location, in a browser tab and in a desktop window alike.
+- **`return` stays on the server.**
+  The page builds it from its own path and query, and `SignInStart.returnPath(from:)` accepts only a path that begins with a single `/`, otherwise `/`.
+- **In a browser tab,** the app's page signs the user in, sets its own cookies and goes to the return path; no code is involved.
+- **In a desktop window,** the sign-in page is loaded in the window, and the bridge gives it `window.sparDesktop.signIn()`.
+  The page calls it when it exists, for a passkey, and offers whatever else it likes, such as a password, in the window.
+  A page that doesn't call it signs in inside the window, as a tab would.
+- **The completion route.**
+  Spar serves `GET /spar/sign-in` itself; a route that overlaps it stops the server at startup, as for the server's other paths, and so does a sign-in path that isn't a valid route path.
+  It takes `code` and `code_verifier`, calls `exchange`, and answers `303` to `/` with the cookies it returns, or with Spar's own page, "This sign-in link has expired or was already used", and a link back to the sign-in page.
+  Spar remembers the codes it has seen, as digests, for 10 minutes, and refuses a repeat without calling the hook; a code the hook refused is used up too.
+  The response has `Cache-Control: no-store` and `Referrer-Policy: no-referrer`, and nothing from the request is logged.
+  Like every route, it needs the desktop secret's cookie when the server has a secret, since the request comes from the app's own window.
+- **The app's sign-in routes opt out of the desktop secret.**
+  They run in the system's browser, which doesn't have the cookie, so they set `requiresDesktopSecret: false`.
+  This is the one place a desktop app's server accepts requests from outside the app.
+  Everything else about them is the app's: it issues a one-time code, and stores the challenge with it.
+- **`SignInStart(request:)`** reads `redirect_uri`, `state`, `code_challenge` and `code_challenge_method` from the sign-in page's request, and is `nil` unless the redirect is `http://127.0.0.1:<port>/spar-callback`, `http://[::1]:<port>/spar-callback` or `spar-<id>:/signin`, the method is `S256`, and no parameter is missing or repeated.
+  `redirect(code:)` is the address that takes the user back to the app, with the code and the same `state`.
+- **`SignInCode.verifies(challenge:)`** is true when the verifier the window sent hashes (SHA-256, base64url) to the challenge the app stored.
+  Compare nothing else about the request; the single-use store is the app's, and Spar's ledger is a second guard.
+
 ## The client's address
 
 The server works out each client's address once per WebSocket, before the authentication hook runs, so the hook and the session see the same value.

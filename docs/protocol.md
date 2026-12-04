@@ -571,6 +571,7 @@ The server's control messages:
 | `{"resume":{"received":<n>}}` | First, on a reconnect the server accepts: it has the page's first `n` messages. |
 | `{"expired":true}` | On a reconnect the server can't accept: the session has ended, or no longer has what the page missed; or when a session ends for sitting idle. The server closes the socket with 1000, and the page starts a new session. |
 | `{"refused":"<reason>"}` | When the server turns the client away: its authentication hook doesn't admit it, the page's origin isn't allowed, a limit was met, or its user's sessions were ended. The server closes the socket with 1008 (policy violation); the page stops, shows the reason, and doesn't reconnect. |
+| `{"refused":"<reason>","signIn":"<path>"}` | The same, when the reason is that the client isn't signed in (`You're not signed in.` or `You've been signed out.`) and the server has a sign-in (`docs/server.md`, "Signing in"). `signIn` is the path of the app's sign-in page. After showing the reason, a page that finds the path begins with a single `/`, with no backslash, space or control character, goes to `<path>?return=<its own path and query, percent-encoded>`; any other value is ignored. An older page ignores the field. |
 
 Extensions run on the server, beside the page's session (`docs/server.md`, "Extensions"):
 
@@ -604,6 +605,12 @@ A page in a desktop app also passes the app the requests of the session's app, a
 | --- | --- | --- |
 | `{"openURL":{"id":<n>,"url":"<url>"}}` | page → desktop app | Open this `http`, `https` or `mailto` URL in the user's default app; the page has refused every other scheme already, and the app checks again. |
 | `{"urlAnswer":{"id":<n>,"opened":<bool>}}` | desktop app → page | Whether the system took it; the page tells the session with a `sparopen` event. |
+| `{"desktop":{"signIn":"<path>"}}` | page → desktop app | Sign this window in through the system's authentication session or default browser, starting at the server's page `<path>`, which is the page's own `location.pathname`. The bridge's `window.sparDesktop.signIn()` posts it, for the server's own pages only; the app ignores a path that doesn't begin with a single `/` or holds a query, fragment, backslash, space or control character. Unlike the others here, this one is not sent to the session. |
+
+The desktop app starts the sign-in at `<server><path>?redirect_uri=<uri>&state=<state>&code_challenge=<challenge>&code_challenge_method=S256`, with a loopback `http://127.0.0.1:<port>/spar-callback` or, on macOS, `spar-<bundle id, lowercased>:/signin` as the redirect.
+The window then loads `<server>/spar/sign-in?code=<code>&code_verifier=<verifier>` (`docs/server.md`, "Signing in").
+The desktop app shows its own pages for the wait, with a `spar-remote:cancel` link (shell pages only, as `spar-remote:retry` is) that ends the attempt.
+None of this changes the patch protocol's version.
 
 A menu bar is `{"version":<n>,"menus":[{"title":"<title>","items":[<item>,…]},…]}`, and each item is one of:
 
