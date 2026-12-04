@@ -18,6 +18,22 @@
         let hasNativeMenus: Bool
         /// Whether it opens more windows when the session asks.
         let opensWindows: Bool
+        /// Whether, on Windows, it merges the session's menus with its own and hands the bar
+        /// back for the page to draw: the session sends it its menus, as to a native bar.
+        let drawsBar: Bool
+
+        /// Whether the session sends it its menus.
+        var receivesMenus: Bool { hasNativeMenus || drawsBar }
+
+        init(
+            platform: MenuPlatform, hasNativeMenus: Bool, opensWindows: Bool,
+            drawsBar: Bool = false
+        ) {
+            self.platform = platform
+            self.hasNativeMenus = hasNativeMenus
+            self.opensWindows = opensWindows
+            self.drawsBar = drawsBar
+        }
     }
 
     /// A message from a desktop app's page about the desktop app, in `{"desktop":…}`.
@@ -27,6 +43,9 @@
         case key(Bool)
         /// A menu command the user chose, by the id the session gave it.
         case command(String)
+        /// The menu bar the desktop app merged from the session's menus and its own, which the
+        /// page draws.
+        case bar(RemoteMenuBar)
 
         init?(_ object: Any?) {
             guard let object = object as? [String: Any], object.count == 1 else { return nil }
@@ -44,11 +63,18 @@
                 self = .hello(
                     DesktopClient(
                         platform: platform, hasNativeMenus: menus && platform != .windows,
-                        opensWindows: hello["windows"] as? Bool ?? false))
+                        opensWindows: hello["windows"] as? Bool ?? false,
+                        // Only Windows draws the bar in the page; any other client's is native.
+                        drawsBar: platform == .windows && (hello["drawsBar"] as? Bool ?? false)))
             } else if let isKey = object["key"] as? Bool {
                 self = .key(isKey)
             } else if let id = object["command"] as? String {
                 self = .command(id)
+            } else if let bar = object["bar"], JSONSerialization.isValidJSONObject(bar),
+                let data = try? JSONSerialization.data(withJSONObject: bar),
+                let decoded = try? JSONDecoder().decode(RemoteMenuBar.self, from: data)
+            {
+                self = .bar(decoded)
             } else {
                 return nil
             }
@@ -83,6 +109,8 @@
         private let keyWindow = KeyWindowValues()
         private var key: String?
         private var menus: RemoteMenus?
+        /// The merged bar a Windows desktop app sent, which every window's page draws.
+        private let drawn: DrawnMenuModel
         /// Sends a page a text message of the session's own.
         private let send: @MainActor ([String: Any], String) -> Void
         /// Tells the supervisor to expect a window.
@@ -101,11 +129,18 @@
                 return nil
             }
             self.app = app
+            drawn = DrawnMenuModel(report: { report("menu bar: \($0)") })
             self.send = send
             self.expect = expect
             self.report = report
             windows["1"] = Window(group: first, value: nil)
         }
+
+        /// The merged menu bar the pages draw, once a Windows desktop app has sent one.
+        var drawnBar: RemoteMenuBar? { drawn.bar }
+
+        /// The version of the session's menu bar last sent, or `nil` before one was.
+        var menusVersion: Int? { menus?.bar.version }
 
         /// Whether the session has this window.
         func has(_ window: String) -> Bool { windows[window] != nil }
@@ -133,12 +168,23 @@
             page.follow(runtime)
             let bar: CommandsMenuBar
             if let client, client.platform == .windows {
+                let performStandard: @MainActor (StandardCommand) -> Void = {
+                    [weak self] command in
+                    self?.send(["desktop": ["perform": command.rawValue]], window)
+                }
                 bar = CommandsMenuBar(
                     appName: app.name, commandSources: app.scenes.commandSources,
-                    platform: .windows, keyWindow: page,
-                    performStandard: { [weak self] command in
-                        self?.send(["desktop": ["perform": command.rawValue]], window)
-                    })
+                    platform: .windows, keyWindow: page, performStandard: performStandard)
+                if client.drawsBar {
+                    // The desktop app's merged bar, once it sends one; until then the session's
+                    // own, so a slow or older desktop app still has a bar.
+                    return withMenuBar(
+                        SessionDrawnMenuBar(
+                            model: drawn, fallback: bar,
+                            choose: { [weak self] id in self?.choose(id, in: window) },
+                            performStandard: performStandard),
+                        withActions)
+                }
             } else {
                 bar = CommandsMenuBar(
                     appName: app.name, commandSources: app.scenes.commandSources, platform: .web,
@@ -175,7 +221,7 @@
                 windows[window]?.isDesktop = true
                 if client == nil {
                     client = said
-                    if said.hasNativeMenus {
+                    if said.receivesMenus {
                         menus = RemoteMenus(
                             appName: app.name, commandSources: app.scenes.commandSources,
                             keyWindow: keyWindow, platform: said.platform
@@ -199,6 +245,24 @@
                 if menus?.perform(id) != true {
                     report("ignoring a menu command that isn't in the menu bar: \(id)")
                 }
+            case .bar(let bar):
+                guard client?.drawsBar == true, let menus else {
+                    report("ignoring a menu bar from a desktop app that doesn't draw one")
+                    return
+                }
+                // A bar merged from older menus than the session's latest is dropped: the
+                // desktop app sends a newer one.
+                drawn.draw(bar, session: menus.bar.version)
+            }
+        }
+
+        /// The user chose an item of the drawn bar: the session's runs here, and the desktop
+        /// app's is asked of the page.
+        func choose(_ id: String, in window: String) {
+            if DrawnMenuModel.isApp(id) {
+                send(["desktop": ["appCommand": id]], window)
+            } else if menus?.perform(id) != true {
+                report("ignoring a menu command that isn't in the menu bar: \(id)")
             }
         }
 

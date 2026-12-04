@@ -14,6 +14,7 @@ const fixture = process.env["SPAR_FIXTURE_SERVER"] ?? "http://127.0.0.1:8770";
 interface Bridge {
   platform: "macOS" | "linux" | "windows";
   menus: boolean;
+  drawsBar?: boolean;
   join?: { session: string; window: string };
 }
 
@@ -47,6 +48,7 @@ async function openWindow(page: Page, bridge: Bridge): Promise<string[]> {
       version: 1,
       platform: given.platform,
       menus: given.menus,
+      ...(given.drawsBar === undefined ? {} : { drawsBar: given.drawsBar }),
       windows: true,
       ...(given.join === undefined ? {} : { join: given.join }),
       post: (message: string) => posted.push(JSON.parse(message)),
@@ -218,6 +220,45 @@ test("on Windows, the page draws the menu bar, and the desktop app carries out i
   await bar.getByRole("button", { name: "File" }).click();
   await page.getByRole("menu").getByRole("menuitem", { name: /^Exit/ }).click();
   await expect.poll(async () => (await posted(page)).filter((message) => "perform" in message)).toEqual([{ perform: "quit" }]);
+  expect(problems).toEqual([]);
+});
+
+/** The session's menus with an app item of the desktop app's own added before the last menu, as the desktop app merges them. */
+function merged(bar: MenuBar, version: number, title: string): MenuBar {
+  const tools = {
+    title: "Tools",
+    items: [{ command: "app:1.0", title, enabled: true, checked: false, shortcut: { key: "l", modifiers: ["command", "shift"] } }],
+  };
+  return { version, menus: [...bar.menus.slice(0, -1), tools, ...bar.menus.slice(-1)] };
+}
+
+test("on Windows, a desktop app that draws the bar gets the menus and has the page draw the bar it merges", async ({ page }) => {
+  const problems = await openWindow(page, { platform: "windows", menus: false, drawsBar: true });
+  await expect(page.getByText("Shared 0", { exact: true })).toBeVisible();
+  // The session sends its menus, as to a native bar, and the page draws the session's own until the desktop app's arrives.
+  await expect.poll(async () => (await command(page, "Add One")).command).toBeDefined();
+  const bar = page.getByRole("menubar");
+  await expect(bar.getByRole("button", { name: "Tools" })).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: "File" })).toBeVisible();
+
+  const session = await latestMenus(page);
+  await fromDesktop(page, { bar: merged(session, session.version, "Local Tool") });
+  await expect(bar.getByRole("button", { name: "Tools" })).toBeVisible();
+
+  // The session's items run in the session, and the app's are asked of the desktop app.
+  await bar.getByRole("button", { name: "Fixture" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: /^Add One/ }).click();
+  await expect(page.getByText("Shared 1", { exact: true })).toBeVisible();
+  await bar.getByRole("button", { name: "Tools" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: /^Local Tool/ }).click();
+  await expect.poll(async () => (await posted(page)).filter((message) => "appCommand" in message)).toEqual([{ appCommand: "app:1.0" }]);
+  expect((await posted(page)).filter((message) => "command" in message || "perform" in message)).toEqual([]);
+
+  // A bar merged from older menus than the session's latest is dropped; the page keeps the one it has.
+  await fromDesktop(page, { bar: merged(session, session.version - 1, "Stale Tool") });
+  await bar.getByRole("button", { name: "Tools" }).click();
+  await expect(page.getByRole("menu").getByRole("menuitem", { name: /^Local Tool/ })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /^Stale Tool/ })).toHaveCount(0);
   expect(problems).toEqual([]);
 });
 

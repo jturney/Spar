@@ -32,6 +32,11 @@ export interface DesktopBridge {
   readonly platform: "macOS" | "linux" | "windows";
   /** Whether the desktop app draws a native menu bar from the session's menus. */
   readonly menus: boolean;
+  /**
+   * Whether the desktop app, on Windows, merges the session's menus with its own and hands the
+   * bar back to be drawn in the page, as `{ bar }`; the session then sends it its menus too.
+   */
+  readonly drawsBar?: boolean;
   /** Whether it opens more windows when the session asks. */
   readonly windows: boolean;
   /** Whether it opens and saves the app's files with its own panels, as `files.ts` describes. */
@@ -101,7 +106,8 @@ type DesktopText =
   | { menus: unknown }
   | { openWindow: { window: string; group: string; title: string } }
   | { closeWindow: string }
-  | { perform: string };
+  | { perform: string }
+  | { appCommand: string };
 
 const controlKeys = new Set(["session", "resume", "expired", "refused", "navigate"]);
 
@@ -274,7 +280,13 @@ export class ServerConnection {
   private start(): void {
     const desktop = this.desktop;
     if (desktop !== undefined) {
-      const hello = { version: 1, platform: desktop.platform, menus: desktop.menus, windows: desktop.windows };
+      const hello = {
+        version: 1,
+        platform: desktop.platform,
+        menus: desktop.menus,
+        windows: desktop.windows,
+        ...(desktop.drawsBar === true ? { drawsBar: true } : {}),
+      };
       this.send(JSON.stringify({ desktop: { hello } }));
     }
     this.renderer.start();
@@ -365,7 +377,7 @@ export class ServerConnection {
     }
   }
 
-  /** A message from the desktop app: its window became key or stopped being, a menu command, or it's closing the window. */
+  /** A message from the desktop app: its window became key or stopped being, a menu command, the menu bar it merged, or it's closing the window. */
   private fromDesktop(message: unknown): void {
     if (typeof message !== "object" || message === null) {
       return;
@@ -375,6 +387,9 @@ export class ServerConnection {
       this.send(JSON.stringify({ desktop: { key: fields["key"] } }));
     } else if (typeof fields["command"] === "string") {
       this.send(JSON.stringify({ desktop: { command: fields["command"] } }));
+    } else if (typeof fields["bar"] === "object" && fields["bar"] !== null) {
+      // The menu bar the desktop app merged, for the session to draw in this page.
+      this.send(JSON.stringify({ desktop: { bar: fields["bar"] } }));
     } else if (typeof fields["fileAnswer"] === "object" && fields["fileAnswer"] !== null) {
       this.fileHost?.answer?.(fields["fileAnswer"] as Record<string, unknown>);
     } else if (typeof fields["urlAnswer"] === "object" && fields["urlAnswer"] !== null) {

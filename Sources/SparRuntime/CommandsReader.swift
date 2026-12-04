@@ -23,6 +23,9 @@ package struct MenuItemDescription {
     package var showsShortcutOnly = false
     /// Whether the item discards or deletes, which a menu draws in the destructive color.
     package var isDestructive = false
+    /// For one of a session's commands in a menu bar a desktop app merges, the id the session
+    /// gave it, which a bar sent back to the session names it by.
+    package var remoteID: String?
 
     package init(kind: Kind, title: String, shortcut: KeyboardShortcut?, isEnabled: Bool) {
         self.kind = kind

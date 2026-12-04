@@ -90,11 +90,11 @@ extension StandardCommand {
 
 /// The app's content with its menu bar drawn in the page.
 @MainActor
-package struct MenuBarRoot<Content: View>: View {
-    let menuBar: CommandsMenuBar
+package struct MenuBarRoot<Bar: View, Content: View>: View {
+    let menuBar: Bar
     let content: Content
 
-    package init(menuBar: CommandsMenuBar, content: Content) {
+    package init(menuBar: Bar, content: Content) {
         self.menuBar = menuBar
         self.content = content
     }
@@ -109,7 +109,7 @@ package struct MenuBarRoot<Content: View>: View {
 
 /// `content` with the app's menu bar drawn above it in the page.
 @MainActor
-package func withMenuBar(_ menuBar: CommandsMenuBar, _ content: any View) -> any View {
+package func withMenuBar(_ menuBar: some View, _ content: any View) -> any View {
     func wrap<Content: View>(_ content: Content) -> any View {
         MenuBarRoot(menuBar: menuBar, content: content)
     }

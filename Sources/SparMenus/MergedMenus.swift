@@ -28,10 +28,11 @@ extension RemoteMenuBar {
                             isOn
                             ? .toggle(Binding(get: { true }, set: { _ in action() }))
                             : .action(action)
-                        return .command(
-                            MenuItemDescription(
-                                kind: kind, title: title, shortcut: shortcut?.keyboardShortcut,
-                                isEnabled: isEnabled))
+                        var item = MenuItemDescription(
+                            kind: kind, title: title, shortcut: shortcut?.keyboardShortcut,
+                            isEnabled: isEnabled)
+                        item.remoteID = id
+                        return .command(item)
                     }
                 })
         }

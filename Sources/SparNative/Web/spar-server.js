@@ -6269,7 +6269,13 @@ var ServerConnection = class {
   start() {
     const desktop = this.desktop;
     if (desktop !== void 0) {
-      const hello = { version: 1, platform: desktop.platform, menus: desktop.menus, windows: desktop.windows };
+      const hello = {
+        version: 1,
+        platform: desktop.platform,
+        menus: desktop.menus,
+        windows: desktop.windows,
+        ...desktop.drawsBar === true ? { drawsBar: true } : {}
+      };
       this.send(JSON.stringify({ desktop: { hello } }));
     }
     this.renderer.start();
@@ -6353,7 +6359,7 @@ var ServerConnection = class {
       this.desktop.post(JSON.stringify(message));
     }
   }
-  /** A message from the desktop app: its window became key or stopped being, a menu command, or it's closing the window. */
+  /** A message from the desktop app: its window became key or stopped being, a menu command, the menu bar it merged, or it's closing the window. */
   fromDesktop(message) {
     if (typeof message !== "object" || message === null) {
       return;
@@ -6363,6 +6369,8 @@ var ServerConnection = class {
       this.send(JSON.stringify({ desktop: { key: fields["key"] } }));
     } else if (typeof fields["command"] === "string") {
       this.send(JSON.stringify({ desktop: { command: fields["command"] } }));
+    } else if (typeof fields["bar"] === "object" && fields["bar"] !== null) {
+      this.send(JSON.stringify({ desktop: { bar: fields["bar"] } }));
     } else if (typeof fields["fileAnswer"] === "object" && fields["fileAnswer"] !== null) {
       this.fileHost?.answer?.(fields["fileAnswer"]);
     } else if (typeof fields["urlAnswer"] === "object" && fields["urlAnswer"] !== null) {

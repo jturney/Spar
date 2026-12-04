@@ -535,3 +535,62 @@ describe("opening a URL on a server", () => {
     assert.equal(events(socket).length, 1, "answered once");
   });
 });
+
+describe("a merged menu bar in a desktop app on Windows", () => {
+  /** A Windows desktop app's bridge that records what the page posts. */
+  function bridge(drawsBar?: boolean) {
+    const posted: Record<string, unknown>[] = [];
+    const desktop: DesktopBridge = {
+      version: 1,
+      platform: "windows",
+      menus: false,
+      windows: true,
+      ...(drawsBar === undefined ? {} : { drawsBar }),
+      post: (message) => posted.push(JSON.parse(message) as Record<string, unknown>),
+    };
+    return { desktop, posted };
+  }
+
+  const hello = (socket: FakeSocket) => JSON.parse(socket.sent[0] as string) as { desktop: { hello: Record<string, unknown> } };
+
+  test("the hello says the desktop app draws the bar, and only when it does", async () => {
+    for (const [given, said] of [
+      [true, true],
+      [undefined, undefined],
+      [false, undefined],
+    ] as const) {
+      const { desktop } = bridge(given);
+      const { latest } = await start({ desktop });
+      latest().open();
+      const fields = hello(latest()).desktop.hello;
+      assert.equal(fields["drawsBar"], said, String(given));
+      assert.equal(fields["menus"], false, "it draws no native menu bar");
+    }
+  });
+
+  test("the bar the desktop app merged goes to the session as it came", async () => {
+    const { desktop } = bridge(true);
+    const { latest } = await start({ desktop });
+    latest().open();
+    const bar = { version: 3, menus: [{ title: "Tools", items: [{ command: "app:1.0", title: "Go", enabled: true, checked: false }] }] };
+    desktop.receive?.({ bar });
+    desktop.receive?.({ bar: 5 });
+    desktop.receive?.({ bar: null });
+    const sent = latest().sent.map((message) => JSON.parse(message) as Record<string, unknown>);
+    assert.deepEqual(
+      sent.filter((message) => "desktop" in message && "bar" in (message["desktop"] as object)),
+      [{ desktop: { bar } }],
+    );
+  });
+
+  test("an app item chosen in the drawn bar goes to the desktop app", async () => {
+    const { desktop, posted } = bridge(true);
+    const { latest } = await start({ desktop });
+    latest().open();
+    latest().control({ desktop: { appCommand: "app:2.3" } });
+    assert.deepEqual(
+      posted.filter((message) => "appCommand" in message),
+      [{ appCommand: "app:2.3" }],
+    );
+  });
+});
