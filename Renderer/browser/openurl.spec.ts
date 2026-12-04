@@ -20,8 +20,12 @@ interface Script {
   ui: number[];
   /** The frame to apply at once for a click's handler. */
   replies: Record<number, number[]>;
-  /** A frame to apply by itself, as a timer or a server's message would, once the page has no activation. */
-  later: number[];
+  /**
+   * A frame to apply by itself, as a timer or a server's message would, once the page has no
+   * activation. Absent for a page the test clicks and counts the answers of: on a slow machine the
+   * activation lapses mid-test, and the call would add an answer the test doesn't expect.
+   */
+  later?: number[];
 }
 
 /**
@@ -54,7 +58,7 @@ const page = (script: Script) => `<!doctype html>
     window.app.receive(new Uint8Array(script.ui));
     // The call comes once the page's user activation has run out: a navigation the browser makes
     // itself, as loading this page, starts with one, which lasts a few seconds.
-    const waiting = setInterval(() => {
+    const waiting = script.later === undefined ? undefined : setInterval(() => {
       if (!navigator.userActivation.isActive) {
         clearInterval(waiting);
         window.app.receive(new Uint8Array(script.later));
@@ -95,7 +99,11 @@ function script(): Script {
 }
 
 async function open(browserPage: Page, withClicks = true): Promise<void> {
-  const html = page(script());
+  const frames = script();
+  if (withClicks) {
+    delete frames.later;
+  }
+  const html = page(frames);
   await browserPage.route("http://spar.test/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const file = { "/spar-renderer.js": "spar-renderer.js", "/spar.css": "spar.css", "/InterVariable.woff2": "InterVariable.woff2" }[path];
@@ -155,4 +163,14 @@ test("a call that doesn't follow a click opens nothing and answers not opened, s
   await page.waitForFunction(() => document.body.dataset["later"] === "applied", undefined, { timeout: 30_000 });
   expect(await answers(page)).toEqual([{ id: 4, opened: false }]);
   expect(page.context().pages()).toHaveLength(1);
+});
+
+test("a page the test clicks makes no call of its own once its activation has lapsed", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Open file" }).click();
+  await expect.poll(() => answers(page)).toEqual([{ id: 2, opened: false }]);
+  // The click's activation runs out after a few seconds; nothing may be applied then.
+  await page.waitForFunction(() => !navigator.userActivation.isActive, undefined, { timeout: 30_000 });
+  await page.waitForTimeout(500);
+  expect(await answers(page)).toEqual([{ id: 2, opened: false }]);
 });
