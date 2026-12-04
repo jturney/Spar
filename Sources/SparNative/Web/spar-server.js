@@ -6141,7 +6141,7 @@ function status(element, value) {
 
 // src/server.ts
 var keptMessages = 1e3;
-var controlKeys = /* @__PURE__ */ new Set(["session", "resume", "expired", "refused"]);
+var controlKeys = /* @__PURE__ */ new Set(["session", "resume", "expired", "refused", "navigate"]);
 var ServerExtensionSource = class {
   send;
   loads = /* @__PURE__ */ new Map();
@@ -6383,7 +6383,22 @@ var ServerConnection = class {
       this.restart();
     } else if ("refused" in message) {
       this.refuse(message.refused, message.signIn);
+    } else if ("navigate" in message) {
+      this.navigate(message.navigate);
     }
+  }
+  /**
+   * The session sends this window to a path on the server's own origin, as a sign-out does: the
+   * page leaves on purpose, so the session ends at once, and then loads the path in place of
+   * itself. A path that isn't on the server's origin is ignored.
+   */
+  navigate(path) {
+    if (!isSameOriginPath(path)) {
+      return;
+    }
+    this.close();
+    this.desktop?.post(JSON.stringify({ ended: true }));
+    (this.options.replace ?? ((url) => globalThis.location.replace(url)))(path);
   }
   /** The server has the first `received` messages: the page sends the rest, and goes live. */
   resume(received) {

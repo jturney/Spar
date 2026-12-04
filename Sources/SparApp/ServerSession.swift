@@ -99,6 +99,49 @@ public struct ServerSession: Sendable, Hashable, Codable {
 
     /// How a session process passes ``endSessions(of:)`` to its server.
     @MainActor package static var endSessionsOf: ((ServerUser.ID) -> Void)?
+
+    /// Sends the session's first window, which is the only one in a browser tab, to a path on
+    /// the server's own origin, as a Sign Out command sends it to the page whose route clears a
+    /// cookie the session can't touch. The page tells the session it's leaving, so the session
+    /// ends, then loads the path in place of itself.
+    ///
+    /// `path` must begin with a single `/`, with no backslash, scheme or `//`, and may have a
+    /// query. Any other path is refused with a warning, and nothing happens. It does nothing
+    /// outside a server session, with a warning in debug builds. In a desktop app, the session's
+    /// other windows close as the session ends, as they do when a session goes.
+    @MainActor public static func navigate(toPath path: String) {
+        guard let navigateTo else {
+            #if DEBUG && !os(WASI)
+                FileHandle.standardError.write(
+                    Data("[Spar] warning: navigate(toPath:) does nothing outside a server\n".utf8))
+            #endif
+            return
+        }
+        guard isSameOriginPath(path) else {
+            #if !os(WASI)
+                FileHandle.standardError.write(
+                    Data(
+                        "[Spar] warning: navigate(toPath:) refused a path that isn't on this server\n"
+                            .utf8))
+            #endif
+            return
+        }
+        navigateTo(path)
+    }
+
+    /// How a session process passes ``navigate(toPath:)`` to its server.
+    @MainActor package static var navigateTo: ((String) -> Void)?
+
+    /// Whether `path` begins with a single `/`, and has no backslash, scheme, `//`, space or
+    /// control character, as the server and the page also require.
+    package static func isSameOriginPath(_ path: String) -> Bool {
+        let bytes = Array(path.utf8)
+        guard bytes.count >= 1, bytes.count <= 2048, bytes[0] == 0x2F else { return false }
+        if bytes.count > 1, bytes[1] == 0x2F { return false }
+        let path = bytes.prefix { $0 != 0x3F }
+        return !String(decoding: path, as: UTF8.self).contains("//")
+            && bytes.allSatisfy { $0 > 0x20 && $0 != 0x7F && $0 != 0x5C }
+    }
 }
 
 /// What changes in a session's connection while it runs: the client's address, as an

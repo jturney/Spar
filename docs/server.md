@@ -379,6 +379,22 @@ SparServer.run(
 - **`SignInCode.verifies(challenge:)`** is true when the verifier the window sent hashes (SHA-256, base64url) to the challenge the app stored.
   Compare nothing else about the request; the single-use store is the app's, and Spar's ledger is a second guard.
 
+### Sending the page to a path
+
+`ServerSession.navigate(toPath:)` sends the session's first window, which is a browser tab's only one, to a path on the server's own origin, such as a sign-out page whose route clears a cookie the session can't touch (`openURL` would open a new tab instead).
+It is static, so a menu command can call it as a view can.
+
+```swift
+Button("Sign Out") { ServerSession.navigate(toPath: "/sign-out") }
+```
+
+- The path must begin with a single `/`, with no backslash, scheme, space or `//` in its path; a query is allowed.
+  Any other path is refused with a warning on standard error, and nothing happens.
+- The page tells its session it's leaving, so the session ends at once, then loads the path in place of itself.
+  In a desktop app, the session's other windows close as the session ends, as they do when a session goes.
+- It does nothing outside a server session, with a warning in debug builds.
+- The message is `{"navigate":"<path>"}` (`docs/protocol.md`); an older page ignores it.
+
 ## The client's address
 
 The server works out each client's address once per WebSocket, before the authentication hook runs, so the hook and the session see the same value.

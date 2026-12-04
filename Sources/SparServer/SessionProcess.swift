@@ -63,6 +63,9 @@
             ServerSession.endSessionsOf = { user in
                 write(.info(EndSessions(endSessionsOf: user).json), to: records)
             }
+            ServerSession.navigateTo = { path in
+                write(.info(NavigatePage(navigate: path).json), to: records)
+            }
             guard
                 let windows = SessionWindows(
                     app: Application.appScenes(),
@@ -299,6 +302,16 @@
     /// record, the only kind a session sends besides frames.
     struct EndSessions: Codable {
         var endSessionsOf: String
+
+        var json: String {
+            (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        }
+    }
+
+    /// What a session asks of its server to send its first window's page to a path of the
+    /// server's own origin.
+    struct NavigatePage: Codable {
+        var navigate: String
 
         var json: String {
             (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"

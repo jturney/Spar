@@ -199,6 +199,8 @@
             let data = Data(text.utf8)
             if let request = try? JSONDecoder().decode(EndSessions.self, from: data) {
                 endSessions(request.endSessionsOf)
+            } else if let request = try? JSONDecoder().decode(NavigatePage.self, from: data) {
+                navigate(toPath: request.navigate)
             } else if let request = try? JSONDecoder().decode(ExpectWindow.self, from: data),
                 SessionRequest.isWindow(request.openWindow)
             {
@@ -210,6 +212,19 @@
                         log: ReplayLog(byteLimit: replayLimit))
                 }
             }
+        }
+
+        /// Tells the first window's page, and no other, to go to a path on the server's own
+        /// origin, as a control message that isn't kept: a path that isn't one is dropped, and
+        /// so is one for a window with no page connected.
+        func navigate(toPath path: String) {
+            guard ServerSession.isSameOriginPath(path) else {
+                StandardError.write("[Spar] warning: a session asked for a path that isn't local\n")
+                return
+            }
+            let channel = state.withLockedValue { $0.windows[Self.firstWindow]?.channel }
+            guard let channel else { return }
+            Self.write(control: ["navigate": path], to: channel)
         }
 
         /// Sends a message from the session to a window's page, keeping it for a reconnect.

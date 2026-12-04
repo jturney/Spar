@@ -242,6 +242,50 @@ describe("server transport", () => {
     });
   });
 
+  describe("a session that sends the page to a path", () => {
+    test("the page leaves, so the session ends at once, then loads the path in place of itself", async () => {
+      const replace = mock.fn();
+      const { sockets, latest } = await start({ replace });
+      latest().open();
+      latest().control({ navigate: "/sign-out?from=app" });
+      assert.equal(latest().closedWith, 1000, "it leaves on purpose");
+      assert.deepEqual(replace.mock.calls.map((call) => call.arguments), [["/sign-out?from=app"]]);
+      latest().drop();
+      assert.equal(sockets.length, 1, "it doesn't reconnect");
+    });
+
+    test("a desktop app is told the session has gone, so it closes the windows the session opened", async () => {
+      const { desktop, posted } = (() => {
+        const posted: string[] = [];
+        const desktop: DesktopBridge = {
+          version: 1,
+          platform: "macOS",
+          menus: true,
+          windows: true,
+          post: (message) => posted.push(message),
+        };
+        return { desktop, posted };
+      })();
+      const replace = mock.fn();
+      const { latest } = await start({ desktop, replace });
+      latest().open();
+      latest().control({ navigate: "/out" });
+      assert.ok(posted.includes(JSON.stringify({ ended: true })), posted.join("|"));
+      assert.equal(replace.mock.callCount(), 1);
+    });
+
+    test("a path that isn't on the server's own origin is ignored", async () => {
+      const replace = mock.fn();
+      const { latest } = await start({ replace });
+      latest().open();
+      for (const path of ["https://evil.example/", "//evil.example", "/\\evil.example", "out", "", "/a b"]) {
+        latest().control({ navigate: path });
+      }
+      assert.equal(replace.mock.callCount(), 0);
+      assert.equal(latest().closedWith, undefined, "the connection stays");
+    });
+  });
+
   test("closing the connection ends it for good", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const { sockets, connection, latest } = await start();

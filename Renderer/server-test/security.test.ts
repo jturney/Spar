@@ -2062,6 +2062,40 @@ describe("signing in on a server", () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
+  test("a session sends its first window's page, and no other, to a path of the server's own", async () => {
+    const ada = new Client(port, { user: "ada" });
+    await ada.desktopHello();
+    await ada.hello();
+    await ada.shows("Signed in as Ada");
+    ada.click("Open note 1");
+    await ada.until(
+      () => ada.controls.some((control) => "openWindow" in ((control["desktop"] as object | undefined) ?? {})),
+      "the window to open",
+    );
+    const note = new Client(port, { user: "ada", query: `?session=${ada.token}&window=2&received=0` });
+    await note.until(() => note.controls.some((control) => "resume" in control), "the join");
+    await note.desktopHello();
+    await note.hello();
+    await note.shows("Note 1");
+
+    // A path that isn't on the server's own origin is refused: nothing reaches either page.
+    ada.click("Leave for a bad path");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.ok(!ada.controls.some((control) => "navigate" in control), "the bad path was sent");
+    assert.ok(!note.controls.some((control) => "navigate" in control), "the bad path was sent");
+
+    ada.click("Leave for sign-out");
+    await ada.until(() => ada.controls.some((control) => "navigate" in control), "the navigation");
+    assert.deepEqual(
+      ada.controls.filter((control) => "navigate" in control),
+      [{ navigate: "/sign-in/out?from=app" }],
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.ok(!note.controls.some((control) => "navigate" in control), "the other window was sent");
+    await note.close();
+    await ada.close();
+  });
+
   test("a server without a sign-in serves the page to everyone and names no page", async () => {
     const { port: plain } = await startServer();
     assert.equal((await send(plain, "GET", "/")).status, 200);

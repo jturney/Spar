@@ -227,6 +227,22 @@
             try await waitForText("Signed in as Ada", in: remote)
         }
 
+        @Test func aSessionSendsItsWindowToAPathOnTheServerAndTheNoteWindowsClose() async throws {
+            let seam = SignInSeam()
+            let remote = try await signedOutApp(seam)
+            try await click("Sign in", in: remote.webView)
+            try await waitForText("Signed in as Ada", in: remote)
+            let group = try remote.group
+            try await click("Open note 1", in: remote.webView)
+            try await wait(for: "the note's window") { group.windows.windows.count == 2 }
+            // The session sends the first window to the route that clears the cookie it can't
+            // touch; the page leaves, so the session ends and its note window closes with it.
+            try await click("Leave for sign-out", in: remote.webView)
+            try await waitForText("Sign in to the fixture", in: remote)
+            #expect(try remote.group.firstWindow.webView.url?.path == "/sign-in")
+            try await wait(for: "the note to close") { group.windows.windows.count == 1 }
+        }
+
         @Test func closingTheWindowEndsTheAttemptWithoutAPage() async throws {
             let seam = SignInSeam(.wait)
             let remote = try await signedOutApp(seam)

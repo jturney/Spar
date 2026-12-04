@@ -74,6 +74,8 @@ export interface ServerOptions {
   desktop?: DesktopBridge;
   /** Goes to a same-origin address, as the page does when the server names its sign-in page. Defaults to `location.assign`. */
   navigate?: (url: string) => void;
+  /** Replaces the page with a same-origin address, as the page does when the session sends it away. Defaults to `location.replace`. */
+  replace?: (url: string) => void;
 }
 
 /** How many sent messages the page keeps for the server to ask for again after a reconnect. */
@@ -84,7 +86,8 @@ type Control =
   | { session: string }
   | { resume: { received: number } }
   | { expired: true }
-  | { refused: string; signIn?: string };
+  | { refused: string; signIn?: string }
+  | { navigate: string };
 
 /** A text message from the page's session: counted, as its frames are. */
 type SessionText =
@@ -100,7 +103,7 @@ type DesktopText =
   | { closeWindow: string }
   | { perform: string };
 
-const controlKeys = new Set(["session", "resume", "expired", "refused"]);
+const controlKeys = new Set(["session", "resume", "expired", "refused", "navigate"]);
 
 /**
  * The extensions a Spar server runs for the page, as helper processes beside its session: the
@@ -395,7 +398,24 @@ export class ServerConnection {
       this.restart();
     } else if ("refused" in message) {
       this.refuse(message.refused, message.signIn);
+    } else if ("navigate" in message) {
+      this.navigate(message.navigate);
     }
+  }
+
+  /**
+   * The session sends this window to a path on the server's own origin, as a sign-out does: the
+   * page leaves on purpose, so the session ends at once, and then loads the path in place of
+   * itself. A path that isn't on the server's origin is ignored.
+   */
+  private navigate(path: string): void {
+    if (!isSameOriginPath(path)) {
+      return;
+    }
+    this.close();
+    // The session has gone, so a desktop app closes the windows it opened for it.
+    this.desktop?.post(JSON.stringify({ ended: true }));
+    (this.options.replace ?? ((url) => globalThis.location.replace(url)))(path);
   }
 
   /** The server has the first `received` messages: the page sends the rest, and goes live. */

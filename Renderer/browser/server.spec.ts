@@ -133,6 +133,30 @@ test("a tab that isn't signed in is sent to the sign-in page, signs in there, an
   expect(new URL(page.url()).search).toBe("?from=tab");
 });
 
+test("a session that sends its tab to a path leaves, and the tab lands on the path", async ({ page, context }) => {
+  await context.addCookies([{ name: "fixture-user", value: "ada", url: signInServer }]);
+  await page.goto(`${signInServer}/`);
+  await expect(page.getByText("Signed in as Ada")).toBeVisible();
+  const entries = await page.evaluate(() => window.history.length);
+  await page.getByRole("button", { name: "Leave for sign-out" }).click();
+  // The route cleared the cookie the session can't touch, and sent the tab to the sign-in page.
+  await expect(page.getByRole("heading", { name: "Sign in to the fixture" })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/sign-in");
+  expect((await context.cookies()).filter((cookie) => cookie.name === "fixture-user")).toEqual([]);
+  // The tab replaced the app's page: Back doesn't return to it.
+  expect(await page.evaluate(() => window.history.length)).toBe(entries);
+});
+
+test("a path that isn't on the server's origin leaves the tab where it is", async ({ page, context }) => {
+  await context.addCookies([{ name: "fixture-user", value: "ada", url: signInServer }]);
+  await page.goto(`${signInServer}/`);
+  await expect(page.getByText("Signed in as Ada")).toBeVisible();
+  await page.getByRole("button", { name: "Leave for a bad path" }).click();
+  await page.getByRole("button", { name: "Count" }).click();
+  await expect(page.getByText("Count 1")).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/");
+});
+
 /** Answers the page's session with a refusal, as a server does for a session it no longer admits. */
 async function refuseSession(page: Page, signIn: string): Promise<void> {
   await page.routeWebSocket(/\/session/, (route) => {

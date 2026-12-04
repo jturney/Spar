@@ -216,6 +216,8 @@ struct FixtureView: View {
                 if let session { session.endSessions(of: session.user.id) }
             }
             Text("Shared \(FixtureModel.current.shared)")
+            Button("Leave for sign-out") { ServerSession.navigate(toPath: "/sign-in/out?from=app") }
+            Button("Leave for a bad path") { ServerSession.navigate(toPath: "//evil.example/x") }
             Button("Open note 1") { openWindow(value: 1) }
             Button("Open note 2") { openWindow(value: 2) }
             FixtureFiles()
@@ -395,6 +397,17 @@ func signInRoutes(includingCalls: Bool) -> [ServerRoute] {
                 RouteResponse(
                     headers: [("Content-Type", "text/javascript; charset=utf-8")],
                     body: Data(script.utf8))
+            }),
+        // Where a session sends its window to sign out: the cookie it can't touch is cleared.
+        ServerRoute(
+            methods: [.get], path: "/sign-in/out", requiresDesktopSecret: false,
+            handler: { _ in
+                RouteResponse(
+                    status: 303, headers: [("Location", "/sign-in")],
+                    cookies: [
+                        try ServerCookie(
+                            name: "fixture-user", value: "", maxAge: .zero, secure: false)
+                    ])
             }),
         ServerRoute(
             methods: [.get], path: "/sign-in/browser", requiresDesktopSecret: false,
