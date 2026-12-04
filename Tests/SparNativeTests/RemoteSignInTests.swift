@@ -353,7 +353,9 @@
                         address, socklen_t(MemoryLayout<sockaddr_in>.size), &buffer,
                         socklen_t(buffer.count),
                         nil, 0, NI_NUMERICHOST)
-                    let text = String(cString: buffer)
+                    let text = String(
+                        decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) },
+                        as: UTF8.self)
                     if named == 0, !text.hasPrefix("127.") { found.append(text) }
                 }
                 return found

@@ -440,6 +440,13 @@
         }
 
         /// What the user's browser does with the sign-in address the app hands it.
+        /// What the scenario has the browser do, and the addresses it was asked to open.
+        @MainActor
+        final class Played {
+            var mode = BrowserMode.approve
+            var opened: [URL] = []
+        }
+
         enum BrowserMode {
             /// Signs in on the server's page and goes to the app's callback.
             case approve
@@ -558,10 +565,9 @@
                 )
             }
             // The addresses the browser was asked to open, and what it does with them.
-            var opened: [URL] = []
-            var mode = BrowserMode.approve
+            let played = Played()
             remote.openURL.launch = { url in
-                browse(url, mode: mode, check) { opened.append($0) }
+                browse(url, mode: played.mode, check) { played.opened.append($0) }
                 return true
             }
             remote.open()
@@ -582,7 +588,7 @@
             }
 
             // A callback with another state signs nobody in.
-            mode = .forgedState
+            played.mode = .forgedState
             await clickSignIn()
             await check.waitFor("the can't-sign-in page") {
                 await text().contains("The sign-in didn't come back to this window.")
@@ -590,7 +596,7 @@
             await tryAgain()
 
             // A declined sign-in neither.
-            mode = .declined
+            played.mode = .declined
             await clickSignIn()
             await check.waitFor("the declined page") {
                 await text().contains("The sign-in was declined.")
@@ -598,14 +604,15 @@
             await tryAgain()
 
             // The listener refuses another path, and goes on waiting for the callback.
-            mode = .otherPathFirst
+            played.mode = .otherPathFirst
             await clickSignIn()
             await check.waitFor("the window to be signed in") {
                 await text().contains("Signed in as Ada")
             }
             check.expect(!remote.signIn.isActive, "the sign-in is still running")
-            check.expect(opened.count == 3, "the browser was asked to open \(opened.count) pages")
-            if let first = opened.first {
+            let count = played.opened.count
+            check.expect(count == 3, "the browser was asked to open \(count) pages")
+            if let first = played.opened.first {
                 let items = URLComponents(url: first, resolvingAgainstBaseURL: false)?.queryItems
                 let redirect = items?.first { $0.name == "redirect_uri" }?.value ?? ""
                 check.expect(first.path == "/sign-in", "it opened \(first.path)")
@@ -621,7 +628,7 @@
             // A user who closes the browser and cancels, and one who takes too long, are signed
             // out; the cookie from the sign-in above is gone before each.
             remote.signIn.timeout = .milliseconds(1500)
-            mode = .wait
+            played.mode = .wait
             await run("location.assign('/sign-in?return=/')")
             await check.waitFor("the sign-in page for the last two") {
                 await text().contains("Sign in to the fixture")
