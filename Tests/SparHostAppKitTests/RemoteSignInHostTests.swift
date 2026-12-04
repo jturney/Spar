@@ -120,7 +120,7 @@
             try remote.group.signIn.makeSession = { seam.makeSession() }
             remote.openInitialWindow()
             // The page's own request was refused, so the window is at the sign-in page.
-            try await waitForText("Sign in to the fixture", in: remote)
+            try await waitForText("Ready to sign in", in: remote)
             return remote
         }
 
@@ -162,7 +162,7 @@
             // Try Again goes back to the server, and so to the sign-in page, which works.
             seam.mode = .approve
             try await clickLink("Try Again", in: remote.webView)
-            try await waitForText("Sign in to the fixture", in: remote)
+            try await waitForText("Ready to sign in", in: remote)
             try await click("Sign in", in: remote.webView)
             try await waitForText("Signed in as Ada", in: remote)
         }
@@ -175,7 +175,7 @@
             try await waitForText("The sign-in didn't come back to this window.", in: remote)
             // The window isn't signed in: its server's page sends it back to sign in.
             try await clickLink("Try Again", in: remote.webView)
-            try await waitForText("Sign in to the fixture", in: remote)
+            try await waitForText("Ready to sign in", in: remote)
         }
 
         @Test func aDeclinedSignInShowsTheCantSignInPage() async throws {
@@ -238,7 +238,7 @@
             // The session sends the first window to the route that clears the cookie it can't
             // touch; the page leaves, so the session ends and its note window closes with it.
             try await click("Leave for sign-out", in: remote.webView)
-            try await waitForText("Sign in to the fixture", in: remote)
+            try await waitForText("Ready to sign in", in: remote)
             #expect(try remote.group.firstWindow.webView.url?.path == "/sign-in")
             try await wait(for: "the note to close") { group.windows.windows.count == 1 }
         }

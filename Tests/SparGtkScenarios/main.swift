@@ -578,12 +578,12 @@
                     remote.load()
                     try? await Task.sleep(for: .milliseconds(500))
                 }
-                return shown.contains("Sign in to the fixture")
+                return shown.contains("Ready to sign in")
             }
             let tryAgain = {
                 await run("document.querySelector('a.spar-button').click()")
                 await check.waitFor("the sign-in page again") {
-                    await text().contains("Sign in to the fixture")
+                    await text().contains("Ready to sign in")
                 }
             }
 
@@ -631,7 +631,7 @@
             played.mode = .wait
             await run("location.assign('/sign-in?return=/')")
             await check.waitFor("the sign-in page for the last two") {
-                await text().contains("Sign in to the fixture")
+                await text().contains("Ready to sign in")
             }
             await clickSignIn()
             await check.waitFor("the waiting page") {
@@ -646,7 +646,7 @@
             await check.waitFor("the signed-in app") { await text().contains("Signed in as Ada") }
             await run("location.assign('/sign-in')")
             await check.waitFor("the sign-in page once more") {
-                await text().contains("Sign in to the fixture")
+                await text().contains("Ready to sign in")
             }
             remote.signIn.timeout = .seconds(600)
             await clickSignIn()

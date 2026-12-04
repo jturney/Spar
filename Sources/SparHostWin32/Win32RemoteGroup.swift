@@ -98,7 +98,11 @@
                 // standard commands, such as Cut or Exit.
                 showMenus: { _ in },
                 perform: { command, window in owner.group?.perform(command, in: window) },
-                signIn: { path, window in owner.group?.beginSignIn(path: path, in: window) })
+                // It shows a page, so it waits for the handler of the message that asked: WebView2
+                // can drop a navigation begun inside one.
+                signIn: { path, window in
+                    Task { @MainActor in owner.group?.beginSignIn(path: path, in: window) }
+                })
             owner.group = self
             launch.restart = { owner.group?.restart() }
             launch.beginSignIn = { owner.group?.signInAgain() }
@@ -475,7 +479,7 @@
         private static let shellLinksScript = """
             document.addEventListener('click', (event) => {
               const link = event.target instanceof Element
-                ? event.target.closest('a[href="\(RemotePolicy.retryLink)"], a[href="\(RemotePolicy.settingsLink)"]') : null;
+                ? event.target.closest('a[href="\(RemotePolicy.retryLink)"], a[href="\(RemotePolicy.settingsLink)"], a[href="\(RemotePolicy.cancelLink)"]') : null;
               if (!link) return;
               event.preventDefault();
               window.chrome.webview.postMessage(link.getAttribute('href'));
@@ -694,6 +698,10 @@
                             }
                             if posted == RemotePolicy.settingsLink {
                                 Task { @MainActor in _ = remote.application?.openSettings() }
+                                return
+                            }
+                            if posted == RemotePolicy.cancelLink {
+                                Task { @MainActor in remote.signIn.cancel() }
                                 return
                             }
                         }

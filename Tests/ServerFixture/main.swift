@@ -359,6 +359,9 @@ func signInRoutes(includingCalls: Bool) -> [ServerRoute] {
         <script src="/sign-in/page.js"></script></body></html>
         """
     let script = """
+        const ready = document.createElement("p");
+        ready.textContent = "Ready to sign in";
+        document.body.append(ready);
         document.getElementById("go").addEventListener("click", () => {
           if (window.sparDesktop && typeof window.sparDesktop.signIn === "function") {
             window.sparDesktop.signIn();

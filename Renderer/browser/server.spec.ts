@@ -125,7 +125,7 @@ test("a tab that isn't signed in is sent to the sign-in page, signs in there, an
 }) => {
   await page.goto(`${signInServer}/?from=tab`);
   // The page's own request was refused: the sign-in page, told where the tab was going.
-  await expect(page.getByRole("heading", { name: "Sign in to the fixture" })).toBeVisible();
+  await expect(page.getByText("Ready to sign in")).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/sign-in");
   expect(new URL(page.url()).searchParams.get("return")).toBe("/?from=tab");
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -172,7 +172,7 @@ test("a session refused as not signed in sends the tab to the sign-in page, with
   await context.addCookies([{ name: "fixture-user", value: "ada", url: signInServer }]);
   await refuseSession(page, "/sign-in");
   await page.goto(`${signInServer}/?room=7`);
-  await expect(page.getByRole("heading", { name: "Sign in to the fixture" })).toBeVisible();
+  await expect(page.getByText("Ready to sign in")).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/sign-in");
   expect(new URL(page.url()).searchParams.get("return")).toBe("/?room=7");
 });
