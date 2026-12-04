@@ -1,17 +1,34 @@
 #if os(macOS)
     import AppKit
     import Foundation
+    import SparApp
     import SparNative
     import Testing
     import WebKit
 
     @testable import SparHostAppKit
 
-    /// A desktop app whose page comes from a Spar server: the fixture server (`Tests/ServerFixture`),
-    /// built beside the tests, with a real window and web view kept offscreen.
+    /// The remote group's first window, for tests.
+    extension DesktopApplication {
+        var group: RemoteGroup {
+            get throws { try #require(remote, "the app has no RemoteWindowGroup") }
+        }
+
+        var webView: WKWebView {
+            get throws { try group.firstWindow.webView }
+        }
+
+        var window: NSWindow {
+            get throws { try group.firstWindow.window }
+        }
+    }
+
+    /// A desktop app whose page comes from a Spar server through its `RemoteWindowGroup`: the
+    /// fixture server (`Tests/ServerFixture`), built beside the tests, with a real window and web
+    /// view kept offscreen.
     @MainActor
     @Suite(.serialized, .timeLimit(.minutes(2)))
-    final class RemoteApplicationTests {
+    final class RemoteWindowGroupTests {
         private var servers: [Process] = []
 
         deinit {
@@ -23,14 +40,19 @@
         /// A port nothing listens on yet.
         private static var nextPort = 8840
 
-        private func freePort() -> Int {
+        func freePort() -> Int {
             defer { Self.nextPort += 1 }
             return Self.nextPort
         }
 
+        /// The fixture server's address on `port`.
+        func address(_ port: Int) throws -> URL {
+            try #require(URL(string: "http://127.0.0.1:\(port)/"))
+        }
+
         /// Starts the fixture server, admitting everyone, and waits until it answers.
         @discardableResult
-        private func startServer(port: Int) async throws -> Process {
+        func startServer(port: Int) async throws -> Process {
             let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
             let executable = products.appendingPathComponent("ServerFixture")
             try #require(
@@ -42,7 +64,7 @@
             server.standardError = FileHandle.nullDevice
             try server.run()
             servers.append(server)
-            let url = URL(string: "http://127.0.0.1:\(port)/")!
+            let url = try address(port)
             for _ in 0..<200 {
                 if (try? await URLSession.shared.data(from: url)) != nil { return server }
                 try await Task.sleep(for: .milliseconds(25))
@@ -51,31 +73,34 @@
             return server
         }
 
-        private func remote(port: Int, allowing origins: [String] = []) -> RemoteApplication {
-            RemoteApplication(
-                name: "Fixture",
-                policy: RemotePolicy(
-                    server: URL(string: "http://127.0.0.1:\(port)/")!, allowedOrigins: origins))
+        /// An app whose only scene is a remote window group on the fixture server at `port`.
+        private func remote(port: Int, allowing origins: [String] = []) throws
+            -> DesktopApplication
+        {
+            DesktopApplication(
+                name: "Fixture", showsWindows: false,
+                scene: RemoteWindowGroup(server: try address(port), allowedNavigation: origins))
         }
 
-        private func text(of remote: RemoteApplication) async -> String {
-            await text(of: remote.webView)
+        /// An app whose only scene is `scene`.
+        func app(_ scene: any Scene) -> DesktopApplication {
+            DesktopApplication(name: "Fixture", showsWindows: false, scene: scene)
         }
 
-        private func text(of webView: WKWebView) async -> String {
+        func text(of webView: WKWebView) async -> String {
             (try? await webView.callAsyncJavaScript(
                 "return document.body ? document.body.innerText : '';", arguments: [:], in: nil,
                 contentWorld: .page)) as? String ?? ""
         }
 
-        private func waitForText(
-            _ text: String, in remote: RemoteApplication,
+        func waitForText(
+            _ text: String, in remote: DesktopApplication,
             sourceLocation: SourceLocation = #_sourceLocation
         ) async throws {
             try await waitForText(text, in: remote.webView, sourceLocation: sourceLocation)
         }
 
-        private func waitForText(
+        func waitForText(
             _ text: String, in webView: WKWebView,
             sourceLocation: SourceLocation = #_sourceLocation
         ) async throws {
@@ -89,7 +114,7 @@
         }
 
         /// Clicks the page's button whose text starts with `label`.
-        private func click(_ label: String, in webView: WKWebView) async throws {
+        func click(_ label: String, in webView: WKWebView) async throws {
             _ = try await webView.callAsyncJavaScript(
                 """
                 [...document.querySelectorAll('button')]
@@ -97,7 +122,7 @@
                 """, arguments: ["label": label], in: nil, contentWorld: .page)
         }
 
-        private func clickLink(_ label: String, in webView: WKWebView) async throws {
+        func clickLink(_ label: String, in webView: WKWebView) async throws {
             _ = try await webView.callAsyncJavaScript(
                 """
                 [...document.querySelectorAll('a')]
@@ -106,7 +131,7 @@
         }
 
         /// Waits until `check` holds.
-        private func wait(
+        func wait(
             for what: String, sourceLocation: SourceLocation = #_sourceLocation,
             _ check: () -> Bool
         ) async throws {
@@ -118,7 +143,7 @@
         }
 
         /// The titles of a menu bar's items, menu by menu.
-        private func titles(_ menu: NSMenu?) -> [String] {
+        func titles(_ menu: NSMenu?) -> [String] {
             (menu?.items ?? []).flatMap { holder in
                 [holder.title] + (holder.submenu?.items.map(\.title) ?? [])
             }
@@ -127,8 +152,8 @@
         @Test func theWindowShowsTheServersAppAsADesktopSession() async throws {
             let port = freePort()
             try await startServer(port: port)
-            let remote = remote(port: port)
-            remote.load()
+            let remote = try remote(port: port)
+            remote.openInitialWindow()
             try await waitForText("Signed in as anonymous", in: remote)
             // The server tells desktop apps from browsers by the web view's user agent.
             try await waitForText("Client desktop", in: remote)
@@ -138,7 +163,7 @@
                 as? String
             #expect(agent?.contains(RemotePolicy.userAgentToken) == true)
             // The window takes the page's title.
-            #expect(remote.window.title == "Fixture")
+            #expect(try remote.window.title == "Fixture")
             // The app answers clicks, as in a browser.
             _ = try await remote.webView.callAsyncJavaScript(
                 """
@@ -151,12 +176,15 @@
         @Test func theSessionsMenusAreNativeAndItsWindowsJoinIt() async throws {
             let port = freePort()
             try await startServer(port: port)
-            let remote = remote(port: port)
-            remote.load()
+            let remote = try remote(port: port)
+            remote.openInitialWindow()
+            let group = try remote.group
             try await waitForText("Shared 0", in: remote)
             // The session sends its menu bar, which the app draws natively.
-            try await wait(for: "the session's menus") { titles(remote.menu).contains("Add One") }
-            let menu = try #require(remote.menu)
+            try await wait(for: "the session's menus") {
+                titles(remote.menuBar.menu).contains("Add One")
+            }
+            let menu = remote.menuBar.menu
             #expect(menu.items.map(\.title) == ["Fixture", "File", "Edit", "Fixture", "Window"])
             let add = try #require(menu.items[3].submenu?.items.first)
             #expect(add.keyEquivalent == "k")
@@ -174,21 +202,21 @@
 
             // The session opens a note in a window of its own, which joins the session.
             try await click("Open note 1", in: remote.webView)
-            try await wait(for: "the note's window") { remote.windows.windows.count == 2 }
-            let note = remote.windows.windows[1]
+            try await wait(for: "the note's window") { group.windows.windows.count == 2 }
+            let note = group.windows.windows[1]
             #expect(note.identity.window == "2")
             try await waitForText("Note 1", in: note.webView)
             try await waitForText("Shared 1", in: note.webView)
 
             // The menus follow the key window.
-            remote.windows.keyChanged(remote.firstWindow, isKey: true)
+            group.windows.keyChanged(group.firstWindow, isKey: true)
             try await wait(for: "the main window's menus") {
-                titles(remote.menu).contains("Frontmost: Main")
+                titles(remote.menuBar.menu).contains("Frontmost: Main")
             }
-            remote.windows.keyChanged(remote.firstWindow, isKey: false)
-            remote.windows.keyChanged(note, isKey: true)
+            group.windows.keyChanged(group.firstWindow, isKey: false)
+            group.windows.keyChanged(note, isKey: true)
             try await wait(for: "the note's menus") {
-                titles(remote.menu).contains("Frontmost: Note 1")
+                titles(remote.menuBar.menu).contains("Frontmost: Note 1")
             }
             #expect(remote.choose("Add One"))
             try await waitForText("Shared 2", in: note.webView)
@@ -196,7 +224,7 @@
 
             // The note closes itself; the main window carries on.
             try await click("Close note", in: note.webView)
-            try await wait(for: "the note to close") { remote.windows.windows.count == 1 }
+            try await wait(for: "the note to close") { group.windows.windows.count == 1 }
             try await click("Count", in: remote.webView)
             try await waitForText("Count 1", in: remote)
         }
@@ -204,13 +232,13 @@
         @Test func linksElsewhereOpenInTheBrowserAndTheWindowStays() async throws {
             let port = freePort()
             try await startServer(port: port)
-            let remote = remote(port: port, allowing: ["https://login.example"])
+            let remote = try remote(port: port, allowing: ["https://login.example"])
             var opened: [URL] = []
             remote.openURL.launch = {
                 opened.append($0)
                 return true
             }
-            remote.load()
+            remote.openInitialWindow()
             try await waitForText("Signed in as anonymous", in: remote)
             // Each navigation is decided before the next starts, so none replaces another.
             _ = try await remote.webView.callAsyncJavaScript(
@@ -229,7 +257,7 @@
                 opened.map(\.absoluteString).sorted() == [
                     "https://docs.example/help", "https://news.example/",
                 ])
-            #expect(remote.webView.url?.host == "127.0.0.1")
+            #expect(try remote.webView.url?.host == "127.0.0.1")
             try await waitForText("Signed in as anonymous", in: remote)
         }
 
@@ -237,13 +265,13 @@
             let port = freePort()
             try await startServer(port: port)
             // The sign-in origin is allowed in the window, so only a link's own rule sends it out.
-            let remote = remote(port: port, allowing: ["https://login.example"])
+            let remote = try remote(port: port, allowing: ["https://login.example"])
             var opened: [URL] = []
             remote.openURL.launch = {
                 opened.append($0)
                 return true
             }
-            remote.load()
+            remote.openInitialWindow()
             try await waitForText("Signed in as anonymous", in: remote)
             try await waitForText("File link", in: remote)
             let anchors =
@@ -271,20 +299,20 @@
                 opened.map(\.absoluteString) == [
                     "https://docs.example/help", "https://login.example/start",
                 ])
-            #expect(remote.webView.url?.host == "127.0.0.1")
+            #expect(try remote.webView.url?.host == "127.0.0.1")
             try await waitForText("Signed in as anonymous", in: remote)
         }
 
         @Test func aCommandClickedLinkOpensInTheBrowserAndTheWindowStays() async throws {
             let port = freePort()
             try await startServer(port: port)
-            let remote = remote(port: port)
+            let remote = try remote(port: port)
             var opened: [URL] = []
             remote.openURL.launch = {
                 opened.append($0)
                 return true
             }
-            remote.load()
+            remote.openInitialWindow()
             try await waitForText("Signed in as anonymous", in: remote)
             try await waitForText("File link", in: remote)
             _ = try await remote.webView.callAsyncJavaScript(
@@ -296,20 +324,20 @@
                 """, arguments: [:], in: nil, contentWorld: .page)
             try await wait(for: "the link to open") { opened.count == 1 }
             #expect(opened.map(\.absoluteString) == ["https://docs.example/help"])
-            #expect(remote.webView.url?.host == "127.0.0.1")
+            #expect(try remote.webView.url?.host == "127.0.0.1")
             try await waitForText("Signed in as anonymous", in: remote)
         }
 
         @Test func theSessionsAppOpensURLsThroughTheDesktopAppAndLearnsWhetherItDid() async throws {
             let port = freePort()
             try await startServer(port: port)
-            let remote = remote(port: port)
+            let remote = try remote(port: port)
             var opened: [URL] = []
             remote.openURL.launch = {
                 opened.append($0)
                 return true
             }
-            remote.load()
+            remote.openInitialWindow()
             try await waitForText("Signed in as anonymous", in: remote)
 
             // The app's call crosses the page and the bridge, and the answer comes back.
@@ -377,12 +405,15 @@
         {
             let (log, server) = try await startProbe()
             defer { try? FileManager.default.removeItem(at: log) }
-            let remote = RemoteApplication(name: "Probe", policy: RemotePolicy(server: server))
+            let remote = DesktopApplication(
+                name: "Probe", showsWindows: false, scene: RemoteWindowGroup(server: server))
             let secret = UUID().uuidString
             let cookie = try #require(DesktopCookie(secret: secret, for: server))
-            await remote.setCookie(cookie)
-            remote.load()
-            try await wait(for: "the page's WebSocket") { remote.window.title == "Socket open" }
+            try await remote.group.setCookie(cookie)
+            remote.openInitialWindow()
+            try await wait(for: "the page's WebSocket") {
+                (try? remote.window.title) == "Socket open"
+            }
             let records = Self.probeLog(log)
             for path in ["/", "/probe.txt", "/session"] {
                 let request = records.first { $0["path"] as? String == path }
@@ -405,12 +436,12 @@
                     "return document.cookie;", arguments: [:], in: nil, contentWorld: .page)
                 as? String
             #expect(visible?.contains("spar-desktop") == false)
-            await remote.removeCookie(cookie)
+            try await remote.group.removeCookie(cookie)
             let left = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
             #expect(!left.contains { $0.name == DesktopCookie.name })
         }
 
-        private struct NoServer: LocalizedError {
+        struct NoServer: LocalizedError {
             var errorDescription: String? { "no server address is set" }
         }
 
@@ -425,37 +456,39 @@
             try await startServer(port: port)
             var runs = 0
             let journal = Journal()
-            let launch = RemoteLaunch(
-                .closure { _ in
+            let url = try address(port)
+            let remote = app(
+                RemoteWindowGroup { _ in
                     runs += 1
                     while !journal.entries.contains("released") {
                         try await Task.sleep(for: .milliseconds(10))
                     }
-                    return URL(string: "http://127.0.0.1:\(port)/")!
+                    return url
                 })
-            let remote = RemoteApplication(name: "Fixture", launch: launch)
-            remote.start()
+            remote.openInitialWindow()
             try await waitForText("Starting Fixture…", in: remote)
-            #expect(remote.webView.url?.absoluteString == "about:blank")
+            #expect(try remote.webView.url?.absoluteString == "about:blank")
             journal.entries.append("released")
             try await waitForText("Signed in as anonymous", in: remote)
             #expect(runs == 1)
             // The bridge came with the address: the session's menus arrive.
-            try await wait(for: "the session's menus") { titles(remote.menu).contains("Add One") }
+            try await wait(for: "the session's menus") {
+                titles(remote.menuBar.menu).contains("Add One")
+            }
         }
 
         @Test func aClosureThatThrowsSaysWhyAndTryAgainRunsItAgain() async throws {
             let port = freePort()
             try await startServer(port: port)
             var runs = 0
-            let launch = RemoteLaunch(
-                .closure { _ in
+            let url = try address(port)
+            let remote = app(
+                RemoteWindowGroup { _ in
                     runs += 1
                     if runs == 1 { throw NoServer() }
-                    return URL(string: "http://127.0.0.1:\(port)/")!
+                    return url
                 })
-            let remote = RemoteApplication(name: "Fixture", launch: launch)
-            remote.start()
+            remote.openInitialWindow()
             try await waitForText("Can't start Fixture", in: remote)
             try await waitForText("no server address is set", in: remote)
             // Try Again, as a person would.
@@ -477,50 +510,53 @@
             let port = freePort()
             try await startServer(port: port)
             var runs = 0
-            let launch = RemoteLaunch(
-                .closure { _ in
+            let url = try address(port)
+            let remote = app(
+                RemoteWindowGroup { _ in
                     runs += 1
-                    return URL(string: "http://127.0.0.1:\(port)/")!
+                    return url
                 })
-            let remote = RemoteApplication(name: "Fixture", launch: launch)
-            remote.start()
+            remote.openInitialWindow()
+            let group = try remote.group
             try await waitForText("Shared 0", in: remote)
             try await click("Count", in: remote.webView)
             try await waitForText("Count 1", in: remote)
             try await click("Open note 1", in: remote.webView)
-            try await wait(for: "the note's window") { remote.windows.windows.count == 2 }
+            try await wait(for: "the note's window") { group.windows.windows.count == 2 }
 
             // What RemoteConnection.restart() calls.
-            let restart = try #require(launch.restart)
+            let restart = try #require(group.launch.restart)
             restart()
             try await wait(for: "the session's windows to close") {
-                remote.windows.windows.count == 1
+                group.windows.windows.count == 1
             }
             // A new session: the count starts again.
             try await waitForText("Count 0", in: remote)
             #expect(runs == 2)
-            #expect(remote.firstWindow.identity == .first)
+            #expect(group.firstWindow.identity == .first)
         }
 
         @Test func theClosuresSecretGoesToItsServerAsTheDesktopCookie() async throws {
             let (log, server) = try await startProbe()
             defer { try? FileManager.default.removeItem(at: log) }
             var secrets: [String] = []
-            let launch = RemoteLaunch(
-                .closure { secret in
+            let remote = DesktopApplication(
+                name: "Probe", showsWindows: false,
+                scene: RemoteWindowGroup { secret in
                     secrets.append(secret)
                     return server
                 })
-            let remote = RemoteApplication(name: "Probe", launch: launch)
-            remote.start()
-            try await wait(for: "the page's WebSocket") { remote.window.title == "Socket open" }
+            remote.openInitialWindow()
+            try await wait(for: "the page's WebSocket") {
+                (try? remote.window.title) == "Socket open"
+            }
             let secret = try #require(secrets.first)
             let upgrade = Self.probeLog(log).first { $0["path"] as? String == "/session" }
             #expect(
                 (upgrade?["cookie"] as? String)?.contains("spar-desktop=\(secret)") == true,
                 "the upgrade carried \(upgrade?["cookie"] ?? "nothing")")
-            if let cookie = launch.cookie {
-                await remote.removeCookie(cookie)
+            if let cookie = try remote.group.launch.cookie {
+                try await remote.group.removeCookie(cookie)
             }
         }
 
@@ -528,17 +564,14 @@
             let port = freePort()
             try await startServer(port: port)
             let journal = Journal()
-            let remote = RemoteApplication(
-                name: "Fixture",
-                launch: RemoteLaunch(.fixed(URL(string: "http://127.0.0.1:\(port)/")!)),
-                quitHandlers: [
-                    QuitHandler(timeout: .seconds(3)) {
+            let remote = app(
+                RemoteWindowGroup(server: try address(port))
+                    .onQuit(timeout: .seconds(3)) {
                         try? await Task.sleep(for: .milliseconds(100))
                         journal.entries.append("handler")
-                    }
-                ])
+                    })
             remote.replyToTerminate = { journal.entries.append("reply \($0)") }
-            remote.load()
+            remote.openInitialWindow()
             try await waitForText("Signed in as anonymous", in: remote)
             let reply = remote.delegate.applicationShouldTerminate(NSApplication.shared)
             #expect(reply == .terminateLater)
@@ -555,13 +588,9 @@
 
         @Test func sigtermQuitsAsQuitDoes() async throws {
             let journal = Journal()
-            let remote = RemoteApplication(
-                name: "Fixture",
-                launch: RemoteLaunch(.fixed(URL(string: "http://127.0.0.1:1/")!)),
-                quitHandlers: [
-                    QuitHandler(timeout: .seconds(3)) { journal.entries.append("handler") }
-                ]
-            )
+            let remote = app(
+                RemoteWindowGroup(server: try address(1))
+                    .onQuit(timeout: .seconds(3)) { journal.entries.append("handler") })
             remote.replyToTerminate = { journal.entries.append("reply \($0)") }
             remote.terminate = {
                 journal.entries.append("terminate")
@@ -576,8 +605,8 @@
 
         @Test func aServerThatDoesntAnswerIsShownAsSuchUntilItDoes() async throws {
             let port = freePort()
-            let remote = remote(port: port)
-            remote.load()
+            let remote = try remote(port: port)
+            remote.openInitialWindow()
             try await waitForText("Can't reach Fixture", in: remote)
             try await waitForText("Try Again", in: remote)
             // Once the server is up, Try Again opens the app.

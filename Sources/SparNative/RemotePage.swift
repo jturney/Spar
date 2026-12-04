@@ -86,18 +86,28 @@
         /// closure: the shell runs the closure again rather than loading an address.
         package static let retryLink = "spar-remote:retry"
 
+        /// The link the can't-start page uses for Open Settings, in an app with a settings
+        /// window.
+        package static let settingsLink = "spar-remote:settings"
+
         /// A link only the shell's own pages may follow.
         package enum HostLink: Equatable, Sendable {
             /// Run the server's closure again.
             case retry
+            /// Open the app's settings window.
+            case settings
         }
 
         /// The shell's own link `url` is, if it's one and the page that followed it is one the
         /// shell made (`fromShellPage`); a server's page can't follow one, and ``decide(_:)``
         /// refuses it there as it does any scheme it doesn't know.
         package static func hostLink(_ url: URL?, fromShellPage: Bool) -> HostLink? {
-            guard fromShellPage, let url, url.absoluteString == retryLink else { return nil }
-            return .retry
+            guard fromShellPage, let url else { return nil }
+            switch url.absoluteString {
+            case retryLink: return .retry
+            case settingsLink: return .settings
+            default: return nil
+            }
         }
 
         /// The page a shell shows when the server can't be reached: what happened, and a button
@@ -142,16 +152,29 @@
         }
 
         /// The page a shell shows when its closure threw: why, and a button that runs the
-        /// closure again.
-        package static func cantStartPage(app name: String, problem: String) -> String {
-            shellPage(
+        /// closure again; with `opensSettings`, for an app with a settings window, a second
+        /// button beside it that opens the window, through ``settingsLink``.
+        package static func cantStartPage(
+            app name: String, problem: String, opensSettings: Bool = false
+        ) -> String {
+            let retry = #"<a class="spar-button" href="\#(escaped(retryLink))">Try Again</a>"#
+            let actions =
+                opensSettings
+                ? """
+                <div class="spar-unreachable-actions">
+                \(retry)
+                <a class="spar-button spar-button-style-bordered" href="\(escaped(settingsLink))">Open Settings…</a>
+                </div>
+                """
+                : retry
+            return shellPage(
                 title: name,
                 body: """
                     <main class="spar-unreachable">
                     <h1>Can't start \(escaped(name))</h1>
                     <p>\(escaped(name)) couldn't start its server.</p>
                     <p class="spar-unreachable-detail">\(escaped(problem))</p>
-                    <a class="spar-button" href="\(escaped(retryLink))">Try Again</a>
+                    \(actions)
                     </main>
                     """)
         }
@@ -181,6 +204,8 @@
                 .spar-unreachable .spar-unreachable-detail { font-size: var(--spar-font-size-caption);
                   line-height: var(--spar-line-height-caption); }
                 .spar-unreachable a.spar-button { text-decoration: none; margin-top: var(--spar-space-2); }
+                .spar-unreachable-actions { display: flex; flex-wrap: wrap; justify-content: center;
+                  gap: var(--spar-space-2); }
                 .spar-starting { opacity: 0;
                   animation: spar-starting-in var(--spar-duration-fast) var(--spar-easing-standard) 250ms forwards; }
                 @keyframes spar-starting-in { to { opacity: 1; } }

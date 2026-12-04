@@ -87,16 +87,33 @@
             #expect(
                 page.contains(#"<a class="spar-button" href="spar-remote:retry">Try Again</a>"#))
             #expect(page.contains("--spar-color-bg"), "it has Spar's styles")
+            #expect(!page.contains("Open Settings"), "an app without settings has no such button")
         }
 
-        @Test func theShellsOwnLinkIsFollowedOnlyFromItsOwnPages() {
+        @Test func theCantStartPageOfAnAppWithSettingsOpensThemBesideTryAgain() {
+            let page = RemotePolicy.cantStartPage(
+                app: "Field Stations", problem: "no server address is set", opensSettings: true)
+            #expect(
+                page.contains(
+                    #"<a class="spar-button" href="spar-remote:retry">Try Again</a>"#
+                        + "\n"
+                        + #"<a class="spar-button spar-button-style-bordered" href="spar-remote:settings">Open Settings…</a>"#
+                ))
+            #expect(page.contains(#"<div class="spar-unreachable-actions">"#))
+        }
+
+        @Test func theShellsOwnLinksAreFollowedOnlyFromItsOwnPages() {
             let retry = URL(string: "spar-remote:retry")
             #expect(RemotePolicy.hostLink(retry, fromShellPage: true) == .retry)
             // A server's page can't follow it: the policy refuses it as any unknown scheme.
             #expect(RemotePolicy.hostLink(retry, fromShellPage: false) == nil)
             #expect(policy.decide(retry) == .refuse)
+            let settings = URL(string: "spar-remote:settings")
+            #expect(RemotePolicy.hostLink(settings, fromShellPage: true) == .settings)
+            #expect(RemotePolicy.hostLink(settings, fromShellPage: false) == nil)
+            #expect(policy.decide(settings) == .refuse)
             #expect(
-                RemotePolicy.hostLink(URL(string: "spar-remote:settings"), fromShellPage: true)
+                RemotePolicy.hostLink(URL(string: "spar-remote:other"), fromShellPage: true)
                     == nil)
             #expect(
                 RemotePolicy.hostLink(URL(string: "https://stations.example/"), fromShellPage: true)

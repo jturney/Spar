@@ -11,8 +11,8 @@
 #if os(macOS)
     import AppKit
     import Foundation
+    import SparApp
     import SparHostAppKit
-    import SparNative
 
     func say(_ line: String) {
         FileHandle.standardError.write(Data("[fixture] \(line)\n".utf8))
@@ -20,24 +20,22 @@
 
     MainActor.assumeIsolated {
         let blocking = CommandLine.arguments.dropFirst().first == "blocking"
-        let handler = QuitHandler(timeout: blocking ? .seconds(60) : .seconds(3)) {
-            say("onQuit")
-            if blocking {
-                try? await Task.sleep(for: .seconds(60))
-            }
-            say("finished")
-        }
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
         // Nothing listens there: the window shows that it can't reach the server.
         guard let address = URL(string: "http://127.0.0.1:1/") else { exit(2) }
-        let remote = RemoteApplication(
-            name: "Fixture",
-            launch: RemoteLaunch(.fixed(address)),
-            quitHandlers: [handler], showsWindows: false)
-        application.delegate = remote.delegate
-        remote.handleSignals()
-        remote.start()
+        let scene = RemoteWindowGroup(server: address)
+            .onQuit(timeout: blocking ? .seconds(60) : .seconds(3)) {
+                say("onQuit")
+                if blocking {
+                    try? await Task.sleep(for: .seconds(60))
+                }
+                say("finished")
+            }
+        let desktop = DesktopApplication(name: "Fixture", showsWindows: false, scene: scene)
+        application.delegate = desktop.delegate
+        desktop.handleSignals()
+        desktop.openInitialWindow()
         DispatchQueue.main.async { say("ready") }
         application.run()
         exit(0)

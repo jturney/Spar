@@ -25,9 +25,9 @@
     }
 
     /// These send real signals to the test process, whose dispositions are shared by every
-    /// suite running beside them, so they run in `RemoteApplicationTests`' serialized suite
+    /// suite running beside them, so they run in `RemoteWindowGroupTests`' serialized suite
     /// with the other test that does.
-    extension RemoteApplicationTests {
+    extension RemoteWindowGroupTests {
         @Test func anOrdinaryAppQuitsOnSigtermAsQuitDoesAndRunsItsHandlers() async throws {
             let journal = Journal()
             let app = DesktopApplication(

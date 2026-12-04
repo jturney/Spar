@@ -1,140 +1,101 @@
-// A desktop app on macOS whose pages, and the app behind them, come from a Spar server: windows
-// with web views on the server's page, a native menu bar the server's session sends, and nothing
-// of the app's own code.
+// An app's RemoteWindowGroup on macOS: windows with web views on a Spar server's page, beside
+// the app's own, whose session sends the menus the app splices its own into, and nothing of the
+// server's app's code in this process.
 
 #if os(macOS)
     import AppKit
+    import SparCore
     import SparMenus
     import SparNative
     import WebKit
 
-    /// A macOS app that shows a Spar server's app in windows of its own.
+    /// The windows of an app's `RemoteWindowGroup`, which show a Spar server's app.
     ///
     /// Each window loads the server's page, signs in on the server's own pages as a browser does,
     /// and goes nowhere else: other links open in the user's browser. When the server can't be
     /// reached, it says so, with a button that tries again. The server's pages get a bridge to the
-    /// app, `window.sparDesktop`, through which the session sends the menu bar, which the app
-    /// draws natively, and asks for more windows, each of which joins the session; the app tells
-    /// the session which window is key and which command the user chose.
+    /// app, `window.sparDesktop`, through which the session sends its menu bar, which the app
+    /// shows with its own commands spliced in while one of these windows is key, and asks for
+    /// more windows, each of which joins the session; the app tells the session which window is
+    /// key and which command the user chose.
     ///
     /// The server's address is fixed, or comes from a closure, while the first window shows a
-    /// starting page (``RemoteLaunch``). Quitting tells every page it's leaving, then runs the
-    /// app's quit handlers, then ends (``QuitCoordinator``); SIGTERM and SIGINT quit the same way.
+    /// starting page (``RemoteLaunch``). The app's quit tells every page it's leaving before its
+    /// quit handlers run (``QuitCoordinator``).
+    ///
+    /// Each window has a web view configuration of its own, with no handler for the `app` scheme
+    /// the app's own windows load from, so a server's page can't reach the app's pages or what
+    /// they serve.
     @MainActor
-    package final class RemoteApplication {
-        /// The running app, kept alive for as long as it runs.
-        private static var running: RemoteApplication?
-
+    package final class RemoteGroup {
+        /// The app's name, which the shell's own pages show.
         package let name: String
+        /// The windows' title until the page sets one.
+        package let title: String
         /// Where the server is, and whether that's known yet.
         package let launch: RemoteLaunch
         /// Where the web views may go; `nil` until the server's address is known.
         package var policy: RemotePolicy? { launch.policy }
-        /// How the app quits.
-        package let quitCoordinator: QuitCoordinator
-        /// Answers AppKit's question whether to terminate, once the quit has run; tests watch it
-        /// instead.
-        package var replyToTerminate: @MainActor (Bool) -> Void = {
-            NSApplication.shared.reply(toApplicationShouldTerminate: $0)
-        }
-        /// Asks AppKit to quit, as a signal does; tests watch it instead.
-        package var terminate: @MainActor () -> Void = { NSApplication.shared.terminate(nil) }
-        private var signalSources: [DispatchSourceSignal] = []
-        /// Whether windows appear on screen; tests keep them offscreen.
-        package let showsWindows: Bool
         package let windows: RemoteWindows<RemoteWindow>
-        /// The standard menus, until the session sends its menu bar.
-        private let standardMenus: MenuBar
-        /// The targets of the session's commands in the menu bar drawn last.
-        private var commands: [RemoteCommand] = []
-        /// The menu bar drawn last.
-        package private(set) var menu: NSMenu?
-        /// Opens the links a page opens outside the app, and the URLs its session asks for; tests
-        /// replace its `launch` to watch it instead.
-        package let openURL = OpenURLService.system()
-        package let delegate = RemoteApplicationDelegate()
+        /// The size the first window opens at the first time, from the scene's `.defaultSize`.
+        package let defaultSize: Size?
+        package private(set) weak var application: DesktopApplication?
+        /// Whether windows appear on screen; tests keep them offscreen.
+        fileprivate let showsWindows: Bool
+        fileprivate let openURL: OpenURLService
+        private let quitCoordinator: QuitCoordinator
+        fileprivate let menuBar: MenuBar
+        private let hasSettings: Bool
 
-        /// The window the app starts with.
+        /// The window the group starts with.
         package var firstWindow: RemoteWindow { windows.windows[0] }
-        /// The first window's NSWindow and web view.
-        package var window: NSWindow { firstWindow.window }
-        package var webView: WKWebView { firstWindow.webView }
 
-        /// An app on the server at a fixed address.
-        package convenience init(name: String, policy: RemotePolicy, showsWindows: Bool = false) {
-            self.init(
-                name: name,
-                launch: RemoteLaunch(.fixed(policy.server), allowedOrigins: policy.allowedOrigins),
-                showsWindows: showsWindows)
-        }
-
-        package init(
-            name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler] = [],
-            showsWindows: Bool = false
+        init(
+            name: String, scene: any RemoteWindowGroupProtocol, defaultSize: Size?,
+            application: DesktopApplication
         ) {
             self.name = name
-            self.launch = launch
-            self.showsWindows = showsWindows
-            standardMenus = MenuBar(appName: name, commandSources: [])
-            // The windows' callbacks reach the app through a box, set once the app exists.
+            title = scene.remoteTitle ?? name
+            self.defaultSize = defaultSize
+            self.application = application
+            showsWindows = application.showsWindows
+            openURL = application.openURL
+            quitCoordinator = application.quitCoordinator
+            menuBar = application.menuBar
+            hasSettings = application.scenes.settings != nil
+            launch = RemoteLaunch(scene.remoteServer, allowedOrigins: scene.remoteAllowedNavigation)
+            // The windows' callbacks reach the group through a box, set once it exists.
             let owner = Owner()
-            quitCoordinator = QuitCoordinator(
-                handlers: quitHandlers,
-                leave: { done in
-                    guard let application = owner.application else { return done() }
-                    application.leaveForQuit(then: done)
-                },
-                quit: { owner.application?.replyToTerminate(true) })
             windows = RemoteWindows(
-                openURL: openURL,
+                openURL: application.openURL,
                 makeWindow: { identity, group, title in
-                    guard let application = owner.application else { return nil }
+                    guard let remote = owner.group else { return nil }
                     let window = RemoteWindow(
-                        application: application, join: identity, group: group, title: title)
+                        remote: remote, join: identity, group: group, title: title)
                     window.load()
-                    if showsWindows {
+                    if remote.showsWindows {
                         window.window.makeKeyAndOrderFront(nil)
                     }
                     return window
                 },
-                showMenus: { bar in owner.application?.draw(bar) },
+                showMenus: { bar in owner.group?.sessionSent(bar) },
                 // macOS draws the menu bar itself, so the page never asks.
                 perform: { _, _ in })
-            owner.application = self
-            windows.add(RemoteWindow(application: self, join: nil, group: nil, title: name))
-            delegate.application = self
-            launch.restart = { owner.application?.restart() }
-            launch.observe { state in owner.application?.launchChanged(state) }
+            owner.group = self
+            launch.restart = { owner.group?.restart() }
+            launch.observe { state in owner.group?.launchChanged(state) }
         }
 
-        /// Runs the app until the user quits. Doesn't return.
-        package static func run(
-            name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler]
-        ) -> Never {
-            let application = NSApplication.shared
-            application.setActivationPolicy(.regular)
-            let remote = RemoteApplication(
-                name: name, launch: launch, quitHandlers: quitHandlers, showsWindows: true)
-            running = remote
-            application.delegate = remote.delegate
-            remote.standardMenus.install(in: application)
-            remote.handleSignals()
-            remote.start()
-            remote.window.makeKeyAndOrderFront(nil)
-            application.activate()
-            application.run()
-            exit(0)
-        }
-
-        /// Loads the server's page in the first window.
-        package func load() {
-            firstWindow.load()
-        }
-
-        /// Starts the server, or loads its fixed address: the first window shows the starting
-        /// page while the server's closure runs, then the server's page, or why it couldn't
-        /// start.
-        package func start() {
+        /// Opens the first window and starts the server, or loads its fixed address: the window
+        /// shows the starting page while the server's closure runs, then the server's page, or
+        /// why it couldn't start.
+        package func open() {
+            guard windows.windows.isEmpty else { return }
+            let first = RemoteWindow(remote: self, join: nil, group: nil, title: title)
+            windows.add(first)
+            if showsWindows {
+                first.window.makeKeyAndOrderFront(nil)
+            }
             launch.start()
         }
 
@@ -144,7 +105,8 @@
         package func restart() {
             guard !quitCoordinator.isQuitting else { return }
             leaveAll { [self] in
-                guard !quitCoordinator.isQuitting, let first = windows.windows.first else { return }
+                guard !quitCoordinator.isQuitting, let first = windows.windows.first
+                else { return }
                 for window in windows.windows where window !== first {
                     window.close()
                 }
@@ -156,67 +118,36 @@
         private func launchChanged(_ state: RemoteLaunch.State) {
             // A closure that returns once the app is quitting, or its windows are gone, changes
             // nothing.
-            guard !quitCoordinator.isQuitting, let first = windows.windows.first else { return }
+            guard !quitCoordinator.isQuitting, let first = windows.windows.first
+            else { return }
             switch state {
             case .starting:
                 first.showShellPage(RemotePolicy.startingPage(app: name))
             case .failed(let problem):
-                first.showShellPage(RemotePolicy.cantStartPage(app: name, problem: problem))
+                first.showShellPage(
+                    RemotePolicy.cantStartPage(
+                        app: name, problem: problem,
+                        opensSettings: hasSettings))
             case .ready:
                 let cookie = launch.cookie
                 Task { @MainActor in
                     if let cookie { await setCookie(cookie) }
                     // A restart while the cookie was being set has moved on.
-                    guard launch.state == state, !quitCoordinator.isQuitting else { return }
+                    guard launch.state == state, !quitCoordinator.isQuitting else {
+                        return
+                    }
                     first.installBridge()
                     first.load()
                 }
             }
         }
 
-        // MARK: Signals
-
-        /// Quits on SIGTERM and SIGINT as Quit does, through ``terminate``; a second one while
-        /// the quit runs ends the app at once.
-        package func handleSignals() {
-            for number in [SIGTERM, SIGINT] {
-                signal(number, SIG_IGN)
-                let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-                source.setEventHandler { [weak self] in
-                    MainActor.assumeIsolated {
-                        guard let self else { return }
-                        self.quitCoordinator.signalled(number) { [weak self] in
-                            self?.terminateOutsideTheMainQueue()
-                        }
-                    }
-                }
-                source.resume()
-                signalSources.append(source)
+        /// The session sent its menu bar: converted once, it's what the app shows while one of
+        /// these windows is key.
+        private func sessionSent(_ bar: RemoteMenuBar) {
+            menuBar.sessionMenus = bar.layout { [weak self] id in
+                self?.windows.choose(id)
             }
-        }
-
-        /// Calls ``terminate`` from the run loop, not from the main queue's callout that the
-        /// signal source's handler runs in. `terminate:` answers `.terminateLater` by running a
-        /// nested loop until the quit replies, and a nested loop can't drain the main queue
-        /// while it is inside one of its callouts: the quit's main-actor work, a second signal
-        /// and everything else on the queue would wait for a loop that is waiting for them.
-        /// A run loop block isn't a main queue callout, so the main queue drains in the nested
-        /// loop; the common modes cover the modal and tracking modes a menu or sheet leaves it
-        /// in.
-        private func terminateOutsideTheMainQueue() {
-            RunLoop.main.perform(inModes: [.common]) { [weak self] in
-                MainActor.assumeIsolated { self?.terminate() }
-            }
-        }
-
-        /// Stops handling SIGTERM and SIGINT, which end the process again; for tests.
-        package func stopHandlingSignals() {
-            for source in signalSources {
-                source.cancel()
-            }
-            signalSources = []
-            signal(SIGTERM, SIG_DFL)
-            signal(SIGINT, SIG_DFL)
         }
 
         // MARK: The desktop cookie
@@ -253,83 +184,13 @@
 
         fileprivate func didClose(_ window: RemoteWindow) {
             windows.remove(window)
-        }
-
-        // MARK: The menu bar
-
-        /// Draws the session's menu bar as the app's main menu.
-        private func draw(_ bar: RemoteMenuBar) {
-            var commands: [RemoteCommand] = []
-            let main = NSMenu()
-            for described in bar.menus {
-                let menu = NSMenu(title: described.title)
-                menu.autoenablesItems = false
-                for item in described.items {
-                    menu.addItem(self.item(item, &commands))
-                }
-                let holder = NSMenuItem(title: described.title, action: nil, keyEquivalent: "")
-                holder.submenu = menu
-                main.addItem(holder)
-            }
-            self.commands = commands
-            menu = main
-            guard showsWindows else { return }
-            let application = NSApplication.shared
-            application.mainMenu = main
-            application.windowsMenu = main.item(withTitle: "Window")?.submenu
-            application.helpMenu = main.item(withTitle: "Help")?.submenu
-        }
-
-        private func item(_ item: RemoteMenuBar.Item, _ commands: inout [RemoteCommand])
-            -> NSMenuItem
-        {
-            switch item {
-            case .separator:
-                return .separator()
-            case .standard(let command, let title, let shortcut):
-                let menuItem = NSMenuItem(
-                    title: title, action: MenuBar.selector(command), keyEquivalent: "")
-                if let shortcut = shortcut?.keyboardShortcut {
-                    MenuBar.apply(shortcut, to: menuItem)
-                }
-                return menuItem
-            case .command(let id, let title, let shortcut, let isEnabled, let isOn):
-                let target = RemoteCommand { [weak self] in self?.windows.choose(id) }
-                commands.append(target)
-                let menuItem = NSMenuItem(
-                    title: title, action: #selector(RemoteCommand.choose(_:)), keyEquivalent: "")
-                menuItem.target = target
-                menuItem.isEnabled = isEnabled
-                menuItem.state = isOn ? .on : .off
-                if let shortcut = shortcut?.keyboardShortcut {
-                    MenuBar.apply(shortcut, to: menuItem)
-                }
-                return menuItem
-            }
-        }
-
-        /// Runs the command a menu item names, as the user choosing it does.
-        package func choose(_ title: String) -> Bool {
-            guard let item = menu.flatMap({ Self.find(title, in: $0) }), item.isEnabled,
-                let action = item.action
-            else { return false }
-            return NSApplication.shared.sendAction(action, to: item.target, from: item)
-        }
-
-        private static func find(_ title: String, in menu: NSMenu) -> NSMenuItem? {
-            for item in menu.items {
-                if item.title == title { return item }
-                if let submenu = item.submenu, let found = find(title, in: submenu) {
-                    return found
-                }
-            }
-            return nil
+            application?.remoteWindowClosed()
         }
 
         // MARK: Quitting
 
         /// The quit's first step: every page leaves, and the secret's cookie goes, best effort.
-        private func leaveForQuit(then done: @escaping @MainActor () -> Void) {
+        func leaveForQuit(then done: @escaping @MainActor () -> Void) {
             if let cookie = launch.cookie {
                 Task { @MainActor in await removeCookie(cookie) }
             }
@@ -338,7 +199,7 @@
 
         /// Tells every window's page it's leaving, so the session ends at once rather than
         /// waiting for pages that might come back, then runs `done`.
-        fileprivate func leaveAll(then done: @escaping @MainActor () -> Void) {
+        private func leaveAll(then done: @escaping @MainActor () -> Void) {
             let open = windows.windows
             var remaining = open.count
             guard remaining > 0 else {
@@ -365,13 +226,13 @@
         }
     }
 
-    /// The app, for callbacks made before it exists.
+    /// The group, for callbacks made before it exists.
     @MainActor
     private final class Owner {
-        weak var application: RemoteApplication?
+        weak var group: RemoteGroup?
     }
 
-    /// One window of a ``RemoteApplication``: an `NSWindow` with a web view on the server's page.
+    /// One window of a ``RemoteGroup``: an `NSWindow` with a web view on the server's page.
     @MainActor
     package final class RemoteWindow: NSObject, NSWindowDelegate, WKNavigationDelegate,
         WKUIDelegate, RemoteShellWindow
@@ -379,10 +240,10 @@
         package let window: NSWindow
         package let webView: WKWebView
         package var identity: RemoteWindowIdentity
-        /// The window group it shows; `nil` for the first window.
+        /// The session's window group it shows; `nil` for the first window.
         package let group: String?
         private let title: String
-        private unowned let application: RemoteApplication
+        private weak var remote: RemoteGroup?
         private var titleObservation: NSKeyValueObservation?
         /// Whether the page has been told it's leaving, so the window may close.
         private var hasLeft = false
@@ -392,15 +253,15 @@
 
         /// - Parameters:
         ///   - join: The session's window it is, for one the session opened; `nil` for the first.
-        ///   - group: The window group it shows, whose first window saves its frame.
+        ///   - group: The session's window group it shows, whose first window saves its frame.
         fileprivate init(
-            application: RemoteApplication, join: RemoteWindowIdentity?, group: String?,
-            title: String
+            remote: RemoteGroup, join: RemoteWindowIdentity?, group: String?, title: String
         ) {
-            self.application = application
+            self.remote = remote
             identity = join ?? .first
             self.group = group
             self.title = title
+            // A configuration of its own, with no handler for the app's own `app` scheme.
             let configuration = WKWebViewConfiguration()
             // The server describes the session as a desktop app's by it.
             configuration.applicationNameForUserAgent = RemotePolicy.userAgentToken
@@ -409,11 +270,19 @@
             #if DEBUG
                 webView.isInspectable = true
             #endif
-            let isFirstOfGroup = !application.windows.windows.contains { $0.group == group }
+            let isFirstOfGroup = !remote.windows.windows.contains { $0.group == group }
+            let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+            let contentRect =
+                if join == nil, let size = remote.defaultSize {
+                    // The scene's size is the whole window's, title bar included.
+                    NSWindow.contentRect(
+                        forFrameRect: NSRect(x: 0, y: 0, width: size.width, height: size.height),
+                        styleMask: style)
+                } else {
+                    NSRect(x: 0, y: 0, width: join == nil ? 1100 : 800, height: 760)
+                }
             window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: join == nil ? 1100 : 800, height: 760),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered, defer: false)
+                contentRect: contentRect, styleMask: style, backing: .buffered, defer: false)
             super.init()
             content.add(WeakMessageHandler(self), name: "sparDesktop")
             installBridge()
@@ -424,8 +293,8 @@
             window.center()
             if isFirstOfGroup {
                 window.setFrameAutosaveName(
-                    group.map { "Spar remote \(application.name) \($0)" }
-                        ?? "Spar remote \(application.name)")
+                    group.map { "Spar remote \(remote.name) \($0)" } ?? "Spar remote \(remote.name)"
+                )
             }
             webView.navigationDelegate = self
             webView.uiDelegate = self
@@ -440,7 +309,7 @@
 
         /// Loads the server's page, once its address is known.
         package func load() {
-            guard let policy = application.policy else { return }
+            guard let policy = remote?.policy else { return }
             hasLeft = false
             showsShellPage = false
             webView.load(URLRequest(url: policy.server))
@@ -457,7 +326,7 @@
         fileprivate func installBridge() {
             let content = webView.configuration.userContentController
             content.removeAllUserScripts()
-            guard let policy = application.policy else { return }
+            guard let policy = remote?.policy else { return }
             content.addUserScript(
                 WKUserScript(
                     source: policy.bridgeScript(
@@ -473,12 +342,12 @@
 
         fileprivate func received(_ message: WKScriptMessage) {
             // Only the server's own page, in the top frame, speaks for the session.
-            guard message.frameInfo.isMainFrame, let policy = application.policy,
+            guard message.frameInfo.isMainFrame, let policy = remote?.policy,
                 Self.isServer(message.frameInfo.securityOrigin, policy),
                 let text = message.body as? String,
                 let parsed = RemoteBridgeMessage(json: text)
             else { return }
-            application.windows.received(parsed, from: self)
+            remote?.windows.received(parsed, from: self)
         }
 
         private static func isServer(_ origin: WKSecurityOrigin, _ policy: RemotePolicy) -> Bool {
@@ -492,14 +361,14 @@
         }
 
         package func deliver(_ message: [String: Any]) {
-            guard application.policy?.isServerPage(webView.url) == true,
+            guard remote?.policy?.isServerPage(webView.url) == true,
                 let script = RemotePolicy.deliverScript(message)
             else { return }
             webView.evaluateJavaScript(script, in: nil, in: .page) { _ in }
         }
 
         package func bringToFront() {
-            if application.showsWindows {
+            if remote?.showsWindows == true {
                 window.makeKeyAndOrderFront(nil)
             }
         }
@@ -520,7 +389,7 @@
 
         /// Tells the page it's leaving, then runs `done`.
         fileprivate func leave(then done: @escaping @MainActor () -> Void) {
-            guard application.policy?.isServerPage(webView.url) == true,
+            guard remote?.policy?.isServerPage(webView.url) == true,
                 let script = RemotePolicy.deliverScript(["leaving": true])
             else {
                 hasLeft = true
@@ -544,15 +413,17 @@
 
         package func windowWillClose(_ notification: Notification) {
             webView.stopLoading()
-            application.didClose(self)
+            remote?.didClose(self)
         }
 
         package func windowDidBecomeKey(_ notification: Notification) {
-            application.windows.keyChanged(self, isKey: true)
+            remote?.windows.keyChanged(self, isKey: true)
+            // The session's menus own the bar while one of its windows is key.
+            remote?.menuBar.showsSession = true
         }
 
         package func windowDidResignKey(_ notification: Notification) {
-            application.windows.keyChanged(self, isKey: false)
+            remote?.windows.keyChanged(self, isKey: false)
         }
 
         // MARK: Navigation
@@ -598,17 +469,23 @@
                 _ = decide(url)
                 return
             }
-            let service = application.openURL
+            guard let service = remote?.openURL else { return }
             Task { _ = await service.open(url, allowsFiles: false) }
         }
 
         /// Whether the web view may load `url`; a page it may not opens outside, if it's one.
         private func decide(_ url: URL?) -> Bool {
-            if RemotePolicy.hostLink(url, fromShellPage: showsShellPage) == .retry {
-                application.restart()
+            switch RemotePolicy.hostLink(url, fromShellPage: showsShellPage) {
+            case .retry:
+                remote?.restart()
                 return false
+            case .settings:
+                remote?.application?.openSettings()
+                return false
+            case nil:
+                break
             }
-            switch RemotePolicy.decide(url, under: application.policy) {
+            switch RemotePolicy.decide(url, under: remote?.policy) {
             case .allow:
                 // A web page replaces the app's own.
                 if let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
@@ -617,7 +494,7 @@
                 return true
             case .openOutside:
                 if let url {
-                    let service = application.openURL
+                    guard let service = remote?.openURL else { return false }
                     Task { _ = await service.open(url, allowsFiles: false) }
                 }
                 return false
@@ -645,12 +522,12 @@
             let error = error as NSError
             if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
             if error.domain == "WebKitErrorDomain", error.code == 102 { return }
-            guard let policy = application.policy else { return }
+            guard let remote, let policy = remote.policy else { return }
             let retriesClosure =
-                if case .closure = application.launch.source { true } else { false }
+                if case .closure = remote.launch.source { true } else { false }
             showShellPage(
                 RemotePolicy.unreachablePage(
-                    app: application.name, server: policy.server,
+                    app: remote.name, server: policy.server,
                     problem: error.localizedDescription, retriesClosure: retriesClosure))
         }
     }
@@ -669,41 +546,6 @@
             MainActor.assumeIsolated {
                 window?.received(message)
             }
-        }
-    }
-
-    /// The target of one of the session's commands in the menu bar.
-    @MainActor
-    private final class RemoteCommand: NSObject {
-        private let action: @MainActor () -> Void
-
-        init(_ action: @escaping @MainActor () -> Void) {
-            self.action = action
-        }
-
-        @objc func choose(_ sender: Any?) {
-            action()
-        }
-    }
-
-    /// Quits the app when its last window closes, after telling every page it's leaving.
-    @MainActor
-    package final class RemoteApplicationDelegate: NSObject, NSApplicationDelegate {
-        weak var application: RemoteApplication?
-
-        package func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication)
-            -> Bool
-        {
-            true
-        }
-
-        /// Starts the quit, which answers once the pages have left and the handlers have run.
-        package func applicationShouldTerminate(_ sender: NSApplication)
-            -> NSApplication.TerminateReply
-        {
-            guard let application else { return .terminateNow }
-            application.quitCoordinator.requestQuit()
-            return .terminateLater
         }
     }
 #endif

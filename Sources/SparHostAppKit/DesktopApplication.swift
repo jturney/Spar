@@ -11,7 +11,9 @@
     /// Each window is a ``DesktopHost`` of its own, with its own runtime; windows share state
     /// through the app's models. The first window group without a value type opens at launch;
     /// the others open through ``EnvironmentValues/openWindow``. Each ``MenuBarExtra`` the app
-    /// declares is an item in the status bar, with a popover that holds a page of its own.
+    /// declares is an item in the status bar, with a popover that holds a page of its own. A
+    /// `RemoteWindowGroup` adds windows on a Spar server's page beside the app's own
+    /// (`RemoteGroup`), and the menu bar follows the kind of window that is key.
     @MainActor
     public final class DesktopApplication {
         /// The running app, kept alive for as long as it runs.
@@ -23,7 +25,10 @@
         package private(set) var windows: [DesktopWindow] = []
         /// The menu bar items now in the status bar, by their place in the app's scenes.
         package private(set) var menuBarItems: [Int: MenuBarExtraItem] = [:]
-        private let showsWindows: Bool
+        /// The windows of the app's `RemoteWindowGroup`, if it has one.
+        package private(set) var remote: RemoteGroup?
+        /// Whether windows appear on screen; tests keep them offscreen.
+        package let showsWindows: Bool
         fileprivate let appAssets: AppAssets?
         /// Makes the surface of a menu bar item: the system's status bar, or, while windows are
         /// kept offscreen, one that shows nothing on the screen. Tests replace it.
@@ -94,17 +99,36 @@
                 handlers: scenes.quitHandlers.map {
                     QuitHandler(timeout: $0.timeout, action: $0.action)
                 },
-                leave: { done in done() },
+                // The remote windows' pages leave first, so their sessions end before the
+                // handlers stop what serves them.
+                leave: { done in
+                    guard let remote = owner.application?.remote else { return done() }
+                    remote.leaveForQuit(then: done)
+                },
                 quit: { owner.application?.replyToTerminate(true) })
             owner.application = self
             delegate.application = self
+            if let group = scenes.remoteGroup {
+                remote = RemoteGroup(
+                    name: name, scene: group, defaultSize: scenes.remoteDefaultSize,
+                    application: self)
+            }
             if scenes.ignoredSettingsCount > 0 {
                 report("an app has one Settings scene; the others are ignored")
+            }
+            if scenes.ignoredRemoteGroupCount > 0 {
+                report("an app has one RemoteWindowGroup; the others are ignored")
             }
         }
 
         /// The open windows other than the settings window, which doesn't keep the app alive.
         package var nonSettingsWindows: [DesktopWindow] { windows.filter { !$0.isSettings } }
+
+        /// Whether a window that keeps the app alive is open: one of its own other than the
+        /// settings window, or a remote one.
+        package var hasOpenWindows: Bool {
+            !nonSettingsWindows.isEmpty || !(remote?.windows.windows.isEmpty ?? true)
+        }
 
         /// The settings window, while it's open.
         package var settingsWindow: DesktopWindow? { windows.first { $0.isSettings } }
@@ -113,7 +137,8 @@
         /// has no windows to show, so no Dock icon and no app menu, and with windows it's an
         /// ordinary app.
         package var activationPolicy: NSApplication.ActivationPolicy {
-            scenes.windowGroups.isEmpty && !scenes.menuBarExtras.isEmpty ? .accessory : .regular
+            scenes.windowGroups.isEmpty && remote == nil && !scenes.menuBarExtras.isEmpty
+                ? .accessory : .regular
         }
 
         /// Whether any menu bar item is in the status bar now.
@@ -124,8 +149,19 @@
             name: String, plugins: [any FrameworkPlugin.Type] = [],
             _ makeScene: @escaping @MainActor () -> any Scene
         ) {
+            run(name: name, plugins: plugins, prepare: { _ in }, makeScene)
+        }
+
+        /// Runs an app until the user quits, calling `prepare` with it before its first window
+        /// opens. Doesn't return.
+        package static func run(
+            name: String, plugins: [any FrameworkPlugin.Type] = [],
+            prepare: @MainActor (DesktopApplication) -> Void,
+            _ makeScene: @escaping @MainActor () -> any Scene
+        ) {
             let application = NSApplication.shared
             let desktop = DesktopApplication(name: name, plugins: plugins, scene: makeScene())
+            prepare(desktop)
             application.setActivationPolicy(desktop.activationPolicy)
             application.delegate = desktop.delegate
             running = desktop
@@ -176,9 +212,15 @@
             signal(SIGINT, SIG_DFL)
         }
 
-        /// Opens the first window group without a value type.
+        /// Opens the first window group without a value type, or the remote group's first window
+        /// when no such group comes before it, which returns `nil`.
         @discardableResult
         package func openInitialWindow() -> DesktopWindow? {
+            if let remote, scenes.remoteGroupOpensAtLaunch {
+                menuBar.showsSession = true
+                remote.open()
+                return nil
+            }
             // An app that is only menu bar items has no window to open.
             if scenes.windowGroups.isEmpty && !scenes.menuBarExtras.isEmpty { return nil }
             guard let group = scenes.windowGroups.first(where: { $0.groupValueType == nil }) else {
@@ -269,7 +311,7 @@
                     removed = true
                 }
             }
-            if removed && nonSettingsWindows.isEmpty && !hasInsertedMenuBarExtra {
+            if removed && !hasOpenWindows && !hasInsertedMenuBarExtra {
                 terminate()
             }
         }
@@ -277,12 +319,30 @@
         fileprivate func didClose(_ window: DesktopWindow) {
             window.host.detachExtensions()
             windows.removeAll { $0 === window }
-            // The settings window doesn't keep the app alive: with the last other window gone,
-            // and no menu bar item to keep the app running, it closes too, and AppKit, finding
-            // no window left, quits.
-            if nonSettingsWindows.isEmpty, !hasInsertedMenuBarExtra {
+            closeSettingsIfAlone()
+        }
+
+        /// A remote window closed: with none left, the bar is the app's own again.
+        func remoteWindowClosed() {
+            if remote?.windows.windows.isEmpty ?? true {
+                menuBar.showsSession = false
+            }
+            closeSettingsIfAlone()
+        }
+
+        /// The settings window doesn't keep the app alive: with the last other window gone,
+        /// remote ones included, and no menu bar item to keep the app running, it closes too,
+        /// and AppKit, finding no window left, quits.
+        private func closeSettingsIfAlone() {
+            if !hasOpenWindows, !hasInsertedMenuBarExtra {
                 settingsWindow?.close()
             }
+        }
+
+        /// Runs the menu item titled `title`, as the user choosing it does; `false` when there's
+        /// no such item, or it's disabled.
+        package func choose(_ title: String) -> Bool {
+            menuBar.choose(title)
         }
 
         /// The app's extensions: shipped in its bundle, or installed later, and signed by its
@@ -310,8 +370,11 @@
         }
 
         private func report(_ message: String) {
-            StandardError.write("[Spar] warning: \(message)\n")
+            Self.writeWarning("[Spar] warning: \(message)\n")
         }
+
+        /// Where the app's warnings go: standard error; tests replace it to read them.
+        package static var writeWarning: @MainActor (String) -> Void = { StandardError.write($0) }
     }
 
     /// One open window: an `NSWindow` holding a ``DesktopHost``.
@@ -415,6 +478,8 @@
         }
 
         package func windowDidBecomeKey(_ notification: Notification) {
+            // The app's own menus own the bar while one of its windows is key.
+            application?.menuBar.showsSession = false
             application?.keyWindow.store = focusedValues
             application?.keyWindow.history = host.navigationHistory
             application?.keyWindow.layoutOverlay = host.layoutOverlay
@@ -595,12 +660,13 @@
     package final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         weak var application: DesktopApplication?
 
-        /// The settings window doesn't keep the app alive, so only the other windows count.
+        /// The settings window doesn't keep the app alive, so only the other windows count, the
+        /// remote ones included.
         package func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication)
             -> Bool
         {
             guard let application else { return true }
-            return application.nonSettingsWindows.isEmpty && !application.hasInsertedMenuBarExtra
+            return !application.hasOpenWindows && !application.hasInsertedMenuBarExtra
         }
 
         /// Starts the quit, which answers once it has run.

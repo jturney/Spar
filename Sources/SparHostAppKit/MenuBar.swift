@@ -24,6 +24,19 @@
         private var actions: [MenuAction] = []
         private weak var application: NSApplication?
 
+        /// The menus a remote window's session sent last, converted once to the layout this
+        /// renders; `nil` until a session sends some.
+        package var sessionMenus: [MenuLayoutMenu]? {
+            didSet { if showsSession { rebuild() } }
+        }
+
+        /// Whether a remote window owns the bar, which is then the session's menus with the
+        /// app's own spliced in (``MenuLayout/merge(session:commands:platform:openSettings:)``);
+        /// otherwise, and until the session sends its menus, the bar is the app's own.
+        package var showsSession = false {
+            didSet { if showsSession != oldValue { rebuild() } }
+        }
+
         package init(
             appName: String, commandSources: [@MainActor () -> any Commands],
             keyWindow: KeyWindowValues = KeyWindowValues(),
@@ -65,6 +78,24 @@
             application.helpMenu = menu.item(withTitle: "Help")?.submenu
         }
 
+        /// Runs the menu item titled `title`, as the user choosing it does; `false` when there's
+        /// no such item, or it's disabled.
+        package func choose(_ title: String) -> Bool {
+            guard let item = Self.find(title, in: menu), item.isEnabled, let action = item.action
+            else { return false }
+            return NSApplication.shared.sendAction(action, to: item.target, from: item)
+        }
+
+        private static func find(_ title: String, in menu: NSMenu) -> NSMenuItem? {
+            for item in menu.items {
+                if item.title == title { return item }
+                if let submenu = item.submenu, let found = find(title, in: submenu) {
+                    return found
+                }
+            }
+            return nil
+        }
+
         // MARK: Building
 
         private struct Built {
@@ -75,9 +106,16 @@
         private func build(_ commands: CommandsDescription) -> Built {
             var actions: [MenuAction] = []
             let bar = NSMenu()
-            let layout = MenuLayout.build(
-                commands, appName: appName, keyWindow: keyWindow, platform: .macOS,
-                openSettings: openSettings)
+            let layout =
+                if showsSession, let sessionMenus {
+                    MenuLayout.merge(
+                        session: sessionMenus, commands: commands, platform: .macOS,
+                        openSettings: openSettings)
+                } else {
+                    MenuLayout.build(
+                        commands, appName: appName, keyWindow: keyWindow, platform: .macOS,
+                        openSettings: openSettings)
+                }
             for menu in layout {
                 bar.addItem(
                     submenu(menu.title, menu.entries.map { entry($0, &actions) }))

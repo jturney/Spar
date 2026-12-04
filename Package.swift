@@ -353,14 +353,15 @@ let package = Package(
         .executableTarget(
             name: "SparQuitFixture",
             dependencies: [
-                "SparNative",
+                "SparNative", "SparApp",
                 .target(name: "SparHostAppKit", condition: .when(platforms: [.macOS])),
             ],
             path: "Tests/SparQuitFixture"),
         .testTarget(
             name: "SparHostAppKitTests",
             dependencies: [
-                "SparCore", "SparRuntime", "SparNative", "SparHostAppKit", "WorkspaceCore",
+                "SparCore", "SparRuntime", "SparNative", "SparApp", "SparHostAppKit",
+                "WorkspaceCore",
             ]),
     ] + gtk + serverTargets,
     swiftLanguageModes: [.v6]
