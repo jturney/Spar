@@ -78,6 +78,177 @@ Each session process reads the images' sizes from the same folder, so `Image("na
 The page's content security policy is unchanged (`img-src 'self' data:`, so remote images stay blocked); an image is served with a sandboxing policy of its own.
 A server's images are fixed for the life of the process; add or change one and restart.
 
+## Routes
+
+`routes` in `SparServer.Configuration` gives the app ordinary HTTP endpoints, and a folder of static files, beside the session's WebSocket.
+They are for what can't be a session, such as a sign-in that ends in a cookie.
+A route is answered by the supervisor, in a Swift task, and never reaches a session process; none of it changes the patch protocol or the WebSocket.
+
+```swift
+SparServer.run(
+    LibraryApp.self,
+    configuration: .init(
+        port: 8080,
+        authenticate: { request in
+            guard let id = request.cookies["__Host-session"] else { return nil }
+            return await accounts.user(forSession: id)
+        },
+        routes: [
+            .folder(signInFolder, at: "/sign-in", index: "index.html"),
+            .post("/auth/options") { request in
+                try .json(await passkeys.options(for: request.body, address: request.remoteAddress))
+            },
+            .post("/auth/verify") { request in
+                let session = try await passkeys.verify(request.body, origin: request.header("Origin"))
+                return try .json(
+                    ["ok": true],
+                    cookies: [ServerCookie(name: "__Host-session", value: session, maxAge: .seconds(8 * 3600))])
+            },
+        ]))
+```
+
+### Routes and who the server admits
+
+Routes don't run `authenticate`: a sign-in route must be reachable by a client nobody has signed in yet.
+A route that serves signed-in users checks the request itself.
+`RouteRequest.serverRequest` is the `ServerRequest` the hook takes, with the same headers and resolved addresses, so one function can serve both.
+A route doesn't get a `ServerUser`; `SparServer.endSessions(of:)` can be called from a handler, so a sign-out route can end a user's sessions.
+With `desktopSecret`, routes and the static folder require the `spar-desktop` cookie by default (see "The desktop secret").
+The page and its assets stay open, as before.
+
+The sign-in pattern: an `index.html` and its script in the static folder, a `POST` for a challenge, a `POST` that verifies the answer and sets `__Host-session`, and the hook reading the same cookie.
+The page and the WebSocket have the same origin, so the cookie goes with the upgrade.
+What the sign-in verifies, such as a WebAuthn answer, is the app's code; Spar gives it the endpoints, the cookie and the hook.
+
+### A route
+
+A `ServerRoute` is a set of methods, a path, a match, and an `async throws` handler from `RouteRequest` to `RouteResponse`.
+Handlers are `@Sendable` and run off the main actor.
+`.get(_:)` and `.post(_:)` make the common ones; `ServerRoute(methods:path:...)` makes the rest.
+The methods are `get`, `head`, `post`, `put`, `patch`, `delete` and `options`; any other method is a 405.
+
+A path begins with `/`, has no trailing `/`, and each segment is made of ASCII letters, digits, `.`, `_`, `-` and `~`, and isn't `.` or `..`.
+`/` itself, and a prefix of `/`, are refused.
+An exact route matches only its own path; a prefix route matches its path and anything under it at a segment boundary, so `/files` matches `/files/a/b` and not `/filesystem`.
+The handler gets the rest of a prefix route's path as `pathComponents`, each segment percent-decoded.
+
+Matching works on the path as the client wrote it.
+A request whose path has `%2f`, `%5c` or `%00` in any case, a backslash, a NUL, a character that isn't printable ASCII, an empty segment (`//`), a segment that is `.` or `..` even when percent-encoded, a malformed escape, or a trailing slash matches no route and is a 404, as under `/assets/`.
+There is no redirect for a trailing slash.
+A `#` in the target, and a target that isn't a path, also match nothing.
+
+At startup, the server stops (exit 1, `[Spar] error: ...`) when:
+- a path isn't valid;
+- two routes share a method and one's paths include the other's, so there is no ordering to learn: register `/api` as a prefix once and answer inside the handler;
+- a route covers a path the server answers itself: `/session` and under it, `/assets` and under it, `/plugins` and under it, `/plugins.json`, and each file of the renderer's table (`/spar-server.js`, `/spar.css` and the rest), found by asking the table, so a renderer file added later is protected;
+- a body limit is over 16 MiB, a timeout isn't positive, a folder isn't a folder, or `Limits.routeRequests` is under 1.
+
+A request for a path a route has, with a method none of its routes lists, is a 405 with `Allow`.
+`HEAD` runs a `GET` route's handler with the body dropped and `Content-Length` kept, unless the route lists `head`.
+`OPTIONS` is the route's own; the server adds no CORS headers, so a page on another origin can't call a route, and an app that wants it writes the headers in an `options` handler.
+A path no route has is the page's: a `GET` is a 404, as before, and another method keeps its 405 with `Allow: GET, HEAD`.
+
+### Requests
+
+A `RouteRequest` has the method, the decoded `path`, `pathComponents`, `queryItems`, `headers` and `header(_:)`, `cookies` (the first of a name wins), the `body`, and `remoteAddress` and `peerAddress` as the server resolves them for sessions (see "The client's address").
+
+The body is buffered, at most the route's `maxBodySize`, 64 KiB by default and 16 MiB at most.
+A `Content-Length` over it is a 413 at once, with `Connection: close`, and the body isn't read.
+A chunked body is counted as it arrives, and is a 413 and a close at the first byte over.
+A body sent with `GET` or `HEAD` is counted and dropped.
+There is no streaming API for a request body.
+
+Before the body is read, the server refuses a request with a 403 when:
+- the server has a `desktopSecret`, the route requires it, and the `spar-desktop` cookie is missing or wrong;
+- the route's `originCheck` is `.unsafeMethods` (the default) and the method is `POST`, `PUT`, `PATCH` or `DELETE`, and the request has an `Origin` that is neither the server's own nor in `allowedOrigins`, including `Origin: null`.
+
+A refusal sent with a body closes the connection, since the body won't be read.
+A request with no `Origin` passes: a browser sends one with every cross-origin `POST`, and a client that sends none, such as `curl` or a webhook sender, carries no ambient cookies.
+The check is the session socket's: it compares host and port with `Host`, not schemes, and it is a same-origin check, not a CSRF token.
+`SameSite=Lax`, the cookie default, is the other half.
+Behind a proxy that doesn't pass `Host`, it refuses every browser `POST` until `allowedOrigins` lists the public origin.
+
+### Responses
+
+A `RouteResponse` has a status (200 to 599), headers, a body and cookies.
+`.json(_:status:cookies:)`, `.text(_:status:cookies:)` and `.status(_:)` make the common ones.
+The server adds these unless the handler set one by that name, in any case:
+
+| Header | Default |
+| --- | --- |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `Cache-Control` | `no-store` |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` |
+
+That policy lets a script read JSON or text and nothing more; a handler that returns HTML sets its own, but a page belongs in the static folder.
+A body with no `Content-Type` is `application/octet-stream`.
+The server writes `Content-Length`, `Connection` and `Transfer-Encoding`, and ignores a handler's own; `Upgrade`, `Keep-Alive`, `Trailer`, `TE` and `Set-Cookie` as headers are ignored too, since cookies go through `cookies`.
+A header name that isn't a token, a value with a CR, LF, NUL or other control character, or a status outside 200 to 599, makes the answer a 500.
+
+A handler that throws, or returns a response that breaks a rule, is a 500 with the body `Internal Server Error` and nothing else.
+The server writes one line to standard error, `[Spar] route <registered path> failed (<error type>)`, with the route's registered path and the error's type, never its description.
+Nothing from a request (path, query, headers, cookies, body, address) is written.
+An app that wants more catches the error in its handler and logs what it knows is safe.
+
+Each route has a `timeout`, 30 seconds by default, counted from the request's head: a body that doesn't arrive, or a handler that doesn't answer, is a 503, and the handler's task is cancelled.
+Swift can't stop a handler that doesn't check for cancellation, so the timeout bounds the client's wait, not the handler's work.
+`Limits.routeRequests`, 64 by default, caps the requests holding a place at once, from head to answer; another is a 503.
+Buffered bodies make the worst case memory this many times the largest `maxBodySize`.
+There is no per-client or per-endpoint rate limit: that is the proxy's (nginx's `limit_req`, a rate-limit module for Caddy) or the app's, which has `remoteAddress` to key it by.
+
+### Cookies
+
+A `ServerCookie` checks its attributes when it is made, and throws rather than sending a cookie a browser would discard; a handler has no reason to catch it, and the client then gets a 500.
+- The name is a token and the value is made of cookie octets: no controls, space, `"`, `,`, `;` or `\`.
+  An app that wants arbitrary bytes encodes them, as base64url.
+- A path and a domain have no controls or `;`.
+- A `__Host-` name needs `secure`, path `/` and no domain; a `__Secure-` name needs `secure`; `SameSite=None` needs `secure`.
+- `maxAge` isn't negative, and name and value together are at most 4096 bytes.
+
+The defaults are `Path=/`, `Secure`, `HttpOnly` and `SameSite=Lax`, and one `Set-Cookie` header is written per cookie, with `Max-Age` and no `Expires`.
+`ServerCookie.expired(_:path:)` removes a cookie.
+`secure: false` is for a development server on plain HTTP, and a `__Host-` name refuses it.
+Safari may not accept `Secure` cookies on `http://localhost`; this has not been checked.
+
+### The static folder
+
+`ServerRoute.folder(_:at:index:policy:)` serves a folder under a prefix, for `GET` and `HEAD` only.
+The supervisor lists the folder once at startup into a table of names, and holds each file's resolved path and type, not its bytes.
+A request whose path isn't in the table is a 404 without touching the file system.
+Adding or removing a file needs a restart, as with `Assets`; a file edited in place is served as it is.
+
+- **Names:** each path component, and so each subfolder, must be plain (letters, digits, `.`, `_`, `-`, no leading dot), as for `/assets/`.
+  Anything else in the folder, such as a dotfile or a name with a space, isn't served and isn't an error.
+  Subfolders are listed to a depth of 8 and at most 2,000 files; a folder with more stops the server at startup.
+- **Links:** the folder and each entry are resolved with links followed, and an entry must resolve inside the folder, so a link out is skipped and one that stays inside is served.
+  A link to a folder is followed only when it resolves inside and isn't one of the folders being listed, so a link back up the tree isn't followed round again.
+- **Streaming:** a request for a listed file opens its resolved path with `O_NOFOLLOW`, so a link swapped in after startup is a 404, checks with `fstat` that it is a regular file, and sends it with SwiftNIO's `NonBlockingFileIO` in 64 KiB chunks.
+  The next chunk is read only after the previous one has been written to the socket, so a file of any size, to a client of any speed, costs about one chunk of memory.
+  There is no size limit.
+  A file that is gone or no longer a regular file is a 404.
+  If a file shrinks while it is sent, the connection closes, since the length the head promised can't be met.
+- **Types:** from the extension, from a table in `Routes.swift`: `html`, `js`, `mjs`, `css`, `json`, `map`, `txt`, `svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `ico`, `woff2`, `woff`, `wasm` and `webmanifest`.
+  Anything else is `application/octet-stream`, and `nosniff` is on, so the type is the type.
+- **Policy:** `default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`, which allows scripts, styles, fonts, images and `fetch` from the server only, and no inline script or style, so a page puts its script in a file.
+  `policy:` replaces it; an app that writes one chose to weaken it.
+- **Caching:** `Cache-Control: no-cache` and a weak `ETag` from the opened file's size, modification time and inode, taken from `fstat` on the descriptor being served so it matches the bytes sent.
+  A matching `If-None-Match` is a 304 with no body.
+  A `Range` request gets the whole file.
+- **Index:** with `index: "index.html"`, the prefix and `prefix/` both serve that file.
+  A page served there resolves relative URLs against `/`, so it uses root-absolute URLs.
+
+### Deploying routes
+
+- Set `X-Forwarded-For`, as the examples under "Deploying" do, so `remoteAddress` is the client's, and pass `Host` on, since the origin check needs it.
+- Limit body sizes and rate-limit the sign-in paths at the proxy.
+- Don't cache route responses.
+- Don't rewrite or normalize the path: a proxy that decodes `%2f` before forwarding turns a path the server refuses into one it matches.
+  How nginx's `proxy_pass` without a URI part and Caddy's `reverse_proxy` treat encoded separators is from their documentation as remembered and hasn't been checked.
+- The proxy terminates TLS, so the browser sees `https` and `Secure` and `__Host-` cookies work; the server sees `http`.
+
+SparServer doesn't build on Windows, and so routes don't either.
+
 ## Who the server admits
 
 `authenticate` in `SparServer.Configuration` decides who each client is, from the request that opens its WebSocket: its headers, cookies, path and address.
@@ -87,6 +258,7 @@ It runs in the supervisor, for every connection: a new session, and every reconn
 Signing in is the app's, or a single-sign-on proxy's in front of the server; the hook reads the cookie or header that sign-in leaves.
 Without a hook, the server admits everyone as `ServerUser.anonymous`, which is for development only.
 A server a desktop app starts for itself checks the app's secret first, with `desktopSecret` (see "The desktop secret").
+Routes don't run the hook (see "Routes").
 
 ```swift
 SparServer.run(
@@ -185,6 +357,7 @@ Before putting it in a log that can't be edited, decide whether to keep it at al
 | `idleTime` | 30 minutes without a message from the page | The session ends, and the page starts a new one. |
 | `memoryPerSession` | 1 GiB resident | The session ends. The supervisor checks every 5 seconds. |
 | `fileBytesPerSecond` | 8 MiB a second | The session's reads of the user's files wait. A page that sends more than twice that at once, and a message, ends its session: it's sending what the session didn't ask for. |
+| `routeRequests` | 64 | Another request to a route is a 503. Routes also have a body size (`maxBodySize`) and a `timeout` of their own, and no per-client rate. |
 | `openFiles` | 32 | The app opens or saves no more files until it lets one go: `openFiles` and `saveFile` return nothing, and the session reports a warning. Chosen files past the limit are let go at once. |
 
 The memory limit is on resident memory, read from `/proc` on Linux and the process's task information on macOS, rather than an address-space limit, since Swift reserves much more address space than it uses.
@@ -349,6 +522,9 @@ SparServer.run(LibraryApp.self, configuration: .init(port: 0, desktopSecret: sec
 ```
 
 Without a hook, a client with the secret is admitted as anonymous; with one, the hook then decides.
+Routes and the static folder (see "Routes") require it too, when the server has one, by default: a request without it is a 403 before its body is read, and a route that must be reachable without it sets `requiresDesktopSecret: false`.
+The page's own `fetch` carries the cookie.
+The renderer's page and assets stay open, as before.
 A client without it is refused as one nobody signed in, and what it presented is never written anywhere.
 The app quits with the cookie removed, as best it can; a new secret replaces it on a restart, and a page still open with the old one is refused until the restart reloads it.
 
@@ -500,6 +676,8 @@ Each also checks the session's menus and windows: the macOS and Linux tests agai
 `Tests/SparNativeTests/RemoteWindowsTests.swift` runs a page's file calls through a desktop app's files, with stand-in panels and real files.
 `browser/server-extensions.spec.ts` opens Atlas on `AtlasServer`, whose Stamps card comes from a helper on the server, and stamps it, before and after a dropped connection.
 `browser/server-assets.spec.ts` checks, in Chromium and WebKit, that an `Image("fixture-mark.png")` loads from `/assets/` at its header's size, and (Chromium) that a remote image is blocked by the policy.
+`RoutesTests` covers the route table (path shapes, overlap, the server's own paths, matching), cookies, response headers, the origin rule and the static folder's listing, links, limits and tags, with no sockets.
+`server-test/security.test.ts` runs the routes against the fixture server (`--routes`, `--route-body-limit`, `--route-timeout`, `--route-requests`, `--static-folder`, `--bad-route`) over raw sockets, with the path as written: cookies in and out, the 413 for `Content-Length` and chunked bodies, the origin check, the paths no route matches, the startup failures, traversal and links in the static folder, a file swapped for a link after startup, a 24 MiB file streamed whole, `304`, the desktop secret, a handler that throws with a marker in the request that must not reach the log, the deadline and the cap, the hook not running for a route, and a session working beside routes.
 `PageAssetsTests` covers the table, and `server-test/security.test.ts` asks the fixture server for the images and for paths that climb out of `/assets/`, with the path exactly as written.
 `SessionSettingsTests` and `server-test/security.test.ts` check the settings files: two users who don't see each other's values, values that outlast a session and the server, anonymous users who keep nothing, ids that try to name a file outside the folder.
 `server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, joining a window the session never opened or another user's, messages that aren't the renderer's, binary and oversized messages, floods, read answers nobody asked for and floods of them, too many sessions, idle and oversized sessions, signing out, and reauthentication; the client's address, with `X-Forwarded-For` and `Forwarded` sent from the loopback client to fixture servers that trust it or don't (`--trusted-proxy`, `--forwarded-header`, `--require-address`), including spoofed chains, garbage and huge headers, several header lines, and a reconnect from another address (`ClientAddressTests` and `SessionAddressTests` cover the parser, the resolver and the session's side); and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
