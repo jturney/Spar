@@ -216,7 +216,13 @@ struct FixtureView: View {
             TextField("Draft", text: $draft)
             Text("Draft is \(draft)")
             Text("Suspended \(session?.isSuspended == true ? "yes" : "no")")
-            Button("Lock") { ServerSession.suspend(toPath: "/lock") }
+            Button("Lock") {
+                // Where the lock came from, for a run that suspends twice.
+                let suspended = session?.isSuspended ?? false
+                FileHandle.standardError.write(
+                    Data("[fixture] Lock pressed; suspended: \(suspended)\n".utf8))
+                ServerSession.suspend(toPath: "/lock")
+            }
             Button("Lock and tick") {
                 ServerSession.suspend(toPath: "/lock")
                 Task {

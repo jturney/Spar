@@ -732,6 +732,8 @@
                     var log = function (entry) { window.sparSockets.push(entry); };
                     log('new ' + url.replace(/^.*\\/session/, ''));
                     socket.addEventListener('open', function () { log('open'); });
+                    var send = socket.send.bind(socket);
+                    socket.send = function (data) { log('send ' + String(data).slice(0, 70)); send(data); };
                     socket.addEventListener('close', function (e) { log('close ' + e.code); });
                     socket.addEventListener('message', function (e) {
                       log(typeof e.data === 'string' ? e.data.slice(0, 80) : 'frame ' + e.data.byteLength);
