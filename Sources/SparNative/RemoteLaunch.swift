@@ -38,6 +38,12 @@
         /// What the shell does to start again: tell its pages they're leaving, close the
         /// session's other windows, then ``start()``. Without it, ``start()`` is called alone.
         package var restart: (@MainActor () -> Void)?
+        /// The server's sign-in page its pages last asked to sign in through, for the app's own
+        /// "Sign In Again"; `nil` until one has.
+        package var signInPath: String?
+        /// Starts signing in again through the system's browser, from the app's own code: the
+        /// shell sets it, and it does nothing before ``signInPath`` is known.
+        package var beginSignIn: (@MainActor () -> Void)?
         /// Makes each new secret; tests may replace it.
         package var makeSecret: @MainActor () -> String = RemoteLaunch.newSecret
         private var observers: [@MainActor (State) -> Void] = []

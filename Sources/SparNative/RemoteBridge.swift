@@ -38,6 +38,9 @@
         case files(RemoteFileCall)
         /// A request to open a URL in the user's default app, which the desktop app answers.
         case openURL(id: Int, url: URL)
+        /// The server's sign-in page asks to sign in through the system's browser, from the page
+        /// at this path.
+        case signIn(path: String)
 
         package init?(json: String) {
             guard
@@ -90,6 +93,11 @@
                 guard let name = value as? String, let command = StandardCommand(rawValue: name)
                 else { return nil }
                 self = .perform(command)
+            case "desktop":
+                guard let fields = value as? [String: Any], fields.count == 1,
+                    let path = fields["signIn"] as? String, RemoteSignInAttempt.isSignInPath(path)
+                else { return nil }
+                self = .signIn(path: path)
             default:
                 return nil
             }
@@ -137,6 +145,7 @@
                     version: 1, platform: \(Self.jsonString(platform)), menus: \(nativeMenus),
                     windows: true, files: true, openURL: true, join: \(joining),
                     post: (message) => post(String(message)),
+                    signIn: () => post(JSON.stringify({ desktop: { signIn: location.pathname } })),
                     receive: undefined,
                   };
                   Object.defineProperty(window, "sparDesktop", { value: bridge, enumerable: false });
@@ -173,6 +182,10 @@
         func bringToFront()
         /// Closes it: its page is told it's leaving, so its session lets it go at once.
         func close()
+        /// Shows a page the app made itself, such as the one that waits for a sign-in.
+        func showShellPage(_ html: String)
+        /// Loads an address of the server's in it.
+        func load(_ url: URL)
         /// Asks for files to open, over it; none when the user cancels.
         func openPanel(types: [String], allowsMultiple: Bool) async -> [String]
         /// Asks where to save, over it; `nil` when the user cancels.
@@ -203,17 +216,22 @@
         private let showMenus: @MainActor (RemoteMenuBar) -> Void
         /// Carries out a standard command a window's page asks for.
         private let perform: @MainActor (StandardCommand, Window) -> Void
+        /// Signs a window in through the system's browser, from the server's sign-in page at the
+        /// path its page named.
+        private let signIn: @MainActor (String, Window) -> Void
 
         package init(
             openURL: OpenURLService = OpenURLService { _ in false },
             makeWindow: @escaping @MainActor (RemoteWindowIdentity, String, String) -> Window?,
             showMenus: @escaping @MainActor (RemoteMenuBar) -> Void,
-            perform: @escaping @MainActor (StandardCommand, Window) -> Void
+            perform: @escaping @MainActor (StandardCommand, Window) -> Void,
+            signIn: @escaping @MainActor (String, Window) -> Void = { _, _ in }
         ) {
             self.openURL = openURL
             self.makeWindow = makeWindow
             self.showMenus = showMenus
             self.perform = perform
+            self.signIn = signIn
         }
 
         /// A window the shell made; the first is the one it starts with.
@@ -284,6 +302,8 @@
                 }
             case .perform(let command):
                 perform(command, window)
+            case .signIn(let path):
+                signIn(path, window)
             case .files(let call):
                 self.files(for: window).run(call)
             case .openURL(let id, let url):

@@ -254,6 +254,22 @@ extension App {
                 launch.start()
             }
         }
+
+        /// Signs the user in again, for a "Sign In Again" or "Switch Account" command: the
+        /// frontmost window shows that the system's browser or authentication session continues
+        /// the sign-in, and loads the server's page once it's done, as when the server's own
+        /// sign-in page asked for it.
+        ///
+        /// It uses the sign-in page the server last named when one of its pages asked to sign in
+        /// through the system, and does nothing until one has. A sign-in that's already running
+        /// is brought forward instead.
+        ///
+        /// ```swift
+        /// Button("Sign In Again") { RemoteApp.connection.signIn() }
+        /// ```
+        public func signIn() {
+            launch?.beginSignIn?()
+        }
     }
 
     private struct RemoteConnectionKey: EnvironmentKey {

@@ -11,6 +11,9 @@
         var delivered: [[String: Any]] = []
         var broughtToFront = 0
         var isClosed = false
+        /// The shell pages it was given, and the addresses it was told to load.
+        var shown: [String] = []
+        var loaded: [URL] = []
         /// What its panels answer: the files chosen to open, and where to save.
         var chosen: [String] = []
         var saveTo: String?
@@ -22,6 +25,8 @@
         func deliver(_ message: [String: Any]) { delivered.append(message) }
         func bringToFront() { broughtToFront += 1 }
         func close() { isClosed = true }
+        func showShellPage(_ html: String) { shown.append(html) }
+        func load(_ url: URL) { loaded.append(url) }
         func openPanel(types: [String], allowsMultiple: Bool) async -> [String] { chosen }
         func savePanel(name: String, types: [String]) async -> String? { saveTo }
 
@@ -81,6 +86,8 @@
             var made: [FakeWindow] = []
             var drawn: [RemoteMenuBar] = []
             var performed: [StandardCommand] = []
+            /// The sign-ins the pages asked for: the path, and the window.
+            var signIns: [(path: String, window: FakeWindow)] = []
             var windows: RemoteWindows<FakeWindow>!
             let first = FakeWindow(.first)
             /// The URLs the desktop app handed to the system, and what the system answers.
@@ -99,9 +106,20 @@
                         return window
                     },
                     showMenus: { [unowned self] in drawn.append($0) },
-                    perform: { [unowned self] command, _ in performed.append(command) })
+                    perform: { [unowned self] command, _ in performed.append(command) },
+                    signIn: { [unowned self] path, window in
+                        signIns.append((path, window))
+                    })
                 windows.add(first)
             }
+        }
+
+        @Test func aPagesSignInRequestReachesTheShellWithItsWindow() throws {
+            let shell = Shell()
+            shell.windows.received(
+                try message(#"{"desktop":{"signIn":"/sign-in"}}"#), from: shell.first)
+            #expect(shell.signIns.map(\.path) == ["/sign-in"])
+            #expect(shell.signIns.first?.window === shell.first)
         }
 
         private func message(_ json: String) throws -> RemoteBridgeMessage {

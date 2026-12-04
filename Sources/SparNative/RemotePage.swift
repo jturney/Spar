@@ -90,12 +90,17 @@
         /// window.
         package static let settingsLink = "spar-remote:settings"
 
+        /// The link the waiting-for-sign-in page uses for Cancel.
+        package static let cancelLink = "spar-remote:cancel"
+
         /// A link only the shell's own pages may follow.
         package enum HostLink: Equatable, Sendable {
             /// Run the server's closure again.
             case retry
             /// Open the app's settings window.
             case settings
+            /// End the sign-in that's waiting on the system's browser.
+            case cancel
         }
 
         /// The shell's own link `url` is, if it's one and the page that followed it is one the
@@ -106,6 +111,7 @@
             switch url.absoluteString {
             case retryLink: return .retry
             case settingsLink: return .settings
+            case cancelLink: return .cancel
             default: return nil
             }
         }
@@ -175,6 +181,36 @@
                     <p>\(escaped(name)) couldn't start its server.</p>
                     <p class="spar-unreachable-detail">\(escaped(problem))</p>
                     \(actions)
+                    </main>
+                    """)
+        }
+
+        /// The page a window shows while the user signs in through the system's browser: what to
+        /// do, and a Cancel link that follows ``cancelLink``.
+        package static func signInWaitingPage(app name: String) -> String {
+            shellPage(
+                title: name,
+                body: """
+                    <main class="spar-unreachable">
+                    <h1>Continue signing in in your browser</h1>
+                    <p>\(escaped(name)) is waiting for you to finish signing in. This window continues when you do.</p>
+                    <a class="spar-button spar-button-style-bordered" href="\(escaped(cancelLink))">Cancel</a>
+                    </main>
+                    """)
+        }
+
+        /// The page a window shows when signing in didn't finish: why, and a button that loads the
+        /// server's page again, which sends the window back to the sign-in page.
+        package static func cantSignInPage(
+            app name: String, server: URL, problem: String
+        ) -> String {
+            shellPage(
+                title: name,
+                body: """
+                    <main class="spar-unreachable">
+                    <h1>Can't sign in to \(escaped(name))</h1>
+                    <p class="spar-unreachable-detail">\(escaped(problem))</p>
+                    <a class="spar-button" href="\(escaped(server.absoluteString))">Try Again</a>
                     </main>
                     """)
         }
