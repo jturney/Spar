@@ -76,9 +76,10 @@ struct ViewerApp: App {
 - `.onQuit` on it, or on any other scene, runs through the app's `QuitCoordinator`, after the remote pages have told their sessions they are leaving.
 - When the app has a `Settings` scene, the can't-start page has an Open Settings… button beside Try Again, which opens it through the `spar-remote:settings` link; a server's page can't follow that link.
 - An app has one `RemoteWindowGroup`; a second is ignored, with a warning on standard error.
-- Each remote window keeps a `WKWebViewConfiguration` of its own, with no handler for the `app` scheme the app's own windows load from, so a remote page can't request `app://spar/…`.
+- Each remote window keeps a `WKWebViewConfiguration` of its own on macOS, with no handler for the `app` scheme the app's own windows load from, so a remote page can't request `app://spar/…`.
+  On Linux the app's own pages share WebKitGTK's default web context, where `app` is registered, so the remote windows' web views are made on a `WebKitWebContext` of their own, which has no such scheme; the remote windows share that context, and the default network session, so sign-in cookies and the desktop cookie stay shared.
 - The last-window rule counts the app's own windows and the remote ones together, and never the settings window: closing the last remote window with only Settings open quits the app, and a `MenuBarExtra` in the menu bar keeps it running, as without remote windows.
-- Only macOS shows it for now; on Linux and Windows `RemoteApp.run` keeps its own shell.
+- macOS and Linux show it; on Windows `RemoteApp.run` keeps its own shell for now.
   The browser, WebAssembly and a server's sessions ignore it, so an app whose only scene is a `RemoteWindowGroup` reports in the browser that it has no `WindowGroup` to show.
 
 ## Menu bar items
@@ -172,11 +173,12 @@ The browser has nothing to quit, so there it reports a warning.
 On Windows the same `QuitCoordinator` runs: the windows close as their close buttons do, so each saves where it is, the items' icons leave the notification area, and the message loop ends.
 The Quit command in a window's menu bar starts it too.
 On Linux the Quit command and the action start the app's `QuitCoordinator`, which ends the `GtkApplication` once it's done.
+`RemoteApp.run` is an app with a `RemoteWindowGroup` there too, so it quits through the same path, with SIGTERM and SIGINT handled on GTK's main loop.
 
 ### When the app quits without windows
 
 The app quits when its last window closes and no menu bar item is inserted.
-On Linux the app holds its `GtkApplication` with `spar_application_hold`, as the remote app does, and starts the quit itself when nothing is left.
+On Linux the app holds its `GtkApplication` with `spar_application_hold` and starts the quit itself when nothing is left, counting its own windows other than settings and the remote windows together.
 An item that no watcher shows doesn't count as inserted, so closing its page window, the only way to reach it, ends the app.
 An app with an item inserted keeps running with no windows, and an app with only an item has none to close.
 When the last item is removed and no window is open, the app quits too, since nothing is left to show and nothing to quit it by.
@@ -397,7 +399,9 @@ Scenes, windows, menus, panels and the Edit menu behave as on macOS, with Linux'
 - GTK 4 can't place a window, so a group's first window saves its size and whether it's maximized, not its position.
   The sizes are in `windows.json`, in the app's directory under `$XDG_STATE_HOME` (by default `~/.local/state`).
 - The open and save panels are `GtkFileDialog`: the desktop's file chooser portal where there is one, and GTK's own chooser otherwise.
-- Launching the app again while it runs brings its window forward.
+- Launching the app again while it runs brings its window forward; for a `RemoteWindowGroup` that is the single instance too, so the second launch runs no `server` closure.
+- With a `RemoteWindowGroup`, the application's menu bar is the session's merged with the app's while a remote window is active, and the app's own while one of its windows is, with Preferences in File above Quit.
+  The first remote window opens at the group's `.defaultSize`, or the size the user left it at, saved in the window placements as `Spar remote`.
 - Windows have the system's title bar above the page, so the page has no safe area to pad and no vibrancy.
 
 Swift's main actor runs on GTK's main loop: a GLib source drains Dispatch's main queue whenever work is queued on it.
@@ -530,6 +534,8 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 
 - a `RemoteWindowGroup` against the fixture server (`RemoteWindowGroupTests`), which also carries every check `RemoteApp` had on macOS: beside a local group and `Settings` in one app; a group after a local one opens nothing at launch; the merged bar has the session's menus and the app's `CommandMenu`, `CommandGroup(after: .appInfo)` and "Settings…" in the rule's places, and runs both kinds of command; Settings opens one window from a remote window's menu and from Command-comma; a remote and a local window each own the bar when key; closing the last remote window with only Settings open closes it and lets the app quit, while a local window keeps it; a second group warns and is ignored; the can't-start page's Open Settings… appears only with a `Settings` scene and opens it; a remote page's `fetch` of `app://spar/…` is refused and its configuration has no `app` handler; `.defaultSize` sizes the first window.
   `MergedMenusTests` in SparMenus checks the conversion and the splice for macOS and Linux with no toolkit.
+
+- a `RemoteWindowGroup` on Linux (`GtkRemoteWindowGroupSceneTests`, in-process, with the unreachable and can't-start pages standing for a server, and `GtkRemoteTests` against the fixture server, which carries every check `RemoteApp` had on Linux): beside a local group and `Settings` in one app; a group after a local one opens nothing at launch; the merged bar has the session's menus and the app's `CommandMenu`, `CommandGroup(after: .appInfo)` and Preferences in the rule's places, and runs the app's commands; Preferences opens one window; a remote and a local window each own the bar when active; closing the last remote window with only Settings open quits, while a local window keeps the app alive; a second group warns and is ignored; the can't-start page's Open Settings… appears only with a `Settings` scene and opens it; `.defaultSize` sizes the first window, which saves its size; a remote page's `fetch` of `app://spar/…` is refused, never reaches the host's handler (`GtkPage.schemeRequests`), and the remote web views aren't on the default context.
 
 - a `Settings` scene: `openSettings()` and the menu item open one window and never two, it opens at 520 by 420 points or its scene's size and saves its frame as `Spar settings`, the menu has "Settings…" with Command-comma after About and none without the scene, the settings window doesn't keep the app alive (the last other window closing closes it, and a menu bar item still keeps both), and `onQuit` handlers run together on Quit and SIGTERM with a stuck one cancelled at its timeout (`SettingsSceneTests`).
 

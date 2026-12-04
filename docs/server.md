@@ -331,8 +331,8 @@ struct LibraryApp: App {
   It links to `spar-remote:settings`, which only the app's own pages may follow, as `spar-remote:retry`.
 - While one of the server's windows is key, the menu bar is the session's, with the app's own `CommandMenu`s, `CommandGroup(after: .appInfo)` items and Settings item spliced in; while one of the app's own windows is key, it's the app's.
 - The app quits when its last window closes, counting its own windows and the server's together, and never the settings window.
-- On macOS, `RemoteApp.run` is this: an app whose only scene is a `RemoteWindowGroup`.
-  On Linux and Windows, `RemoteApp.run` keeps its own shell for now, and a `RemoteWindowGroup` shows nothing.
+- On macOS and Linux, `RemoteApp.run` is this: an app whose only scene is a `RemoteWindowGroup`.
+  On Windows, `RemoteApp.run` keeps its own shell for now, and a `RemoteWindowGroup` shows nothing.
 
 ### The desktop secret
 
@@ -492,7 +492,7 @@ Restarting a server ends its sessions; their pages start new ones when it's back
 
 `npm run test:server` in `Renderer/` runs the Workspace browser walk (`browser/workspace.spec.ts`) against `WorkspaceServer`, in Chromium and WebKit, with the same screenshots as the Wasm build.
 It also cuts the connection mid-session (`browser/server.spec.ts`): the user's click while it's down happens when it's back, frames the page missed are replayed once, and a page that's gone longer than the reconnect window (6 seconds in the tests) starts over.
-The desktop hosts test a remote app against the fixture server: `RemoteWindowGroupTests` on macOS (through `RemoteWindowGroup`, which `RemoteApp.run` is there), `GtkRemoteTests` on Linux and `aRemoteAppShowsTheServersPage` on Windows, which serves a static page with Python's `http.server`, since SparServer doesn't run on Windows.
+The desktop hosts test a remote app against the fixture server: `RemoteWindowGroupTests` on macOS and `GtkRemoteTests` on Linux (both through `RemoteWindowGroup`, which `RemoteApp.run` is there), and `aRemoteAppShowsTheServersPage` on Windows, which serves a static page with Python's `http.server`, since SparServer doesn't run on Windows.
 Each also checks the session's menus and windows: the macOS and Linux tests against the fixture server's Fixture menu and note windows, and `aRemoteAppOpensTheWindowsItsPageAsksFor` on Windows through the bridge of a static page.
 `browser/server-desktop.spec.ts` stands in for a desktop app's bridge in Chromium and WebKit.
 `browser/server-openurl.spec.ts` clicks the fixture server's link buttons: a click opens a new tab through the page, a file or custom scheme opens nothing, and a stand-in desktop app's bridge gets the request and answers it.
