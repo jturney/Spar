@@ -8,11 +8,23 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { request as httpRequest } from "node:http";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  mkdirSync,
+  writeFileSync,
+} from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { before, describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { decodeFrame } from "../src/decode.ts";
 
 const bin = process.env["SPAR_SERVER_BIN"] ?? new URL("../../.build/debug", import.meta.url).pathname;
@@ -30,14 +42,16 @@ process.on("exit", () => {
 });
 
 /** A fixture server, started with `args`; it doesn't keep the test process alive. */
-async function startServer(args: string[] = []): Promise<{ port: number; process: ChildProcess }> {
+async function startServer(
+  args: string[] = [],
+): Promise<{ port: number; process: ChildProcess; log: () => string }> {
   const port = nextPort++;
   const server = spawn(join(bin, "ServerFixture"), ["--port", String(port), ...args], {
     stdio: ["ignore", "ignore", "pipe"],
   });
   servers.push(server);
+  let output = "";
   await new Promise<void>((resolve, reject) => {
-    let output = "";
     server.stderr?.on("data", (chunk: Buffer) => {
       output += chunk.toString();
       if (output.includes("[Spar] serving")) {
@@ -49,7 +63,7 @@ async function startServer(args: string[] = []): Promise<{ port: number; process
     });
     server.on("exit", (code) => reject(new Error(`the fixture server exited (${code}): ${output}`)));
   });
-  return { port, process: server };
+  return { port, process: server, log: () => output };
 }
 
 /** A client talking to a server over a WebSocket, keeping what it receives. */
@@ -1174,5 +1188,679 @@ describe("settings a session keeps with AppStorage", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+// MARK: The app's own HTTP routes
+
+/** A reply to a raw request, with every `Set-Cookie` apart. */
+interface Reply {
+  status: number;
+  headers: Record<string, string>;
+  cookies: string[];
+  body: Buffer;
+  text: string;
+}
+
+/** What a raw exchange read, and whether the server closes the connection. */
+interface Exchange {
+  replies: Reply[];
+  /** Whether the server closes the connection within `milliseconds`. */
+  closes(milliseconds: number): Promise<boolean>;
+  socket: Socket;
+}
+
+const sockets: Socket[] = [];
+after(() => {
+  for (const socket of sockets) {
+    socket.destroy();
+  }
+});
+
+/** Reads one reply from the front of `buffer`, once it's all there. */
+function readReply(buffer: Buffer, hasBody: boolean): { reply: Reply; length: number } | undefined {
+  const end = buffer.indexOf("\r\n\r\n");
+  if (end < 0) {
+    return undefined;
+  }
+  const lines = buffer.subarray(0, end).toString("latin1").split("\r\n");
+  const status = Number(/^HTTP\/1\.[01] (\d+)/.exec(lines[0] ?? "")?.[1]);
+  const headers: Record<string, string> = {};
+  const cookies: string[] = [];
+  for (const line of lines.slice(1)) {
+    const colon = line.indexOf(":");
+    const name = line.slice(0, colon).toLowerCase();
+    const value = line.slice(colon + 1).trim();
+    if (name === "set-cookie") {
+      cookies.push(value);
+    }
+    headers[name] = value;
+  }
+  const length = hasBody && status !== 304 && status !== 204 ? Number(headers["content-length"] ?? 0) : 0;
+  if (buffer.length < end + 4 + length) {
+    return undefined;
+  }
+  const body = buffer.subarray(end + 4, end + 4 + length);
+  return { reply: { status, headers, cookies, body, text: body.toString("utf8") }, length: end + 4 + length };
+}
+
+/**
+ * Writes `parts` to a server as they are, a pause apart, and reads `count` replies. The path in a
+ * request line stays exactly as written, which `fetch` would normalize.
+ */
+function exchange(
+  port: number,
+  parts: (string | Buffer)[],
+  options: { count?: number; pause?: number; head?: boolean } = {},
+): Promise<Exchange> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1");
+    sockets.push(socket);
+    let received: Buffer = Buffer.alloc(0);
+    const replies: Reply[] = [];
+    let closed = false;
+    const closedEvent = new Promise<void>((done) =>
+      socket.on("close", () => {
+        closed = true;
+        done();
+      }),
+    );
+    const finish = (): void => {
+      clearTimeout(timer);
+      resolve({
+        replies,
+        socket,
+        closes: async (milliseconds) =>
+          closed ||
+          (await Promise.race([closedEvent.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), milliseconds))])),
+      });
+    };
+    const timer = setTimeout(() => reject(new Error(`no reply: ${received.toString("latin1")}`)), 10000);
+    socket.on("data", (chunk: Buffer) => {
+      received = Buffer.concat([received, chunk]);
+      for (;;) {
+        const next = readReply(received, options.head !== true);
+        if (next === undefined) {
+          break;
+        }
+        replies.push(next.reply);
+        received = received.subarray(next.length);
+      }
+      if (replies.length >= (options.count ?? 1)) {
+        finish();
+      }
+    });
+    socket.on("close", () => {
+      if (replies.length > 0) {
+        finish();
+      } else {
+        clearTimeout(timer);
+        reject(new Error(`closed without a reply: ${received.toString("latin1")}`));
+      }
+    });
+    socket.on("error", () => {});
+    socket.on("connect", () => {
+      void (async () => {
+        for (const part of parts) {
+          socket.write(part);
+          if (options.pause !== undefined) {
+            await new Promise((r) => setTimeout(r, options.pause));
+          }
+        }
+      })();
+    });
+  });
+}
+
+interface RequestOptions {
+  headers?: Record<string, string>;
+  body?: string | Buffer;
+  /** A same-origin `Origin` header, as a browser sends for a `POST`. */
+  sameOrigin?: boolean;
+}
+
+/** The text of a request, with a `Host` header for the server: its head, and its body if any. */
+function requestText(port: number, method: string, path: string, options: RequestOptions = {}): string[] {
+  const headers: Record<string, string> = { Host: `127.0.0.1:${port}`, ...options.headers };
+  if (options.sameOrigin === true) {
+    headers["Origin"] = `http://127.0.0.1:${port}`;
+  }
+  if (options.body !== undefined && headers["Content-Length"] === undefined && headers["Transfer-Encoding"] === undefined) {
+    headers["Content-Length"] = String(Buffer.byteLength(options.body));
+  }
+  const head = [`${method} ${path} HTTP/1.1`, ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`), "", ""];
+  return [head.join("\r\n"), ...(options.body === undefined ? [] : [options.body.toString("latin1")])];
+}
+
+/** One request and its reply, on a connection the server may keep open. */
+async function send(port: number, method: string, path: string, options: RequestOptions = {}): Promise<Reply> {
+  const { replies } = await exchange(port, requestText(port, method, path, options), { head: method === "HEAD" });
+  const reply = replies[0];
+  assert.ok(reply, `${method} ${path} had no reply`);
+  return reply;
+}
+
+function json(reply: Reply): Record<string, unknown> {
+  return JSON.parse(reply.text) as Record<string, unknown>;
+}
+
+const defaultPolicy = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+/** A folder of static files, with links in and out of it, and a secret beside it. */
+function staticFolder(): { root: string; folder: string; big: Buffer } {
+  const root = mkdtempSync(join(tmpdir(), "spar-routes-"));
+  const folder = join(root, "site");
+  mkdirSync(join(folder, "sub", "deeper"), { recursive: true });
+  mkdirSync(join(root, "outside"));
+  writeFileSync(join(root, "secret.txt"), "TOP-SECRET");
+  writeFileSync(join(root, "outside", "leak.json"), '{"leak":true}');
+  writeFileSync(join(folder, "index.html"), "<!doctype html><script src=/static/app.js></script>");
+  writeFileSync(join(folder, "app.js"), "console.log('app');\n");
+  writeFileSync(join(folder, "swap.js"), "console.log('swap');\n");
+  writeFileSync(join(folder, "gone.js"), "console.log('gone');\n");
+  writeFileSync(join(folder, ".hidden"), "hidden");
+  writeFileSync(join(folder, "sp ace.txt"), "space");
+  writeFileSync(join(folder, "sub", "deep.json"), '{"deep":true}');
+  writeFileSync(join(folder, "sub", "deeper", "x.css"), "body{}");
+  writeFileSync(join(folder, "data.bin"), "unknown type");
+  symlinkSync("app.js", join(folder, "link-in.js"));
+  symlinkSync(join(root, "secret.txt"), join(folder, "link-out.txt"));
+  symlinkSync("sub", join(folder, "linkdir"));
+  symlinkSync(join(root, "outside"), join(folder, "outdir"));
+  symlinkSync("../..", join(folder, "sub", "deeper", "up"));
+  const big = Buffer.alloc(24 << 20);
+  for (let index = 0; index < big.length; index += 1) {
+    big[index] = (index * 31 + (index >> 8)) & 0xff;
+  }
+  writeFileSync(join(folder, "big.bin"), big);
+  return { root, folder, big };
+}
+
+describe("the app's routes on a server", () => {
+  const files = staticFolder();
+  let port = 0;
+  let log = (): string => "";
+  before(async () => {
+    ({ port, log } = await startServer([
+      "--routes",
+      "--route-body-limit",
+      "100",
+      "--allowed-origin",
+      "https://app.example",
+      "--static-folder",
+      files.folder,
+    ]));
+  });
+  after(() => rmSync(files.root, { recursive: true, force: true }));
+
+  async function calls(): Promise<{ handled: number; authenticated: number }> {
+    return json(await send(port, "GET", "/api/calls")) as unknown as { handled: number; authenticated: number };
+  }
+
+  test("a GET carries its cookies, query and address in, and the server's headers out", async () => {
+    const reply = await send(port, "GET", "/api/echo?a=1&b=x%20y", {
+      headers: { Cookie: "theme=dark; k=v", "X-Marker": "m1" },
+    });
+    assert.equal(reply.status, 200);
+    const echo = json(reply);
+    assert.equal(echo["method"], "get");
+    assert.equal(echo["path"], "/api/echo");
+    assert.deepEqual(echo["query"], { a: "1", b: "x y" });
+    assert.deepEqual(echo["cookies"], { theme: "dark", k: "v" });
+    assert.equal(echo["marker"], "m1");
+    assert.equal(echo["remote"], "127.0.0.1");
+    assert.equal(echo["peer"], "127.0.0.1");
+    assert.equal(echo["uri"], "/api/echo?a=1&b=x%20y");
+    assert.equal(reply.headers["content-type"], "application/json");
+    assert.equal(reply.headers["cache-control"], "no-store");
+    assert.equal(reply.headers["x-content-type-options"], "nosniff");
+    assert.equal(reply.headers["referrer-policy"], "no-referrer");
+    assert.equal(reply.headers["content-security-policy"], defaultPolicy);
+  });
+
+  test("a POST's body reaches the handler, up to the limit", async () => {
+    const body = "x".repeat(100);
+    const reply = await send(port, "POST", "/api/echo", { body, sameOrigin: true });
+    assert.equal(reply.status, 200);
+    assert.equal(json(reply)["body"], body);
+  });
+
+  test("a sign-in sets a __Host- cookie and an HttpOnly Secure SameSite=Lax one, and a sign-out removes it", async () => {
+    const reply = await send(port, "POST", "/api/sign-in", { sameOrigin: true, body: "" });
+    assert.equal(reply.status, 200);
+    assert.deepEqual(reply.cookies, [
+      "__Host-session=abc123; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Lax",
+      "plain=1; Path=/api; Secure; HttpOnly; SameSite=Lax",
+    ]);
+    const out = await send(port, "POST", "/api/sign-out", { sameOrigin: true, body: "" });
+    assert.deepEqual(out.cookies, ["__Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"]);
+  });
+
+  test("a body over the limit is a 413 and the connection closes, for Content-Length and chunked", async () => {
+    // The head alone says it: the body is never read.
+    const declared = await exchange(
+      port,
+      requestText(port, "POST", "/api/echo", { sameOrigin: true, headers: { "Content-Length": "101" } }),
+    );
+    assert.equal(declared.replies[0]?.status, 413);
+    assert.equal(await declared.closes(2000), true);
+    // Chunked: counted as it arrives, and answered at the first byte over.
+    const chunk = (text: string): string => `${text.length.toString(16)}\r\n${text}\r\n`;
+    const chunked = await exchange(
+      port,
+      [
+        ...requestText(port, "POST", "/api/echo", { sameOrigin: true, headers: { "Transfer-Encoding": "chunked" } }),
+        chunk("a".repeat(60)),
+        chunk("b".repeat(60)),
+      ],
+      { pause: 100 },
+    );
+    assert.equal(chunked.replies[0]?.status, 413);
+    assert.equal(await chunked.closes(2000), true);
+    // Within the limit, chunked works.
+    const fine = await exchange(port, [
+      ...requestText(port, "POST", "/api/echo", { sameOrigin: true, headers: { "Transfer-Encoding": "chunked" } }),
+      chunk("a".repeat(60)),
+      "0\r\n\r\n",
+    ]);
+    assert.equal(fine.replies[0]?.status, 200);
+    assert.equal(json(fine.replies[0] as Reply)["body"], "a".repeat(60));
+  });
+
+  test("a cross-origin POST is a 403 that never reaches the handler; a same-origin one, or an allowed one, is not", async () => {
+    const handledBefore = (await calls()).handled;
+    for (const origin of ["https://evil.example", "null", "http://127.0.0.1:1", "https://app.example.evil.example"]) {
+      const refused = await send(port, "POST", "/api/echo", { headers: { Origin: origin }, body: "hi" });
+      assert.equal(refused.status, 403, origin);
+      assert.equal(refused.body.length, 0);
+    }
+    assert.equal((await calls()).handled, handledBefore, "the handler ran for a refused request");
+    for (const origin of [`http://127.0.0.1:${port}`, "https://app.example"]) {
+      const admitted = await send(port, "POST", "/api/echo", { headers: { Origin: origin }, body: "hi" });
+      assert.equal(admitted.status, 200, origin);
+    }
+    // No Origin is a client that isn't a browser; a GET is never checked; a route can opt out.
+    assert.equal((await send(port, "POST", "/api/echo", { body: "hi" })).status, 200);
+    assert.equal((await send(port, "GET", "/api/echo", { headers: { Origin: "https://evil.example" } })).status, 200);
+    assert.equal(
+      (await send(port, "POST", "/api/unchecked", { headers: { Origin: "https://evil.example" }, body: "hi" })).status,
+      200,
+    );
+    assert.equal((await calls()).handled, handledBefore + 5);
+  });
+
+  test("a body sent with a refusal isn't read: the answer comes first and the connection closes", async () => {
+    const refused = await exchange(
+      port,
+      requestText(port, "POST", "/api/echo", { headers: { Origin: "https://evil.example" }, body: "x".repeat(50) }),
+    );
+    assert.equal(refused.replies[0]?.status, 403);
+    assert.equal(await refused.closes(2000), true);
+  });
+
+  test("a path with an encoded separator, a dot segment, an empty segment or a trailing slash matches no route", async () => {
+    for (const path of [
+      "/api/echo/",
+      "/api/echo%2f",
+      "/api/%2e%2e/echo",
+      "/api/./echo",
+      "//api/echo",
+      "/api//echo",
+      "/api/ec%68o",
+      "/api/echo%00",
+      "/api\\echo",
+      "/api/echo#x",
+      "/api/filesystem",
+      "/api/files/",
+      "/api/files/a//b",
+      "/api/files/..%2fx",
+      "/api/files/%2E%2E/x",
+      "/api/files/%2e%2e",
+      "/api/files/%5c",
+      "/api/files/%5C",
+      "/api/files/%00",
+      "/api/files/%2F",
+    ]) {
+      assert.equal((await send(port, "GET", path)).status, 404, path);
+    }
+    // An absolute-form target isn't a path a route answers.
+    const absolute = await exchange(port, [
+      `GET http://127.0.0.1:${port}/api/echo HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`,
+    ]);
+    assert.equal(absolute.replies[0]?.status, 404);
+  });
+
+  test("a prefix route gets the rest of the path, each segment decoded, at segment boundaries", async () => {
+    assert.deepEqual(json(await send(port, "GET", "/api/files"))["components"], []);
+    const reply = json(await send(port, "GET", "/api/files/a%20b/c.txt/%C3%A9?x=1"));
+    assert.deepEqual(reply["components"], ["a b", "c.txt", "é"]);
+    assert.equal(reply["path"], "/api/files/a b/c.txt/é");
+  });
+
+  test("HEAD of a GET route has no body and the length; OPTIONS and other methods are 405 with Allow", async () => {
+    const head = await send(port, "HEAD", "/api/echo");
+    assert.equal(head.status, 200);
+    assert.equal(head.body.length, 0);
+    assert.ok(Number(head.headers["content-length"]) > 10);
+    for (const method of ["OPTIONS", "DELETE", "PUT"]) {
+      const reply = await send(port, method, "/api/echo");
+      assert.equal(reply.status, 405, method);
+      assert.equal(reply.headers["allow"], "GET, HEAD, POST");
+    }
+    // A path no route has is the page's: a GET is a 404, and any other method keeps its 405.
+    assert.equal((await send(port, "GET", "/api/nothing")).status, 404);
+    for (const path of ["/api/nothing", "/"]) {
+      const page = await send(port, "POST", path);
+      assert.equal(page.status, 405);
+      assert.equal(page.headers["allow"], "GET, HEAD");
+    }
+  });
+
+  test("a body sent to a GET route is not given to the handler", async () => {
+    const reply = await send(port, "GET", "/api/echo", { body: "hello" });
+    assert.equal(reply.status, 200);
+    assert.equal(json(reply)["body"], "");
+  });
+
+  test("a handler that throws is a 500 with a fixed body, and the log holds nothing of the request", async () => {
+    const reply = await send(port, "GET", "/api/fail?q=MARKER-query", {
+      headers: { Cookie: "c=MARKER-cookie", "X-Marker": "MARKER-header" },
+    });
+    assert.equal(reply.status, 500);
+    assert.equal(reply.text, "Internal Server Error");
+    await send(port, "POST", "/api/echo", { body: "MARKER-body", sameOrigin: true });
+    await send(port, "GET", "/api/MARKER-path");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.match(log(), /\[Spar\] route \/api\/fail failed \(FixtureFailure\)/);
+    assert.doesNotMatch(log(), /MARKER/);
+  });
+
+  test("a handler's own headers win, the server's own can't be set, and a bad one makes a 500", async () => {
+    const policy = await send(port, "GET", "/api/policy");
+    assert.equal(policy.status, 200);
+    assert.equal(policy.headers["content-security-policy"], "default-src 'self'");
+    assert.equal(policy.headers["cache-control"], "max-age=5");
+    assert.equal(policy.headers["content-length"], "5");
+    assert.equal(policy.headers["content-type"], "text/plain");
+    assert.equal(policy.cookies.length, 0);
+    assert.equal(policy.text, "hello");
+    const bad = await send(port, "GET", "/api/bad-header");
+    assert.equal(bad.status, 500);
+    assert.equal(bad.headers["x-evil"], undefined);
+    assert.equal(bad.cookies.length, 0);
+    assert.equal(bad.text, "Internal Server Error");
+    assert.equal((await send(port, "GET", "/api/untyped")).headers["content-type"], "application/octet-stream");
+  });
+
+  test("the authentication hook doesn't run for a route, and a client with no session reaches one", async () => {
+    const { authenticated } = await calls();
+    await send(port, "GET", "/api/echo");
+    await send(port, "POST", "/api/sign-in", { sameOrigin: true, body: "" });
+    await send(port, "GET", "/static/app.js");
+    assert.equal((await calls()).authenticated, authenticated);
+  });
+
+  test("a session still opens and works while routes are registered", async () => {
+    const ada = await signIn(port, "ada");
+    ada.click("Count");
+    await ada.shows("Count 1");
+    await ada.close();
+    assert.ok((await calls()).authenticated > 0);
+  });
+
+  test("requests pipelined on one connection are answered in order", async () => {
+    const text = [
+      ...requestText(port, "GET", "/api/echo?n=1"),
+      ...requestText(port, "POST", "/api/echo?n=2", { sameOrigin: true, body: "two" }),
+      ...requestText(port, "GET", "/api/echo?n=3"),
+    ].join("");
+    const { replies } = await exchange(port, [text], { count: 3 });
+    assert.deepEqual(
+      replies.map((reply) => (json(reply)["query"] as Record<string, string>)["n"]),
+      ["1", "2", "3"],
+    );
+  });
+
+  // MARK: The static folder
+
+  test("the static folder serves its plain files, with their types and the folder's policy", async () => {
+    const app = await send(port, "GET", "/static/app.js");
+    assert.equal(app.status, 200);
+    assert.equal(app.text, "console.log('app');\n");
+    assert.equal(app.headers["content-type"], "text/javascript; charset=utf-8");
+    assert.equal(app.headers["x-content-type-options"], "nosniff");
+    assert.equal(app.headers["cache-control"], "no-cache");
+    assert.equal(
+      app.headers["content-security-policy"],
+      "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    );
+    assert.match(app.headers["etag"] ?? "", /^W\/"[0-9a-f]+-[0-9a-f]+-[0-9a-f]+-[0-9a-f]+"$/);
+    assert.equal((await send(port, "GET", "/static/sub/deep.json")).headers["content-type"], "application/json");
+    assert.equal((await send(port, "GET", "/static/sub/deeper/x.css")).text, "body{}");
+    assert.equal((await send(port, "GET", "/static/data.bin")).headers["content-type"], "application/octet-stream");
+  });
+
+  test("a link that stays inside the folder is served, to a file or a folder", async () => {
+    assert.equal((await send(port, "GET", "/static/link-in.js")).text, "console.log('app');\n");
+    assert.equal((await send(port, "GET", "/static/linkdir/deep.json")).status, 200);
+  });
+
+  test("the index serves the prefix, with and without a slash", async () => {
+    for (const path of ["/static", "/static/"]) {
+      const reply = await send(port, "GET", path);
+      assert.equal(reply.status, 200, path);
+      assert.equal(reply.headers["content-type"], "text/html; charset=utf-8");
+      assert.match(reply.text, /<script src=\/static\/app\.js>/);
+    }
+  });
+
+  test("the static folder refuses traversal, encoded separators, dotfiles, links out and anything not there", async () => {
+    for (const path of [
+      "/static/../app.js",
+      "/static/..%2fapp.js",
+      "/static/%2e%2e%2fapp.js",
+      "/static/%2E%2E/app.js",
+      "/static/./app.js",
+      "/static/sub/../app.js",
+      "/static/sub%2fdeep.json",
+      "/static/sub%5cdeep.json",
+      "/static/app.js%00.css",
+      "/static/app.js%00",
+      "/static/app.js/",
+      "/static//app.js",
+      "/static/sub//deep.json",
+      "/static/.hidden",
+      "/static/sp%20ace.txt",
+      "/static/sp+ace.txt",
+      "/static/link-out.txt",
+      "/static/outdir/leak.json",
+      "/static/sub/deeper/up/app.js",
+      "/static/sub/deeper/up/site/app.js",
+      "/static/sub",
+      "/static/sub/",
+      "/static/sub/deeper",
+      "/static/missing.js",
+      "/static/App.js",
+      "/static/..",
+      "/static/%2e%2e",
+      "/staticx/app.js",
+    ]) {
+      const reply = await send(port, "GET", path);
+      assert.equal(reply.status, 404, path);
+      assert.doesNotMatch(reply.text, /TOP-SECRET|leak/, path);
+    }
+  });
+
+  test("a file swapped for a link, or removed, after the folder was listed is not served", async () => {
+    assert.equal((await send(port, "GET", "/static/swap.js")).status, 200);
+    unlinkSync(join(files.folder, "swap.js"));
+    symlinkSync(join(files.root, "secret.txt"), join(files.folder, "swap.js"));
+    const swapped = await send(port, "GET", "/static/swap.js");
+    assert.equal(swapped.status, 404);
+    assert.doesNotMatch(swapped.text, /TOP-SECRET/);
+    unlinkSync(join(files.folder, "gone.js"));
+    assert.equal((await send(port, "GET", "/static/gone.js")).status, 404);
+  });
+
+  test("a file of any size is streamed whole", async () => {
+    const reply = await exchange(port, requestText(port, "GET", "/static/big.bin"));
+    const big = reply.replies[0] as Reply;
+    assert.equal(big.status, 200);
+    assert.equal(big.body.length, files.big.length);
+    assert.equal(
+      createHash("sha256").update(big.body).digest("hex"),
+      createHash("sha256").update(files.big).digest("hex"),
+    );
+  });
+
+  test("a client that stops reading a large file leaves the server serving others", async () => {
+    const slow = connect(port, "127.0.0.1");
+    sockets.push(slow);
+    slow.pause();
+    slow.write(requestText(port, "GET", "/static/big.bin").join(""));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal((await send(port, "GET", "/static/app.js")).status, 200);
+    slow.destroy();
+    assert.equal((await send(port, "GET", "/static/app.js")).status, 200);
+  });
+
+  test("an unchanged file answers 304 to its ETag, and a changed one is sent again", async () => {
+    const first = await send(port, "GET", "/static/app.js");
+    const etag = first.headers["etag"] ?? "";
+    const same = await send(port, "GET", "/static/app.js", { headers: { "If-None-Match": etag } });
+    assert.equal(same.status, 304);
+    assert.equal(same.body.length, 0);
+    assert.equal(same.headers["etag"], etag);
+    assert.equal(same.headers["cache-control"], "no-cache");
+    assert.equal((await send(port, "GET", "/static/app.js", { headers: { "If-None-Match": `"other", ${etag}` } })).status, 304);
+    assert.equal((await send(port, "GET", "/static/app.js", { headers: { "If-None-Match": '"other"' } })).status, 200);
+    writeFileSync(join(files.folder, "app.js"), "console.log('changed, and longer');\n");
+    const changed = await send(port, "GET", "/static/app.js", { headers: { "If-None-Match": etag } });
+    assert.equal(changed.status, 200);
+    assert.match(changed.text, /changed/);
+    assert.notEqual(changed.headers["etag"], etag);
+  });
+
+  test("HEAD has the headers and no body, other methods are 405, and a Range gets the whole file", async () => {
+    const head = await send(port, "HEAD", "/static/sub/deep.json");
+    assert.equal(head.status, 200);
+    assert.equal(head.headers["content-length"], "13");
+    assert.equal(head.body.length, 0);
+    const post = await send(port, "POST", "/static/app.js", { sameOrigin: true, body: "x" });
+    assert.equal(post.status, 405);
+    assert.equal(post.headers["allow"], "GET, HEAD");
+    const range = await send(port, "GET", "/static/sub/deep.json", { headers: { Range: "bytes=0-3" } });
+    assert.equal(range.status, 200);
+    assert.equal(range.text, '{"deep":true}');
+  });
+});
+
+describe("what a server with routes refuses to start with", () => {
+  const refused: [string[], RegExp][] = [
+    [["--bad-route", "/session"], /route "\/session" overlaps the server's own \/session/],
+    [["--bad-route", "/session/x"], /route "\/session\/x" overlaps the server's own \/session/],
+    [["--bad-route-prefix", "/session"], /overlaps the server's own \/session/],
+    [["--bad-route", "/assets/x"], /route "\/assets\/x" overlaps the server's own \/assets/],
+    [["--bad-route-prefix", "/assets"], /overlaps the server's own \/assets/],
+    [["--bad-route", "/plugins.json"], /route "\/plugins\.json" overlaps the server's own \/plugins\.json/],
+    [["--bad-route", "/plugins/x.js"], /overlaps the server's own \/plugins/],
+    [["--bad-route", "/spar-server.js"], /route "\/spar-server\.js" overlaps the server's own \/spar-server\.js/],
+    [["--bad-route", "/spar.css"], /overlaps the server's own \/spar\.css/],
+    [["--bad-route", "/twice", "--bad-route", "/twice"], /routes "\/twice" and "\/twice" overlap/],
+    [["--bad-route-prefix", "/over", "--bad-route", "/over/under"], /routes "\/over\/under" and "\/over" overlap/],
+    [["--bad-route-prefix", "/a", "--bad-route-prefix", "/a/b"], /routes "\/a" and "\/a\/b" overlap/],
+    [["--bad-route", "/"], /route "\/" is not a valid path/],
+    [["--bad-route-prefix", "/"], /route "\/" is not a valid path/],
+    [["--bad-route", "/trailing/"], /is not a valid path/],
+    [["--bad-route", "no-slash"], /is not a valid path/],
+    [["--bad-route", "/a/../b"], /is not a valid path/],
+    [["--bad-route", "/a/./b"], /is not a valid path/],
+    [["--bad-route", "/a//b"], /is not a valid path/],
+    [["--bad-route", "/a%2fb"], /is not a valid path/],
+    [["--bad-route", "/sp ace"], /is not a valid path/],
+  ];
+  for (const [args, message] of refused) {
+    test(`${args.join(" ")} stops the server at startup`, async () => {
+      await assert.rejects(startServer(["--open", ...args]), message);
+    });
+  }
+
+  test("a static folder whose prefix shadows /assets or /session does too, and so does a folder that isn't one", async () => {
+    const { root, folder } = staticFolder();
+    try {
+      await assert.rejects(
+        startServer(["--open", "--static-folder", folder, "--static-at", "/assets"]),
+        /overlaps the server's own \/assets/,
+      );
+      await assert.rejects(
+        startServer(["--open", "--static-folder", folder, "--static-at", "/session"]),
+        /overlaps the server's own \/session/,
+      );
+      await assert.rejects(startServer(["--open", "--static-folder", join(root, "nothing")]), /isn't a folder/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a route elsewhere starts", async () => {
+    const { port } = await startServer(["--open", "--bad-route", "/elsewhere"]);
+    assert.equal((await send(port, "GET", "/elsewhere")).text, "bad");
+  });
+});
+
+describe("routes and the desktop secret", () => {
+  const files = staticFolder();
+  let port = 0;
+  before(async () => {
+    ({ port } = await startServer(["--open", "--routes", "--desktop-secret", "s3cret", "--static-folder", files.folder]));
+  });
+  after(() => rmSync(files.root, { recursive: true, force: true }));
+
+  test("a route needs the secret's cookie by default, before its body is read", async () => {
+    assert.equal((await send(port, "GET", "/api/echo")).status, 403);
+    assert.equal((await send(port, "GET", "/api/echo", { headers: { Cookie: "spar-desktop=wrong" } })).status, 403);
+    assert.equal((await send(port, "GET", "/api/echo", { headers: { Cookie: "x=1; spar-desktop=s3cret" } })).status, 200);
+    const refused = await exchange(
+      port,
+      requestText(port, "POST", "/api/echo", { sameOrigin: true, body: "x".repeat(50) }),
+    );
+    assert.equal(refused.replies[0]?.status, 403);
+    assert.equal(await refused.closes(2000), true);
+  });
+
+  test("a route that opts out, and the page itself, don't need it", async () => {
+    assert.equal((await send(port, "GET", "/api/open")).text, "open");
+    assert.equal((await send(port, "GET", "/")).status, 200);
+  });
+
+  test("the static folder follows the same default", async () => {
+    assert.equal((await send(port, "GET", "/static/app.js")).status, 403);
+    assert.equal((await send(port, "GET", "/static/app.js", { headers: { Cookie: "spar-desktop=s3cret" } })).status, 200);
+  });
+});
+
+describe("routes' deadlines and the cap on handlers", () => {
+  test("a request whose body never arrives, and a handler that never answers, are a 503", async () => {
+    const { port, log } = await startServer(["--open", "--routes", "--route-timeout", "1"]);
+    const stalled = await exchange(
+      port,
+      requestText(port, "POST", "/api/echo", { sameOrigin: true, headers: { "Content-Length": "10" } }),
+    );
+    assert.equal(stalled.replies[0]?.status, 503);
+    assert.equal(await stalled.closes(2000), true);
+    const hung = await send(port, "GET", "/api/hang");
+    assert.equal(hung.status, 503);
+    assert.equal(hung.text, "Service Unavailable");
+    assert.equal((await send(port, "GET", "/api/echo")).status, 200);
+    assert.match(log(), /\[Spar\] route \/api\/hang timed out/);
+  });
+
+  test("a handler over the cap is a 503 until one finishes", async () => {
+    const { port } = await startServer(["--open", "--routes", "--route-requests", "1", "--route-timeout", "3"]);
+    const first = send(port, "GET", "/api/hang");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal((await send(port, "GET", "/api/echo")).status, 503);
+    assert.equal((await first).status, 503);
+    assert.equal((await send(port, "GET", "/api/echo")).status, 200);
   });
 });

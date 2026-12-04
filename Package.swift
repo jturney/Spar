@@ -90,6 +90,7 @@ import PackageDescription
                 "SparServer", "SparHeadless", "SparNative",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOEmbedded", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
             ]),
         // A small app whose server's authentication and limits the server tests set.
         .executableTarget(

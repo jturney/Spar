@@ -9,12 +9,21 @@
 //       [--trusted-proxy <address or range>]... [--forwarded-header <name>]
 //       [--settings-directory <folder>]
 //       [--require-address <address>] [--desktop-secret <secret>] [--exit-with-parent]
+//       [--routes] [--route-body-limit <bytes>] [--route-timeout <s>] [--route-requests <n>]
+//       [--static-folder <folder>] [--static-at <prefix>] [--static-policy <policy>]
+//       [--bad-route <path>]... [--bad-route-prefix <path>]...
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
 // `--require-address` makes the hook refuse a client whose resolved address is another.
 // `--desktop-secret` and `--exit-with-parent` set the configuration's fields of those names, as a
 // desktop app that starts its own server does; a real app never puts the secret on a command line.
+//
+// `--routes` adds the app's HTTP routes for the route tests (Renderer/server-test/security.test.ts):
+// echoes, cookies, a handler that throws, one that hangs, and a count of the handlers that ran
+// and of the authentication hook's calls, at `/api/calls`. `--static-folder` serves a folder at
+// `/static`, or at `--static-at`. `--bad-route` and `--bad-route-prefix` add a route at a path
+// that the server must refuse to start with.
 //
 // For a desktop app showing it (Renderer/browser/server-desktop.spec.ts), it has a Fixture menu
 // whose commands change a model every window shares and follow the frontmost window, and a group
@@ -241,10 +250,136 @@ limits.memoryPerSession = number("--memory") ?? limits.memoryPerSession
 limits.messageSize = number("--message-size") ?? limits.messageSize
 limits.fileBytesPerSecond = number("--file-rate") ?? limits.fileBytesPerSecond
 limits.openFiles = number("--open-files") ?? limits.openFiles
+limits.routeRequests = number("--route-requests") ?? limits.routeRequests
+
+/// How many times the routes' handlers and the authentication hook have run.
+final class RouteCounts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handledCount = 0
+    private var authenticatedCount = 0
+
+    func handled() { lock.withLock { handledCount += 1 } }
+    func authenticated() { lock.withLock { authenticatedCount += 1 } }
+    var snapshot: [String: Int] {
+        lock.withLock { ["handled": handledCount, "authenticated": authenticatedCount] }
+    }
+}
+
+let counts = RouteCounts()
+
+/// A failure whose description holds what the request said, which the server must not log.
+struct FixtureFailure: Error, CustomStringConvertible {
+    let description: String
+}
+
+struct Echo: Encodable {
+    var method: String
+    var path: String
+    var components: [String]
+    var query: [String: String]
+    var cookies: [String: String]
+    var marker: String?
+    var remote: String?
+    var peer: String?
+    var uri: String
+    var body: String
+}
+
+@Sendable func echo(_ request: RouteRequest) throws -> RouteResponse {
+    counts.handled()
+    return try .json(
+        Echo(
+            method: request.method.rawValue, path: request.path,
+            components: request.pathComponents,
+            query: Dictionary(
+                request.queryItems.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 }),
+            cookies: request.cookies, marker: request.header("X-Marker"),
+            remote: request.remoteAddress, peer: request.peerAddress,
+            uri: request.serverRequest.uri, body: String(decoding: request.body, as: UTF8.self)))
+}
+
+func fixtureRoutes() -> [ServerRoute] {
+    var routes: [ServerRoute] = []
+    let timeout = Duration.seconds(number("--route-timeout") ?? 30)
+    let bodyLimit = number("--route-body-limit") ?? 64 << 10
+    if arguments.contains("--routes") {
+        routes += [
+            ServerRoute(methods: [.get], path: "/api/echo", timeout: timeout, handler: echo),
+            ServerRoute(
+                methods: [.post], path: "/api/echo", maxBodySize: bodyLimit, timeout: timeout,
+                handler: echo),
+            ServerRoute(
+                methods: [.get], path: "/api/files", match: .prefix, timeout: timeout,
+                handler: echo),
+            .post("/api/unchecked", originCheck: .never, handler: echo),
+            .post("/api/sign-in") { _ in
+                counts.handled()
+                return try .json(
+                    ["ok": true],
+                    cookies: [
+                        ServerCookie(
+                            name: "__Host-session", value: "abc123", maxAge: .seconds(3600)),
+                        ServerCookie(name: "plain", value: "1", path: "/api"),
+                    ])
+            },
+            .post("/api/sign-out") { _ in
+                counts.handled()
+                return RouteResponse(cookies: [try ServerCookie.expired("__Host-session")])
+            },
+            .get("/api/calls") { _ in try .json(counts.snapshot) },
+            .get("/api/fail") { request in
+                throw FixtureFailure(
+                    description: "failed for \(request.path) \(request.queryItems)")
+            },
+            ServerRoute(
+                methods: [.get], path: "/api/open", requiresDesktopSecret: false,
+                handler: { _ in .text("open") }),
+            .get("/api/bad-header") { _ in
+                RouteResponse(headers: [("X-Evil", "a\r\nSet-Cookie: x=y")], body: Data("no".utf8))
+            },
+            .get("/api/policy") { _ in
+                RouteResponse(
+                    headers: [
+                        ("Content-Security-Policy", "default-src 'self'"),
+                        ("Cache-Control", "max-age=5"), ("Content-Length", "1"),
+                        ("Set-Cookie", "smuggled=1"), ("Content-Type", "text/plain"),
+                    ],
+                    body: Data("hello".utf8))
+            },
+            .get("/api/untyped") { _ in RouteResponse(body: Data("bytes".utf8)) },
+            ServerRoute(
+                methods: [.get], path: "/api/hang", timeout: timeout,
+                handler: { _ in
+                    try await Task.sleep(for: .seconds(60))
+                    return .text("late")
+                }),
+        ]
+    }
+    if let folder = value("--static-folder") {
+        routes.append(
+            .folder(
+                URL(fileURLWithPath: folder, isDirectory: true),
+                at: value("--static-at") ?? "/static", index: "index.html",
+                policy: value("--static-policy")))
+    }
+    for (flag, match) in [
+        ("--bad-route", ServerRoute.Match.exact), ("--bad-route-prefix", .prefix),
+    ] {
+        for index in arguments.indices where arguments[index] == flag {
+            guard arguments.indices.contains(index + 1) else { continue }
+            routes.append(
+                ServerRoute(
+                    methods: [.get], path: arguments[index + 1], match: match,
+                    handler: { _ in .text("bad") }))
+        }
+    }
+    return routes
+}
 
 let signedOut = value("--signed-out")
 let requiredAddress = value("--require-address")
 let authenticate: SparServer.Authenticate = { request in
+    counts.authenticated()
     guard let id = request.cookies["fixture-user"], !id.isEmpty else { return nil }
     if let requiredAddress, request.remoteAddress != requiredAddress { return nil }
     if let signedOut,
@@ -307,4 +442,5 @@ SparServer.run(
         onParentExit: parentExitHook,
         settingsDirectory: value("--settings-directory").map {
             URL(fileURLWithPath: $0, isDirectory: true)
-        }))
+        },
+        routes: fixtureRoutes()))
