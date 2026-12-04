@@ -284,6 +284,43 @@ A session ends early when:
 - **The user signs out or loses access:** `serverSession.endSessions(of: user.id)` in the app's code, or `SparServer.endSessions(of:)` in the supervisor's, ends every session of that user.
 - **The hook no longer admits them:** with `reauthenticateEvery`, the supervisor runs the hook again at that interval, with the request each connection opened with, and ends the sessions it refuses or that have become someone else.
 
+### Ending an inactive session
+
+`idleTime` (see "Limits") ends a session whose page has gone quiet.
+An inactivity limit for the user, as some sign-in policies require, is the app's, and it needs to know when the user last did something.
+`ServerRequest.lastUserInput` is that time, a `Date?`, during a `reauthenticateEvery` pass.
+It is `nil` when a connection opens or reconnects, since the hook is then admitting a connection and not judging activity, and for a session with no input since it opened.
+A hook that ends a session after 15 minutes of inactivity:
+
+```swift
+authenticate: { request in
+    guard let user = await accounts.user(signedInWith: request.cookies["session"]) else { return nil }
+    let since = max(request.lastUserInput ?? .distantPast, user.signedInAt)
+    if Date.now.timeIntervalSince(since) > 15 * 60 { return nil }
+    return user
+},
+reauthenticateEvery: .seconds(60)
+```
+
+With a pass every 60 seconds, a session ends within a minute of the limit.
+Compare against the later of `lastUserInput` and the app's own sign-in time, which the hook has in its sessions store, since a session that has had no input yet has `nil`.
+
+These count as the user's input:
+- events of the kinds `click`, `dblclick`, `contextmenu`, `pointerdown`, `keydown`, `input`, `beforeinput`, `change`, `submit`, `paste`, `cut`, `wheel`, `spar-dragstart` and `spar-drop`;
+- a menu command chosen in a desktop app's native menu bar.
+
+These don't: hovering (`pointerenter`, `pointerleave`, `pointermove`), `focus` and `blur`, `scroll`, `keyup`, size reports, `left`, `hello`, `end`, errors, a read's answer, a desktop window becoming key, a reconnect, and anything the session itself caused.
+`scroll` doesn't count because it also fires when the app scrolls programmatically, so a session that scrolls itself on a timer would look active; `wheel` covers a user scrolling with a wheel or trackpad, and keyboard scrolling arrives as `keydown`.
+Dragging a scroll bar sends neither.
+
+The supervisor reads each message's `kind` from the first bytes of the text, without parsing it, and the session process reads the same kinds from the messages it is given, with one classifier.
+The page is the user's own, so a message that says `"kind":"click"` for a handler the session doesn't have still counts; it shows that the page is in use, which is all the time claims.
+A message over the rate limit isn't input.
+A reconnect leaves the time as it was.
+
+`ServerSession.lastUserInput` is the same time in the app's code, `nil` until the first input and outside a server, for an app that warns before the limit ("You'll be signed out in 1 minute").
+It is observable, like `remoteAddress`, so a view that reads it is updated when the user does something.
+
 A browser names its page's origin when it opens the WebSocket.
 The server admits pages from its own origin, and from `allowedOrigins`; anything else is refused, which stops another site's page from opening a session with a user's cookies.
 A request that names no origin isn't from a browser, and only the authentication hook can admit it.
@@ -354,7 +391,7 @@ Before putting it in a log that can't be edited, decide whether to keep it at al
 | `messagesPerSecond`, `messageBurst` | 200 a second, bursts of 400 | The session ends: a page that fast isn't a person. A dragged slider reports at most once per 16 ms, about 63 a second, however fast the display (`Tests/SparServerTests/AdmissionTests.swift` checks this against the limiter). |
 | `sessionsPerUser` | 10 | Another session is refused. It doesn't apply without an authentication hook, where every client is anonymous. |
 | `sessions` | 500 | Another session is refused. |
-| `idleTime` | 30 minutes without a message from the page | The session ends, and the page starts a new one. |
+| `idleTime` | 30 minutes without a message from the page | The session ends, and the page starts a new one. Every message counts, size reports included, so it reclaims sessions whose page is gone; for a limit on the user's inactivity, see "Ending an inactive session". |
 | `memoryPerSession` | 1 GiB resident | The session ends. The supervisor checks every 5 seconds. |
 | `fileBytesPerSecond` | 8 MiB a second | The session's reads of the user's files wait. A page that sends more than twice that at once, and a message, ends its session: it's sending what the session didn't ask for. |
 | `routeRequests` | 64 | Another request to a route is a 503. Routes also have a body size (`maxBodySize`) and a `timeout` of their own, and no per-client rate. |
@@ -685,6 +722,7 @@ Each also checks the session's menus and windows: the macOS and Linux tests agai
 `server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, joining a window the session never opened or another user's, messages that aren't the renderer's, binary and oversized messages, floods, read answers nobody asked for and floods of them, too many sessions, idle and oversized sessions, signing out, and reauthentication; the client's address, with `X-Forwarded-For` and `Forwarded` sent from the loopback client to fixture servers that trust it or don't (`--trusted-proxy`, `--forwarded-header`, `--require-address`), including spoofed chains, garbage and huge headers, several header lines, and a reconnect from another address (`ClientAddressTests` and `SessionAddressTests` cover the parser, the resolver and the session's side); and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
 It also checks a desktop app's secret: no cookie, an empty one, one a character short, long or wrong, and the secret under another name are all refused, on a new connection and a reconnect, with or without a hook, and nothing presented reaches the server's log; and a server with `exitWithParent` exits when its standard input closes, ending its sessions, after running `onParentExit` for at most 5 seconds, even when the app closed all three of the server's pipes before it was serving; `onParentExit` without `exitWithParent` is refused at startup.
 `AdmissionTests` covers the comparison.
+`UserInputTests` covers the kinds that count as the user's input, in both the supervisor's and the session's recording, and `server-test/security.test.ts` runs the fixture server with `--idle-limit`, whose hook refuses a session whose user did nothing for that long, so a client that only reports sizes and hovers is signed out and one that clicks isn't.
 Build the servers first, with `swift build --product <Server>` for `WorkspaceServer`, `AtlasServer` and `ServerFixture`, and the signed Stamps bundle with `scripts/server-extensions.sh .build/server-extensions Stamps=stamps:card`; `SPAR_SERVER_EXTENSIONS` names another folder of them.
 `SPAR_SERVER_BIN` names the folder the servers are in, by default the debug build's.
 CI's Server job runs it against a debug build from the Linux job, with Swift's runtime linked in, on a machine with no GTK or WebKitGTK.
