@@ -52,7 +52,7 @@
 
         /// Starts the fixture server, admitting everyone, and waits until it answers.
         @discardableResult
-        func startServer(port: Int) async throws -> Process {
+        func startServer(port: Int, arguments: [String] = ["--open"]) async throws -> Process {
             let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
             let executable = products.appendingPathComponent("ServerFixture")
             try #require(
@@ -60,7 +60,7 @@
                 "ServerFixture isn't built next to the tests: swift build")
             let server = Process()
             server.executableURL = executable
-            server.arguments = ["--port", "\(port)", "--open"]
+            server.arguments = ["--port", "\(port)"] + arguments
             server.standardError = FileHandle.nullDevice
             try server.run()
             servers.append(server)
@@ -74,7 +74,7 @@
         }
 
         /// An app whose only scene is a remote window group on the fixture server at `port`.
-        private func remote(port: Int, allowing origins: [String] = []) throws
+        func remote(port: Int, allowing origins: [String] = []) throws
             -> DesktopApplication
         {
             DesktopApplication(

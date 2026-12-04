@@ -37,6 +37,11 @@
         /// Where the web views may go; `nil` until the server's address is known.
         package var policy: RemotePolicy? { launch.policy }
         package let windows: RemoteWindows<RemoteWindow>
+        /// Signs a window in through the system's authentication session, which a test replaces
+        /// through its `makeSession` so no real session or passkey is involved.
+        package let signIn: RemoteSignIn
+        /// The window the sign-in runs over: the one that asked, as its presentation anchor.
+        fileprivate weak var signInWindow: RemoteWindow?
         /// The size the first window opens at the first time, from the scene's `.defaultSize`.
         package let defaultSize: Size?
         package private(set) weak var application: DesktopApplication?
@@ -66,6 +71,10 @@
             launch = RemoteLaunch(scene.remoteServer, allowedOrigins: scene.remoteAllowedNavigation)
             // The windows' callbacks reach the group through a box, set once it exists.
             let owner = Owner()
+            signIn = RemoteSignIn(appName: name) {
+                guard let group = owner.group else { throw SystemSignInSession.Unavailable() }
+                return group.systemSession()
+            }
             windows = RemoteWindows(
                 openURL: application.openURL,
                 makeWindow: { identity, group, title in
@@ -80,9 +89,11 @@
                 },
                 showMenus: { bar in owner.group?.sessionSent(bar) },
                 // macOS draws the menu bar itself, so the page never asks.
-                perform: { _, _ in })
+                perform: { _, _ in },
+                signIn: { path, window in owner.group?.beginSignIn(path: path, in: window) })
             owner.group = self
             launch.restart = { owner.group?.restart() }
+            launch.beginSignIn = { owner.group?.signInAgain() }
             launch.observe { state in owner.group?.launchChanged(state) }
         }
 
@@ -104,6 +115,7 @@
         /// over.
         package func restart() {
             guard !quitCoordinator.isQuitting else { return }
+            signIn.stop()
             leaveAll { [self] in
                 guard !quitCoordinator.isQuitting, let first = windows.windows.first
                 else { return }
@@ -113,6 +125,33 @@
                 first.identity = .first
                 launch.start()
             }
+        }
+
+        // MARK: Signing in
+
+        /// The server's sign-in page asked, from `window`, to sign in through the system's
+        /// browser: the window waits, and loads the server's completion when the callback comes.
+        fileprivate func beginSignIn(path: String, in window: RemoteWindow) {
+            guard !quitCoordinator.isQuitting, let policy else { return }
+            launch.signInPath = path
+            signInWindow = window
+            signIn.begin(path: path, server: policy.server, in: window)
+        }
+
+        /// The app's own "Sign In Again": from the key window, or the first, at the sign-in page
+        /// the server last named; nothing before it has named one.
+        fileprivate func signInAgain() {
+            guard let path = launch.signInPath else { return }
+            guard let window = windows.key ?? windows.windows.first else { return }
+            beginSignIn(path: path, in: window)
+        }
+
+        /// The authentication session an attempt runs in: the app's scheme for the callback, the
+        /// user's own browser sessions and passkeys, and the window that asked as its anchor.
+        fileprivate func systemSession() -> any RemoteSignInSession {
+            SystemSignInSession(
+                scheme: RemoteSignIn.callbackScheme(bundleIdentifier: Bundle.main.bundleIdentifier),
+                anchor: signInWindow?.window)
         }
 
         private func launchChanged(_ state: RemoteLaunch.State) {
@@ -183,6 +222,7 @@
         }
 
         fileprivate func didClose(_ window: RemoteWindow) {
+            signIn.windowClosed(window)
             windows.remove(window)
             application?.remoteWindowClosed()
         }
@@ -191,6 +231,7 @@
 
         /// The quit's first step: every page leaves, and the secret's cookie goes, best effort.
         func leaveForQuit(then done: @escaping @MainActor () -> Void) {
+            signIn.stop()
             if let cookie = launch.cookie {
                 Task { @MainActor in await removeCookie(cookie) }
             }
@@ -315,8 +356,15 @@
             webView.load(URLRequest(url: policy.server))
         }
 
+        /// Loads an address of the server's, as the sign-in's completion is.
+        package func load(_ url: URL) {
+            hasLeft = false
+            showsShellPage = false
+            webView.load(URLRequest(url: url))
+        }
+
         /// Shows a page the app made itself, such as the starting page.
-        fileprivate func showShellPage(_ html: String) {
+        package func showShellPage(_ html: String) {
             showsShellPage = true
             webView.loadHTMLString(html, baseURL: nil)
         }
@@ -481,6 +529,10 @@
                 return false
             case .settings:
                 remote?.application?.openSettings()
+                return false
+            case .cancel:
+                // Shows a page, so it waits for the handler that is cancelling this navigation.
+                Task { @MainActor [weak remote] in remote?.signIn.cancel() }
                 return false
             case nil:
                 break
