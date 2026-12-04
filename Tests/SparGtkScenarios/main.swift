@@ -13,6 +13,7 @@
     import Crypto
     import Foundation
     import SparBundleSigning
+    import SparApp
     import SparCore
     import SparHostGTK
     import SparNative
@@ -143,20 +144,41 @@
                 toolbarSitsBelowTheSafeArea,
         ]
 
-        /// Runs a remote app as `RemoteApp.run` does, whose server's closure says when it has
-        /// started and whose quit handler says when it ran, and quits it `how`: `sigterm` waits
-        /// for the test to send SIGTERM, `last-window` closes its window, and `quit` chooses
-        /// Quit. Doesn't return.
+        /// The apps the scenarios make, kept for as long as the process runs: a remote group
+        /// holds its app weakly.
+        static var apps: [GtkDesktopApplication] = []
+
+        /// An app the way a test makes one, with `scene` and no saved window placements, whose
+        /// remote group it returns; the app is kept.
+        static func remoteApp(
+            _ scene: some Scene, _ check: Check, _ application: UnsafeMutableRawPointer,
+            name: String = "Fixture"
+        ) -> GtkRemoteGroup? {
+            let app = GtkDesktopApplication(
+                name: name, application: application, placements: WindowPlacements(file: nil),
+                scene: scene)
+            apps.append(app)
+            guard let remote = app.remote else {
+                check.expect(false, "the app has no remote group")
+                return nil
+            }
+            return remote
+        }
+
+        /// Runs a remote app as `RemoteApp.run` does, an app whose only scene is a remote window
+        /// group, whose server's closure says when it has started and whose quit handler says
+        /// when it ran, and quits it `how`: `sigterm` waits for the test to send SIGTERM,
+        /// `last-window` closes its window, and `quit` chooses Quit. Doesn't return.
         static func runRemoteApp(quitting how: String) -> Never {
-            let launch = RemoteLaunch(
-                .closure { _ in
+            GtkApplicationHost.run(name: "Spar Quit Scenario \(how)") {
+                RemoteWindowGroup { _ in
                     say("[scenario] started")
                     switch how {
                     case "last-window":
                         Task { @MainActor in
                             // Once the window shows that nothing answers, as a person would.
                             for _ in 0..<200 {
-                                guard let window = GtkRemoteApplication.current?.firstWindow
+                                guard let window = GtkApplicationHost.current?.remote?.firstWindow
                                 else { break }
                                 let shown = await withCheckedContinuation { done in
                                     window.evaluate("document.body ? document.body.innerText : ''")
@@ -168,27 +190,24 @@
                                 try? await Task.sleep(for: .milliseconds(50))
                             }
                             say("[scenario] closing the window")
-                            GtkRemoteApplication.current?.firstWindow.close()
+                            GtkApplicationHost.current?.remote?.firstWindow.close()
                         }
                     case "quit":
                         Task { @MainActor in
                             try? await Task.sleep(for: .seconds(1))
-                            _ = GtkRemoteApplication.current?.menuBar?.performStandard?(.quit)
+                            _ = GtkApplicationHost.current?.menuBar.performStandard?(.quit)
                         }
                     default:
                         break
                     }
                     // Nothing answers here, so the window says so; the quit doesn't care.
                     return URL(string: "http://127.0.0.1:9/") ?? URL(fileURLWithPath: "/")
-                })
-            GtkRemoteApplication.run(
-                name: "Spar Quit Scenario \(how)", launch: launch,
-                quitHandlers: [
-                    QuitHandler(timeout: .seconds(3)) {
-                        try? await Task.sleep(for: .milliseconds(200))
-                        say("[scenario] quit handler ran")
-                    }
-                ])
+                }
+                .onQuit(timeout: .seconds(3)) {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    say("[scenario] quit handler ran")
+                }
+            }
         }
 
         /// A remote app whose server comes from a closure: it says it's starting, says why when
@@ -220,19 +239,20 @@
                 var count = 0
             }
             let runs = Runs()
-            let launch = RemoteLaunch(
-                .closure { _ in
-                    runs.count += 1
-                    if runs.count == 1 { throw NoServer() }
-                    // The server answers before the closure returns, as its contract says.
-                    for _ in 0..<200 {
-                        if (try? await URLSession.shared.data(from: server)) != nil { break }
-                        try await Task.sleep(for: .milliseconds(50))
-                    }
-                    return server
-                })
-            let remote = GtkRemoteApplication(
-                name: "Fixture", launch: launch, application: application)
+            guard
+                let remote = remoteApp(
+                    RemoteWindowGroup { _ in
+                        runs.count += 1
+                        if runs.count == 1 { throw NoServer() }
+                        // The server answers before the closure returns, as its contract says.
+                        for _ in 0..<200 {
+                            if (try? await URLSession.shared.data(from: server)) != nil { break }
+                            try await Task.sleep(for: .milliseconds(50))
+                        }
+                        return server
+                    }, check, application)
+            else { return }
+            let launch = remote.launch
             let text = { () async -> String in
                 await withCheckedContinuation { done in
                     remote.evaluate("document.body ? document.body.innerText : ''") {
@@ -245,7 +265,7 @@
                     remote.evaluate(script) { done.resume(returning: $0) }
                 }
             }
-            remote.show()
+            remote.open()
             await check.waitFor("the can't-start page") {
                 await text().contains("Can't start Fixture")
             }
@@ -380,15 +400,17 @@
                 let server = URL(string: "http://127.0.0.1:\(port)/")
             else { return }
 
-            let remote = GtkRemoteApplication(
-                name: "Probe", policy: RemotePolicy(server: server), application: application)
+            guard
+                let remote = remoteApp(
+                    RemoteWindowGroup(server: server), check, application, name: "Probe")
+            else { return }
             let secret = UUID().uuidString
             guard let cookie = DesktopCookie(secret: secret, for: server) else {
                 return check.expect(false, "no cookie for \(server)")
             }
             await remote.setCookie(cookie)
-            remote.show()
-            await check.waitFor("the page's WebSocket") { remote.title == "Socket open" }
+            remote.open()
+            await check.waitFor("the page's WebSocket") { remote.windowTitle == "Socket open" }
             let seen = records()
             for path in ["/", "/probe.txt", "/session"] {
                 let request = seen.first { $0["path"] as? String == path }
@@ -437,8 +459,8 @@
                 return check.expect(false, "the fixture server didn't start: \(error)")
             }
             defer { fixture.terminate() }
-            let remote = GtkRemoteApplication(
-                name: "Fixture", policy: RemotePolicy(server: server), application: application)
+            guard let remote = remoteApp(RemoteWindowGroup(server: server), check, application)
+            else { return }
             let text = { (window: GtkRemoteWindow) async -> String in
                 await withCheckedContinuation { done in
                     window.evaluate("document.body ? document.body.innerText : ''") {
@@ -454,7 +476,7 @@
                 }
             }
             let labels = { menuItems(application).map(\.label) }
-            remote.show()
+            remote.open()
             // The fixture's server may still be starting: Try Again until it answers.
             await check.waitFor("the server's app") {
                 let shown = await text(remote.firstWindow)
@@ -514,8 +536,8 @@
             guard let server = URL(string: "http://127.0.0.1:\(port)/") else {
                 return check.expect(false, "no server address")
             }
-            let remote = GtkRemoteApplication(
-                name: "Fixture", policy: RemotePolicy(server: server), application: application)
+            guard let remote = remoteApp(RemoteWindowGroup(server: server), check, application)
+            else { return }
             var opened: [URL] = []
             remote.openURL.launch = {
                 opened.append($0)
@@ -534,7 +556,7 @@
                 }
             }
             // Nothing answers yet.
-            remote.show()
+            remote.open()
             await check.waitFor("the unreachable page") {
                 await text().contains("Can't reach Fixture")
             }
@@ -561,7 +583,9 @@
             check.expect(
                 remote.userAgent.contains(RemotePolicy.userAgentToken),
                 "the user agent is \(remote.userAgent)")
-            await check.waitFor("the page's title on the window") { remote.title == "Fixture" }
+            await check.waitFor("the page's title on the window") {
+                remote.windowTitle == "Fixture"
+            }
 
             await run("location.href = 'https://docs.example/help'; 'ok'")
             await run("window.open('https://news.example/'); 'ok'")

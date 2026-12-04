@@ -18,13 +18,28 @@
         private static var scene: (@MainActor () -> any Scene)?
         private static var plugins: [any FrameworkPlugin.Type] = []
         private static var name = ""
+        private static var prepare: (@MainActor (GtkDesktopApplication) -> Void)?
+
+        /// The running app, once GTK has activated it.
+        package static var current: GtkDesktopApplication? { running }
 
         /// Runs an app until the user quits. Doesn't return.
         public static func run(
             name: String, plugins: [any FrameworkPlugin.Type] = [],
             _ makeScene: @escaping @MainActor () -> any Scene
         ) -> Never {
+            run(name: name, plugins: plugins, prepare: { _ in }, makeScene)
+        }
+
+        /// Runs an app until the user quits, calling `prepare` with it before its first window
+        /// opens. Doesn't return.
+        package static func run(
+            name: String, plugins: [any FrameworkPlugin.Type] = [],
+            prepare: @escaping @MainActor (GtkDesktopApplication) -> Void,
+            _ makeScene: @escaping @MainActor () -> any Scene
+        ) -> Never {
             self.name = name
+            self.prepare = prepare
             self.plugins = plugins
             scene = makeScene
             MainLoop.runMainQueueInGTK()
@@ -76,6 +91,7 @@
                                 file: WindowPlacements.stateFile(appName: name)),
                             scene: makeScene())
                         running = desktop
+                        prepare?(desktop)
                         // The app ends itself, through its quit, once it has nothing left to show.
                         desktop.keepRunning()
                         desktop.activate()
@@ -100,6 +116,8 @@
         package let keyWindow = KeyWindowValues()
         package let menuBar: GtkMenuBar
         package private(set) var windows: [GtkDesktopWindow] = []
+        /// The windows of the app's `RemoteWindowGroup`, if it has one.
+        package private(set) var remote: GtkRemoteGroup?
         /// The menu bar items now on the bus, by their place in the app's scenes.
         package private(set) var menuBarItems: [Int: GtkMenuBarExtraItem] = [:]
         package let plugins: [any FrameworkPlugin.Type]
@@ -143,13 +161,19 @@
             self.appAssets = appAssets
             let contents = SceneContents(scene)
             scenes = contents
-            // The pages have nothing to tell the app's sessions yet, so the quit runs the app's
-            // handlers, if any, and ends the application.
+            // The menu's item and the remote windows' callbacks reach the app through a box, set
+            // once it exists.
+            let owner = GtkApplicationOwner()
+            // The remote windows' pages leave first, so their sessions end before the handlers
+            // stop what serves them; the quit then runs the handlers and ends the application.
             quitCoordinator = QuitCoordinator(
                 handlers: contents.quitHandlers.map {
                     QuitHandler(timeout: $0.timeout, action: $0.action)
                 },
-                leave: { done in done() },
+                leave: { done in
+                    guard let remote = owner.application?.remote else { return done() }
+                    remote.leaveForQuit(then: done)
+                },
                 quit: { spar_application_quit(application) })
             self.plugins = plugins
             self.placements = placements
@@ -172,8 +196,6 @@
                 // from here, and Wayland finds it through the desktop entry of the same name.
                 gtk_window_set_default_icon_name(ApplicationID.forApp(named: name))
             }
-            // The menu's item reaches the app through a box, set once it exists.
-            let owner = GtkApplicationOwner()
             var openSettings: (@MainActor () -> Void)?
             if contents.settings != nil {
                 openSettings = { owner.application?.openSettings() }
@@ -182,23 +204,56 @@
                 application: application, appName: name, commandSources: contents.commandSources,
                 keyWindow: keyWindow, openSettings: openSettings)
             owner.application = self
+            if let group = contents.remoteGroup {
+                remote = GtkRemoteGroup(
+                    name: name, scene: group, defaultSize: contents.remoteDefaultSize,
+                    application: self)
+            }
             if contents.ignoredSettingsCount > 0 {
                 report("an app has one Settings scene; the others are ignored")
+            }
+            if contents.ignoredRemoteGroupCount > 0 {
+                report("an app has one RemoteWindowGroup; the others are ignored")
             }
             menuBar.activePage = { [weak self] in
                 guard let self else { return nil }
                 return (windows.first { $0.window.isActive } ?? windows.last)?.window.page
             }
-            // Quit runs the app's quit, as a view's quit action does.
+            // Quit runs the app's quit, as a view's quit action does; editing acts in a remote
+            // window's web view when that's the active window, as its page has no part in the
+            // menus.
             menuBar.performStandard = { [weak self] command in
-                guard case .quit = command else { return false }
-                self?.quitCoordinator.requestQuit()
-                return true
+                switch command {
+                case .quit:
+                    self?.quitCoordinator.requestQuit()
+                    return true
+                case .undo: return self?.edit("Undo") ?? false
+                case .redo: return self?.edit("Redo") ?? false
+                case .cut: return self?.edit("Cut") ?? false
+                case .copy: return self?.edit("Copy") ?? false
+                case .paste: return self?.edit("Paste") ?? false
+                case .selectAll: return self?.edit("SelectAll") ?? false
+                default: return false
+                }
             }
+        }
+
+        /// Runs an editing command in the active remote window's web view; `false` when the
+        /// active window isn't one.
+        private func edit(_ command: String) -> Bool {
+            guard let window = remote?.activeWindow else { return false }
+            window.edit(command)
+            return true
         }
 
         /// The open windows other than the settings window, which doesn't keep the app alive.
         package var nonSettingsWindows: [GtkDesktopWindow] { windows.filter { !$0.isSettings } }
+
+        /// Whether a window that keeps the app alive is open: one of its own other than the
+        /// settings window, or a remote one.
+        package var hasOpenWindows: Bool {
+            !nonSettingsWindows.isEmpty || !(remote?.windows.windows.isEmpty ?? true)
+        }
 
         /// The settings window, while it's open.
         package var settingsWindow: GtkDesktopWindow? { windows.first { $0.isSettings } }
@@ -219,6 +274,8 @@
         package func activate() {
             if let last = windows.last {
                 last.window.present()
+            } else if let last = remote?.windows.windows.last {
+                last.bringToFront()
             } else if scenes.windowGroups.isEmpty,
                 let first = menuBarItems.sorted(by: { $0.key < $1.key }).first
             {
@@ -228,9 +285,14 @@
             }
         }
 
-        /// Opens the first window group without a value type.
+        /// Opens the first window group without a value type, or the remote group's first window
+        /// when no such group comes before it, which returns `nil`.
         @discardableResult
         package func openInitialWindow() -> GtkDesktopWindow? {
+            if let remote, scenes.remoteGroupOpensAtLaunch {
+                remote.open()
+                return nil
+            }
             // An app that is only menu bar items has no window to open.
             if scenes.windowGroups.isEmpty && !scenes.menuBarExtras.isEmpty { return nil }
             guard let group = scenes.windowGroups.first(where: { $0.groupValueType == nil }) else {
@@ -339,7 +401,7 @@
         /// Quits when the app has no window, no open page and no menu bar item that needs it:
         /// nothing is left to show, and nothing to quit it by.
         package func quitIfNothingLeft() {
-            guard quitsWhenNothingIsLeft, nonSettingsWindows.isEmpty, !hasOpenMenuBarExtraPage,
+            guard quitsWhenNothingIsLeft, !hasOpenWindows, !hasOpenMenuBarExtraPage,
                 !hasInsertedMenuBarExtra
             else { return }
             quitCoordinator.requestQuit()
@@ -350,9 +412,21 @@
             quitIfNothingLeft()
         }
 
-        private func report(_ message: String) {
-            StandardError.write("[Spar] warning: \(message)\n")
+        /// A remote window closed: with none left, the bar is the app's own again, and with
+        /// nothing else left the app quits.
+        func remoteWindowClosed() {
+            if remote?.windows.windows.isEmpty ?? true {
+                menuBar.showsSession = false
+            }
+            quitIfNothingLeft()
         }
+
+        private func report(_ message: String) {
+            Self.writeWarning("[Spar] warning: \(message)\n")
+        }
+
+        /// Where the app's warnings go: standard error; tests replace it to read them.
+        package static var writeWarning: @MainActor (String) -> Void = { StandardError.write($0) }
     }
 
     /// One window of a ``GtkDesktopApplication``: its group, the value it shows, and its
@@ -390,9 +464,12 @@
 
             let keyWindow = application.keyWindow
             let focusedValues = window.focusedValues
+            let menuBar = application.menuBar
             window.onActiveChange = { [weak window] isActive in
                 guard let window else { return }
                 if isActive {
+                    // The app's own menus own the bar while one of its windows is active.
+                    menuBar.showsSession = false
                     window.becomeKey(of: keyWindow)
                 } else if keyWindow.store === focusedValues {
                     GtkAppWindow.resignKey(of: keyWindow)

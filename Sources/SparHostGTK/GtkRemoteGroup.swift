@@ -1,171 +1,100 @@
-// A desktop app on Linux whose pages, and the app behind them, come from a Spar server: GTK
-// windows with WebKitGTK web views on the server's page, a native menu bar the server's session
-// sends, and nothing of the app's own code.
+// An app's RemoteWindowGroup on Linux: GTK windows with WebKitGTK web views on a Spar server's
+// page, beside the app's own, whose session sends the menus the app splices its own into, and
+// nothing of the server's app's code in this process.
 
 #if os(Linux)
     import CGtk
     import Foundation
+    import SparCore
     import SparMenus
     import SparNative
 
-    /// A Linux app that shows a Spar server's app in windows of its own.
+    /// The windows of an app's `RemoteWindowGroup`, which show a Spar server's app.
     ///
     /// Each window loads the server's page, signs in on the server's own pages as a browser does,
     /// and goes nowhere else: other links open in the user's browser. When the server can't be
     /// reached, it says so, with a button that tries again. The server's pages get a bridge to the
-    /// app, `window.sparDesktop`, through which the session sends the menu bar, which the app
-    /// draws as the application's GMenu, and asks for more windows, each of which joins the
-    /// session; the app tells the session which window is active and which command the user
-    /// chose.
+    /// app, `window.sparDesktop`, through which the session sends its menu bar, which the app
+    /// shows with its own commands spliced in while one of these windows is active, and asks for
+    /// more windows, each of which joins the session; the app tells the session which window is
+    /// active and which command the user chose.
+    ///
+    /// The server's address is fixed, or comes from a closure, while the first window shows a
+    /// starting page (``RemoteLaunch``). The app's quit tells every page it's leaving before its
+    /// quit handlers run (``QuitCoordinator``).
+    ///
+    /// The windows' web views share a web context of their own, apart from the default one the
+    /// app's own windows use and where the `app` scheme is registered, so a server's page can't
+    /// reach the app's pages or what they serve. The windows keep the default network session,
+    /// so the session's cookies, the desktop cookie among them, stay shared among them.
     @MainActor
-    package final class GtkRemoteApplication {
-        /// The running app, made when GTK first activates it.
-        private static var running: GtkRemoteApplication?
-        private static var starting:
-            (name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler])?
-
+    package final class GtkRemoteGroup {
+        /// The app's name, which the shell's own pages show.
         package let name: String
+        /// The windows' title until the page sets one.
+        package let title: String
         /// Where the server is, and whether that's known yet.
         package let launch: RemoteLaunch
         /// Where the web views may go; `nil` until the server's address is known.
         package var policy: RemotePolicy? { launch.policy }
-        /// How the app quits.
-        package let quitCoordinator: QuitCoordinator
-        /// Whether closing the last window quits the app, through ``quitCoordinator``; the app
-        /// holds the `GtkApplication` so that GTK doesn't quit first.
-        package var quitsWhenLastWindowCloses = false
-        /// The `GtkApplication`, if the app has one; a scenario's windows may have none.
-        package let application: UnsafeMutableRawPointer?
         package let windows: RemoteWindows<GtkRemoteWindow>
-        /// The application's menu bar: the standard menus, then the session's.
-        package let menuBar: GtkMenuBar?
+        /// The size the first window opens at the first time, from the scene's `.defaultSize`.
+        package let defaultSize: Size?
+        package private(set) weak var application: GtkDesktopApplication?
         /// Opens the links a page opens outside the app, and the URLs its session asks for; tests
         /// replace its `launch` to watch it instead.
-        package let openURL = OpenURLService.system()
+        package let openURL: OpenURLService
+        fileprivate let gtkApplication: UnsafeMutableRawPointer
+        private let quitCoordinator: QuitCoordinator
+        fileprivate let menuBar: GtkMenuBar
+        private let hasSettings: Bool
 
-        /// An app on the server at a fixed address.
-        package convenience init(
-            name: String, policy: RemotePolicy, application: UnsafeMutableRawPointer?
-        ) {
-            self.init(
-                name: name,
-                launch: RemoteLaunch(.fixed(policy.server), allowedOrigins: policy.allowedOrigins),
-                application: application)
-        }
+        /// The window the group starts with.
+        package var firstWindow: GtkRemoteWindow { windows.windows[0] }
 
-        package init(
-            name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler] = [],
-            application: UnsafeMutableRawPointer?
+        init(
+            name: String, scene: any RemoteWindowGroupProtocol, defaultSize: Size?,
+            application: GtkDesktopApplication
         ) {
             self.name = name
-            self.launch = launch
+            title = scene.remoteTitle ?? name
+            self.defaultSize = defaultSize
             self.application = application
-            menuBar = application.map {
-                GtkMenuBar(application: $0, appName: name, commandSources: [])
-            }
-            // The windows' callbacks reach the app through a box, set once the app exists.
+            gtkApplication = application.application
+            openURL = application.openURL
+            quitCoordinator = application.quitCoordinator
+            menuBar = application.menuBar
+            hasSettings = application.scenes.settings != nil
+            launch = RemoteLaunch(scene.remoteServer, allowedOrigins: scene.remoteAllowedNavigation)
+            // The windows' callbacks reach the group through a box, set once it exists.
             let owner = GtkRemoteOwner()
-            quitCoordinator = QuitCoordinator(
-                handlers: quitHandlers,
-                leave: { done in
-                    guard let app = owner.application else { return done() }
-                    app.leaveForQuit(then: done)
-                },
-                quit: {
-                    if let application = owner.application?.application {
-                        spar_application_quit(application)
-                    }
-                })
             windows = RemoteWindows(
-                openURL: openURL,
+                openURL: application.openURL,
                 makeWindow: { identity, group, title in
-                    guard let app = owner.application else { return nil }
+                    guard let remote = owner.group else { return nil }
                     let window = GtkRemoteWindow(
-                        app: app, join: identity, group: group, title: title)
+                        remote: remote, join: identity, group: group, title: title)
                     window.show()
                     return window
                 },
-                showMenus: { bar in
-                    owner.application?.menuBar?.show(bar) { id in
-                        owner.application?.windows.choose(id)
-                    }
-                },
+                showMenus: { bar in owner.group?.sessionSent(bar) },
                 // Linux draws the menu bar itself, so the page never asks.
                 perform: { _, _ in })
-            owner.application = self
-            windows.add(GtkRemoteWindow(app: self, join: nil, group: nil, title: name))
-            menuBar?.performStandard = { [weak self] command in
-                self?.perform(command) ?? false
-            }
-            launch.restart = { owner.application?.restart() }
-            launch.observe { state in owner.application?.launchChanged(state) }
+            owner.group = self
+            launch.restart = { owner.group?.restart() }
+            launch.observe { state in owner.group?.launchChanged(state) }
         }
 
-        /// Runs the app until the user quits. Doesn't return.
-        ///
-        /// The server's closure, if it has one, runs in the first instance only: a second launch
-        /// brings the first's window forward and exits.
-        package static func run(
-            name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler]
-        ) -> Never {
-            starting = (name, launch, quitHandlers)
-            MainLoop.runMainQueueInGTK()
-            let identifier = ApplicationID.forApp(named: name)
-            let status = spar_application_run(
-                identifier, unsafeBitCast(activate, to: GCallback.self), signalReceived)
-            exit(status)
-        }
-
-        /// SIGTERM and SIGINT, on GTK's main loop: the pages leave and the handlers run, as Quit
-        /// does; a second one while that runs ends the app at once.
-        private static let signalReceived: @convention(c) (Int32) -> Void = { number in
-            MainActor.assumeIsolated {
-                guard let running else { exit(128 + number) }
-                running.quitCoordinator.signalled(number)
-            }
-        }
-
-        private static let activate:
-            @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void = {
-                application, _ in
-                let address = application.map { UInt(bitPattern: $0) }
-                MainActor.assumeIsolated {
-                    if let running {
-                        spar_window_present(running.firstWindow.window)
-                        return
-                    }
-                    guard let starting,
-                        let application = address.flatMap({
-                            UnsafeMutableRawPointer(bitPattern: $0)
-                        })
-                    else { return }
-                    let program = CommandLine.arguments.first.map {
-                        URL(fileURLWithPath: $0).lastPathComponent
-                    }
-                    spar_set_application_name(starting.name, program ?? starting.name)
-                    let remote = GtkRemoteApplication(
-                        name: starting.name, launch: starting.launch,
-                        quitHandlers: starting.quitHandlers, application: application)
-                    running = remote
-                    // The app quits itself, after its pages and handlers, when its last window
-                    // closes.
-                    spar_application_hold(application)
-                    remote.quitsWhenLastWindowCloses = true
-                    remote.show()
-                }
-            }
-
-        /// The app ``run(name:launch:quitHandlers:)`` runs, once GTK has activated it.
-        package static var current: GtkRemoteApplication? { running }
-
-        /// The window the app starts with.
-        package var firstWindow: GtkRemoteWindow { windows.windows[0] }
-
-        /// Shows the first window, and starts the server or loads its fixed address: the window
+        /// Opens the first window and starts the server, or loads its fixed address: the window
         /// shows the starting page while the server's closure runs, then the server's page, or
         /// why it couldn't start.
-        package func show() {
-            firstWindow.present()
+        package func open() {
+            guard windows.windows.isEmpty else { return }
+            let first = GtkRemoteWindow(remote: self, join: nil, group: nil, title: title)
+            windows.add(first)
+            first.present()
+            // The new window is the one the user is looking at: the session's menus own the bar.
+            menuBar.showsSession = true
             launch.start()
         }
 
@@ -192,7 +121,9 @@
             case .starting:
                 first.showShellPage(RemotePolicy.startingPage(app: name))
             case .failed(let problem):
-                first.showShellPage(RemotePolicy.cantStartPage(app: name, problem: problem))
+                first.showShellPage(
+                    RemotePolicy.cantStartPage(
+                        app: name, problem: problem, opensSettings: hasSettings))
             case .ready:
                 let cookie = launch.cookie
                 Task { @MainActor in
@@ -202,6 +133,14 @@
                     first.installBridge()
                     first.load()
                 }
+            }
+        }
+
+        /// The session sent its menu bar: converted once, it's what the app shows while one of
+        /// these windows is active.
+        package func sessionSent(_ bar: RemoteMenuBar) {
+            menuBar.sessionMenus = bar.layout { [weak self] id in
+                self?.windows.choose(id)
             }
         }
 
@@ -222,7 +161,7 @@
         package var address: URL? { firstWindow.address }
 
         /// The first window's title.
-        package var title: String { firstWindow.title }
+        package var windowTitle: String { firstWindow.title }
 
         /// Closes every window at once, as the app quits.
         package func close() {
@@ -233,23 +172,27 @@
 
         fileprivate func didClose(_ window: GtkRemoteWindow) {
             windows.remove(window)
-            if windows.windows.isEmpty, quitsWhenLastWindowCloses {
-                quitCoordinator.requestQuit()
-            }
+            application?.remoteWindowClosed()
         }
 
         /// The quit's first step: every page leaves, and the secret's cookie goes, best effort.
-        private func leaveForQuit(then done: @escaping @MainActor () -> Void) {
+        func leaveForQuit(then done: @escaping @MainActor () -> Void) {
             if let cookie = launch.cookie {
                 Task { @MainActor in await removeCookie(cookie) }
             }
             leaveAll(then: done)
         }
 
+        /// The remote window that is the application's active window, if one is.
+        package var activeWindow: GtkRemoteWindow? {
+            let active = spar_application_active_window(gtkApplication)
+            return windows.windows.first { $0.window == active }
+        }
+
         // MARK: The desktop cookie
 
-        /// Puts `cookie` in the store every web view shares, as a session cookie, so it goes
-        /// with every request to its host, the WebSocket's upgrade included.
+        /// Puts `cookie` in the store every remote window's web view shares, as a session
+        /// cookie, so it goes with every request to its host, the WebSocket's upgrade included.
         package func setCookie(_ cookie: DesktopCookie) async {
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                 let box = Unmanaged.passRetained(RemoteEvaluation({ _ in done.resume() }))
@@ -298,29 +241,6 @@
             }
         }
 
-        /// Carries out a standard command chosen in the menu bar: Quit and Close let the pages
-        /// leave first, and the editing commands act in the active window's web view.
-        private func perform(_ command: StandardCommand) -> Bool {
-            let active = application.flatMap { spar_application_active_window($0) }
-            let window = windows.windows.first { $0.window == active }
-            switch command {
-            case .quit:
-                quitCoordinator.requestQuit()
-                return true
-            case .close:
-                window?.close()
-                return true
-            case .undo: window?.edit("Undo")
-            case .redo: window?.edit("Redo")
-            case .cut: window?.edit("Cut")
-            case .copy: window?.edit("Copy")
-            case .paste: window?.edit("Paste")
-            case .selectAll: window?.edit("SelectAll")
-            default: return false
-            }
-            return true
-        }
-
         /// Tells every window's page it's leaving, so the session ends at once rather than
         /// waiting for pages that might come back, then runs `done`.
         private func leaveAll(then done: @escaping @MainActor () -> Void) {
@@ -347,14 +267,13 @@
         }
     }
 
-    /// The app, for callbacks made before it exists.
+    /// The group, for callbacks made before it exists.
     @MainActor
     private final class GtkRemoteOwner {
-        weak var application: GtkRemoteApplication?
+        weak var group: GtkRemoteGroup?
     }
 
-    /// One window of a ``GtkRemoteApplication``: a GTK window with a web view on the server's
-    /// page.
+    /// One window of a ``GtkRemoteGroup``: a GTK window with a web view on the server's page.
     @MainActor
     package final class GtkRemoteWindow: RemoteShellWindow {
         /// Each live window, by its web view and by its GTK window, for the signals.
@@ -368,18 +287,22 @@
         /// The window group it shows; `nil` for the first window.
         package let group: String?
         private let defaultTitle: String
-        private unowned let app: GtkRemoteApplication
+        private unowned let remote: GtkRemoteGroup
         /// Whether the page has been told it's leaving, so the window may close.
         private var hasLeft = false
         private var isDestroyed = false
         /// Whether it shows a page the app made itself, whose links to the app's own actions it
         /// follows; the server's pages can't.
         private var showsShellPage = false
+        /// Whether it saves its size as its group's, which its first window does.
+        private let autosaves: Bool
 
         fileprivate init(
-            app: GtkRemoteApplication, join: RemoteWindowIdentity?, group: String?, title: String
+            remote: GtkRemoteGroup, join: RemoteWindowIdentity?, group: String?, title: String
         ) {
-            self.app = app
+            self.remote = remote
+            // The first window of a group opens where the user left it, and saves where it was.
+            autosaves = !remote.windows.windows.contains { $0.group == group }
             identity = join ?? .first
             self.group = group
             defaultTitle = title
@@ -388,8 +311,9 @@
             #else
                 let inspectable: gboolean = 0
             #endif
-            guard let view = spar_web_view_new(inspectable),
-                let window = spar_window_new(app.application)
+            // A web view on the remote context, where the app's own scheme isn't registered.
+            guard let view = spar_remote_web_view_new(inspectable),
+                let window = spar_window_new(remote.gtkApplication)
             else {
                 fatalError("GTK couldn't make a window with a web view")
             }
@@ -432,18 +356,40 @@
             load()
         }
 
+        /// The key its group's first window's size is saved under.
+        private var placementKey: String {
+            group.map { "Spar remote \($0)" } ?? "Spar remote"
+        }
+
         /// Shows the window.
         fileprivate func present() {
-            if app.menuBar != nil {
-                spar_window_show_menubar(window)
+            spar_window_show_menubar(window)
+            let size =
+                (autosaves ? remote.application?.placements[placementKey] : nil)
+                ?? SavedWindowPlacement(
+                    group == nil
+                        ? remote.defaultSize ?? Size(width: 1100, height: 760)
+                        : Size(width: 800, height: 640))
+            if size.isMaximized {
+                spar_window_maximize(window)
             }
-            spar_window_show(
-                window, webView, defaultTitle, group == nil ? 1100 : 800, group == nil ? 760 : 640)
+            spar_window_show(window, webView, defaultTitle, Int32(size.width), Int32(size.height))
+        }
+
+        /// Saves the size the window has, as its group's, while it still has it.
+        private func savePlacement() {
+            guard autosaves else { return }
+            var width: Int32 = 0
+            var height: Int32 = 0
+            spar_window_default_size(window, &width, &height)
+            remote.application?.placements[placementKey] = SavedWindowPlacement(
+                width: Int(width), height: Int(height),
+                isMaximized: spar_window_is_maximized(window) != 0)
         }
 
         /// Loads the server's page, once its address is known.
         package func load() {
-            guard let policy = app.policy else { return }
+            guard let policy = remote.policy else { return }
             hasLeft = false
             showsShellPage = false
             spar_web_view_load(webView, policy.server.absoluteString)
@@ -458,12 +404,12 @@
         /// Gives the server's pages the bridge, once the server's address is known; it posts
         /// through the web view's "spar" message handler.
         fileprivate func installBridge() {
-            guard let policy = app.policy else {
+            guard let policy = remote.policy else {
                 spar_web_view_set_scripts(webView, nil, 0)
                 return
             }
             let bridge = policy.bridgeScript(
-                platform: "linux", nativeMenus: app.menuBar != nil,
+                platform: "linux", nativeMenus: true,
                 join: identity == .first ? nil : identity,
                 post: "(message) => window.webkit.messageHandlers.spar.postMessage(message)")
             withCStrings([bridge]) { pointers in
@@ -504,14 +450,14 @@
             spar_window_title(window).map { String(cString: $0) } ?? ""
         }
 
-        fileprivate func edit(_ command: String) {
+        package func edit(_ command: String) {
             spar_web_view_edit(webView, command)
         }
 
         // MARK: RemoteShellWindow
 
         package func deliver(_ message: [String: Any]) {
-            guard app.policy?.isServerPage(address) == true,
+            guard remote.policy?.isServerPage(address) == true,
                 let script = RemotePolicy.deliverScript(message)
             else { return }
             evaluate(script) { _ in }
@@ -519,6 +465,15 @@
 
         package func bringToFront() {
             spar_window_present(window)
+        }
+
+        /// The window became active or stopped being: the session learns which window is key,
+        /// and while this one is active the session's menus own the bar.
+        package func activeChanged(_ isActive: Bool) {
+            remote.windows.keyChanged(self, isKey: isActive)
+            if isActive {
+                remote.menuBar.showsSession = true
+            }
         }
 
         /// Asks the window to close, as its close button does: its page leaves first.
@@ -543,7 +498,7 @@
 
         /// Tells the page it's leaving, then runs `done`.
         fileprivate func leave(then done: @escaping @MainActor () -> Void) {
-            guard !hasLeft, app.policy?.isServerPage(address) == true,
+            guard !hasLeft, remote.policy?.isServerPage(address) == true,
                 let script = RemotePolicy.deliverScript(["leaving": true])
             else {
                 hasLeft = true
@@ -581,10 +536,10 @@
                     // server's own page is heard; the server's page has no frames, and the
                     // bridge is only ever in the top frame.
                     guard let window = window(viewAt: address),
-                        window.app.policy?.isServerPage(window.address) == true,
+                        window.remote.policy?.isServerPage(window.address) == true,
                         let message = RemoteBridgeMessage(json: text)
                     else { return }
-                    window.app.windows.received(message, from: window)
+                    window.remote.windows.received(message, from: window)
                 }
             }
 
@@ -679,8 +634,7 @@
                 let address = data.map { UInt(bitPattern: $0) }
                 MainActor.assumeIsolated {
                     guard let address, let window = window(windowAt: address) else { return }
-                    window.app.windows.keyChanged(
-                        window, isKey: spar_window_is_active(window.window) != 0)
+                    window.activeChanged(spar_window_is_active(window.window) != 0)
                 }
             }
 
@@ -691,8 +645,9 @@
                 _, data in
                 let address = data.map { UInt(bitPattern: $0) }
                 return MainActor.assumeIsolated { () -> gboolean in
-                    guard let address, let window = window(windowAt: address), !window.hasLeft
-                    else { return 0 }
+                    guard let address, let window = window(windowAt: address) else { return 0 }
+                    window.savePlacement()
+                    guard !window.hasLeft else { return 0 }
                     // GTK ignores a close asked for while it asks this, so a page that has left
                     // at once, as one that isn't the server's does, lets this close go on.
                     let leaving = Leaving()
@@ -717,7 +672,7 @@
                     window.isDestroyed = true
                     byWindow[window.window] = nil
                     byView[window.webView] = nil
-                    window.app.didClose(window)
+                    window.remote.didClose(window)
                 }
             }
 
@@ -730,17 +685,23 @@
                 _ = decide(url)
                 return
             }
-            let service = app.openURL
+            let service = remote.openURL
             Task { _ = await service.open(url, allowsFiles: false) }
         }
 
         /// Whether the web view may load `url`; a page it may not opens outside, if it's one.
         private func decide(_ url: URL?) -> Bool {
-            if RemotePolicy.hostLink(url, fromShellPage: showsShellPage) == .retry {
-                app.restart()
+            switch RemotePolicy.hostLink(url, fromShellPage: showsShellPage) {
+            case .retry:
+                remote.restart()
                 return false
+            case .settings:
+                _ = remote.application?.openSettings()
+                return false
+            case nil:
+                break
             }
-            switch RemotePolicy.decide(url, under: app.policy) {
+            switch RemotePolicy.decide(url, under: remote.policy) {
             case .allow:
                 // A web page replaces the app's own.
                 if let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
@@ -749,7 +710,7 @@
                 return true
             case .openOutside:
                 if let url {
-                    let service = app.openURL
+                    let service = remote.openURL
                     Task { _ = await service.open(url, allowsFiles: false) }
                 }
                 return false
@@ -759,11 +720,11 @@
         }
 
         private func showUnreachable(_ problem: String) {
-            guard let policy = app.policy else { return }
-            let retriesClosure = if case .closure = app.launch.source { true } else { false }
+            guard let policy = remote.policy else { return }
+            let retriesClosure = if case .closure = remote.launch.source { true } else { false }
             showShellPage(
                 RemotePolicy.unreachablePage(
-                    app: app.name, server: policy.server, problem: problem,
+                    app: remote.name, server: policy.server, problem: problem,
                     retriesClosure: retriesClosure))
         }
     }

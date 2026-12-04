@@ -33,17 +33,17 @@
     ///
     /// The menu bar is the session's while one of its windows is key, with the app's own
     /// ``CommandMenu``s before its Window menu, a `CommandGroup(after: .appInfo)` after its About
-    /// item, and the Settings item where macOS puts it; while one of the app's own windows is
-    /// key, it's the app's. A command's ``FocusedValue`` is `nil` while a remote window is key:
+    /// item, and the Settings item where the platform puts it; while one of the app's own
+    /// windows is key, it's the app's. A command's ``FocusedValue`` is `nil` while a remote window is key:
     /// those windows publish no focused values to this process.
     ///
     /// The app quits when its last window closes, counting the remote windows and the app's own
     /// but not the settings window, unless a ``MenuBarExtra`` is in the menu bar. The remote
     /// windows' pages can't reach the app's own pages or anything they serve.
     ///
-    /// An app has one `RemoteWindowGroup`; a second is ignored, with a warning. Only macOS shows
-    /// it for now. The browser, WebAssembly and a server's sessions ignore it, so an app whose
-    /// only scene is a `RemoteWindowGroup` has nothing to show there.
+    /// An app has one `RemoteWindowGroup`; a second is ignored, with a warning. macOS and Linux
+    /// show it for now. The browser, WebAssembly and a server's sessions ignore it, so an app
+    /// whose only scene is a `RemoteWindowGroup` has nothing to show there.
     public struct RemoteWindowGroup: Scene {
         package let title: String?
         package let allowedNavigation: [String]

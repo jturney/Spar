@@ -37,7 +37,9 @@ extension App {
             registerAssetsSource()
             SettingsBackend.current = SettingsFile(
                 file: SettingsFile.configFile(appName: Self.appName))
-            GtkApplicationHost.run(name: Self.appName, plugins: Self.plugins) { Self().body }
+            GtkApplicationHost.run(
+                name: Self.appName, plugins: Self.plugins, prepare: RemoteConnection.follow
+            ) { Self().body }
         #elseif os(Windows)
             registerAssetsSource()
             SettingsBackend.current = SettingsFile(
@@ -139,8 +141,8 @@ extension App {
         }
 
         /// The connection to the server of the app ``run(name:allowedNavigation:server:onQuit:quitTimeout:)``
-        /// runs, or of an app's ``RemoteWindowGroup`` on macOS: what its windows show, and a way to
-        /// start the server again. Before the app runs, it's `starting`, and
+        /// runs, or of an app's ``RemoteWindowGroup`` on macOS and Linux: what its windows show,
+        /// and a way to start the server again. Before the app runs, it's `starting`, and
         /// ``RemoteConnection/restart()`` does nothing.
         @MainActor public static var connection: RemoteConnection { RemoteConnection.shared }
 
@@ -148,26 +150,28 @@ extension App {
             name: String, source: RemoteServerSource, allowedNavigation: [String],
             onQuit: (@MainActor () async -> Void)?, quitTimeout: Duration
         ) -> Never {
-            #if os(macOS)
+            #if os(macOS) || os(Linux)
                 // An app whose only scene is a remote window group, with the handler on it.
                 let group = RemoteWindowGroup(
                     nil, source: source, allowedNavigation: allowedNavigation)
-                DesktopApplication.run(name: name, prepare: RemoteConnection.follow) {
+                let scene: @MainActor () -> any Scene = {
                     if let onQuit {
                         return group.onQuit(timeout: quitTimeout, perform: onQuit)
                     }
                     return group
                 }
-                exit(0)
+                #if os(macOS)
+                    DesktopApplication.run(
+                        name: name, prepare: RemoteConnection.follow, scene)
+                    exit(0)
+                #else
+                    GtkApplicationHost.run(name: name, prepare: RemoteConnection.follow, scene)
+                #endif
             #else
                 let launch = RemoteLaunch(source, allowedOrigins: allowedNavigation)
                 RemoteConnection.shared.connect(to: launch)
                 let handlers = onQuit.map { [QuitHandler(timeout: quitTimeout, action: $0)] } ?? []
-                #if os(Linux)
-                    GtkRemoteApplication.run(name: name, launch: launch, quitHandlers: handlers)
-                #else
-                    Win32RemoteApplication.run(name: name, launch: launch, quitHandlers: handlers)
-                #endif
+                Win32RemoteApplication.run(name: name, launch: launch, quitHandlers: handlers)
             #endif
         }
     }
@@ -215,6 +219,13 @@ extension App {
                     shared.connect(to: launch)
                 }
             }
+        #elseif os(Linux)
+            /// Follows `application`'s remote window group's server, if it has one.
+            static func follow(_ application: GtkDesktopApplication) {
+                if let launch = application.remote?.launch {
+                    shared.connect(to: launch)
+                }
+            }
         #endif
 
         private static func state(_ state: RemoteLaunch.State) -> State {
@@ -254,8 +265,8 @@ extension App {
 
     extension EnvironmentValues {
         /// The connection to the server of the ``RemoteApp`` this view runs in, or of its app's
-        /// ``RemoteWindowGroup`` on macOS, which the app's own windows, settings included, see
-        /// too; `nil` in any other app.
+        /// ``RemoteWindowGroup`` on macOS and Linux, which the app's own windows, settings
+        /// included, see too; `nil` in any other app.
         public var remoteConnection: RemoteConnection? {
             self[RemoteConnectionKey.self]
         }

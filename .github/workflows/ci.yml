@@ -133,6 +133,10 @@ jobs:
         timeout-minutes: 3
         run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkSettingsSceneTests
 
+      - name: "GTK: a remote window group beside local windows and settings"
+        timeout-minutes: 4
+        run: timeout 200 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkRemoteWindowGroupSceneTests
+
       - name: "GTK: an extension sealed with the publisher's key"
         timeout-minutes: 3
         run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkExtensionTests

@@ -29,10 +29,19 @@
         /// The page of the window that's active, for the Edit menu's commands.
         package var activePage: @MainActor () -> GtkPage? = { nil }
         /// Carries out a standard command before the menu bar does, returning whether it did, as
-        /// a remote app does with Quit, Close and editing in its own web views.
+        /// the app does with Quit and with editing in a remote window's web view.
         package var performStandard: (@MainActor (StandardCommand) -> Bool)?
-        /// Whether it shows a server session's menu bar, which replaces its own.
-        private var showsRemote = false
+        /// The menus a remote window's session sent last, converted once to the layout this
+        /// renders; `nil` until a session sends some.
+        package var sessionMenus: [MenuLayoutMenu]? {
+            didSet { if showsSession { rebuild() } }
+        }
+        /// Whether a remote window owns the bar, which is then the session's menus with the
+        /// app's own spliced in (``MenuLayout/merge(session:commands:platform:openSettings:)``);
+        /// otherwise, and until the session sends its menus, the bar is the app's own.
+        package var showsSession = false {
+            didSet { if showsSession != oldValue { rebuild() } }
+        }
         /// How many times the menu bar has been built.
         package private(set) var builds = 0
         /// The actions the last build added, removed by the next.
@@ -61,7 +70,6 @@
         }
 
         private func rebuild() {
-            guard !showsRemote else { return }
             // Everything the menus show is read under tracking, the GMenu included: a toggle's
             // checkmark reads its binding only when its action is made.
             withObservationTracking {
@@ -69,43 +77,21 @@
                 // them here, under tracking, rebuilds the menus when either changes.
                 FocusedValueStore.current = keyWindow.store
                 defer { FocusedValueStore.current = nil }
-                show(
-                    MenuLayout.build(
-                        CommandsDescription(commandSources.map { $0() }), appName: appName,
-                        keyWindow: keyWindow, platform: .linux,
-                        openSettings: openSettings))
+                let commands = CommandsDescription(commandSources.map { $0() })
+                if showsSession, let sessionMenus {
+                    show(
+                        MenuLayout.merge(
+                            session: sessionMenus, commands: commands, platform: .linux,
+                            openSettings: openSettings))
+                } else {
+                    show(
+                        MenuLayout.build(
+                            commands, appName: appName, keyWindow: keyWindow, platform: .linux,
+                            openSettings: openSettings))
+                }
             } onChange: { [weak self] in
                 Task { @MainActor in self?.rebuild() }
             }
-        }
-
-        /// Shows a server session's menu bar in place of its own: its commands are sent back to
-        /// the session by id with `choose`, and a command with a checkmark shows it.
-        package func show(_ remote: RemoteMenuBar, choose: @escaping @MainActor (String) -> Void) {
-            showsRemote = true
-            show(
-                remote.menus.map { menu in
-                    MenuLayoutMenu(
-                        title: menu.title,
-                        entries: menu.items.map { item in
-                            switch item {
-                            case .separator:
-                                return .separator
-                            case .standard(let command, let title, let shortcut):
-                                return .standard(
-                                    command, title: title, shortcut: shortcut?.keyboardShortcut)
-                            case .command(let id, let title, let shortcut, let isEnabled, let isOn):
-                                return .command(
-                                    MenuItemDescription(
-                                        kind: isOn
-                                            ? .toggle(
-                                                Binding(get: { true }, set: { _ in choose(id) }))
-                                            : .action { choose(id) },
-                                        title: title, shortcut: shortcut?.keyboardShortcut,
-                                        isEnabled: isEnabled))
-                            }
-                        })
-                })
         }
 
         /// Makes the menus' model and actions for a layout, in place of the last build's.

@@ -318,7 +318,8 @@ let package = Package(
         .testTarget(
             name: "SparHostGTKTests",
             dependencies: [
-                "SparCore", "SparRuntime", "SparNative", "SparForms", "SparBundleSigning",
+                "SparCore", "SparRuntime", "SparNative", "SparApp", "SparMenus", "SparForms",
+                "SparBundleSigning",
                 .product(name: "Crypto", package: "swift-crypto"),
                 .target(name: "SparHostGTK", condition: .when(platforms: [.linux])),
             ] + gtkModule),
@@ -327,7 +328,7 @@ let package = Package(
         .executableTarget(
             name: "SparGtkScenarios",
             dependencies: [
-                "SparCore", "SparRuntime", "SparNative", "SparBundleSigning",
+                "SparCore", "SparRuntime", "SparNative", "SparApp", "SparBundleSigning",
                 .product(name: "Crypto", package: "swift-crypto"),
                 .target(name: "SparHostGTK", condition: .when(platforms: [.linux])),
             ] + gtkModule,

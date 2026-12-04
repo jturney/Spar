@@ -66,10 +66,9 @@ static inline void spar_register_scheme(WebKitURISchemeRequestCallback handler) 
     webkit_security_manager_register_uri_scheme_as_cors_enabled(security, "app");
 }
 
-/// Makes a web view, owned by the caller, with the "spar" message handler registered and, in
-/// debug builds, the Web Inspector enabled.
-static inline gpointer spar_web_view_new(gboolean inspectable) {
-    GtkWidget *widget = webkit_web_view_new();
+/// Finishes a web view the caller owns: the "spar" message handler registered and, in debug
+/// builds, the Web Inspector enabled.
+static inline gpointer spar_web_view_setup(GtkWidget *widget, gboolean inspectable) {
     g_object_ref_sink(widget);
     WebKitWebView *view = WEBKIT_WEB_VIEW(widget);
     webkit_user_content_manager_register_script_message_handler(
@@ -78,6 +77,37 @@ static inline gpointer spar_web_view_new(gboolean inspectable) {
         webkit_settings_set_enable_developer_extras(webkit_web_view_get_settings(view), TRUE);
     }
     return view;
+}
+
+/// Makes a web view on the default web context, where app:// is registered, owned by the caller.
+static inline gpointer spar_web_view_new(gboolean inspectable) {
+    return spar_web_view_setup(webkit_web_view_new(), inspectable);
+}
+
+// The web context the windows of a remote window group share. It isn't the default one, so
+// app:// isn't registered with it, and a remote page's request for it never reaches the app.
+// It's kept as data on the default context, so every copy of this header finds the same one.
+
+static inline WebKitWebContext *spar_remote_context(void) {
+    GObject *anchor = G_OBJECT(webkit_web_context_get_default());
+    WebKitWebContext *context = g_object_get_data(anchor, "spar-remote-context");
+    if (context == NULL) {
+        context = webkit_web_context_new();
+        g_object_set_data_full(anchor, "spar-remote-context", context, g_object_unref);
+    }
+    return context;
+}
+
+/// Makes a web view for a remote window, owned by the caller, on the remote context.
+static inline gpointer spar_remote_web_view_new(gboolean inspectable) {
+    GtkWidget *widget = g_object_new(
+        WEBKIT_TYPE_WEB_VIEW, "web-context", spar_remote_context(), NULL);
+    return spar_web_view_setup(widget, inspectable);
+}
+
+/// Whether the web view is on the default web context, where app:// is registered.
+static inline gboolean spar_web_view_is_on_default_context(gpointer view) {
+    return webkit_web_view_get_context(WEBKIT_WEB_VIEW(view)) == webkit_web_context_get_default();
 }
 
 /// The web view's user content manager, whose "script-message-received::spar" signal brings
@@ -364,8 +394,7 @@ static inline int spar_application_run(
     return status;
 }
 
-// The cookie store every web view shares: the default network session's, which
-// webkit_web_view_new uses.
+// The cookie store every web view shares: the default network session's.
 
 static inline WebKitCookieManager *spar_cookie_manager(void) {
     return webkit_network_session_get_cookie_manager(webkit_network_session_get_default());

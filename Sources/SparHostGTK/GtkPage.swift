@@ -9,9 +9,10 @@
     /// A WebKitGTK web view showing a ``PageServer``'s page.
     ///
     /// The web view loads only what the server answers for `app://`; it refuses every other
-    /// navigation, and any link that would open a new window. Every page shares the default web
+    /// navigation, and any link that would open a new window. Every such page shares the default web
     /// context, where `app://` is registered once and each request is routed to its web view's
-    /// page.
+    /// page; the web views of a remote window group are on a context of their own, with no such
+    /// scheme.
     ///
     /// GTK and WebKitGTK are reached through `CGtk`'s shim, which takes plain pointers, so this
     /// code doesn't depend on how each GObject type imports into Swift.
@@ -127,7 +128,12 @@
             }
         }
 
+        /// How many requests of the `app://` scheme the host has been asked to answer, whichever
+        /// web view made them; tests read it to see that a remote page's request never arrives.
+        package private(set) static var schemeRequests = 0
+
         private static func start(_ request: UnsafeMutableRawPointer) {
+            schemeRequests += 1
             guard let view = spar_request_web_view(request), let page = pages[view] else {
                 GtkRequest(request).respond(status: 404, headers: [:], body: Data())
                 return
