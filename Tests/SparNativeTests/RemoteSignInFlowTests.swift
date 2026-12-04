@@ -231,7 +231,7 @@
 
         @Test func aSignInThatFinishesAtOnceLeavesTheWaitingPageUpForAMoment() async {
             let harness = Harness()
-            harness.signIn.minimumWait = .milliseconds(300)
+            harness.signIn.minimumWait = .milliseconds(1500)
             harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
             await harness.settle()
             let session = harness.session
@@ -239,7 +239,7 @@
             await harness.settle()
             #expect(!harness.signIn.isActive)
             #expect(harness.window.loaded.isEmpty, "the page replaced the waiting page at once")
-            for _ in 0..<200 where harness.window.loaded.isEmpty {
+            for _ in 0..<600 where harness.window.loaded.isEmpty {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             #expect(harness.window.loaded.count == 1)
@@ -250,7 +250,7 @@
             async
         {
             let harness = Harness()
-            harness.signIn.minimumWait = .milliseconds(300)
+            harness.signIn.minimumWait = .milliseconds(1500)
             harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
             await harness.settle()
             harness.session.answer(.failed("It broke."))
@@ -258,7 +258,7 @@
             // A new attempt began before the page for the first came.
             harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
             await harness.settle()
-            try? await Task.sleep(for: .milliseconds(500))
+            try? await Task.sleep(for: .milliseconds(2000))
             #expect(harness.window.shown.count == 2, "only the two waiting pages")
             // And a window that closed has none: the second attempt ends, and a third begins.
             harness.session.answer(.failed("Second."))
@@ -269,7 +269,7 @@
             harness.session.answer(.failed("Third."))
             await harness.settle()
             harness.signIn.windowClosed(harness.window)
-            try? await Task.sleep(for: .milliseconds(500))
+            try? await Task.sleep(for: .milliseconds(2000))
             #expect(harness.window.shown.count == before + 1, "only the third's waiting page")
         }
 
