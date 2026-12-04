@@ -641,7 +641,13 @@
                 await text().contains("The sign-in took too long.")
             }
             check.expect(!remote.signIn.isActive, "the sign-in is still running after the timeout")
-            await tryAgain()
+            // Try Again loads the server, which still has the window signed in from before.
+            await run("document.querySelector('a.spar-button').click()")
+            await check.waitFor("the signed-in app") { await text().contains("Signed in as Ada") }
+            await run("location.assign('/sign-in')")
+            await check.waitFor("the sign-in page once more") {
+                await text().contains("Sign in to the fixture")
+            }
             remote.signIn.timeout = .seconds(600)
             await clickSignIn()
             await check.waitFor("the waiting page again") {
