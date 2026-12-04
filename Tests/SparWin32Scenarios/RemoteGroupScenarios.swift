@@ -8,6 +8,10 @@
     import SparNative
     import SparRuntime
 
+    #if canImport(FoundationNetworking)
+        import FoundationNetworking
+    #endif
+
     /// What happens, in order, and how often the app quit.
     @MainActor
     private final class Log {
