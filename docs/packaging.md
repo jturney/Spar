@@ -205,6 +205,8 @@ It waits for the page to be ready and fails if the app quits, its window lacks t
 `--start-link` opens it on a deep link, `--extension <id>` checks that the extension's helper is running from the app, and `--app-id` names a Flatpak packaged with another identifier.
 
 CI's "Package (Linux)" job installs Flatpak and Flathub's flatpak-builder on Ubuntu, packages Workspace and Atlas, with its Stamps extension, checks both, and keeps their bundles and icons as the `linux-apps` artifact.
+It needs Flathub, which has outages, so the job runs on every push to main and nightly, and on a pull request or a manual run only when the change touches this packaging (the scripts, the plugins, `Package.swift`, the packaged examples or `ci.yml`); a separate "Changes" job decides that from the diff against `origin/main`'s merge base, and a skipped job doesn't fail the run.
+The job caches the Flatpak user installation (`~/.local/share/flatpak`), keyed on the GNOME and Freedesktop branches in `scripts/package-linux.sh` and the week, so a warm run installs nothing from Flathub; it sets `SPAR_FLATPAK_NO_UPDATES`, which makes the script pass `--disable-updates` to flatpak-builder.
 
 ## A desktop app with its own server
 

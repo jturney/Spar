@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Package (Linux) also runs nightly, so a Flathub or runtime change shows up within a day.
+  schedule:
+    - cron: '17 3 * * *'
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -14,6 +17,40 @@ permissions:
   contents: read
 
 jobs:
+  # Decides whether Package (Linux) runs. It needs Flathub, which has outages, so it runs on every
+  # push to main and nightly, and on a pull request or a dispatch only when the change touches what
+  # it packages. A skipped job leaves the run's conclusion a success.
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      packaging: ${{ steps.decide.outputs.packaging }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether packaging is touched
+        id: decide
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] || [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "packaging=true" >> "$GITHUB_OUTPUT"
+            echo "Package (Linux) runs on a $GITHUB_EVENT_NAME."
+            exit 0
+          fi
+          git fetch --no-tags origin main
+          base=$(git merge-base origin/main HEAD)
+          git diff --name-only "$base" HEAD | tee "$RUNNER_TEMP/changed.txt"
+          # What the Linux packaging runs: its scripts, the plugin, the packages it builds and CI.
+          if grep -Eq '^(scripts/(package-linux|check-app|assets-source|make-icon-svg)\.|Plugins/|Package\.(swift|resolved)$|\.swift-version$|\.github/(workflows/ci\.yml|actions/)|Sources/SparBundleSigning/|Examples/(Workspace|WorkspaceCore|Atlas|AtlasCore|Stamps|Counter)/)' "$RUNNER_TEMP/changed.txt"; then
+            echo "packaging=true" >> "$GITHUB_OUTPUT"
+            echo "The change touches packaging, so Package (Linux) runs."
+          else
+            echo "packaging=false" >> "$GITHUB_OUTPUT"
+            echo "The change doesn't touch packaging, so Package (Linux) is skipped."
+          fi
+
   native-macos:
     name: Native (macOS)
     runs-on: macos-26
@@ -468,10 +505,33 @@ jobs:
 
   package-linux:
     name: Package (Linux)
+    needs: changes
+    if: needs.changes.outputs.packaging == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # Keeps flatpak-builder from asking Flathub about runtimes the cache already holds.
+      SPAR_FLATPAK_NO_UPDATES: 1
     steps:
       - uses: actions/checkout@v7
+
+      # The user installation holds the GNOME Platform and SDK, the Freedesktop runtime and Swift
+      # extension they pull, and org.flatpak.Builder. A hit skips installing them from Flathub; the key
+      # follows the branches scripts/package-linux.sh builds with, and the week, so they refresh weekly.
+      - name: Find the runtime branches
+        id: branches
+        run: |
+          gnome=$(sed -n 's/^gnome=//p' scripts/package-linux.sh)
+          freedesktop=$(sed -n 's/^freedesktop=//p' scripts/package-linux.sh)
+          echo "key=gnome$gnome-fd$freedesktop-$(date +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the Flatpak runtimes
+        id: flatpak-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.local/share/flatpak
+          key: flatpak-${{ runner.os }}-${{ steps.branches.outputs.key }}-builder-v1
+          restore-keys: flatpak-${{ runner.os }}-
 
       - name: Install Flatpak, Flathub and its flatpak-builder, and a virtual display and X11's tools for the launch check
         run: |
@@ -483,8 +543,17 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           # Flathub's flatpak-builder: Ubuntu's AppStream is too old to describe GNOME 51 apps.
-          flatpak install --user --noninteractive flathub org.flatpak.Builder
+          if [ "${{ steps.flatpak-cache.outputs.cache-hit }}" = true ]; then
+            echo "The Flatpak cache is warm; org.flatpak.Builder and the runtimes aren't installed again."
+          else
+            for attempt in 1 2 3; do
+              flatpak install --user --noninteractive flathub org.flatpak.Builder && break
+              [ "$attempt" = 3 ] && exit 1
+              sleep 30
+            done
+          fi
           flatpak --version
+          flatpak list --user
 
       - name: Package Workspace and Atlas, with its Stamps extension
         timeout-minutes: 35

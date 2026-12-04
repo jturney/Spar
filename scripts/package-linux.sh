@@ -273,6 +273,9 @@ json.dump({
 EOF
 
 builder=("${flatpak_builder[@]}" --user --install-deps-from=flathub --state-dir="$work/state")
+# CI caches the runtimes; with this set, flatpak-builder installs only what is missing, so a warm
+# cache needs no Flathub.
+[[ -z ${SPAR_FLATPAK_NO_UPDATES:-} ]] || builder+=(--disable-updates)
 echo "package: building $product in the GNOME $gnome SDK"
 log="$work/$product/build.log"
 "${builder[@]}" --force-clean --build-only "$build" "$manifest" 2>&1 | tee "$log" ||
