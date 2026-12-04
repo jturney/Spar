@@ -523,28 +523,44 @@
             let clickSignIn = {
                 _ = await run("document.querySelector('button').click(); 'ok'", in: window)
             }
-            let tryAgain = {
-                _ = await run("document.querySelector('a.spar-button').click(); 'ok'", in: window)
-                await waitFor(window, toShow: "Sign in to the fixture", check)
+            // Waits briefly for the page to show `shown`, saying what it shows when it doesn't,
+            // so a failure ends the scenario and its server, not the test run.
+            let step = { (shown: String) async -> Bool in
+                var last = ""
+                let found = await check.waitFor("the page to show \(shown)", seconds: 20) {
+                    last = await text(of: window)
+                    return last.contains(shown)
+                }
+                if !found {
+                    let at = String(describing: window.address)
+                    print("[scenario] the page shows \(last) at \(at)")
+                }
+                return found
             }
-            await waitFor(window, toShow: "Sign in to the fixture", check)
+            let finish = { await closeAll(app, check) }
+            let tryAgain = { () async -> Bool in
+                _ = await run("document.querySelector('a.spar-button').click(); 'ok'", in: window)
+                return await step("Sign in to the fixture")
+            }
+            guard await step("Sign in to the fixture") else { return await finish() }
 
             // A callback with another state signs nobody in.
             played.mode = .forgedState
             await clickSignIn()
-            await waitFor(window, toShow: "The sign-in didn't come back to this window.", check)
-            await tryAgain()
+            let mismatch = "The sign-in didn't come back to this window."
+            guard await step(mismatch) else { return await finish() }
+            guard await tryAgain() else { return await finish() }
 
             // A declined sign-in neither.
             played.mode = .declined
             await clickSignIn()
-            await waitFor(window, toShow: "The sign-in was declined.", check)
-            await tryAgain()
+            guard await step("The sign-in was declined.") else { return await finish() }
+            guard await tryAgain() else { return await finish() }
 
             // The listener refuses another path, and goes on waiting for the callback.
             played.mode = .otherPathFirst
             await clickSignIn()
-            await waitFor(window, toShow: "Signed in as Ada", check)
+            guard await step("Signed in as Ada") else { return await finish() }
             check.expect(!remote.signIn.isActive, "the sign-in is still running")
             let count = played.opened.count
             check.expect(count == 3, "the browser was asked to open \(count) pages")
@@ -564,21 +580,21 @@
             remote.signIn.timeout = .milliseconds(1500)
             played.mode = .wait
             _ = await run("location.assign('/sign-in'); 'ok'", in: window)
-            await waitFor(window, toShow: "Sign in to the fixture", check)
+            guard await step("Sign in to the fixture") else { return await finish() }
             await clickSignIn()
-            await waitFor(window, toShow: "Continue signing in in your browser", check)
-            await waitFor(window, toShow: "The sign-in took too long.", check)
+            guard await step("Continue signing in in your browser") else { return await finish() }
+            guard await step("The sign-in took too long.") else { return await finish() }
             check.expect(!remote.signIn.isActive, "the sign-in is still running after the timeout")
             // Try Again loads the server, which still has the window signed in from before.
             _ = await run("document.querySelector('a.spar-button').click(); 'ok'", in: window)
-            await waitFor(window, toShow: "Signed in as Ada", check)
+            guard await step("Signed in as Ada") else { return await finish() }
             _ = await run("location.assign('/sign-in'); 'ok'", in: window)
-            await waitFor(window, toShow: "Sign in to the fixture", check)
+            guard await step("Sign in to the fixture") else { return await finish() }
             remote.signIn.timeout = .seconds(600)
             await clickSignIn()
-            await waitFor(window, toShow: "Continue signing in in your browser", check)
+            guard await step("Continue signing in in your browser") else { return await finish() }
             _ = await run("location.href = 'spar-remote:cancel'; 'ok'", in: window)
-            await waitFor(window, toShow: "The sign-in was cancelled.", check)
+            guard await step("The sign-in was cancelled.") else { return await finish() }
             check.expect(!remote.signIn.isActive, "the sign-in is still running after Cancel")
             await closeAll(app, check)
         }
