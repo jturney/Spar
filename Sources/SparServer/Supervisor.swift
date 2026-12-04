@@ -43,6 +43,15 @@
             } catch {
                 fail("the page's assets can't be read: \(error)")
             }
+            let routeTable: RouteTable
+            do {
+                routeTable = try RouteTable(configuration.routes, assets: assets)
+            } catch {
+                fail("\(error)")
+            }
+            if !configuration.routes.isEmpty && configuration.limits.routeRequests < 1 {
+                fail("the limit on route requests must be at least 1")
+            }
             guard let executable = Bundle.main.executableURL else {
                 fail("the server can't find its own executable to start sessions with")
             }
@@ -51,6 +60,10 @@
                     executable: executable, arguments: Array(CommandLine.arguments.dropFirst())),
                 configuration: configuration, replayLimit: replayLimit)
             self.registry = registry
+            let routes =
+                configuration.routes.isEmpty
+                ? nil
+                : RouteRuntime(table: routeTable, registry: registry, configuration: configuration)
             let largestMessage = configuration.limits.messageSize
 
             let upgrader = NIOWebSocketServerUpgrader(
@@ -89,7 +102,8 @@
                                         name: PageHandler.name, promise: nil)
                                 }
                             ))
-                        try pipeline.addHandler(PageHandler(assets: assets), name: PageHandler.name)
+                        try pipeline.addHandler(
+                            PageHandler(assets: assets, routes: routes), name: PageHandler.name)
                     }
                 }
             registry.watch(on: MultiThreadedEventLoopGroup.singleton.next())
@@ -150,23 +164,46 @@
         static let name = "spar.page"
 
         private let assets: PageAssets
+        private let routes: RouteRuntime?
         private var request: HTTPRequestHead?
+        /// The request to one of the app's routes being answered, if it is one.
+        private var exchange: RouteExchange?
 
-        init(assets: PageAssets) {
+        init(assets: PageAssets, routes: RouteRuntime? = nil) {
             self.assets = assets
+            self.routes = routes
         }
 
         func channelRead(context: ChannelHandlerContext, data: NIOAny) {
             switch unwrapInboundIn(data) {
             case .head(let head):
-                request = head
-            case .body:
-                break
+                exchange?.abandon()
+                exchange = routes.flatMap {
+                    RouteExchange(head: head, context: context, runtime: $0)
+                }
+                request = exchange == nil ? head : nil
+            case .body(let buffer):
+                exchange?.receive(buffer)
             case .end:
+                if let exchange {
+                    exchange.end()
+                    return
+                }
                 guard let head = request else { return }
                 request = nil
                 respond(to: head, context: context)
             }
+        }
+
+        func channelInactive(context: ChannelHandlerContext) {
+            exchange?.abandon()
+            exchange = nil
+            context.fireChannelInactive()
+        }
+
+        func handlerRemoved(context: ChannelHandlerContext) {
+            exchange?.abandon()
+            exchange = nil
         }
 
         private func respond(to request: HTTPRequestHead, context: ChannelHandlerContext) {
@@ -286,6 +323,11 @@
 
         func asset(at path: String) -> Asset? {
             assets[path]
+        }
+
+        /// The paths the table holds.
+        var paths: [String] {
+            Array(assets.keys)
         }
 
         /// The policy the page and its assets are served with: everything from the server

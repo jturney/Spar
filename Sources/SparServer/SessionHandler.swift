@@ -50,7 +50,15 @@
         /// origin isn't from a browser, and only an authentication hook can admit it.
         func admits(origin: String?, host: String?) -> Bool {
             guard let origin else { return configuration.authenticate != nil }
-            if configuration.allowedOrigins.contains(origin) { return true }
+            return Self.permits(
+                origin: origin, host: host, allowed: configuration.allowedOrigins)
+        }
+
+        /// Whether an origin a browser named is one of the `allowed` ones, or the server's own:
+        /// an `http` or `https` URL whose host and port are the `host` the request was sent to.
+        /// Schemes aren't compared. Sessions and routes both use it, so they agree.
+        static func permits(origin: String, host: String?, allowed: [String]) -> Bool {
+            if allowed.contains(origin) { return true }
             guard let host, let url = URL(string: origin),
                 let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
                 let originHost = url.host

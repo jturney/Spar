@@ -25,7 +25,16 @@
     ///         authenticate: { request in
     ///             guard let cookie = request.cookies["session"] else { return nil }
     ///             return await accounts.user(signedInWith: cookie)
-    ///         }))
+    ///         },
+    ///         routes: [
+    ///             .folder(signInFolder, at: "/sign-in", index: "index.html"),
+    ///             .post("/auth/verify") { request in
+    ///                 let session = try await accounts.verify(request.body)
+    ///                 return try .json(
+    ///                     ["ok": true],
+    ///                     cookies: [ServerCookie(name: "__Host-session", value: session)])
+    ///             },
+    ///         ]))
     /// ```
     @MainActor
     public enum SparServer {
@@ -117,6 +126,15 @@
             /// folder. The folder holds personal data: keep it where the server's other user
             /// data is, and back it up with that.
             public var settingsDirectory: URL?
+            /// The app's own HTTP routes, answered by the supervisor and never by a session
+            /// process: endpoints and a folder of static files beside the session's WebSocket,
+            /// for what can't be a session, such as a sign-in that ends in a cookie. Empty by
+            /// default.
+            ///
+            /// Routes don't run ``authenticate``; see ``ServerRoute``. A route that overlaps
+            /// another, or a path the server answers itself, or is not a valid path, stops the
+            /// server at startup.
+            public var routes: [ServerRoute]
 
             /// Creates a configuration.
             public init(
@@ -132,8 +150,10 @@
                 desktopSecret: String? = nil,
                 exitWithParent: Bool = false,
                 onParentExit: (@Sendable () async -> Void)? = nil,
-                settingsDirectory: URL? = nil
+                settingsDirectory: URL? = nil,
+                routes: [ServerRoute] = []
             ) {
+                self.routes = routes
                 self.settingsDirectory = settingsDirectory?.absoluteURL.standardizedFileURL
                 self.desktopSecret = desktopSecret
                 self.exitWithParent = exitWithParent
@@ -189,6 +209,11 @@
             /// still holds, and saves under way. The app opens or saves no more until it lets
             /// one go.
             public var openFiles: Int
+            /// How many route handlers run at once: a request over it is answered 503. A buffered
+            /// body is held until its handler returns, so this bounds the memory routes use to
+            /// this many times the largest ``ServerRoute/maxBodySize``. A server with routes
+            /// needs at least 1.
+            public var routeRequests: Int
 
             /// Creates limits.
             public init(
@@ -200,8 +225,10 @@
                 idleTime: Duration = .seconds(30 * 60),
                 memoryPerSession: Int = 1 << 30,
                 fileBytesPerSecond: Int = 8 << 20,
-                openFiles: Int = 32
+                openFiles: Int = 32,
+                routeRequests: Int = 64
             ) {
+                self.routeRequests = routeRequests
                 self.messageSize = messageSize
                 self.messagesPerSecond = messagesPerSecond
                 self.messageBurst = messageBurst
