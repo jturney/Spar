@@ -9,6 +9,10 @@
     import Foundation
 #endif
 
+#if !os(WASI)
+    import SparNative
+#endif
+
 /// Someone a Spar server admitted: what its authentication hook returned for their request.
 public struct ServerUser: Sendable, Hashable, Codable {
     /// Who they are, as the app's sign-in knows them; the server compares users by it.
@@ -112,17 +116,15 @@ public struct ServerSession: Sendable, Hashable, Codable {
     @MainActor public static func navigate(toPath path: String) {
         guard let navigateTo else {
             #if DEBUG && !os(WASI)
-                FileHandle.standardError.write(
-                    Data("[Spar] warning: navigate(toPath:) does nothing outside a server\n".utf8))
+                StandardError.write(
+                    "[Spar] warning: navigate(toPath:) does nothing outside a server\n")
             #endif
             return
         }
         guard isSameOriginPath(path) else {
             #if !os(WASI)
-                FileHandle.standardError.write(
-                    Data(
-                        "[Spar] warning: navigate(toPath:) refused a path that isn't on this server\n"
-                            .utf8))
+                StandardError.write(
+                    "[Spar] warning: navigate(toPath:) refused a path that isn't on this server\n")
             #endif
             return
         }
