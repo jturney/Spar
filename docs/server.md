@@ -356,6 +356,7 @@ SparServer.run(
   With `signIn` set, a request for `/` runs `authenticate`, with `ServerRequest.purpose` set to `.page`, and a client it refuses gets a `303` to `<path>?return=<the path and query it asked for>`.
   Session requests have purpose `.session`, and a suspended window's reconnect has `.resume` (see "Suspending a session"), so a hook that is costly or counts attempts can tell them apart.
   Without `signIn`, the page is served to everyone, as before.
+  The sign-in path is a route's path, such as `/sign-in`, or a folder's index with its trailing slash, such as `/sign-in/` for a folder served at `/sign-in` with an index; the server refuses to start with any other.
 - **A refused session names the sign-in page.**
   A WebSocket refused as not signed in, at connection, at a `reauthenticateEvery` pass or by `endSessions`, gets the path in its `refused` message (`docs/protocol.md`), and the page goes there with `?return=` its own location, in a browser tab and in a desktop window alike.
 - **`return` stays on the server.**

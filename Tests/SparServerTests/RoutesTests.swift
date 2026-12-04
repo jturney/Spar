@@ -242,6 +242,31 @@
             #expect(try hits(without, "/site/").isEmpty)
             #expect(try hits(without, "/site").first?.isIndex == false)
         }
+
+        @Test func theSignInPageIsARoutesPathOrAFoldersIndexWithItsSlash() throws {
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-routes-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try Data("x".utf8).write(to: folder.appendingPathComponent("index.html"))
+            let served = try table([
+                .folder(folder, at: "/sign-in", index: "index.html"),
+                .folder(folder, at: "/files"), route("/account/start"),
+            ])
+            func valid(_ path: String) -> Bool {
+                SignIn(path: path) { _ in nil }.hasValidPath(in: served)
+            }
+            for path in ["/sign-in", "/sign-in/", "/account/start", "/elsewhere"] {
+                #expect(valid(path), "\(path)")
+            }
+            // A trailing slash names only a folder's index; anything else there is a 404.
+            for path in [
+                "/files/", "/account/start/", "/elsewhere/", "/", "//", "", "sign-in",
+                "/sign-in//", "/../sign-in", "/sign in/",
+            ] {
+                #expect(!valid(path), "\(path)")
+            }
+        }
     }
 
     /// The cookies a route can set: their rules, and what is written.

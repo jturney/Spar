@@ -44,11 +44,6 @@
             } catch {
                 fail("the page's assets can't be read: \(error)")
             }
-            if let signIn = configuration.signIn,
-                RouteTable.segments(ofRoutePath: signIn.path) == nil
-            {
-                fail("the sign-in page \"\(signIn.path)\" is not a valid path")
-            }
             let routeTable: RouteTable
             do {
                 routeTable = try RouteTable(
@@ -58,6 +53,9 @@
                     } ?? [])
             } catch {
                 fail("\(error)")
+            }
+            if let signIn = configuration.signIn, !signIn.hasValidPath(in: routeTable) {
+                fail("the sign-in page \"\(signIn.path)\" is not a valid path")
             }
             let hasRoutes = !configuration.routes.isEmpty || configuration.signIn != nil
             if hasRoutes && configuration.limits.routeRequests < 1 {

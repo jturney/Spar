@@ -34,6 +34,19 @@
             self.path = path
             self.exchange = exchange
         }
+
+        /// Whether the server can send a client to its path: a route's path, or, with a trailing
+        /// slash such as `/sign-in/`, the index of a folder the table serves there, since a
+        /// trailing slash names nothing else. The site's root isn't one: the app's page is there.
+        func hasValidPath(in table: RouteTable) -> Bool {
+            guard path.hasSuffix("/") else {
+                return RouteTable.segments(ofRoutePath: path) != nil
+            }
+            guard RouteTable.segments(ofRoutePath: String(path.dropLast())) != nil,
+                let request = RequestPath(uri: path)
+            else { return false }
+            return table.candidates(for: request).contains { $0.isIndex }
+        }
     }
 
     /// What a desktop app's window brings back from the system's browser: the code the app's
