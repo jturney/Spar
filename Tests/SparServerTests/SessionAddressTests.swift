@@ -94,7 +94,7 @@
                 token: "token", description: session,
                 request: ServerRequest(uri: "/session", headers: [], remoteAddress: "203.0.113.7"),
                 limits: SparServer.Limits(), replayLimit: 1 << 20, endSessions: { _ in },
-                ended: { _ in })
+                outdatedPage: { _ in }, ended: { _ in })
             func reattach(_ address: String?) -> Bool {
                 client.reattach(
                     EmbeddedChannel(), window: "1", received: 0,

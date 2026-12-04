@@ -223,6 +223,12 @@
             /// this many times the largest ``ServerRoute/maxBodySize``. A server with routes
             /// needs at least 1.
             public var routeRequests: Int
+            /// How long a session that ``ServerSession/suspend(toPath:)`` hid its windows is
+            /// kept, from the moment it was suspended; then it ends, and its pages start new
+            /// sessions. While it's suspended, ``idleTime`` and ``SparServer/Configuration/reconnectWindow``
+            /// don't end it, so this is its only time limit. An app with a lock limit of its
+            /// own sets the two to agree.
+            public var suspendTime: Duration
 
             /// Creates limits.
             public init(
@@ -235,8 +241,10 @@
                 memoryPerSession: Int = 1 << 30,
                 fileBytesPerSecond: Int = 8 << 20,
                 openFiles: Int = 32,
-                routeRequests: Int = 64
+                routeRequests: Int = 64,
+                suspendTime: Duration = .seconds(8 * 60 * 60)
             ) {
+                self.suspendTime = suspendTime
                 self.routeRequests = routeRequests
                 self.messageSize = messageSize
                 self.messagesPerSecond = messagesPerSecond
@@ -332,6 +340,9 @@
             case session
             /// The page's own request, when the server has a ``SignIn``.
             case page
+            /// A suspended window's page reconnecting to come back, once its user has unlocked
+            /// it: refuse it until they have, and the session stays suspended.
+            case resume
         }
 
         /// Creates a request. `peerAddress` is `remoteAddress` unless given, and the purpose is a

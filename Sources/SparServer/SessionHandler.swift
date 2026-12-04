@@ -14,6 +14,8 @@
     final class SessionRegistry: Sendable {
         /// What a page is told when its user's sessions are ended or they're no longer admitted.
         static let signedOut = "You've been signed out."
+        /// What a page is told when its session ends because it couldn't be suspended.
+        static let outdatedPage = "This page is out of date, so it can't be locked. Reload it."
         /// What a page is told when the authentication hook doesn't admit it.
         static let notSignedIn = "You're not signed in."
 
@@ -133,6 +135,9 @@
                     endSessions: { [weak self] user in
                         self?.endSessions(of: user, reason: Self.signedOut)
                     },
+                    outdatedPage: { [weak self] session in
+                        self?.end(session, reason: Self.outdatedPage)
+                    },
                     ended: { [weak self] session in self?.remove(session) })
             } catch {
                 StandardError.write("[Spar] error: a session couldn't start: \(error)\n")
@@ -149,9 +154,10 @@
         /// The session a page names, with its window reattached to the page's new WebSocket:
         /// a page returning to its window, or joining one the session opened. It must be the same
         /// user's, and the window must still be able to replay what the page missed; `nil` if the
-        /// session or the window has ended.
+        /// session or the window has ended. A page whose window is suspended is told so, and
+        /// comes back only with `isResume`, which the authentication hook has admitted.
         func resume(
-            _ token: String, window: String, received: Int, user: ServerUser,
+            _ token: String, window: String, received: Int, isResume: Bool, user: ServerUser,
             request: ServerRequest, on channel: any Channel
         ) -> Result<ClientSession, Refusal>? {
             guard let session = sessions.withLockedValue({ $0[token] }) else { return nil }
@@ -159,7 +165,8 @@
                 return .failure(Refusal(Self.signedOut))
             }
             return session.reattach(
-                channel, window: window, received: received, request: request)
+                channel, window: window, received: received, isResume: isResume,
+                request: request)
                 ? .success(session) : nil
         }
 
@@ -169,6 +176,9 @@
         /// it hasn't within the reconnect window.
         func disconnected(_ session: ClientSession, window: String, from channel: any Channel) {
             guard let attachments = session.detach(channel, window: window) else { return }
+            // A suspended window waits for its user to unlock it, as long as the suspension
+            // lasts, not for the reconnect window.
+            guard !session.isSuspended(window: window) else { return }
             channel.eventLoop.scheduleTask(in: TimeAmount(configuration.reconnectWindow)) {
                 [weak self] in
                 guard session.isStillDetached(window, since: attachments) else { return }
@@ -236,7 +246,15 @@
         func checkSessions() {
             let open = sessions.withLockedValue { Array($0.values) }
             let idleSince = NIODeadline.now() - TimeAmount(configuration.limits.idleTime)
+            let suspendedSince = NIODeadline.now() - TimeAmount(configuration.limits.suspendTime)
             for session in open {
+                if session.isSuspensionOver(since: suspendedSince) {
+                    end(session)
+                    continue
+                }
+                for window in session.windowsSuspended(before: suspendedSince) {
+                    windowLeft(session, window: window)
+                }
                 if session.isIdle(since: idleSince) {
                     end(session)
                 } else if let resident = ProcessMemory.residentWithDescendants(session.processID),
@@ -257,6 +275,7 @@
             let open = sessions.withLockedValue { Array($0.values) }
             for session in open {
                 var request = session.request
+                request.purpose = .session
                 request.lastUserInput = session.lastUserInput
                 let user = await authenticate(request)
                 if user?.id != session.description.user.id {
@@ -300,7 +319,7 @@
     /// Without `window`, it's the first window.
     enum SessionRequest: Equatable {
         case new
-        case resume(token: String, window: String, received: Int)
+        case resume(token: String, window: String, received: Int, isResume: Bool = false)
         /// Parameters that aren't a new session or a valid return.
         case invalid
 
@@ -309,6 +328,7 @@
             let token = items.first { $0.name == "session" }?.value
             let received = items.first { $0.name == "received" }?.value
             let window = items.first { $0.name == "window" }?.value
+            let isResume = items.first { $0.name == "resume" }?.value == "1"
             switch (token, received) {
             case (nil, nil) where window == nil:
                 self = .new
@@ -320,7 +340,8 @@
                     self = .invalid
                     return
                 }
-                self = .resume(token: token, window: window, received: count)
+                self = .resume(
+                    token: token, window: window, received: count, isResume: isResume)
             default:
                 self = .invalid
             }
@@ -374,10 +395,12 @@
             let resolution = registry.resolveAddress(
                 peer: channel.remoteAddress?.ipAddress, headers: headers)
             forwardingWasMalformed = resolution.isMalformed
+            let kind = SessionRequest(uri: head.uri)
+            var purpose = ServerRequest.Purpose.session
+            if case .resume(_, _, _, true) = kind { purpose = .resume }
             let request = ServerRequest(
                 uri: head.uri, headers: headers, remoteAddress: resolution.address,
-                peerAddress: resolution.peer)
-            let kind = SessionRequest(uri: head.uri)
+                peerAddress: resolution.peer, purpose: purpose)
             let registry = self.registry
             let promise = channel.eventLoop.makePromise(of: ServerUser?.self)
             promise.completeWithTask { await registry.authenticate(request) }
@@ -403,11 +426,11 @@
                 result = registry.start(
                     for: user, request: request, on: channel,
                     forwardingWasMalformed: forwardingWasMalformed)
-            case .resume(let token, let window, let received):
+            case .resume(let token, let window, let received, let isResume):
                 self.window = window
                 result = registry.resume(
-                    token, window: window, received: received, user: user, request: request,
-                    on: channel)
+                    token, window: window, received: received, isResume: isResume, user: user,
+                    request: request, on: channel)
             case .invalid:
                 result = nil
             }

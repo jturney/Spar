@@ -134,6 +134,59 @@ public struct ServerSession: Sendable, Hashable, Codable {
     /// How a session process passes ``navigate(toPath:)`` to its server.
     @MainActor package static var navigateTo: ((String) -> Void)?
 
+    /// Hides every window of the session behind a page the server serves, such as a lock screen,
+    /// while the session's process, state and unsaved edits stay alive. Each window's page
+    /// removes the app from the document, shows the page at `path` in a frame that fills it, and
+    /// closes its connection; the session sends no frames and hears no events until a window
+    /// comes back.
+    ///
+    /// The page in the frame brings the window back by calling `parent.sparSession.resume()`,
+    /// which only a page of the server's own origin can reach. The server then asks its
+    /// authentication hook, with a ``SparServer/ServerRequest/Purpose/resume`` request, whether to
+    /// admit it; a refusal leaves the session suspended, so the page can try again. The first
+    /// window admitted ends the suspension, and each window that comes back gets the whole tree
+    /// again, from the session's current state.
+    ///
+    /// While suspended, ``SparServer/Limits/suspendTime`` is the session's only time limit, and
+    /// reauthentication still runs, so ending a user's sessions ends it. A window the session
+    /// opens while suspended starts suspended. A page that is too old to suspend ends the
+    /// session instead.
+    ///
+    /// `path` must begin with a single `/`, with no backslash, scheme or `//`, and may have a
+    /// query. Any other path is refused with a warning, and nothing happens. It does nothing
+    /// outside a server session, with a warning in debug builds, and does nothing in a session
+    /// that is already suspended.
+    @MainActor public static func suspend(toPath path: String) {
+        guard let suspendTo else {
+            #if DEBUG && !os(WASI)
+                StandardError.write(
+                    "[Spar] warning: suspend(toPath:) does nothing outside a server\n")
+            #endif
+            return
+        }
+        guard isSameOriginPath(path) else {
+            #if !os(WASI)
+                StandardError.write(
+                    "[Spar] warning: suspend(toPath:) refused a path that isn't on this server\n")
+            #endif
+            return
+        }
+        guard !connection.isSuspended else { return }
+        connection.isSuspended = true
+        suspendTo(path)
+    }
+
+    /// How a session process passes ``suspend(toPath:)`` to its server.
+    @MainActor package static var suspendTo: ((String) -> Void)?
+
+    /// Whether the session is suspended: its windows are hidden behind the page
+    /// ``suspend(toPath:)`` named, and nothing is sent to them.
+    ///
+    /// It changes when the session is suspended and when its first window comes back, and a view
+    /// or model that read it is updated, as it is for an `@Observable` model. The session
+    /// process serves one client, so every ``ServerSession`` value reports the same state.
+    @MainActor public var isSuspended: Bool { Self.connection.isSuspended }
+
     /// Whether `path` begins with a single `/`, and has no backslash, scheme, `//`, space or
     /// control character, as the server and the page also require.
     package static func isSameOriginPath(_ path: String) -> Bool {
@@ -152,6 +205,7 @@ public struct ServerSession: Sendable, Hashable, Codable {
 package final class ServerConnection {
     package var address: String?
     package var lastUserInput: Date?
+    package var isSuspended = false
 
     package init() {}
 }

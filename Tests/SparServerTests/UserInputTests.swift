@@ -152,7 +152,8 @@
                     arguments: ["-c", (window ? open : "") + "cat > '\(output.path)'"]),
                 token: "token", description: session,
                 request: ServerRequest(uri: "/session", headers: [], remoteAddress: nil),
-                limits: limits, replayLimit: 1 << 20, endSessions: { _ in }, ended: { _ in })
+                limits: limits, replayLimit: 1 << 20, endSessions: { _ in },
+                outdatedPage: { _ in }, ended: { _ in })
         }
 
         private func temporaryFile() -> URL {

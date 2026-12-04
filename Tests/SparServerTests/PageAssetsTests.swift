@@ -109,6 +109,8 @@
                     "connect-src 'self' ws://app.example:8443 wss://app.example:8443;"))
             #expect(policy.contains("default-src 'none'"))
             #expect(policy.contains("frame-ancestors 'none'"))
+            // A suspended page frames the app's lock page, which is the server's own.
+            #expect(policy.contains("frame-src 'self';"))
             // A Host header that isn't a plain host name can't add to the policy.
             let hostile = PageAssets.contentSecurityPolicy(host: "evil.example; script-src *")
             #expect(hostile.contains("connect-src 'self';"))

@@ -66,6 +66,9 @@
             ServerSession.navigateTo = { path in
                 write(.info(NavigatePage(navigate: path).json), to: records)
             }
+            ServerSession.suspendTo = { path in
+                write(.info(SuspendWindows(suspend: path).json), to: records)
+            }
             guard
                 let windows = SessionWindows(
                     app: Application.appScenes(),
@@ -184,6 +187,10 @@
                 ServerSession.connection.address = address
                 return
             }
+            if let window = object["windowResumed"] as? String {
+                resume(window)
+                return
+            }
             if let window = object["windowReturned"] as? String {
                 connections[window]?.runtime?.files.askAgain()
                 return
@@ -195,6 +202,17 @@
             if let number = extensionPages.removeValue(forKey: window) {
                 extensions?.detach(number)
             }
+        }
+
+        /// A suspended window's page has come back, with nothing of the app: the suspension ends,
+        /// and the window's runtime writes the whole tree again from the state it holds, in one
+        /// frame. The supervisor holds back what the window sent until it hears the window's
+        /// runtime has begun again, so the old frames, for a page that forgot them, never reach it.
+        private static func resume(_ window: String) {
+            ServerSession.connection.isSuspended = false
+            guard let records else { return }
+            write(.info(WindowRemounted(remounted: window).json), to: records)
+            connections[window]?.runtime?.remount()
         }
 
         /// Starts an extension for a window's page, and tells the page what it is, or why not.
@@ -312,6 +330,26 @@
     /// server's own origin.
     struct NavigatePage: Codable {
         var navigate: String
+
+        var json: String {
+            (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        }
+    }
+
+    /// What a session asks of its server to hide every window's page behind a page of the
+    /// server's own origin.
+    struct SuspendWindows: Codable {
+        var suspend: String
+
+        var json: String {
+            (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        }
+    }
+
+    /// What a session tells its server when a window that came back from a suspension is about to
+    /// be given its tree again: what the window sent before it is for a page that forgot it.
+    struct WindowRemounted: Codable {
+        var remounted: String
 
         var json: String {
             (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"

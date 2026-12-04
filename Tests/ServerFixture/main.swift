@@ -202,6 +202,7 @@ struct FixtureView: View {
     @Environment(\.serverSession) private var session
     @Environment(\.openWindow) private var openWindow
     @State private var count = 0
+    @State private var draft = ""
 
     var body: some View {
         VStack(spacing: 8) {
@@ -212,6 +213,22 @@ struct FixtureView: View {
             Text("Address \(session?.remoteAddress ?? "none")")
             Text("Input \(session?.lastUserInput == nil ? "none" : "seen")")
             Button("Count \(count)") { count += 1 }
+            TextField("Draft", text: $draft)
+            Text("Draft is \(draft)")
+            Text("Suspended \(session?.isSuspended == true ? "yes" : "no")")
+            Button("Lock") { ServerSession.suspend(toPath: "/lock") }
+            Button("Lock and tick") {
+                ServerSession.suspend(toPath: "/lock")
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    count += 5
+                }
+            }
+            Button("Lock and open note") {
+                ServerSession.suspend(toPath: "/lock")
+                openWindow(value: 1)
+            }
+            Button("Lock to a bad path") { ServerSession.suspend(toPath: "//evil.example/x") }
             Button("Sign out") {
                 if let session { session.endSessions(of: session.user.id) }
             }
@@ -262,6 +279,7 @@ limits.messageSize = number("--message-size") ?? limits.messageSize
 limits.fileBytesPerSecond = number("--file-rate") ?? limits.fileBytesPerSecond
 limits.openFiles = number("--open-files") ?? limits.openFiles
 limits.routeRequests = number("--route-requests") ?? limits.routeRequests
+limits.suspendTime = number("--suspend-time").map { .seconds($0) } ?? limits.suspendTime
 
 /// How many times the routes' handlers and the authentication hook have run.
 final class RouteCounts: @unchecked Sendable {
@@ -427,6 +445,62 @@ func signInRoutes(includingCalls: Bool) -> [ServerRoute] {
     return routes
 }
 
+/// The lock page a suspended session's windows show in a frame: unlocking sets a cookie the
+/// authentication hook asks for when a window resumes, and clears it when the page loads, so each
+/// lock needs its own unlock.
+func lockRoutes() -> [ServerRoute] {
+    let page = """
+        <!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><title>Locked</title></head>
+        <body><h1>The fixture is locked</h1>
+        <button id="unlock">Unlock</button>
+        <button id="try">Try without unlocking</button>
+        <p id="note">Locked</p>
+        <script src="/lock/page.js"></script></body></html>
+        """
+    let script = """
+        document.cookie = "fixture-unlocked=; max-age=0; path=/";
+        const note = document.getElementById("note");
+        window.addEventListener("spar-resume-refused", (event) => {
+          note.textContent = "Refused: " + event.detail.reason;
+        });
+        document.getElementById("unlock").addEventListener("click", () => {
+          document.cookie = "fixture-unlocked=1; path=/";
+          parent.sparSession.resume();
+        });
+        document.getElementById("try").addEventListener("click", () => {
+          parent.sparSession.resume();
+        });
+        const handOff = parent.sparDesktop && typeof parent.sparDesktop.signIn === "function";
+        const status = document.createElement("p");
+        status.id = "hand-off";
+        status.textContent = handOff ? "Hand-off available" : "No hand-off";
+        document.body.append(status);
+        """
+    // A lock page is the one page a window of the server's own origin frames.
+    let policy =
+        "default-src 'none'; script-src 'self'; frame-ancestors 'self'; base-uri 'none'; "
+        + "form-action 'none'"
+    return [
+        ServerRoute(
+            methods: [.get], path: "/lock",
+            handler: { _ in
+                RouteResponse(
+                    headers: [
+                        ("Content-Type", "text/html; charset=utf-8"),
+                        ("Content-Security-Policy", policy),
+                    ], body: Data(page.utf8))
+            }),
+        ServerRoute(
+            methods: [.get], path: "/lock/page.js",
+            handler: { _ in
+                RouteResponse(
+                    headers: [("Content-Type", "text/javascript; charset=utf-8")],
+                    body: Data(script.utf8))
+            }),
+    ]
+}
+
 func fixtureRoutes() -> [ServerRoute] {
     var routes: [ServerRoute] = []
     let timeout = Duration.seconds(number("--route-timeout") ?? 30)
@@ -487,6 +561,9 @@ func fixtureRoutes() -> [ServerRoute] {
     if arguments.contains("--sign-in") {
         routes += signInRoutes(includingCalls: !arguments.contains("--routes"))
     }
+    if arguments.contains("--lock") {
+        routes += lockRoutes()
+    }
     if let folder = value("--static-folder") {
         routes.append(
             .folder(
@@ -532,6 +609,8 @@ let requiredAddress = value("--require-address")
 let authenticate: SparServer.Authenticate = { request in
     counts.authenticated(for: request.purpose)
     guard let id = request.cookies["fixture-user"], !id.isEmpty else { return nil }
+    // A window comes back from a lock only once its page has been unlocked.
+    if request.purpose == .resume, request.cookies["fixture-unlocked"] != "1" { return nil }
     if let requiredAddress, request.remoteAddress != requiredAddress { return nil }
     if let idleLimit {
         let since = max(request.lastUserInput ?? .distantPast, signInTimes.first(of: id))

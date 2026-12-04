@@ -93,6 +93,16 @@
             /// Counts attachments, so a reconnect window's timer knows whether the page came
             /// back since it was set.
             var attachments = 0
+            /// When the window was suspended, while it is: its page shows the app's lock page
+            /// instead of the app, and gets no frames, and the session hears nothing from it.
+            var suspendedAt: NIODeadline?
+            /// Whether nothing is sent to the window yet: from its suspension until its session
+            /// has begun its tree again after a resume, so the frames for the page that forgot
+            /// them never reach the one that remembers none.
+            var isHeld = false
+            /// Whether the window's page said, in its `hello`, that it can suspend: `nil`
+            /// before its `hello`.
+            var canSuspend: Bool?
         }
 
         private struct State {
@@ -102,6 +112,11 @@
             var lastActive = NIODeadline.now()
             /// When a page last sent a message that counts as the user's input, if one has.
             var lastUserInput: Date?
+            /// Whether the session is suspended: its windows' pages are held, and until the first
+            /// admitted resume the session is neither idle nor waiting for a reconnect.
+            var isSuspended = false
+            /// The path the session's suspended windows show.
+            var suspendPath = ""
             /// The request the client's latest connection opened with, for reauthentication.
             var request: ServerRequest
             var rate: MessageRate
@@ -115,17 +130,21 @@
         private let process: Process
         private let input: FileHandle
         private let writes = DispatchQueue(label: "spar.session.input")
+        /// Ends the session, for a page too old to be suspended.
+        private let outdatedPage: @Sendable (ClientSession) -> Void
 
         /// Starts a session process; `ended` runs once, when it exits or its output closes.
         init(
             _ launcher: SessionLauncher, token: String, description: ServerSession,
             request: ServerRequest, limits: SparServer.Limits, replayLimit: Int,
             endSessions: @escaping @Sendable (ServerUser.ID) -> Void,
+            outdatedPage: @escaping @Sendable (ClientSession) -> Void,
             ended: @escaping @Sendable (ClientSession) -> Void
         ) throws {
             self.token = token
             self.description = description
             self.replayLimit = replayLimit
+            self.outdatedPage = outdatedPage
             state = NIOLockedValueBox(
                 State(
                     windows: [Self.firstWindow: Link(log: ReplayLog(byteLimit: replayLimit))],
@@ -201,6 +220,10 @@
                 endSessions(request.endSessionsOf)
             } else if let request = try? JSONDecoder().decode(NavigatePage.self, from: data) {
                 navigate(toPath: request.navigate)
+            } else if let request = try? JSONDecoder().decode(SuspendWindows.self, from: data) {
+                suspend(toPath: request.suspend)
+            } else if let request = try? JSONDecoder().decode(WindowRemounted.self, from: data) {
+                state.withLockedValue { $0.windows[request.remounted]?.isHeld = false }
             } else if let request = try? JSONDecoder().decode(ExpectWindow.self, from: data),
                 SessionRequest.isWindow(request.openWindow)
             {
@@ -208,8 +231,11 @@
                     guard state.windows[request.openWindow] == nil,
                         state.windows.count < windowsPerSession
                     else { return }
+                    // A window opened while the session is suspended starts suspended.
                     state.windows[request.openWindow] = Link(
-                        log: ReplayLog(byteLimit: replayLimit))
+                        log: ReplayLog(byteLimit: replayLimit),
+                        suspendedAt: state.isSuspended ? .now() : nil,
+                        isHeld: state.isSuspended)
                 }
             }
         }
@@ -227,10 +253,86 @@
             Self.write(control: ["navigate": path], to: channel)
         }
 
+        /// Suspends the session: every window's page is told to hide the app behind the page at
+        /// `path`, which is a control message that isn't kept, and from then on no frame goes to
+        /// any window and no message from one reaches the session. A page that said in its
+        /// `hello` that it can't suspend would go on showing the app, so the session ends
+        /// instead. A path that isn't on the server's own origin is dropped.
+        func suspend(toPath path: String) {
+            guard ServerSession.isSameOriginPath(path) else {
+                StandardError.write(
+                    "[Spar] warning: a session asked to suspend to a path that isn't local\n")
+                return
+            }
+            enum Outcome {
+                case already
+                case outdated
+                case suspended([any Channel])
+            }
+            let outcome = state.withLockedValue { state -> Outcome in
+                guard !state.isSuspended, !state.hasEnded else { return .already }
+                if state.windows.values.contains(where: { $0.canSuspend == false }) {
+                    return .outdated
+                }
+                state.isSuspended = true
+                state.suspendPath = path
+                let now = NIODeadline.now()
+                var channels: [any Channel] = []
+                for window in state.windows.keys {
+                    state.windows[window]?.suspendedAt = now
+                    state.windows[window]?.isHeld = true
+                    if let channel = state.windows[window]?.channel {
+                        channels.append(channel)
+                    }
+                }
+                return .suspended(channels)
+            }
+            switch outcome {
+            case .already:
+                return
+            case .outdated:
+                outdatedPage(self)
+            case .suspended(let channels):
+                for channel in channels {
+                    Self.write(control: ["suspend": path], to: channel)
+                }
+            }
+        }
+
+        /// Whether the session is suspended: an app's windows are hidden, and its time limit is
+        /// ``SparServer/Limits/suspendTime``.
+        var isSuspended: Bool { state.withLockedValue { $0.isSuspended } }
+
+        /// Whether a window is suspended: its page hasn't resumed.
+        func isSuspended(window: String) -> Bool {
+            state.withLockedValue { $0.windows[window]?.suspendedAt != nil }
+        }
+
+        /// Whether the session has been suspended since before `deadline`, and no window has
+        /// resumed it.
+        func isSuspensionOver(since deadline: NIODeadline) -> Bool {
+            state.withLockedValue { state in
+                state.isSuspended
+                    && state.windows.values.allSatisfy { ($0.suspendedAt ?? .now()) < deadline }
+            }
+        }
+
+        /// The windows left suspended since before `deadline`, once the session itself has
+        /// resumed: nothing else would ever end them.
+        func windowsSuspended(before deadline: NIODeadline) -> [String] {
+            state.withLockedValue { state in
+                guard !state.isSuspended else { return [] }
+                return state.windows.filter { ($0.value.suspendedAt ?? .now()) < deadline }
+                    .map(\.key).sorted()
+            }
+        }
+
         /// Sends a message from the session to a window's page, keeping it for a reconnect.
+        /// A suspended window gets nothing: its page will be given the whole tree again.
         private func send(_ message: Outgoing, to window: String) {
             state.withLockedValue { state in
-                guard state.windows[window] != nil else { return }
+                guard let link = state.windows[window], link.suspendedAt == nil, !link.isHeld
+                else { return }
                 state.windows[window]?.log.append(message)
                 if let channel = state.windows[window]?.channel {
                     Self.write(message, to: channel)
@@ -250,7 +352,7 @@
 
         /// Whether no page has sent anything since `deadline`.
         func isIdle(since deadline: NIODeadline) -> Bool {
-            state.withLockedValue { $0.lastActive < deadline }
+            state.withLockedValue { !$0.isSuspended && $0.lastActive < deadline }
         }
 
         /// Attaches a new client's WebSocket as its first window, telling the page its session's
@@ -272,10 +374,18 @@
         /// page missed, it tells the page how many of its messages arrived, so the page sends the
         /// rest, then replays the frames after the page's `received`. A WebSocket still attached
         /// to the window from before is closed.
+        ///
+        /// A window that is suspended is not given what it missed: its page is told to hide the
+        /// app again, unless this is `isResume`, a reconnect to come back that the
+        /// authentication hook admitted. The first window admitted ends the session's
+        /// suspension, and the session is told the window has returned, so it sends the whole
+        /// tree again.
         func reattach(
-            _ channel: any Channel, window: String, received: Int, request: ServerRequest
+            _ channel: any Channel, window: String, received: Int, isResume: Bool = false,
+            request: ServerRequest
         ) -> Bool {
             var changedAddress = false
+            var resumed = false
             let (attached, previous) = state.withLockedValue {
                 state -> (Bool, (any Channel)?) in
                 guard !state.hasEnded, let link = state.windows[window],
@@ -287,8 +397,20 @@
                 state.windows[window]?.attachments += 1
                 // The client may come back from another address; its session is told if so.
                 changedAddress = state.request.remoteAddress != request.remoteAddress
-                state.request = request
+                var kept = request
+                kept.purpose = .session
+                state.request = kept
                 state.lastActive = .now()
+                if link.suspendedAt != nil {
+                    if isResume {
+                        resumed = true
+                        state.windows[window]?.suspendedAt = nil
+                        state.isSuspended = false
+                    } else {
+                        Self.write(control: ["suspend": state.suspendPath], to: channel)
+                        return (true, link.channel)
+                    }
+                }
                 Self.write(control: ["resume": ["received": link.received]], to: channel)
                 for message in missed {
                     Self.write(message, to: channel)
@@ -301,6 +423,9 @@
                 var records = Data()
                 if changedAddress {
                     records += HelperRecord.info(AddressNotice.json(request.remoteAddress)).encoded
+                }
+                if resumed {
+                    records += HelperRecord.info(#"{"windowResumed":"\#(window)"}"#).encoded
                 }
                 records += HelperRecord.info(#"{"windowReturned":"\#(window)"}"#).encoded
                 let input = self.input
@@ -357,11 +482,20 @@
         /// are counted against the file rate.
         func receive(_ message: String, from window: String) -> Bool {
             let isFileRead = PageMessage.isFileRead(message)
+            if message.hasPrefix(#"{"t":"hello""#) { noteHello(message, from: window) }
             let isUserInput = !isFileRead && UserInput.counts(message: message)
+            var isSuspended = false
             let allowed = state.withLockedValue { state in
                 guard state.windows[window] != nil else { return true }
                 let now = NIODeadline.now()
                 guard state.rate.take(at: now) else { return false }
+                if state.windows[window]?.suspendedAt != nil {
+                    // A suspended window's page sends the session nothing. The message isn't
+                    // counted, so the page sends it again if the window resumes, and it still
+                    // counts against the rate.
+                    isSuspended = true
+                    return true
+                }
                 if isFileRead {
                     guard state.fileBytes.take(message.utf8.count, at: now) else { return false }
                 } else {
@@ -374,12 +508,23 @@
                 return true
             }
             guard allowed else { return false }
+            guard !isSuspended else { return true }
             let record = HelperRecord.message(instance: window, text: message).encoded
             let input = self.input
             writes.async {
                 try? input.write(contentsOf: record)
             }
             return true
+        }
+
+        /// Notes whether a window's page can be suspended, from its `hello`.
+        private func noteHello(_ message: String, from window: String) {
+            guard
+                let object = (try? JSONSerialization.jsonObject(with: Data(message.utf8)))
+                    as? [String: Any]
+            else { return }
+            let canSuspend = object["suspend"] as? Bool == true
+            state.withLockedValue { $0.windows[window]?.canSuspend = canSuspend }
         }
 
         /// Ends the session: closing its input ends it, and it's stopped in case it doesn't.

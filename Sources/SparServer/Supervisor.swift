@@ -413,7 +413,7 @@
                 connect += " ws://\(host) wss://\(host)"
             }
             return "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
-                + "img-src 'self' data:; connect-src \(connect); frame-ancestors 'none'; "
+                + "img-src 'self' data:; connect-src \(connect); frame-src 'self'; frame-ancestors 'none'; "
                 + "base-uri 'none'; form-action 'none'"
         }
     }

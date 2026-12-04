@@ -75,7 +75,11 @@ class Client {
   private readonly texts = new Map<number, string>();
   private readonly children = new Map<number, number[]>();
   private readonly clicks = new Map<number, number>();
+  private readonly inputs = new Map<number, number>();
+  private readonly placeholders = new Map<number, string>();
   frames = 0;
+  /** The session's own text messages, which a page counts among what it received. */
+  texts_ = 0;
   /** Frames for extension instances, marked with their session. */
   instanceFrames = 0;
   closedWith: number | undefined;
@@ -86,6 +90,8 @@ class Client {
     port: number,
     options: {
       user?: string;
+      /** Whether the page's lock has been unlocked, as the fixture's hook asks of a resume. */
+      unlocked?: boolean;
       origin?: string | null;
       query?: string;
       userAgent?: string;
@@ -100,7 +106,7 @@ class Client {
       headers["Origin"] = options.origin ?? `http://127.0.0.1:${port}`;
     }
     if (options.user !== undefined) {
-      headers["Cookie"] = `theme=dark; fixture-user=${options.user}`;
+      headers["Cookie"] = `theme=dark; fixture-user=${options.user}${options.unlocked === true ? "; fixture-unlocked=1" : ""}`;
     }
     this.socket = new WebSocket(`ws://127.0.0.1:${port}/session${options.query ?? ""}`, { headers } as never);
     this.socket.binaryType = "arraybuffer";
@@ -113,7 +119,20 @@ class Client {
     );
     this.socket.addEventListener("message", (event) => {
       if (typeof event.data === "string") {
-        this.controls.push(JSON.parse(event.data) as Record<string, unknown>);
+        const control = JSON.parse(event.data) as Record<string, unknown>;
+        this.controls.push(control);
+        if (!["session", "resume", "expired", "refused", "navigate", "suspend"].some((key) => key in control)) {
+          this.texts_ += 1;
+        }
+        if ("suspend" in control) {
+          // The page forgets the app's nodes and strings, and is given them again after a resume.
+          this.strings.clear();
+          this.texts.clear();
+          this.children.clear();
+          this.clicks.clear();
+          this.inputs.clear();
+          this.placeholders.clear();
+        }
       } else {
         const bytes = new Uint8Array(event.data as ArrayBuffer);
         if (bytes[0] === 0) {
@@ -144,12 +163,24 @@ class Client {
         case "listen":
           if (this.strings.get(op.event) === "click") {
             this.clicks.set(op.node, op.handler);
+          } else if (this.strings.get(op.event) === "input") {
+            this.inputs.set(op.node, op.handler);
+          }
+          break;
+        case "setProp":
+          if (this.strings.get(op.key) === "placeholder" && op.value.type === "string") {
+            this.placeholders.set(op.node, this.strings.get(op.value.sid) ?? "");
           }
           break;
         default:
           break;
       }
     }
+  }
+
+  /** How many messages the page has received, as it counts them for a reconnect: frames and the session's own texts. */
+  get received(): number {
+    return this.frames + this.instanceFrames + this.texts_;
   }
 
   /** All the text in the page, in no particular order. */
@@ -171,15 +202,38 @@ class Client {
     throw new Error(`nothing clickable says ${label}; the page has ${this.text}`);
   }
 
+  /** The input handler of the text field with this placeholder. */
+  inputHandler(placeholder: string): number {
+    for (const [node, handler] of this.inputs) {
+      if (this.placeholders.get(node) === placeholder) {
+        return handler;
+      }
+    }
+    throw new Error(`no text field has the placeholder ${placeholder}`);
+  }
+
+  /** Types into a text field, as a page reports it. */
+  type(placeholder: string, value: string, seq: number): void {
+    this.send({ t: "event", h: this.inputHandler(placeholder), kind: "input", value, seq });
+  }
+
   /** Says the page is in a desktop app that draws its own menus and opens windows. */
   async desktopHello(): Promise<void> {
     await this.opened;
     this.send({ desktop: { hello: { version: 1, platform: "macOS", menus: true, windows: true } } });
   }
 
-  async hello(): Promise<void> {
+  /** Says hello; with `suspend`, as a page that can hide the app behind another page does. */
+  async hello(options: { suspend?: boolean } = {}): Promise<void> {
     await this.opened;
-    this.send({ t: "hello", protocol: [2, 5], plugins: [], platform: "other", location: "" });
+    this.send({
+      t: "hello",
+      protocol: [2, 5],
+      plugins: [],
+      platform: "other",
+      location: "",
+      ...(options.suspend === true ? { suspend: true } : {}),
+    });
   }
 
   send(message: unknown): void {
@@ -2236,5 +2290,267 @@ describe("routes' deadlines and the cap on handlers", () => {
     assert.equal((await send(port, "GET", "/api/echo")).status, 503);
     assert.equal((await first).status, 503);
     assert.equal((await send(port, "GET", "/api/echo")).status, 200);
+  });
+});
+
+describe("suspending a session", () => {
+  let port = 0;
+  let folder = "";
+  const signedOut = () => join(folder, "signed-out");
+  before(async () => {
+    folder = mkdtempSync(join(tmpdir(), "spar-suspend-"));
+    writeFileSync(signedOut(), "");
+    ({ port } = await startServer(["--lock", "--signed-out", signedOut(), "--reauthenticate", "1"]));
+  });
+  after(() => rmSync(folder, { recursive: true, force: true }));
+
+  /** A page that can suspend, signed in as `user`, whose first window has rendered. */
+  async function page(user: string, options: { desktop?: boolean } = {}): Promise<Client> {
+    const client = new Client(port, { user });
+    if (options.desktop === true) {
+      await client.desktopHello();
+    }
+    await client.hello({ suspend: true });
+    await client.shows(`Signed in as ${user[0]?.toUpperCase()}${user.slice(1)}`);
+    return client;
+  }
+
+  /** What a page does to come back: reconnects to its window with the token, `resume=1`, and what it received. */
+  function comesBack(
+    user: string,
+    client: Client,
+    options: { unlocked?: boolean; window?: string; of?: Client } = {},
+  ): Client {
+    const window = options.window === undefined ? "" : `&window=${options.window}`;
+    return new Client(port, {
+      user,
+      ...(options.unlocked === undefined ? {} : { unlocked: options.unlocked }),
+      query: `?session=${(options.of ?? client).token}${window}&received=${client.received}&resume=1`,
+    });
+  }
+
+  const quiet = (ms = 500) => new Promise((resolve) => setTimeout(resolve, ms));
+  const suspended = (client: Client) => client.controls.some((control) => "suspend" in control);
+
+  test("every window's page is told, the app stops sending, and a window opened meanwhile starts suspended", async () => {
+    const ada = await page("ada", { desktop: true });
+    ada.click("Open note 1");
+    await ada.until(
+      () => ada.controls.some((control) => "desktop" in control && "openWindow" in (control["desktop"] as object)),
+      "the window to open",
+    );
+    const note = new Client(port, { user: "ada", query: `?session=${ada.token}&window=2&received=0` });
+    await note.until(() => note.controls.some((control) => "resume" in control), "the join");
+    await note.desktopHello();
+    await note.hello({ suspend: true });
+    await note.shows("Note 1");
+
+    ada.click("Lock and tick");
+    await ada.until(() => suspended(ada), "the first window's suspend");
+    await note.until(() => suspended(note), "the note's suspend");
+    assert.deepEqual(ada.controls.filter((control) => "suspend" in control), [{ suspend: "/lock" }]);
+    assert.deepEqual(note.controls.filter((control) => "suspend" in control), [{ suspend: "/lock" }]);
+
+    // The session goes on running, and the count changes, but nothing is sent while it's suspended.
+    const frames = ada.frames;
+    const noteFrames = note.frames;
+    await quiet(900);
+    assert.equal(ada.frames, frames);
+    assert.equal(note.frames, noteFrames);
+    await note.close(4000);
+    await ada.close(4000);
+  });
+
+  test("a suspended window's events don't reach the session", async () => {
+    const ada = await page("ada");
+    const count = ada.handler("Count 0");
+    const draft = ada.inputHandler("Draft");
+    const frames = ada.frames;
+    ada.click("Lock");
+    await ada.until(() => suspended(ada), "the suspension");
+    // A page that doesn't hide the app, as an attacker's wouldn't, can still send events.
+    ada.send({ t: "event", h: count, kind: "click" });
+    ada.send({ t: "event", h: draft, kind: "input", value: "sneaky", seq: 1 });
+    await quiet();
+    assert.equal(ada.frames, frames);
+    const back = comesBack("ada", ada, { unlocked: true });
+    await back.until(() => back.controls.some((control) => "resume" in control), "the resume");
+    await back.shows("Count 0");
+    await back.shows("Suspended no");
+    assert.ok(!back.text.includes("sneaky"));
+    await back.close();
+    await ada.close(4000);
+  });
+
+  test("a resume the hook refuses leaves the session suspended, and another try after unlocking brings it back", async () => {
+    const ada = await page("ada");
+    ada.type("Draft", "unsaved words", 1);
+    await ada.shows("Draft is unsaved words");
+    ada.click("Count 0");
+    await ada.shows("Count 1");
+    ada.click("Lock");
+    await ada.until(() => suspended(ada), "the suspension");
+    await ada.close(4000);
+
+    // The hook wants an unlock first: the reconnect alone is refused, and only it.
+    const locked = comesBack("ada", ada);
+    assert.equal(await locked.refusal(), "You're not signed in.");
+    assert.equal(locked.frames, 0);
+    // Another user's token is refused too.
+    const grace = new Client(port, {
+      user: "grace",
+      unlocked: true,
+      query: `?session=${ada.token}&received=${ada.received}&resume=1`,
+    });
+    assert.equal(await grace.refusal(), "You've been signed out.");
+    assert.equal(grace.frames, 0);
+    // A reconnect that doesn't say it's a resume is told to hide the app again, and gets no frames.
+    const plain = new Client(port, { user: "ada", unlocked: true, query: `?session=${ada.token}&received=${ada.received}` });
+    await plain.until(() => suspended(plain), "the suspend");
+    assert.ok(!plain.controls.some((control) => "resume" in control));
+    assert.equal(plain.frames, 0);
+    await plain.close(4000);
+
+    // Still suspended: unlocking brings the whole tree back, with what was typed and counted.
+    const back = comesBack("ada", ada, { unlocked: true });
+    await back.until(() => back.controls.some((control) => "resume" in control), "the resume");
+    await back.shows("Count 1");
+    await back.shows("Draft is unsaved words");
+    await back.shows("Suspended no");
+    // The window works again.
+    back.click("Count 1");
+    await back.shows("Count 2");
+    await back.close();
+  });
+
+  test("the first window to resume ends the suspension, and each other window comes back on its own", async () => {
+    const ada = await page("ada", { desktop: true });
+    ada.click("Open note 1");
+    await ada.until(
+      () => ada.controls.some((control) => "desktop" in control && "openWindow" in (control["desktop"] as object)),
+      "the window to open",
+    );
+    const note = new Client(port, { user: "ada", query: `?session=${ada.token}&window=2&received=0` });
+    await note.until(() => note.controls.some((control) => "resume" in control), "the join");
+    await note.desktopHello();
+    await note.hello({ suspend: true });
+    await note.shows("Note 1");
+    ada.click("Lock");
+    await ada.until(() => suspended(ada) && suspended(note), "both suspensions");
+    await ada.close(4000);
+    await note.close(4000);
+
+    const first = comesBack("ada", ada, { unlocked: true });
+    await first.until(() => first.controls.some((control) => "resume" in control), "the first resume");
+    await first.shows("Suspended no");
+    // The note is still suspended: its page is held, and its events go nowhere.
+    const held = new Client(port, { user: "ada", query: `?session=${ada.token}&window=2&received=${note.received}` });
+    await held.until(() => suspended(held), "the note told to stay suspended");
+    assert.equal(held.frames, 0);
+    await held.close(4000);
+    const second = comesBack("ada", note, { unlocked: true, window: "2", of: ada });
+    await second.until(() => second.controls.some((control) => "resume" in control), "the second resume");
+    await second.shows("Note 1");
+    await second.close();
+    await first.close();
+  });
+
+  test("a window the session opens while suspended starts suspended", async () => {
+    const ada = await page("ada", { desktop: true });
+    ada.click("Lock and open note");
+    await ada.until(() => suspended(ada), "the suspension");
+    const note = new Client(port, { user: "ada", query: `?session=${ada.token}&window=2&received=0` });
+    await note.until(() => suspended(note), "the note's suspend");
+    assert.ok(!note.controls.some((control) => "resume" in control));
+    assert.equal(note.frames, 0);
+    await note.close(4000);
+    await ada.close(4000);
+  });
+
+  test("a path that isn't on the server's own origin suspends nothing", async () => {
+    const ada = await page("ada");
+    ada.click("Lock to a bad path");
+    await quiet();
+    assert.ok(!suspended(ada));
+    ada.click("Count 0");
+    await ada.shows("Count 1");
+    await ada.close();
+  });
+
+  test("a page that can't suspend has its session ended, rather than keep showing the app", async () => {
+    const old = new Client(port, { user: "ada" });
+    await old.hello();
+    await old.shows("Signed in as Ada");
+    old.click("Lock");
+    assert.equal(await old.refusal(), "This page is out of date, so it can't be locked. Reload it.");
+    assert.ok(!suspended(old));
+  });
+
+  test("ending a user's sessions ends a suspended one", async () => {
+    const grace = await page("grace");
+    grace.click("Lock");
+    await grace.until(() => suspended(grace), "the suspension");
+    writeFileSync(signedOut(), "grace\n");
+    // The reauthentication pass runs each second: the page, still attached, hears why.
+    assert.equal(await grace.refusal(8000), "You've been signed out.");
+    writeFileSync(signedOut(), "");
+  });
+
+  test("a resume without a real token, or of a session that isn't suspended, gets no tree", async () => {
+    const nothing = new Client(port, {
+      user: "ada",
+      unlocked: true,
+      query: "?session=0123456789abcdef0123456789abcdef&received=0&resume=1",
+    });
+    await nothing.until(() => nothing.controls.length > 0, "an answer");
+    assert.deepEqual(nothing.controls, [{ expired: true }]);
+    assert.equal(nothing.frames, 0);
+    // A session that was never suspended treats the reconnect as any other.
+    const ada = await page("ada");
+    await ada.close(4000);
+    const back = comesBack("ada", ada, { unlocked: true });
+    await back.until(() => back.controls.some((control) => "resume" in control), "the reconnect");
+    assert.ok(!suspended(back));
+    await back.close();
+  });
+});
+
+describe("how long a suspended session is kept", () => {
+  test("idle time and the reconnect window don't end it, and the suspend time does", async () => {
+    // The sessions are checked every 5 seconds: a 2 second idle time would end an ordinary one
+    // by the second check, and the suspend time ends the other at the first check after 6 seconds.
+    const [kept, ended] = await Promise.all([
+      startServer(["--lock", "--idle", "2", "--reconnect-window", "1", "--suspend-time", "3600"]),
+      startServer(["--lock", "--idle", "2", "--reconnect-window", "1", "--suspend-time", "6"]),
+    ]);
+    const open = async (port: number): Promise<Client> => {
+      const client = new Client(port, { user: "ada" });
+      await client.hello({ suspend: true });
+      await client.shows("Signed in as Ada");
+      client.click("Lock");
+      await client.until(() => client.controls.some((control) => "suspend" in control), "the suspension");
+      // The page closes its connection, as a page that has hidden the app does.
+      await client.close(4000);
+      return client;
+    };
+    const [one, other] = await Promise.all([open(kept.port), open(ended.port)]);
+    await new Promise((resolve) => setTimeout(resolve, 13_000));
+
+    const back = new Client(kept.port, {
+      user: "ada",
+      unlocked: true,
+      query: `?session=${one.token}&received=${one.received}&resume=1`,
+    });
+    await back.until(() => back.controls.some((control) => "resume" in control), "the resume of the kept session");
+    await back.shows("Count 0");
+    await back.close();
+
+    const gone = new Client(ended.port, {
+      user: "ada",
+      unlocked: true,
+      query: `?session=${other.token}&received=${other.received}&resume=1`,
+    });
+    await gone.until(() => gone.controls.length > 0, "an answer");
+    assert.deepEqual(gone.controls, [{ expired: true }]);
   });
 });
