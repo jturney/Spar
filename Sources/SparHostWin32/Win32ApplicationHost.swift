@@ -15,9 +15,30 @@
         /// The running app.
         private static var running: Win32DesktopApplication?
 
+        /// The running app's current instance, once it has started.
+        package static var current: Win32DesktopApplication? { running }
+
+        /// Called when a later launch of an app that shows a server's windows has asked this one
+        /// to come forward, after its window has; tests watch it.
+        package static var onSecondLaunch: (@MainActor () -> Void)?
+
         /// Runs an app until the user quits. Doesn't return.
         public static func run(
             name: String, plugins: [any FrameworkPlugin.Type] = [],
+            _ makeScene: @escaping @MainActor () -> any Scene
+        ) -> Never {
+            run(name: name, plugins: plugins, prepare: { _ in }, makeScene)
+        }
+
+        /// Runs an app until the user quits, calling `prepare` with it before its first window
+        /// opens. Doesn't return.
+        ///
+        /// An app with a `RemoteWindowGroup` runs once per user session: a later launch brings the
+        /// first one's window forward and exits without starting anything, so a closure that
+        /// starts a server runs once.
+        package static func run(
+            name: String, plugins: [any FrameworkPlugin.Type] = [],
+            prepare: @escaping @MainActor (Win32DesktopApplication) -> Void,
             _ makeScene: @escaping @MainActor () -> any Scene
         ) -> Never {
             let desktop = Win32DesktopApplication(
@@ -25,16 +46,32 @@
                 placements: WindowPlacements(
                     file: WindowPlacements.localAppDataFile(appName: name)),
                 userData: Win32AppWindow.userDataFolder(appName: name), scene: makeScene())
+            if desktop.remote != nil {
+                let identifier = ApplicationID.forApp(named: name)
+                guard spar_instance_claim(identifier) == 1 else {
+                    _ = spar_instance_activate(identifier, 10_000)
+                    exit(0)
+                }
+                _ = spar_instance_listen(identifier, secondLaunchReceived, nil)
+            }
             running = desktop
+            prepare(desktop)
             let opened = desktop.openInitialWindow()
             desktop.syncMenuBarExtras()
             // An app with no window and no menu bar item has nothing to show.
-            guard opened != nil || desktop.hasInsertedMenuBarExtra else { exit(1) }
+            guard opened != nil || desktop.hasOpenWindows || desktop.hasInsertedMenuBarExtra
+            else { exit(1) }
             let code = MainLoop.run()
             // The shell keeps an icon whose app ended until the mouse crosses it.
             desktop.removeMenuBarItems()
             exit(code)
         }
+
+        private static let secondLaunchReceived: @convention(c) (UnsafeMutableRawPointer?) -> Void =
+            {
+                _ in
+                MainActor.assumeIsolated { running?.secondLaunchArrived() }
+            }
     }
 
     /// A Spar app on Windows: its window groups, its open windows, and its menu bar.
@@ -48,6 +85,8 @@
         package let name: String
         package let scenes: SceneContents
         package private(set) var windows: [Win32DesktopWindow] = []
+        /// The windows of the app's `RemoteWindowGroup`, if it has one.
+        package private(set) var remote: Win32RemoteGroup?
         /// The menu bar items now in the notification area, by their place in the app's scenes.
         package private(set) var menuBarItems: [Int: Win32MenuBarExtraItem] = [:]
         package let plugins: [any FrameworkPlugin.Type]
@@ -99,27 +138,47 @@
                         StandardError.write("[Spar] \(label): \(message)\n")
                     })
             self.appAssets = appAssets
-            scenes = SceneContents(scene)
-            // The coordinator's closures reach the app through a box, set once it exists.
+            let contents = SceneContents(scene)
+            scenes = contents
+            // The coordinator's closures and the remote windows' callbacks reach the app through a
+            // box, set once it exists.
             let owner = Win32ApplicationOwner()
+            // The remote windows' pages leave first, so their sessions end before the handlers
+            // stop what serves them; the quit then runs the handlers and ends the message loop.
             quitCoordinator = QuitCoordinator(
-                handlers: scenes.quitHandlers.map {
+                handlers: contents.quitHandlers.map {
                     QuitHandler(timeout: $0.timeout, action: $0.action)
                 },
                 leave: { done in
-                    owner.application?.closeWindowsForQuit()
-                    done()
+                    guard let application = owner.application else { return done() }
+                    application.closeWindowsForQuit()
+                    guard let remote = application.remote else { return done() }
+                    remote.leaveForQuit(then: done)
                 },
                 quit: { spar_win_quit(0) })
             owner.application = self
             terminate = { [weak self] in self?.quitCoordinator.requestQuit() }
-            if scenes.ignoredSettingsCount > 0 {
+            if let group = contents.remoteGroup {
+                remote = Win32RemoteGroup(
+                    name: name, scene: group, defaultSize: contents.remoteDefaultSize,
+                    application: self)
+            }
+            if contents.ignoredSettingsCount > 0 {
                 report("an app has one Settings scene; the others are ignored")
+            }
+            if contents.ignoredRemoteGroupCount > 0 {
+                report("an app has one RemoteWindowGroup; the others are ignored")
             }
         }
 
         /// The open windows other than the settings window, which doesn't keep the app alive.
         package var nonSettingsWindows: [Win32DesktopWindow] { windows.filter { !$0.isSettings } }
+
+        /// Whether a window that keeps the app alive is open: one of its own other than the
+        /// settings window, or a remote one.
+        package var hasOpenWindows: Bool {
+            !nonSettingsWindows.isEmpty || !(remote?.windows.windows.isEmpty ?? true)
+        }
 
         /// The settings window, while it's open.
         package var settingsWindow: Win32DesktopWindow? { windows.first { $0.isSettings } }
@@ -132,9 +191,14 @@
             windows.first { $0.window.isActive } ?? windows.last
         }
 
-        /// Opens the first window group without a value type.
+        /// Opens the first window group without a value type, or the remote group's first window
+        /// when no such group comes before it, which returns `nil`.
         @discardableResult
         package func openInitialWindow() -> Win32DesktopWindow? {
+            if let remote, scenes.remoteGroupOpensAtLaunch {
+                remote.open()
+                return nil
+            }
             // An app that is only menu bar items has no window to open.
             if scenes.windowGroups.isEmpty && !scenes.menuBarExtras.isEmpty { return nil }
             guard let group = scenes.windowGroups.first(where: { $0.groupValueType == nil }) else {
@@ -219,7 +283,7 @@
                     removed = true
                 }
             }
-            if removed && nonSettingsWindows.isEmpty && !hasInsertedMenuBarExtra {
+            if removed && !hasOpenWindows && !hasInsertedMenuBarExtra {
                 terminate()
             }
         }
@@ -246,19 +310,42 @@
             windows.removeAll { $0 === window }
             // The settings window doesn't keep the app alive: with the last other window gone,
             // the quit closes it too.
-            if nonSettingsWindows.isEmpty && !hasInsertedMenuBarExtra {
+            if !hasOpenWindows && !hasInsertedMenuBarExtra {
                 terminate()
             }
         }
 
+        /// A remote window closed: with nothing else left, the app quits, as when its last own
+        /// window closes.
+        func remoteWindowClosed() {
+            if !hasOpenWindows && !hasInsertedMenuBarExtra {
+                terminate()
+            }
+        }
+
+        /// A later launch of the app asked this one to come forward: its window does.
+        fileprivate func secondLaunchArrived() {
+            guard !quitCoordinator.isQuitting else { return }
+            if let window = remote?.windows.windows.first {
+                spar_win_bring_forward(window.handle)
+            } else if let window = windows.last {
+                spar_win_bring_forward(window.window.handle)
+            }
+            Win32ApplicationHost.onSecondLaunch?()
+        }
+
+        /// How long the app may take over its quit when the user's session ends: Windows shows
+        /// the user which apps hold the session open after 5 seconds, so the app takes less.
+        package static let sessionEndCap: Duration = .seconds(2)
+
         /// The user's session is ending, and Windows may end the process as soon as the window
         /// procedure returns: the quit runs here, pumping messages and the main queue, for at
         /// most the handlers' timeout or the cap, whichever is shorter.
-        fileprivate func sessionEnding() {
+        package func sessionEnding() {
             let started = ContinuousClock.now
             quitCoordinator.requestQuit()
             let longest = min(
-                quitCoordinator.longestTimeout + .seconds(1), Win32RemoteApplication.sessionEndCap)
+                quitCoordinator.longestTimeout + .seconds(1), Self.sessionEndCap)
             let deadline = started + longest
             while !quitCoordinator.hasFinished, ContinuousClock.now < deadline {
                 if let code = MainLoop.pumpOnce(waitingAtMost: .milliseconds(10)) {
@@ -295,8 +382,11 @@
         }
 
         private func report(_ message: String) {
-            StandardError.write("[Spar] warning: \(message)\n")
+            Self.writeWarning("[Spar] warning: \(message)\n")
         }
+
+        /// Where the app's warnings go: standard error; tests replace it to read them.
+        package static var writeWarning: @MainActor (String) -> Void = { StandardError.write($0) }
     }
 
     /// One window of a ``Win32DesktopApplication``: its group, the value it shows, and its

@@ -8,11 +8,11 @@
     /// through the host's message loop; the real apps run the same way.
     @Suite(.serialized, .timeLimit(.minutes(3)))
     struct Win32HostTests {
-        private static let directory = URL(fileURLWithPath: CommandLine.arguments[0])
+        static let directory = URL(fileURLWithPath: CommandLine.arguments[0])
             .deletingLastPathComponent()
 
         /// Runs a scenario and expects it to pass, showing what it printed when it doesn't.
-        private func run(
+        func run(
             _ scenario: String, seconds: Double = 120,
             sourceLocation: SourceLocation = #_sourceLocation
         ) async throws {

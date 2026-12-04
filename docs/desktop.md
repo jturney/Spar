@@ -53,7 +53,7 @@ var body: some Scene {
 ## Remote windows beside local ones
 
 `RemoteWindowGroup` is a scene of windows that show a Spar server's app, beside the app's own windows and its `Settings`.
-On macOS, `RemoteApp.run` is an app whose only scene is one of these.
+On macOS, Linux and Windows, `RemoteApp.run` is an app whose only scene is one of these.
 
 ```swift
 @main
@@ -78,8 +78,12 @@ struct ViewerApp: App {
 - An app has one `RemoteWindowGroup`; a second is ignored, with a warning on standard error.
 - Each remote window keeps a `WKWebViewConfiguration` of its own on macOS, with no handler for the `app` scheme the app's own windows load from, so a remote page can't request `app://spar/…`.
   On Linux the app's own pages share WebKitGTK's default web context, where `app` is registered, so the remote windows' web views are made on a `WebKitWebContext` of their own, which has no such scheme; the remote windows share that context, and the default network session, so sign-in cookies and the desktop cookie stay shared.
+  On Windows the app's own web views and the remote ones are in two WebView2 environments, kept in a table by role in the shim (`CWebView2`): the app's own registers `app` and answers `WebResourceRequested` for it, and the remote one registers no custom scheme, has no such handler or filter, and keeps its profile in a folder of its own, the app's WebView2 folder's name followed by ` Remote`, beside it.
+  The remote windows share that profile, so their sign-in cookies and the desktop cookie stay shared, and share none of the app's own.
 - The last-window rule counts the app's own windows and the remote ones together, and never the settings window: closing the last remote window with only Settings open quits the app, and a `MenuBarExtra` in the menu bar keeps it running, as without remote windows.
-- macOS and Linux show it; on Windows `RemoteApp.run` keeps its own shell for now.
+- macOS, Linux and Windows show it.
+  On Windows the remote windows' menu bar is the session's own, drawn in each window's page as `RemoteApp` always drew it, without the app's commands or Settings item: the server's page draws it, and the merged bar of macOS and Linux is not there yet.
+  An app's Settings is reachable on Windows from the can't-start page's button, from its own windows' bar and from a view's `openSettings`.
   The browser, WebAssembly and a server's sessions ignore it, so an app whose only scene is a `RemoteWindowGroup` reports in the browser that it has no `WindowGroup` to show.
 
 ## Menu bar items
@@ -209,7 +213,7 @@ The standard menus are always there: the app menu (About, Hide, Hide Others, Sho
 The Edit commands work in text fields, and the Swift binding follows each one.
 A `Settings` scene adds its own item to these (see "Settings"): after About in the app menu on macOS, and above Quit or Exit in File on Linux and Windows.
 
-In an app with a `RemoteWindowGroup` (see "Remote windows beside local ones"), the bar follows the kind of window that is key.
+In an app with a `RemoteWindowGroup` (see "Remote windows beside local ones"), the bar follows the kind of window that is key, on macOS and Linux; on Windows each remote window's page draws the session's own bar, without the app's commands.
 While one of the app's own windows is key, settings included, it's the app's own bar.
 While a remote window is key, it's the session's menus, converted once to the same layout the app's own bar is rendered from, with the app's commands spliced in:
 
@@ -562,7 +566,8 @@ Each runs in a CI step of its own with a time limit:
 
 - a page renders and answers clicks, navigates nowhere else (`window.open` included), and takes typing, toggles, lists, sheets and a plugin's fields;
 - the Counter app, started as its own process, becomes ready on the message loop;
-- a remote app runs its quit handler when its last window closes, and when the scenario sends its window `WM_QUERYENDSESSION` and posts it `WM_ENDSESSION`, which the message loop delivers as Windows does, before the window procedure returns and within the 2-second cap, which a slower handler meets;
+- a remote app, which is an app with a `RemoteWindowGroup`, runs its quit handler when its last window closes, and when the scenario sends its window `WM_QUERYENDSESSION` and posts it `WM_ENDSESSION`, which the message loop delivers as Windows does, before the window procedure returns and within the 2-second cap, which a slower handler meets;
+- a `RemoteWindowGroup` beside local windows and `Settings` (`Win32RemoteWindowGroupTests`, scenarios with the unreachable and can't-start pages standing for a server): the remote window opens at launch only when its group comes first; closing the last remote window with only Settings open quits, a local window keeps the app alive when the remote ones close, and a remote window keeps it alive when the local ones close; the quit tells the remote pages they're leaving before a handler runs; a second group warns and is ignored; the can't-start page's Open Settings… appears only with a `Settings` scene and opens it while the window stays; `.defaultSize` sizes the first window, which saves its size as `Spar remote`; and a remote page's `fetch` of `app://spar/…` is refused and never reaches the host's handler (`Win32Page.schemeRequests`), with the remote web views in the remote WebView2 environment and its folder;
 - groups open windows, a value finds its window, views open and close windows through their environment, a group's first window reopens where it was, and the title and the Go menu follow the stack;
 - a `Settings` scene opens one window from the menu's "Settings" and from a view's `openSettings`, opens at its size, has no item without the scene, doesn't keep the app alive, and the app's `onQuit` handlers run together on the last window closing and on `WM_ENDSESSION`;
 - the page's menu bar follows Windows' conventions and the model, with Alt and F10, choosing an item runs its command, and a command's shortcut works, while the page keeps Ctrl+C;

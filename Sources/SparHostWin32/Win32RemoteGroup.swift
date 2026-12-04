@@ -1,5 +1,6 @@
-// A desktop app on Windows whose pages, and the app behind them, come from a Spar server: Win32
-// windows with WebView2 on the server's page, and nothing of the app's own code.
+// An app's RemoteWindowGroup on Windows: Win32 windows with WebView2 on a Spar server's page,
+// beside the app's own, whose session sends the menus the app splices its own into, and nothing
+// of the server's app's code in this process.
 
 #if os(Windows)
     import CWebView2
@@ -9,126 +10,99 @@
     import SparNative
     import WinSDK
 
-    /// A Windows app that shows a Spar server's app in windows of its own.
+    /// The windows of an app's `RemoteWindowGroup`, which show a Spar server's app.
     ///
     /// Each window loads the server's page, signs in on the server's own pages as a browser does,
     /// and goes nowhere else: other links open in the user's browser. When the server can't be
     /// reached, it says so, with a button that tries again. The server's pages get a bridge to the
     /// app, `window.sparDesktop`, through which the session asks for more windows, each of which
     /// joins the session. Each window's page draws the menu bar, as the Windows host does, and
-    /// asks the app to carry out its standard commands, such as Cut or Exit.
+    /// asks the app to carry out its standard commands, such as Cut or Exit; the app tells the
+    /// session which window is active. The page's bar has the session's commands only, not the
+    /// app's own.
+    ///
+    /// The server's address is fixed, or comes from a closure, while the first window shows a
+    /// starting page (``RemoteLaunch``). The app's quit tells every page it's leaving before its
+    /// quit handlers run (``QuitCoordinator``).
+    ///
+    /// The windows' web views share a WebView2 environment of their own, apart from the one the
+    /// app's own windows use and where the `app` scheme is registered and served, with a folder
+    /// of its own for its profile, so a server's page can't reach the app's pages or what they
+    /// serve. The windows share that profile, so the session's cookies, the desktop cookie among
+    /// them, are shared among them.
     @MainActor
-    package final class Win32RemoteApplication {
-        /// The running app.
-        private static var running: Win32RemoteApplication?
-
+    package final class Win32RemoteGroup {
+        /// The app's name, which the shell's own pages show.
         package let name: String
+        /// The windows' title until the page sets one.
+        package let title: String
         /// Where the server is, and whether that's known yet.
         package let launch: RemoteLaunch
         /// Where the web views may go; `nil` until the server's address is known.
         package var policy: RemotePolicy? { launch.policy }
-        /// How the app quits: by default, it ends the message loop once the handlers have run.
-        package let quitCoordinator: QuitCoordinator
-        /// Whether closing the last window quits the app, through ``quitCoordinator``.
-        package var quitsWhenLastWindowCloses = false
-        /// The folder every window's WebView2 keeps its profile in, so they share sign-ins.
-        package let userData: URL
         package let windows: RemoteWindows<Win32RemoteWindow>
+        /// The size the first window opens at the first time, from the scene's `.defaultSize`.
+        package let defaultSize: Size?
+        package private(set) weak var application: Win32DesktopApplication?
         /// Opens the links a page opens outside the app, and the URLs its session asks for; tests
         /// replace its `launch` to watch it instead.
-        package let openURL = OpenURLService.system()
+        package let openURL: OpenURLService
+        /// The folder every window's WebView2 keeps its profile in, apart from the app's own
+        /// windows' so the two share nothing.
+        package let userData: URL
+        private let quitCoordinator: QuitCoordinator
+        private let hasSettings: Bool
 
-        /// An app on the server at a fixed address.
-        package convenience init(name: String, policy: RemotePolicy, userData: URL) {
-            self.init(
-                name: name,
-                launch: RemoteLaunch(.fixed(policy.server), allowedOrigins: policy.allowedOrigins),
-                userData: userData)
-        }
-
-        package init(
-            name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler] = [], userData: URL
-        ) {
-            self.name = name
-            self.launch = launch
-            self.userData = userData
-            // The windows' callbacks reach the app through a box, set once the app exists.
-            let owner = Win32RemoteOwner()
-            quitCoordinator = QuitCoordinator(
-                handlers: quitHandlers,
-                leave: { done in
-                    guard let app = owner.application else { return done() }
-                    app.leaveForQuit(then: done)
-                },
-                quit: { spar_win_quit(0) })
-            windows = RemoteWindows(
-                openURL: openURL,
-                makeWindow: { identity, group, title in
-                    guard let app = owner.application else { return nil }
-                    let window = Win32RemoteWindow(
-                        app: app, join: identity, group: group, title: title)
-                    window.show()
-                    return window
-                },
-                // The page draws the menu bar on Windows; the session sends no menus.
-                showMenus: { _ in },
-                perform: { command, window in owner.application?.perform(command, in: window) })
-            owner.application = self
-            windows.add(Win32RemoteWindow(app: self, join: nil, group: nil, title: name))
-            launch.restart = { owner.application?.restart() }
-            launch.observe { state in owner.application?.launchChanged(state) }
-        }
-
-        /// Runs the app until the user quits. Doesn't return.
-        package static func run(
-            name: String, launch: RemoteLaunch, quitHandlers: [QuitHandler]
-        ) -> Never {
-            // One app per user session: a second launch brings the first's window forward and
-            // exits without starting the app, so a closure that starts a server runs once.
-            let identifier = ApplicationID.forApp(named: name)
-            guard spar_instance_claim(identifier) == 1 else {
-                _ = spar_instance_activate(identifier, 10_000)
-                exit(0)
-            }
-            let remote = Win32RemoteApplication(
-                name: name, launch: launch, quitHandlers: quitHandlers,
-                userData: Win32AppWindow.userDataFolder(appName: name))
-            remote.quitsWhenLastWindowCloses = true
-            running = remote
-            _ = spar_instance_listen(identifier, secondLaunchReceived, nil)
-            remote.show()
-            exit(MainLoop.run())
-        }
-
-        /// Called when a later launch of the app has asked this one to come forward, after its
-        /// window has; tests watch it.
-        package static var onSecondLaunch: (@MainActor () -> Void)?
-
-        private static let secondLaunchReceived: @convention(c) (UnsafeMutableRawPointer?) -> Void =
-            {
-                _ in
-                MainActor.assumeIsolated { Win32RemoteApplication.running?.secondLaunchArrived() }
-            }
-
-        private func secondLaunchArrived() {
-            guard !quitCoordinator.isQuitting else { return }
-            if let window = windows.windows.first {
-                spar_win_bring_forward(window.handle)
-            }
-            Self.onSecondLaunch?()
-        }
-
-        /// The window the app starts with.
+        /// The window the group starts with.
         package var firstWindow: Win32RemoteWindow { windows.windows[0] }
 
         /// Whether WebView2 made the first window's web view; `nil` until it answers.
         package var isReady: Bool? { firstWindow.isReady }
 
-        /// Shows the first window, and starts the server or loads its fixed address: the window
+        init(
+            name: String, scene: any RemoteWindowGroupProtocol, defaultSize: Size?,
+            application: Win32DesktopApplication
+        ) {
+            self.name = name
+            title = scene.remoteTitle ?? name
+            self.defaultSize = defaultSize
+            self.application = application
+            openURL = application.openURL
+            quitCoordinator = application.quitCoordinator
+            hasSettings = application.scenes.settings != nil
+            // Beside the app's own profile, never in it: a folder holds one environment's.
+            userData = application.userData.deletingLastPathComponent()
+                .appendingPathComponent(
+                    application.userData.lastPathComponent + " Remote", isDirectory: true)
+            launch = RemoteLaunch(scene.remoteServer, allowedOrigins: scene.remoteAllowedNavigation)
+            // The windows' callbacks reach the group through a box, set once it exists.
+            let owner = Win32RemoteOwner()
+            windows = RemoteWindows(
+                openURL: application.openURL,
+                makeWindow: { identity, group, title in
+                    guard let remote = owner.group else { return nil }
+                    let window = Win32RemoteWindow(
+                        remote: remote, join: identity, group: group, title: title)
+                    window.show()
+                    return window
+                },
+                // The server's page draws the menu bar, and asks the app to carry out its
+                // standard commands, such as Cut or Exit.
+                showMenus: { _ in },
+                perform: { command, window in owner.group?.perform(command, in: window) })
+            owner.group = self
+            launch.restart = { owner.group?.restart() }
+            launch.observe { state in owner.group?.launchChanged(state) }
+        }
+
+        /// Opens the first window and starts the server, or loads its fixed address: the window
         /// shows the starting page while the server's closure runs, then the server's page, or
         /// why it couldn't start.
-        package func show() {
-            firstWindow.present()
+        package func open() {
+            guard windows.windows.isEmpty else { return }
+            let first = Win32RemoteWindow(remote: self, join: nil, group: nil, title: title)
+            windows.add(first)
+            first.present()
             launch.start()
         }
 
@@ -155,7 +129,9 @@
             case .starting:
                 first.showShellPage(RemotePolicy.startingPage(app: name))
             case .failed(let problem):
-                first.showShellPage(RemotePolicy.cantStartPage(app: name, problem: problem))
+                first.showShellPage(
+                    RemotePolicy.cantStartPage(
+                        app: name, problem: problem, opensSettings: hasSettings))
             case .ready:
                 // Set before the page loads, so its first request carries it.
                 if let cookie = launch.cookie {
@@ -169,9 +145,13 @@
         // MARK: Quitting
 
         /// The quit's first step: every page leaves, and the secret's cookie goes, best effort.
-        private func leaveForQuit(then done: @escaping @MainActor () -> Void) {
+        func leaveForQuit(then done: @escaping @MainActor () -> Void) {
             if let cookie = launch.cookie {
                 removeCookie(cookie)
+            }
+            // The first window saves where it is, as the app's own windows do when they close.
+            for window in windows.windows {
+                window.savePlacement()
             }
             leaveAll(then: done)
         }
@@ -201,31 +181,6 @@
             }
         }
 
-        /// How long the app may take over its quit when the user's session ends: Windows shows
-        /// the user which apps hold the session open after 5 seconds, so the app takes less.
-        package static let sessionEndCap: Duration = .seconds(2)
-
-        /// The user's session is ending, and Windows may end the process as soon as this
-        /// returns: the quit runs here, pumping messages and the main queue, for at most the
-        /// handlers' timeout or ``sessionEndCap``, whichever is shorter.
-        fileprivate func sessionEnding() {
-            let started = ContinuousClock.now
-            quitCoordinator.requestQuit()
-            let longest = min(
-                quitCoordinator.longestTimeout + .seconds(1), Self.sessionEndCap)
-            let deadline = started + longest
-            while !quitCoordinator.hasFinished, ContinuousClock.now < deadline {
-                if let code = MainLoop.pumpOnce(waitingAtMost: .milliseconds(10)) {
-                    exit(code)
-                }
-            }
-            didHandleSessionEnd?(ContinuousClock.now - started, quitCoordinator.hasFinished)
-        }
-
-        /// Hears how long the window took to answer `WM_ENDSESSION`, and whether the quit had
-        /// finished by then; for tests.
-        package var didHandleSessionEnd: (@MainActor (Duration, Bool) -> Void)?
-
         /// Loads the server's page in the first window.
         package func load() {
             firstWindow.load()
@@ -237,12 +192,44 @@
         }
 
         /// The first window's title.
-        package var title: String { firstWindow.title }
+        package var windowTitle: String { firstWindow.title }
 
         /// Closes every window at once.
         package func close() {
             for window in windows.windows {
                 window.destroy()
+            }
+        }
+
+        fileprivate func didClose(_ window: Win32RemoteWindow) {
+            windows.remove(window)
+            application?.remoteWindowClosed()
+        }
+
+        /// The remote window that is the application's active window, if one is.
+        package var activeWindow: Win32RemoteWindow? {
+            windows.windows.first { $0.isActive }
+        }
+
+        /// Carries out a standard command chosen in a window's menu bar: an editing command in
+        /// that window's page, or the app's own.
+        package func perform(_ command: StandardCommand, in window: Win32RemoteWindow) {
+            switch command {
+            case .undo: window.edit("undo")
+            case .redo: window.edit("redo")
+            case .cut: window.edit("cut")
+            case .copy: window.edit("copy")
+            case .paste: window.edit("paste")
+            case .selectAll: window.edit("selectAll")
+            case .quit:
+                quitCoordinator.requestQuit()
+            case .close:
+                window.close()
+            case .about:
+                spar_win_about(window.handle, name)
+            case .hide, .hideOthers, .showAll, .minimize, .zoom, .bringAllToFront:
+                // macOS's alone; Windows' layout has none of them.
+                break
             }
         }
 
@@ -265,45 +252,15 @@
         package func cookies(for url: URL) async -> String {
             await windows.windows.first?.cookies(for: url) ?? ""
         }
-
-        fileprivate func didClose(_ window: Win32RemoteWindow) {
-            windows.remove(window)
-            if windows.windows.isEmpty, quitsWhenLastWindowCloses {
-                quitCoordinator.requestQuit()
-            }
-        }
-
-        /// Carries out a standard command chosen in a window's menu bar, as the Windows host
-        /// does: an editing command in that window's page, or the app's own.
-        fileprivate func perform(_ command: StandardCommand, in window: Win32RemoteWindow) {
-            switch command {
-            case .undo: window.edit("undo")
-            case .redo: window.edit("redo")
-            case .cut: window.edit("cut")
-            case .copy: window.edit("copy")
-            case .paste: window.edit("paste")
-            case .selectAll: window.edit("selectAll")
-            case .quit:
-                quitCoordinator.requestQuit()
-            case .close:
-                window.close()
-            case .about:
-                spar_win_about(window.handle, name)
-            case .hide, .hideOthers, .showAll, .minimize, .zoom, .bringAllToFront:
-                // macOS's alone; Windows' layout has none of them.
-                break
-            }
-        }
     }
 
-    /// The app, for callbacks made before it exists.
+    /// The group, for callbacks made before it exists.
     @MainActor
     private final class Win32RemoteOwner {
-        weak var application: Win32RemoteApplication?
+        weak var group: Win32RemoteGroup?
     }
 
-    /// One window of a ``Win32RemoteApplication``: a Win32 window with WebView2 on the server's
-    /// page.
+    /// One window of a ``Win32RemoteGroup``: a Win32 window with WebView2 on the server's page.
     @MainActor
     package final class Win32RemoteWindow: RemoteShellWindow {
         /// Each live window, by the number its callbacks carry.
@@ -316,7 +273,7 @@
         /// The window group it shows; `nil` for the first window.
         package let group: String?
         private let defaultTitle: String
-        private unowned let app: Win32RemoteApplication
+        private unowned let remote: Win32RemoteGroup
         /// The shim's page.
         private var page: UnsafeMutableRawPointer?
         private let number: Int
@@ -326,25 +283,38 @@
         /// Whether it shows a page the app made itself, whose links to the app's own actions it
         /// follows; the server's pages can't.
         private var showsShellPage = false
+        /// Whether it saves its size as its group's, which its first window does.
+        private let autosaves: Bool
+        /// Whether it opened maximized, as it was left.
+        private let opensMaximized: Bool
         /// Whether WebView2 made the web view; `nil` until it answers.
         package private(set) var isReady: Bool?
 
         fileprivate init(
-            app: Win32RemoteApplication, join: RemoteWindowIdentity?, group: String?, title: String
+            remote: Win32RemoteGroup, join: RemoteWindowIdentity?, group: String?, title: String
         ) {
-            self.app = app
+            self.remote = remote
+            // The first window of a group opens where the user left it, and saves where it was.
+            autosaves = !remote.windows.windows.contains { $0.group == group }
             identity = join ?? .first
             self.group = group
             defaultTitle = title
             number = Self.nextNumber
             Self.nextNumber += 1
-            // The size in points, as pixels at the display's scale.
-            let size = SavedWindowPlacement(
-                Size(width: group == nil ? 1100 : 800, height: group == nil ? 760 : 640),
+            // A saved placement is in pixels already; a size in points becomes pixels at the
+            // display's scale.
+            let saved =
+                autosaves ? remote.application?.placements[Self.placementKey(of: group)] : nil
+            let opening = SavedWindowPlacement(
+                group == nil
+                    ? remote.defaultSize ?? Size(width: 1100, height: 760)
+                    : Size(width: 800, height: 640),
                 scale: spar_win_scale())
+            opensMaximized = saved?.isMaximized == true
             guard
                 let handle = spar_win_new(
-                    title, Int32.min, Int32.min, Int32(size.width), Int32(size.height),
+                    title, Int32(saved?.x ?? Int(Int32.min)), Int32(saved?.y ?? Int(Int32.min)),
+                    Int32(saved?.width ?? opening.width), Int32(saved?.height ?? opening.height),
                     Self.procedure, UnsafeMutableRawPointer(bitPattern: number))
             else {
                 fatalError("Windows couldn't make a window: \(String(cString: spar_wv2_error()))")
@@ -367,11 +337,14 @@
             callbacks.navigation_failed = Self.navigationFailed
             callbacks.navigation_ended = Self.navigationEnded
             callbacks.process_failed = Self.processFailed
-            page = spar_wv2_page_new(handle, app.userData.path, &callbacks)
-            guard let page else { return }
-            // The server describes the session as a desktop app's by it.
-            spar_wv2_add_user_agent(page, RemotePolicy.userAgentToken)
-            installBridge()
+            // A web view in the environment for a server's pages, where the app's own scheme
+            // isn't registered.
+            page = spar_wv2_remote_page_new(handle, remote.userData.path, &callbacks)
+            if let page {
+                // The server describes the session as a desktop app's by it.
+                spar_wv2_add_user_agent(page, RemotePolicy.userAgentToken)
+                installBridge()
+            }
         }
 
         /// Shows the window, and loads the server's page in it.
@@ -380,14 +353,38 @@
             load()
         }
 
+        /// The key its group's first window's size is saved under.
+        private static func placementKey(of group: String?) -> String {
+            group.map { "Spar remote \($0)" } ?? "Spar remote"
+        }
+
         /// Shows the window.
         fileprivate func present() {
-            spar_win_show(handle, 0)
+            spar_win_show(handle, opensMaximized ? 1 : 0)
+        }
+
+        /// Where the window is when it isn't maximized, and whether it is.
+        package var placement: SavedWindowPlacement {
+            var x: Int32 = 0
+            var y: Int32 = 0
+            var width: Int32 = 0
+            var height: Int32 = 0
+            var maximized: Int32 = 0
+            spar_win_placement(handle, &x, &y, &width, &height, &maximized)
+            return SavedWindowPlacement(
+                x: Int(x), y: Int(y), width: Int(width), height: Int(height),
+                isMaximized: maximized != 0)
+        }
+
+        /// Saves where the window is, as its group's, while it still has it.
+        fileprivate func savePlacement() {
+            guard autosaves, !isClosed else { return }
+            remote.application?.placements[Self.placementKey(of: group)] = placement
         }
 
         /// Loads the server's page, once its address is known.
         package func load() {
-            guard let page, let policy = app.policy else { return }
+            guard let page, let policy = remote.policy else { return }
             hasLeft = false
             showsShellPage = false
             started("the server's page", spar_wv2_navigate(page, policy.server.absoluteString))
@@ -417,8 +414,8 @@
         /// through WebView2's message channel.
         fileprivate func installBridge() {
             guard let page else { return }
-            guard let policy = app.policy else {
-                withCStrings([Self.retryScript]) { pointers in
+            guard let policy = remote.policy else {
+                withCStrings([Self.shellLinksScript]) { pointers in
                     spar_wv2_set_scripts(page, pointers, 1)
                 }
                 return
@@ -427,21 +424,22 @@
                 platform: "windows", nativeMenus: false,
                 join: identity == .first ? nil : identity,
                 post: "(message) => window.chrome.webview.postMessage(message)")
-            withCStrings([bridge, Self.retryScript]) { pointers in
+            withCStrings([bridge, Self.shellLinksScript]) { pointers in
                 spar_wv2_set_scripts(page, pointers, 2)
             }
         }
 
-        /// Makes the app's own pages ask for Try Again through the message channel rather than
-        /// by following ``RemotePolicy/retryLink``, so no navigation has to be cancelled and a
-        /// new one begun in its place. A page this doesn't reach still follows the link.
-        private static let retryScript = """
+        /// Makes the app's own pages ask for Try Again and for Settings through the message
+        /// channel rather than by following ``RemotePolicy/retryLink`` or
+        /// ``RemotePolicy/settingsLink``, so no navigation has to be cancelled and a new one
+        /// begun in its place. A page this doesn't reach still follows the link.
+        private static let shellLinksScript = """
             document.addEventListener('click', (event) => {
               const link = event.target instanceof Element
-                ? event.target.closest('a[href="\(RemotePolicy.retryLink)"]') : null;
+                ? event.target.closest('a[href="\(RemotePolicy.retryLink)"], a[href="\(RemotePolicy.settingsLink)"]') : null;
               if (!link) return;
               event.preventDefault();
-              window.chrome.webview.postMessage('\(RemotePolicy.retryLink)');
+              window.chrome.webview.postMessage(link.getAttribute('href'));
             }, true);
             """
 
@@ -462,11 +460,27 @@
         }
 
         /// The address of the page's current document.
-        private var address: URL? {
+        package var address: URL? {
             guard let page, let raw = spar_wv2_source(page) else { return nil }
             defer { spar_free(raw) }
             return URL(string: String(cString: raw))
         }
+
+        /// Which WebView2 environment the page is in: 1 for a server's pages; -1 without a web
+        /// view.
+        package var environmentRole: Int32 {
+            page.map { spar_wv2_page_role($0) } ?? -1
+        }
+
+        /// The folder the page's environment keeps its profile in.
+        package var userDataFolder: String? {
+            guard let page, let raw = spar_wv2_page_user_data(page) else { return nil }
+            defer { spar_free(raw) }
+            return String(cString: raw)
+        }
+
+        /// Whether the window is the active one.
+        package var isActive: Bool { spar_win_is_active(handle) != 0 }
 
         fileprivate func setCookie(_ cookie: DesktopCookie) {
             guard let page else { return }
@@ -488,7 +502,7 @@
         }
 
         /// Runs an editing command in the page, as the user's key would.
-        fileprivate func edit(_ command: String) {
+        package func edit(_ command: String) {
             guard let page else { return }
             for event in [
                 #"{"type":"rawKeyDown","commands":["\#(command)"]}"#, #"{"type":"keyUp"}"#,
@@ -502,7 +516,7 @@
         // MARK: RemoteShellWindow
 
         package func deliver(_ message: [String: Any]) {
-            guard app.policy?.isServerPage(address) == true,
+            guard remote.policy?.isServerPage(address) == true,
                 let script = RemotePolicy.deliverScript(message)
             else { return }
             evaluate(script) { _ in }
@@ -538,7 +552,7 @@
 
         /// Tells the page it's leaving, then runs `done`.
         fileprivate func leave(then done: @escaping @MainActor () -> Void) {
-            guard !hasLeft, app.policy?.isServerPage(address) == true,
+            guard !hasLeft, remote.policy?.isServerPage(address) == true,
                 let script = RemotePolicy.deliverScript(["leaving": true])
             else {
                 hasLeft = true
@@ -552,15 +566,22 @@
 
         /// Whether the web view may load `url`; a page it may not opens outside, if it's one.
         private func decide(_ url: URL?) -> Bool {
-            if RemotePolicy.hostLink(url, fromShellPage: showsShellPage) == .retry {
+            switch RemotePolicy.hostLink(url, fromShellPage: showsShellPage) {
+            case .retry:
                 // The restart navigates, at once for a server that's up, and WebView2 mustn't be
                 // asked to load a page from inside the handler that is cancelling a navigation:
                 // it can drop the new one, leaving the starting page up for good.
-                let app = app
-                Task { @MainActor in app.restart() }
+                let remote = remote
+                Task { @MainActor in remote.restart() }
                 return false
+            case .settings:
+                let remote = remote
+                Task { @MainActor in _ = remote.application?.openSettings() }
+                return false
+            case nil:
+                break
             }
-            let decision = RemotePolicy.decide(url, under: app.policy)
+            let decision = RemotePolicy.decide(url, under: remote.policy)
             PageServer.trace(
                 "window \(number) may load \(url?.absoluteString.prefix(80) ?? "nothing"): \(decision)"
             )
@@ -573,7 +594,7 @@
                 return true
             case .openOutside:
                 if let url {
-                    let service = app.openURL
+                    let service = remote.openURL
                     Task { _ = await service.open(url, allowsFiles: false) }
                 }
                 return false
@@ -590,7 +611,7 @@
                 spar_wv2_close(page)
             }
             page = nil
-            app.didClose(self)
+            remote.didClose(self)
         }
 
         // MARK: Callbacks
@@ -619,21 +640,27 @@
                     let number = Int(bitPattern: context)
                     let posted = String(cString: text)
                     MainActor.assumeIsolated {
-                        if posted == RemotePolicy.retryLink, let window = windows[number],
-                            window.showsShellPage
-                        {
-                            let app = window.app
-                            Task { @MainActor in app.restart() }
-                            return
+                        // The app's own pages ask for their buttons through the channel: Try
+                        // Again, and Settings.
+                        if let window = windows[number], window.showsShellPage {
+                            let remote = window.remote
+                            if posted == RemotePolicy.retryLink {
+                                Task { @MainActor in remote.restart() }
+                                return
+                            }
+                            if posted == RemotePolicy.settingsLink {
+                                Task { @MainActor in _ = remote.application?.openSettings() }
+                                return
+                            }
                         }
                         // WebView2 doesn't say which frame posted here, so only a page showing
                         // the server's own document is heard; the server's page has no frames,
                         // and the bridge is only ever in the top frame.
                         guard let window = windows[number],
-                            window.app.policy?.isServerPage(window.address) == true,
+                            window.remote.policy?.isServerPage(window.address) == true,
                             let message = RemoteBridgeMessage(json: posted)
                         else { return }
-                        window.app.windows.received(message, from: window)
+                        window.remote.windows.received(message, from: window)
                     }
                 }
 
@@ -673,7 +700,7 @@
                         _ = window.decide(url)
                         return
                     }
-                    let service = window.app.openURL
+                    let service = window.remote.openURL
                     Task { _ = await service.open(url, allowsFiles: false) }
                 }
             }
@@ -695,15 +722,15 @@
             @convention(c) (UnsafeMutableRawPointer?, Int32) -> Void = { context, status in
                 let number = Int(bitPattern: context)
                 MainActor.assumeIsolated {
-                    guard let window = windows[number], let policy = window.app.policy else {
+                    guard let window = windows[number], let policy = window.remote.policy else {
                         return
                     }
                     let retriesClosure =
-                        if case .closure = window.app.launch.source { true } else { false }
+                        if case .closure = window.remote.launch.source { true } else { false }
                     window.showShellPage(
                         RemotePolicy.unreachablePage(
-                            app: window.app.name, server: policy.server,
-                            problem: Win32RemoteApplication.describe(status),
+                            app: window.remote.name, server: policy.server,
+                            problem: Win32RemoteGroup.describe(status),
                             retriesClosure: retriesClosure))
                 }
             }
@@ -757,7 +784,7 @@
                         // wParam is TRUE when the session is ending, and FALSE when another app
                         // kept it open.
                         if wparam != 0 {
-                            window.app.sessionEnding()
+                            window.remote.application?.sessionEnding()
                         }
                         return 0
                     case UInt32(SPAR_WM_SIZE):
@@ -766,12 +793,13 @@
                         if let page = window.page { spar_wv2_focus(page) }
                     case UInt32(SPAR_WM_ACTIVATE):
                         // The low word is WA_INACTIVE (0) when the window stops being active.
-                        window.app.windows.keyChanged(window, isKey: wparam & 0xFFFF != 0)
+                        window.remote.windows.keyChanged(window, isKey: wparam & 0xFFFF != 0)
                     case UInt32(SPAR_WM_SETTINGCHANGE):
                         spar_win_follow_theme(window.handle)
                     case UInt32(SPAR_WM_CLOSE) where !window.hasLeft:
                         // The page leaves first, so the session lets the window go at once; the
                         // window closes once it has.
+                        window.savePlacement()
                         window.leave { [weak window] in
                             guard let window else { return }
                             spar_win_destroy(window.handle)
@@ -792,7 +820,7 @@
             }
     }
 
-    extension Win32RemoteApplication {
+    extension Win32RemoteGroup {
         /// What a WebView2 error status means, in words.
         static func describe(_ status: Int32) -> String {
             switch status {

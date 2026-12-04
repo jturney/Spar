@@ -20,6 +20,10 @@
         private let number: Int
         /// Whether WebView2 made the web view; `nil` until it answers.
         package private(set) var isReady: Bool?
+        /// How many requests for the `app` scheme the host has been asked to answer, across every
+        /// page; a server's pages are on an environment with no handler for it, so none of theirs
+        /// count. Tests watch it.
+        package private(set) static var schemeRequests = 0
 
         /// Each live page, by the number its callbacks carry.
         private static var pages: [Int: Win32Page] = [:]
@@ -67,6 +71,19 @@
         /// Gives the web view the keyboard focus.
         package func focus() {
             if let page { spar_wv2_focus(page) }
+        }
+
+        /// Which WebView2 environment the page is in: 0 for the app's own pages, 1 for a server's;
+        /// -1 without a web view.
+        package var environmentRole: Int32 {
+            page.map { spar_wv2_page_role($0) } ?? -1
+        }
+
+        /// The folder the page's environment keeps its profile in.
+        package var userDataFolder: String? {
+            guard let page, let raw = spar_wv2_page_user_data(page) else { return nil }
+            defer { spar_free(raw) }
+            return String(cString: raw)
         }
 
         /// The id of the page's WebView2 browser process; 0 until the web view is ready.
@@ -193,6 +210,7 @@
                 let number = Int(bitPattern: context)
                 let address = UInt(bitPattern: request)
                 MainActor.assumeIsolated {
+                    schemeRequests += 1
                     guard let request = UnsafeMutableRawPointer(bitPattern: address) else { return }
                     let answer = Win32Request(request)
                     guard let page = pages[number] else {

@@ -56,6 +56,20 @@ typedef struct spar_wv2_callbacks {
 /// page's folder is the process's.
 void *spar_wv2_page_new(void *window, const char *user_data, const spar_wv2_callbacks *callbacks);
 
+/// Makes a page in a window as `spar_wv2_page_new` does, but in the environment for a server's
+/// pages: a profile of its own, in the folder `user_data` names (the first such page's is the
+/// process's), shared by every such page and by none of the app's own, with no app:// scheme
+/// registered, served or filtered.
+void *spar_wv2_remote_page_new(
+    void *window, const char *user_data, const spar_wv2_callbacks *callbacks);
+
+/// Which environment the page is in: 0 for the app's own pages, 1 for a server's.
+int spar_wv2_page_role(void *page);
+
+/// The folder the page's environment keeps its profile in, which the caller frees with
+/// `spar_free`; NULL when its environment isn't started.
+char *spar_wv2_page_user_data(void *page);
+
 /// The id of the page's WebView2 browser process, which owns the lists its `<select>` elements
 /// open; 0 until the page is ready.
 uint32_t spar_wv2_browser_process(void *page);

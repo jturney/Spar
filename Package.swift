@@ -340,7 +340,8 @@ let package = Package(
         .executableTarget(
             name: "SparWin32Scenarios",
             dependencies: [
-                "SparCore", "SparRuntime", "SparNative", "SparForms", "SparBundleSigning",
+                "SparCore", "SparRuntime", "SparNative", "SparApp", "SparForms",
+                "SparBundleSigning",
                 .product(name: "Crypto", package: "swift-crypto"),
                 .target(name: "SparHostWin32", condition: .when(platforms: [.windows])),
                 .target(name: "CWebView2", condition: .when(platforms: [.windows])),

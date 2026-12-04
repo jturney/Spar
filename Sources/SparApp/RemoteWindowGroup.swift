@@ -41,8 +41,8 @@
     /// but not the settings window, unless a ``MenuBarExtra`` is in the menu bar. The remote
     /// windows' pages can't reach the app's own pages or anything they serve.
     ///
-    /// An app has one `RemoteWindowGroup`; a second is ignored, with a warning. macOS and Linux
-    /// show it for now. The browser, WebAssembly and a server's sessions ignore it, so an app
+    /// An app has one `RemoteWindowGroup`; a second is ignored, with a warning. macOS, Linux and
+    /// Windows show it. The browser, WebAssembly and a server's sessions ignore it, so an app
     /// whose only scene is a `RemoteWindowGroup` has nothing to show there.
     public struct RemoteWindowGroup: Scene {
         package let title: String?

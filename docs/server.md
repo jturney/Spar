@@ -502,10 +502,12 @@ struct LibraryApp: App {
 - Everything above holds for its windows: the starting, can't-start and unreachable pages, Try Again, the desktop secret, `RemoteApp.connection` and `@Environment(\.remoteConnection)`, which the app's own views, settings included, read too.
 - When the app has a `Settings` scene, the can't-start page has an Open Settings… button beside Try Again, since a missing server address is the likeliest reason a server can't start.
   It links to `spar-remote:settings`, which only the app's own pages may follow, as `spar-remote:retry`.
-- While one of the server's windows is key, the menu bar is the session's, with the app's own `CommandMenu`s, `CommandGroup(after: .appInfo)` items and Settings item spliced in; while one of the app's own windows is key, it's the app's.
+- On macOS and Linux, while one of the server's windows is key, the menu bar is the session's, with the app's own `CommandMenu`s, `CommandGroup(after: .appInfo)` items and Settings item spliced in; while one of the app's own windows is key, it's the app's.
 - The app quits when its last window closes, counting its own windows and the server's together, and never the settings window.
-- On macOS and Linux, `RemoteApp.run` is this: an app whose only scene is a `RemoteWindowGroup`.
-  On Windows, `RemoteApp.run` keeps its own shell for now, and a `RemoteWindowGroup` shows nothing.
+- On macOS, Linux and Windows, `RemoteApp.run` is this: an app whose only scene is a `RemoteWindowGroup`.
+  On Windows, an app with a `RemoteWindowGroup` runs once per user session, holding the single-instance mutex, and the remote windows keep their WebView2 profile in a folder of their own, apart from the app's own windows'.
+- On Windows, the remote windows show the session's own menu bar, drawn in each window's page, without the app's own commands and Settings item: the merged bar of macOS and Linux isn't there yet.
+  The app's Settings opens from the can't-start page's button and from the app's own views.
 
 ### The desktop secret
 
@@ -668,7 +670,7 @@ Restarting a server ends its sessions; their pages start new ones when it's back
 
 `npm run test:server` in `Renderer/` runs the Workspace browser walk (`browser/workspace.spec.ts`) against `WorkspaceServer`, in Chromium and WebKit, with the same screenshots as the Wasm build.
 It also cuts the connection mid-session (`browser/server.spec.ts`): the user's click while it's down happens when it's back, frames the page missed are replayed once, and a page that's gone longer than the reconnect window (6 seconds in the tests) starts over.
-The desktop hosts test a remote app against the fixture server: `RemoteWindowGroupTests` on macOS and `GtkRemoteTests` on Linux (both through `RemoteWindowGroup`, which `RemoteApp.run` is there), and `aRemoteAppShowsTheServersPage` on Windows, which serves a static page with Python's `http.server`, since SparServer doesn't run on Windows.
+The desktop hosts test a remote app against the fixture server: `RemoteWindowGroupTests` on macOS, `GtkRemoteTests` on Linux and `aRemoteAppShowsTheServersPage` on Windows (all through `RemoteWindowGroup`, which `RemoteApp.run` is on each), which serves a static page with Python's `http.server`, since SparServer doesn't run on Windows.
 Each also checks the session's menus and windows: the macOS and Linux tests against the fixture server's Fixture menu and note windows, and `aRemoteAppOpensTheWindowsItsPageAsksFor` on Windows through the bridge of a static page.
 `browser/server-desktop.spec.ts` stands in for a desktop app's bridge in Chromium and WebKit.
 `browser/server-openurl.spec.ts` clicks the fixture server's link buttons: a click opens a new tab through the page, a file or custom scheme opens nothing, and a stand-in desktop app's bridge gets the request and answers it.

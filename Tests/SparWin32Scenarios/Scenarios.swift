@@ -2,6 +2,7 @@
     import CWebView2
     import Crypto
     import Foundation
+    import SparApp
     import SparBundleSigning
     import Observation
     import SparCore
@@ -80,6 +81,7 @@
             "a-drag-moves-an-item-between-lists": dragMovesAnItemBetweenLists,
         ].merging(more) { first, _ in first }.merging(tray) { first, _ in first }
             .merging(settings) { first, _ in first }
+            .merging(remoteGroup) { first, _ in first }
 
         static let userDataFolder = FileManager.default.temporaryDirectory
             .appendingPathComponent("spar-win32-scenarios", isDirectory: true)
@@ -1145,8 +1147,31 @@
         }
     }
 
+    /// A remote window group on a server at a fixed address, and nothing else.
+    private struct FixedRemote: Scene {
+        let server: URL
+
+        var body: some Scene {
+            RemoteWindowGroup(server: server)
+        }
+    }
+
     @MainActor
     extension Scenarios {
+        /// An app the way the host runs it, with a profile of its own, whose quit ends only
+        /// itself, not the scenario's loop.
+        fileprivate static func remoteApp(
+            _ scene: any Scene, name: String = "Fixture"
+        ) -> Win32DesktopApplication {
+            let app = Win32DesktopApplication(
+                name: name, placements: WindowPlacements(file: nil),
+                userData: FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "spar-remote-profile-\(UUID().uuidString)", isDirectory: true),
+                scene: scene)
+            app.quitCoordinator.quit = {}
+            return app
+        }
+
         /// A desktop app whose page comes from a server: here a static page that Python's
         /// `http.server` serves, since SparServer doesn't run on Windows. It says when the server
         /// can't be reached, until it can; tells the server it's a desktop app; takes the page's
@@ -1184,11 +1209,10 @@
             guard let address = URL(string: "http://127.0.0.1:\(port)/") else {
                 return check.expect(false, "no server address")
             }
-            let remote = Win32RemoteApplication(
-                name: "Fixture",
-                policy: RemotePolicy(server: address),
-                userData: FileManager.default.temporaryDirectory.appendingPathComponent(
-                    "spar-remote-profile-\(UUID().uuidString)", isDirectory: true))
+            let app = remoteApp(FixedRemote(server: address))
+            guard let remote = app.remote else {
+                return check.expect(false, "the app has no remote group")
+            }
             var opened: [URL] = []
             remote.openURL.launch = {
                 opened.append($0)
@@ -1207,7 +1231,7 @@
                 }
             }
             // Nothing answers yet.
-            remote.show()
+            _ = app.openInitialWindow()
             await check.waitFor("the unreachable page") {
                 await text().contains("Can't reach Fixture")
             }
@@ -1235,7 +1259,9 @@
             let agent = await run("navigator.userAgent") ?? ""
             check.expect(
                 agent.contains(RemotePolicy.userAgentToken), "the user agent is \(agent)")
-            await check.waitFor("the page's title on the window") { remote.title == "Remote test" }
+            await check.waitFor("the page's title on the window") {
+                remote.windowTitle == "Remote test"
+            }
 
             _ = await run("location.href = 'https://docs.example/help'; 'ok'")
             _ = await run("window.open('https://news.example/'); 'ok'")
@@ -1345,11 +1371,10 @@
                 return check.expect(false, "the page's server didn't start: \(error)")
             }
             defer { server.terminate() }
-            let remote = Win32RemoteApplication(
-                name: "Fixture",
-                policy: RemotePolicy(server: address),
-                userData: FileManager.default.temporaryDirectory.appendingPathComponent(
-                    "spar-remote-profile-\(UUID().uuidString)", isDirectory: true))
+            let app = remoteApp(FixedRemote(server: address))
+            guard let remote = app.remote else {
+                return check.expect(false, "the app has no remote group")
+            }
             let run = { (window: Win32RemoteWindow, script: String) async -> String? in
                 await withCheckedContinuation { done in
                     window.evaluate(script) { done.resume(returning: $0) }
@@ -1359,8 +1384,10 @@
             await check.waitFor("the page's server") {
                 (try? await URLSession.shared.data(from: address)) != nil
             }
-            remote.show()
-            await check.waitFor("the page with the bridge") { remote.title == "Bridge windows" }
+            _ = app.openInitialWindow()
+            await check.waitFor("the page with the bridge") {
+                remote.windowTitle == "Bridge windows"
+            }
 
             // The page asks for a window, as the session does through it.
             let token = "0123456789abcdef0123456789abcdef"
@@ -1452,8 +1479,8 @@
                 var count = 0
             }
             let runs = Runs()
-            let launch = RemoteLaunch(
-                .closure { _ in
+            let app = remoteApp(
+                RemoteWindowGroup(server: { _ in
                     runs.count += 1
                     if runs.count == 1 { throw NoServer() }
                     // The server answers before the closure returns, as its contract says.
@@ -1462,18 +1489,18 @@
                         try await Task.sleep(for: .milliseconds(50))
                     }
                     return address
-                })
-            let remote = Win32RemoteApplication(
-                name: "Fixture", launch: launch,
-                userData: FileManager.default.temporaryDirectory.appendingPathComponent(
-                    "spar-remote-profile-\(UUID().uuidString)", isDirectory: true))
+                }))
+            guard let remote = app.remote else {
+                return check.expect(false, "the app has no remote group")
+            }
+            let launch = remote.launch
             let run = { (script: String) async -> String? in
                 await withCheckedContinuation { done in
                     remote.evaluate(script) { done.resume(returning: $0) }
                 }
             }
             let text = { await run("document.body ? document.body.innerText : ''") ?? "" }
-            remote.show()
+            _ = app.openInitialWindow()
             await check.waitFor("the can't-start page", seconds: 90) {
                 await text().contains("Can't start Fixture")
             }
@@ -1522,27 +1549,27 @@
         private static func quittingApp(
             _ journal: Journal, handler: @escaping @MainActor () async -> Void,
             timeout: Duration = .seconds(3)
-        ) -> Win32RemoteApplication {
-            let remote = Win32RemoteApplication(
-                name: "Fixture",
-                // Nothing answers on port 9, so the window shows the unreachable page.
-                launch: RemoteLaunch(
-                    .fixed(URL(string: "http://127.0.0.1:9/") ?? URL(fileURLWithPath: "/"))),
-                quitHandlers: [QuitHandler(timeout: timeout, action: handler)],
-                userData: FileManager.default.temporaryDirectory.appendingPathComponent(
-                    "spar-remote-profile-\(UUID().uuidString)", isDirectory: true))
-            remote.quitCoordinator.quit = { journal.entries.append("quit") }
-            remote.quitsWhenLastWindowCloses = true
-            return remote
+        ) -> Win32DesktopApplication {
+            // Nothing answers on port 9, so the window shows the unreachable page.
+            let app = remoteApp(
+                RemoteWindowGroup(
+                    server: URL(string: "http://127.0.0.1:9/") ?? URL(fileURLWithPath: "/")
+                )
+                .onQuit(timeout: timeout, perform: handler))
+            app.quitCoordinator.quit = { journal.entries.append("quit") }
+            return app
         }
 
         static func lastWindowRunsTheQuitHandler(_ check: Check) async {
             let journal = Journal()
-            let remote = quittingApp(journal) {
+            let app = quittingApp(journal) {
                 try? await Task.sleep(for: .milliseconds(200))
                 journal.entries.append("handler")
             }
-            remote.show()
+            _ = app.openInitialWindow()
+            guard let remote = app.remote else {
+                return check.expect(false, "the app has no remote group")
+            }
             await check.waitFor("the web view", seconds: 90) { remote.isReady != nil }
             remote.firstWindow.close()
             await check.waitFor("the quit") { journal.entries.contains("quit") }
@@ -1554,11 +1581,14 @@
         /// process once the window answers: the quit runs before it does, within the cap.
         static func sessionEndRunsTheQuitHandler(_ check: Check) async {
             let journal = Journal()
-            let remote = quittingApp(journal) {
+            let app = quittingApp(journal) {
                 try? await Task.sleep(for: .milliseconds(300))
                 journal.entries.append("handler")
             }
-            remote.show()
+            _ = app.openInitialWindow()
+            guard let remote = app.remote else {
+                return check.expect(false, "the app has no remote group")
+            }
             await check.waitFor("the web view", seconds: 90) { remote.isReady != nil }
             let handle = remote.firstWindow.handle
             check.expect(
@@ -1568,7 +1598,7 @@
             // Posted, so the message loop delivers it as Windows does, rather than this task
             // calling the window procedure from inside the main queue's work.
             let took = Answer()
-            remote.didHandleSessionEnd = { duration, finished in
+            app.didHandleSessionEnd = { duration, finished in
                 took.duration = duration
                 journal.entries.append("answered, finished \(finished)")
             }
@@ -1590,15 +1620,18 @@
                     try? await Task.sleep(for: .seconds(20))
                     slow.entries.append("handler")
                 }, timeout: .seconds(30))
-            stuck.show()
-            await check.waitFor("the web view", seconds: 90) { stuck.isReady != nil }
+            _ = stuck.openInitialWindow()
+            guard let stuckRemote = stuck.remote else {
+                return check.expect(false, "the app has no remote group")
+            }
+            await check.waitFor("the web view", seconds: 90) { stuckRemote.isReady != nil }
             let capped = Answer()
             stuck.didHandleSessionEnd = { duration, finished in
                 capped.duration = duration
                 slow.entries.append("answered, finished \(finished)")
             }
             spar_win_post(
-                stuck.firstWindow.handle, UInt32(SPAR_WM_ENDSESSION), 1,
+                stuckRemote.firstWindow.handle, UInt32(SPAR_WM_ENDSESSION), 1,
                 Int(bitPattern: 0x8000_0000))
             await check.waitFor("the answer") { capped.duration != nil }
             let cap = capped.duration ?? .zero
@@ -1607,7 +1640,7 @@
             check.expect(
                 slow.entries == ["answered, finished false"], "the quit went \(slow.entries)")
             remote.close()
-            stuck.close()
+            stuckRemote.close()
         }
 
         /// Appends a line to a file.
@@ -1622,16 +1655,14 @@
         /// remote app whose closure counts its runs in the first file, and which notes in the
         /// second each time a later launch asks it to come forward. Doesn't return.
         static func singleInstanceApp(name: String, counter: String, forwarded: String) -> Never {
-            Win32RemoteApplication.onSecondLaunch = { append("forward", to: forwarded) }
-            Win32RemoteApplication.run(
-                name: name,
-                launch: RemoteLaunch(
-                    .closure { _ in
-                        append("started", to: counter)
-                        // Nothing answers on port 9, so the window shows the unreachable page.
-                        return URL(string: "http://127.0.0.1:9/") ?? URL(fileURLWithPath: "/")
-                    }),
-                quitHandlers: [])
+            Win32ApplicationHost.onSecondLaunch = { append("forward", to: forwarded) }
+            Win32ApplicationHost.run(name: name) {
+                RemoteWindowGroup(server: { _ in
+                    append("started", to: counter)
+                    // Nothing answers on port 9, so the window shows the unreachable page.
+                    return URL(string: "http://127.0.0.1:9/") ?? URL(fileURLWithPath: "/")
+                })
+            }
         }
 
         /// A second launch of a remote app, in the same session, doesn't run the closure again:
@@ -1734,19 +1765,19 @@
                 let server = URL(string: "http://127.0.0.1:\(port)/")
             else { return }
 
-            let remote = Win32RemoteApplication(
-                name: "Probe", policy: RemotePolicy(server: server),
-                userData: FileManager.default.temporaryDirectory.appendingPathComponent(
-                    "spar-remote-profile-\(UUID().uuidString)", isDirectory: true))
+            let app = remoteApp(FixedRemote(server: server), name: "Probe")
+            guard let remote = app.remote else {
+                return check.expect(false, "the app has no remote group")
+            }
             let secret = UUID().uuidString
             guard let cookie = DesktopCookie(secret: secret, for: server) else {
                 return check.expect(false, "no cookie for \(server)")
             }
             // Before the web view is ready, as the app sets it.
             remote.setCookie(cookie)
-            remote.show()
+            _ = app.openInitialWindow()
             await check.waitFor("the page's WebSocket", seconds: 90) {
-                remote.title == "Socket open"
+                remote.windowTitle == "Socket open"
             }
             let seen = records()
             for path in ["/", "/probe.txt", "/session"] {
@@ -1769,6 +1800,32 @@
                 remote.evaluate("document.cookie") { done.resume(returning: $0 ?? "") }
             }
             check.expect(!visible.contains("spar-desktop"), "the page reads \(visible)")
+
+            // A second window of the group shares the profile, so its first request carries the
+            // cookie too.
+            let token = "0123456789abcdef0123456789abcdef"
+            _ = await withCheckedContinuation { done in
+                remote.evaluate(
+                    #"window.sparDesktop.post(JSON.stringify({openWindow: {window: "2", group: "notes", title: "Note", session: "\#(token)"}})); 'ok'"#
+                ) { done.resume(returning: $0) }
+            }
+            await check.waitFor("the second window") { remote.windows.windows.count == 2 }
+            await check.waitFor("the second window's request", seconds: 60) {
+                records().filter { $0["path"] as? String == "/" }.count >= 2
+            }
+            let roots = records().filter { $0["path"] as? String == "/" }
+            for root in roots {
+                check.expect(
+                    (root["cookie"] as? String)?.contains("spar-desktop=\(secret)") == true,
+                    "a window's request carried \(String(describing: root["cookie"]))")
+            }
+            if remote.windows.windows.count == 2 {
+                let second = remote.windows.windows[1]
+                check.expect(
+                    second.environmentRole == 1
+                        && second.userDataFolder == remote.firstWindow.userDataFolder,
+                    "the second window isn't in the first's environment")
+            }
             remote.removeCookie(cookie)
             await check.waitFor("the cookie to go") {
                 !(await remote.cookies(for: server)).contains("spar-desktop")

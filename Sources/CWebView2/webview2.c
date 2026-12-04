@@ -270,7 +270,8 @@ typedef struct Options {
 static HRESULT options_query_any(Options *options, REFIID iid, void **object) {
     if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_ICoreWebView2EnvironmentOptions)) {
         *object = &options->lpVtbl;
-    } else if (IsEqualIID(iid, &IID_ICoreWebView2EnvironmentOptions4)) {
+    } else if (IsEqualIID(iid, &IID_ICoreWebView2EnvironmentOptions4) && options->scheme) {
+        // Options with no scheme don't answer for the interface that registers one.
         *object = &options->lpVtbl4;
     } else {
         *object = NULL;
@@ -383,14 +384,19 @@ static const ICoreWebView2EnvironmentOptions4Vtbl options4_vtable = {
     .SetCustomSchemeRegistrations = options4_set_schemes,
 };
 
-static Options *options_new(void) {
+/// The options for an environment: with `with_scheme`, the app:// scheme is registered in it; an
+/// environment made without registers no custom scheme, so its pages can't reach what the app
+/// serves under it.
+static Options *options_new(int with_scheme) {
     Options *options = calloc(1, sizeof(Options));
     options->lpVtbl = &options_vtable;
     options->lpVtbl4 = &options4_vtable;
     options->references = 1;
-    options->scheme = calloc(1, sizeof(Scheme));
-    options->scheme->lpVtbl = &scheme_vtable;
-    options->scheme->references = 1;
+    if (with_scheme) {
+        options->scheme = calloc(1, sizeof(Scheme));
+        options->scheme->lpVtbl = &scheme_vtable;
+        options->scheme->references = 1;
+    }
     return options;
 }
 
@@ -450,10 +456,28 @@ int spar_wv2_load(const char *const *paths, int count) {
 
 // MARK: Pages
 
+// An environment is a browser profile: its user-data folder, and the web views made in it. The
+// app's own pages live in one, where the app:// scheme is registered and served; the pages of a
+// server's app live in another, with a folder of its own and no custom scheme, so they share
+// their cookies and sign-ins among themselves and reach nothing of the app's.
+enum { ENVIRONMENT_LOCAL = 0, ENVIRONMENT_REMOTE = 1, ENVIRONMENT_COUNT = 2 };
+
+struct Page;
+
+typedef struct PageEnvironment {
+    ICoreWebView2Environment *environment;
+    int starting;
+    struct Page *waiting_pages;
+    WCHAR *user_data_folder;
+} PageEnvironment;
+
+static PageEnvironment environments[ENVIRONMENT_COUNT];
+
 typedef struct Page {
     LONG references;
     int closed;
     int ready;
+    int role;
     HWND window;
     spar_wv2_callbacks callbacks;
     ICoreWebView2Controller *controller;
@@ -499,11 +523,6 @@ static void page_release(void *data) {
     }
 }
 
-static ICoreWebView2Environment *environment;
-static int environment_starting;
-static Page *waiting_pages;
-static WCHAR *user_data_folder;
-
 static void create_controller(Page *page);
 
 // Why WebView2's environment didn't start, in words when it's because the WebView2 Runtime
@@ -520,20 +539,21 @@ static void environment_failed(HRESULT result) {
 }
 
 static HRESULT environment_created(void *data, HRESULT result, void *value) {
-    environment_starting = 0;
+    PageEnvironment *shared = data;
+    shared->starting = 0;
     if (FAILED(result)) {
         environment_failed(result);
     }
-    Page *page = waiting_pages;
-    waiting_pages = NULL;
+    Page *page = shared->waiting_pages;
+    shared->waiting_pages = NULL;
     if (SUCCEEDED(result) && value) {
-        environment = value;
-        environment->lpVtbl->AddRef(environment);
+        shared->environment = value;
+        shared->environment->lpVtbl->AddRef(shared->environment);
     }
     while (page) {
         Page *next = page->next_waiting;
         page->next_waiting = NULL;
-        if (environment) {
+        if (shared->environment) {
             create_controller(page);
         } else if (!page->closed && page->callbacks.ready) {
             page->callbacks.ready(page->callbacks.context, 0, (int32_t)result);
@@ -544,39 +564,59 @@ static HRESULT environment_created(void *data, HRESULT result, void *value) {
     return S_OK;
 }
 
-void *spar_wv2_page_new(void *window, const char *user_data, const spar_wv2_callbacks *callbacks) {
+/// Makes a page in the environment of `role`, starting that environment first if it isn't yet.
+static void *page_new(
+    int role, void *window, const char *user_data, const spar_wv2_callbacks *callbacks) {
+    PageEnvironment *shared = &environments[role];
     Page *page = calloc(1, sizeof(Page));
     page->references = 1;
+    page->role = role;
     page->window = window;
     page->callbacks = *callbacks;
-    if (environment) {
+    if (shared->environment) {
         create_controller(page);
         return page;
     }
     page_retain(page);
-    page->next_waiting = waiting_pages;
-    waiting_pages = page;
-    if (!environment_starting) {
-        environment_starting = 1;
-        if (!user_data_folder && user_data) {
-            user_data_folder = wide(user_data);
+    page->next_waiting = shared->waiting_pages;
+    shared->waiting_pages = page;
+    if (!shared->starting) {
+        shared->starting = 1;
+        if (!shared->user_data_folder && user_data) {
+            shared->user_data_folder = wide(user_data);
         }
-        Options *options = options_new();
+        Options *options = options_new(role == ENVIRONMENT_LOCAL);
         Handler *handler = handler_new(
             &IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, NULL,
-            environment_created, NULL, NULL);
+            environment_created, shared, NULL);
         HRESULT result = create_environment
             ? create_environment(
-                  NULL, user_data_folder, (ICoreWebView2EnvironmentOptions *)options,
+                  NULL, shared->user_data_folder, (ICoreWebView2EnvironmentOptions *)options,
                   (ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *)handler)
             : E_FAIL;
         handler_release(handler);
         options_release_any(options);
         if (FAILED(result)) {
-            environment_created(NULL, result, NULL);
+            environment_created(shared, result, NULL);
         }
     }
     return page;
+}
+
+void *spar_wv2_page_new(void *window, const char *user_data, const spar_wv2_callbacks *callbacks) {
+    return page_new(ENVIRONMENT_LOCAL, window, user_data, callbacks);
+}
+
+void *spar_wv2_remote_page_new(
+    void *window, const char *user_data, const spar_wv2_callbacks *callbacks) {
+    return page_new(ENVIRONMENT_REMOTE, window, user_data, callbacks);
+}
+
+int spar_wv2_page_role(void *raw) { return ((Page *)raw)->role; }
+
+char *spar_wv2_page_user_data(void *raw) {
+    Page *page = raw;
+    return narrow(environments[page->role].user_data_folder);
 }
 
 // MARK: Page events
@@ -810,10 +850,14 @@ static HRESULT controller_created(void *data, HRESULT result, void *value) {
     handler = page_handler(page, &IID_ICoreWebView2WebMessageReceivedEventHandler, message_received);
     view->lpVtbl->add_WebMessageReceived(view, (ICoreWebView2WebMessageReceivedEventHandler *)handler, &token);
     handler_release(handler);
-    handler = page_handler(page, &IID_ICoreWebView2WebResourceRequestedEventHandler, resource_requested);
-    view->lpVtbl->add_WebResourceRequested(view, (ICoreWebView2WebResourceRequestedEventHandler *)handler, &token);
-    handler_release(handler);
-    view->lpVtbl->AddWebResourceRequestedFilter(view, L"app://*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    // Only the app's own pages are answered for app://; a server's pages have no handler and no
+    // filter for it, and no scheme registered to ask for.
+    if (page->role == ENVIRONMENT_LOCAL) {
+        handler = page_handler(page, &IID_ICoreWebView2WebResourceRequestedEventHandler, resource_requested);
+        view->lpVtbl->add_WebResourceRequested(view, (ICoreWebView2WebResourceRequestedEventHandler *)handler, &token);
+        handler_release(handler);
+        view->lpVtbl->AddWebResourceRequestedFilter(view, L"app://*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    }
     handler = page_handler(page, &IID_ICoreWebView2ProcessFailedEventHandler, process_failed);
     view->lpVtbl->add_ProcessFailed(view, (ICoreWebView2ProcessFailedEventHandler *)handler, &token);
     handler_release(handler);
@@ -850,6 +894,7 @@ static HRESULT controller_created(void *data, HRESULT result, void *value) {
 }
 
 static void create_controller(Page *page) {
+    ICoreWebView2Environment *environment = environments[page->role].environment;
     page_retain(page);
     Handler *handler = handler_new(
         &IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, NULL, controller_created,
@@ -1318,6 +1363,7 @@ void spar_wv2_request_finish(
     const void *body, size_t length) {
     Request *request = raw;
     Page *page = request->page;
+    ICoreWebView2Environment *environment = environments[page->role].environment;
     if (environment && !page->closed) {
         size_t size = 1;
         for (int i = 0; i < count; i++) {
