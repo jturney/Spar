@@ -231,46 +231,63 @@
 
         @Test func aSignInThatFinishesAtOnceLeavesTheWaitingPageUpForAMoment() async {
             let harness = Harness()
-            harness.signIn.minimumWait = .milliseconds(1500)
+            // An hour is longer than any stall of a slow runner, so the page can't be due.
+            harness.signIn.minimumWait = .seconds(3600)
             harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
             await harness.settle()
             let session = harness.session
             session.answer(.callback(session.callback()))
             await harness.settle()
             #expect(!harness.signIn.isActive)
+            #expect(harness.signIn.hasPageWaiting)
             #expect(harness.window.loaded.isEmpty, "the page replaced the waiting page at once")
-            for _ in 0..<600 where harness.window.loaded.isEmpty {
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(harness.window.loaded.count == 1)
             #expect(harness.window.shown.count == 1)
         }
 
-        @Test func aPageWaitingToReplaceTheWaitingPageGivesWayToANewAttemptOrAClosedWindow()
-            async
-        {
+        @Test func theWaitingPageIsReplacedOnceItsMomentHasPassed() async {
             let harness = Harness()
-            harness.signIn.minimumWait = .milliseconds(1500)
+            harness.signIn.minimumWait = .milliseconds(100)
+            harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
+            await harness.settle()
+            harness.session.answer(.callback(harness.session.callback()))
+            for _ in 0..<1000 where harness.window.loaded.isEmpty {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(harness.window.loaded.count == 1)
+            #expect(!harness.signIn.hasPageWaiting)
+        }
+
+        /// Ends an attempt at once, so its page waits for the waiting page's moment.
+        private func attemptWithAPageWaiting(_ harness: Harness) async {
+            harness.signIn.minimumWait = .seconds(3600)
             harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
             await harness.settle()
             harness.session.answer(.failed("It broke."))
             await harness.settle()
-            // A new attempt began before the page for the first came.
+            #expect(harness.signIn.hasPageWaiting)
+        }
+
+        @Test func aPageWaitingForThatMomentIsDroppedByANewAttempt() async {
+            let harness = Harness()
+            await attemptWithAPageWaiting(harness)
             harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
-            await harness.settle()
-            try? await Task.sleep(for: .milliseconds(2000))
-            #expect(harness.window.shown.count == 2, "only the two waiting pages")
-            // And a window that closed has none: the second attempt ends, and a third begins.
-            harness.session.answer(.failed("Second."))
-            await harness.waitUntilIdle()
-            let before = harness.window.shown.count
-            harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
-            await harness.settle()
-            harness.session.answer(.failed("Third."))
-            await harness.settle()
+            #expect(!harness.signIn.hasPageWaiting)
+        }
+
+        @Test func aPageWaitingForThatMomentIsDroppedByTheWindowClosing() async {
+            let harness = Harness()
+            await attemptWithAPageWaiting(harness)
+            harness.signIn.windowClosed(FlowWindow())
+            #expect(harness.signIn.hasPageWaiting, "another window's closing changes nothing")
             harness.signIn.windowClosed(harness.window)
-            try? await Task.sleep(for: .milliseconds(2000))
-            #expect(harness.window.shown.count == before + 1, "only the third's waiting page")
+            #expect(!harness.signIn.hasPageWaiting)
+        }
+
+        @Test func aPageWaitingForThatMomentIsDroppedByTheQuit() async {
+            let harness = Harness()
+            await attemptWithAPageWaiting(harness)
+            harness.signIn.stop()
+            #expect(!harness.signIn.hasPageWaiting)
         }
 
         @Test func theTimeoutIsTenMinutes() {

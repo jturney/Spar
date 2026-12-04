@@ -205,6 +205,8 @@
         private var waitingShownAt: ContinuousClock.Instant?
         /// The window of the latest attempt, whose closing drops a page waiting to be shown.
         private weak var attemptWindow: AnyObject?
+        /// The page that replaces the waiting page once ``minimumWait`` has passed.
+        private var pending: Task<Void, Never>?
         /// The least time the waiting page stays up before another page replaces it: a page that
         /// replaces one still loading can abort it, and a host may then show its unreachable
         /// page over both. A sign-in the browser finishes at once waits this long.
@@ -258,6 +260,8 @@
                     in: window)
                 return
             }
+            pending?.cancel()
+            pending = nil
             serial += 1
             let id = serial
             let timer = Task { [weak self, timeout] in
@@ -291,7 +295,8 @@
         package func windowClosed(_ window: any RemoteShellWindow) {
             if attemptWindow === window {
                 // A page still waiting to replace the waiting page has no window to go to.
-                serial += 1
+                pending?.cancel()
+                pending = nil
             }
             guard current?.window === window else { return }
             end()
@@ -299,6 +304,8 @@
 
         /// The app is quitting or starting over: the attempt ends, with no page.
         package func stop() {
+            pending?.cancel()
+            pending = nil
             end()
         }
 
@@ -306,7 +313,8 @@
         private func end() -> Current? {
             guard let current else { return nil }
             self.current = nil
-            serial += 1
+            pending?.cancel()
+            pending = nil
             current.timer.cancel()
             current.session.cancel()
             return current
@@ -318,13 +326,17 @@
             let remaining = waitingShownAt.map { minimumWait - $0.duration(to: .now) } ?? .zero
             waitingShownAt = nil
             guard remaining > .zero else { return work() }
-            let mark = serial
-            Task { [weak self] in
+            pending?.cancel()
+            pending = Task { [weak self] in
                 try? await Task.sleep(for: remaining)
-                guard let self, self.serial == mark else { return }
+                guard !Task.isCancelled, let self else { return }
+                self.pending = nil
                 work()
             }
         }
+
+        /// Whether a page is waiting for the waiting page's moment to pass.
+        package var hasPageWaiting: Bool { pending != nil }
 
         private func timedOut(_ id: Int) {
             guard current?.id == id, let current = end() else { return }
