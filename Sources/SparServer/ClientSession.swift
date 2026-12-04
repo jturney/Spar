@@ -490,9 +490,13 @@
                 let now = NIODeadline.now()
                 guard state.rate.take(at: now) else { return false }
                 if state.windows[window]?.suspendedAt != nil {
-                    // A suspended window's page sends the session nothing. The message isn't
-                    // counted, so the page sends it again if the window resumes, and it still
-                    // counts against the rate.
+                    // A suspended window's page sends the session nothing. The message is for
+                    // the tree the page has forgotten, so it is counted, as one the session has
+                    // dealt with, and the page doesn't send it again when the window resumes. It
+                    // still counts against the rate.
+                    if !isFileRead {
+                        state.windows[window]?.received += 1
+                    }
                     isSuspended = true
                     return true
                 }

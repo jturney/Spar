@@ -438,6 +438,7 @@ sequenceDiagram
   `ServerSession.isSuspended` is true from the call until the first window comes back, and is observable, so a view or a command can read it.
   The runtime keeps running, with its views, state and models, and what it would send a suspended window is dropped.
   - The supervisor sends no frame and no text message to a suspended window, and accepts nothing from it but the resume reconnect: its events and everything else are dropped, so a page that ignores `suspend` freezes and leaks no new content.
+    Each message is counted as received, so the page doesn't send it again after the resume: an event it sent before it heard of the suspension is for a tree it has forgotten.
   - The session isn't idle: `idleTime` and `reconnectWindow` don't end it, and `Limits.suspendTime` (8 hours by default) bounds it instead, from the moment it was suspended; set it beside an app's own lock limit so the two agree.
   - `reauthenticateEvery` keeps running, so `endSessions(of:)` and a user the hook no longer admits still end a suspended session.
   - A window the session opens while suspended starts suspended, and is told so as its first message.

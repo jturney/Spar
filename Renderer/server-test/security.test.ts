@@ -236,8 +236,13 @@ class Client {
     });
   }
 
+  /** The text messages sent, in order, as a page keeps them to send again after a reconnect. */
+  readonly sent: string[] = [];
+
   send(message: unknown): void {
-    this.socket.send(typeof message === "string" ? message : JSON.stringify(message));
+    const text = typeof message === "string" ? message : JSON.stringify(message);
+    this.sent.push(text);
+    this.socket.send(text);
   }
 
   click(label: string): void {
@@ -2464,6 +2469,29 @@ describe("suspending a session", () => {
     assert.ok(!note.controls.some((control) => "resume" in control));
     assert.equal(note.frames, 0);
     await note.close(4000);
+    await ada.close(4000);
+  });
+
+  test("what a page sent after the session suspended, before it heard so, is dropped and not sent again after a resume", async () => {
+    const ada = await page("ada");
+    const lock = ada.handler("Lock");
+    ada.click("Lock");
+    await ada.until(() => suspended(ada), "the suspension");
+    // The page clicked again before it saw the suspend: the server drops it.
+    ada.send({ t: "event", h: lock, kind: "click" });
+    await quiet();
+    // The page comes back, and sends the messages after the count the server says it has,
+    // as a page does.
+    const back = comesBack("ada", ada, { unlocked: true });
+    await back.until(() => back.controls.some((control) => "resume" in control), "the resume");
+    const received = (back.controls.find((control) => "resume" in control)?.["resume"] as { received: number }).received;
+    for (const message of ada.sent.slice(received)) {
+      back.send(message);
+    }
+    await quiet(800);
+    assert.ok(!suspended(back), "the session suspended again");
+    await back.shows("Suspended no");
+    await back.close();
     await ada.close(4000);
   });
 
