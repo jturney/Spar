@@ -157,6 +157,57 @@ test("a path that isn't on the server's origin leaves the tab where it is", asyn
   expect(new URL(page.url()).pathname).toBe("/");
 });
 
+/** The nodes of the app in the page: everything in its root but the icon sprite the renderer keeps there. */
+const appNodes = (page: Page) =>
+  page.evaluate(() => document.querySelectorAll("#app > :not(svg)").length + (document.getElementById("app")?.textContent ?? "").trim().length);
+
+test("a locked session hides the app behind the lock page, and unlocking brings it back as it was", async ({ page, context }) => {
+  await context.addCookies([{ name: "fixture-user", value: "ada", url: signInServer }]);
+  await page.goto(`${signInServer}/`);
+  await expect(page.getByText("Signed in as Ada")).toBeVisible();
+  expect(await appNodes(page)).toBeGreaterThan(0);
+  const draft = page.getByRole("textbox", { name: "Draft" });
+  await draft.fill("unsaved words");
+  await page.getByRole("button", { name: "Count 0" }).click();
+  await expect(page.getByRole("button", { name: "Count 1" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  const lock = page.frameLocator("iframe.spar-suspended");
+  await expect(lock.getByRole("heading", { name: "The fixture is locked" })).toBeVisible();
+  // Nothing of the app is in the page: not its text, not its nodes.
+  await expect(page.getByText("Signed in as Ada")).toHaveCount(0);
+  expect(await appNodes(page)).toBe(0);
+  expect(await page.evaluate(() => document.body.innerText.includes("unsaved words"))).toBe(false);
+  await expect(page).toHaveTitle("Locked");
+  expect(await page.evaluate(() => document.querySelector("iframe.spar-suspended")?.getAttribute("src"))).toBe("/lock");
+
+  // The hook refuses a resume until the page has been unlocked, and the lock page says so.
+  await lock.getByRole("button", { name: "Try without unlocking" }).click();
+  await expect(lock.getByText("Refused: You're not signed in.")).toBeVisible();
+  expect(await appNodes(page)).toBe(0);
+
+  await lock.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Count 1" })).toBeVisible();
+  await expect(page.getByText("Suspended no")).toBeVisible();
+  await expect(draft).toHaveValue("unsaved words");
+  await expect(page.locator("iframe.spar-suspended")).toHaveCount(0);
+  // The window works again.
+  await page.getByRole("button", { name: "Count 1" }).click();
+  await expect(page.getByRole("button", { name: "Count 2" })).toBeVisible();
+});
+
+test("reloading a locked page starts a new session", async ({ page, context }) => {
+  await context.addCookies([{ name: "fixture-user", value: "ada", url: signInServer }]);
+  await page.goto(`${signInServer}/`);
+  await expect(page.getByText("Signed in as Ada")).toBeVisible();
+  await page.getByRole("button", { name: "Count 0" }).click();
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  await expect(page.frameLocator("iframe.spar-suspended").getByRole("heading", { name: "The fixture is locked" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Count 0" })).toBeVisible();
+  await expect(page.locator("iframe.spar-suspended")).toHaveCount(0);
+});
+
 /** Answers the page's session with a refusal, as a server does for a session it no longer admits. */
 async function refuseSession(page: Page, signIn: string): Promise<void> {
   await page.routeWebSocket(/\/session/, (route) => {

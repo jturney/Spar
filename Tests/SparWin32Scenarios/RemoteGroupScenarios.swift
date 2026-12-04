@@ -129,6 +129,8 @@
             "a-remote-app-signs-in-through-the-browser": remoteAppSignsInThroughTheBrowser,
             "a-remote-pages-menu-bar-is-the-sessions-merged-with-the-apps-own":
                 remoteMenuBarIsMerged,
+            "a-lock-page-loads-in-a-frame-of-the-remote-window-and-resumes":
+                lockPageLoadsInAFrameAndResumes,
         ]
 
         private static func running(
@@ -733,6 +735,106 @@
             _ = await run("location.href = 'spar-remote:cancel'; 'ok'", in: window)
             guard await step("The sign-in was cancelled.") else { return await finish() }
             check.expect(!remote.signIn.isActive, "the sign-in is still running after Cancel")
+            await closeAll(app, check)
+        }
+
+        // MARK: Suspending
+
+        /// The page a Spar server's renderer leaves behind when its session suspends, as a stand-in
+        /// for the Windows host, which has no Spar server of its own: the app's page hides itself
+        /// behind a frame of the lock page, the same origin's, and the lock page, which reaches
+        /// the desktop bridge only through its parent, brings the app back.
+        static func lockPageLoadsInAFrameAndResumes(_ check: Check) async {
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-remote-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            do {
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true)
+                try Data(
+                    """
+                    <!doctype html><html><head><meta charset="utf-8"><title>App</title></head>
+                    <body><p id="app">The app is showing</p><button id="lock">Lock</button><script>
+                    window.sparSession = { resume: function () {
+                      document.querySelector('iframe.spar-suspended').remove();
+                      document.getElementById('app').hidden = false;
+                      document.getElementById('app').textContent = 'The app is back';
+                    } };
+                    document.getElementById('lock').addEventListener('click', function () {
+                      document.getElementById('app').hidden = true;
+                      var frame = document.createElement('iframe');
+                      frame.className = 'spar-suspended';
+                      frame.src = '/lock.html';
+                      document.body.append(frame);
+                    });
+                    </script></body></html>
+                    """.utf8
+                ).write(to: folder.appendingPathComponent("index.html"))
+                try Data(
+                    """
+                    <!doctype html><html><head><meta charset="utf-8"><title>Locked</title></head>
+                    <body><h1>The fixture is locked</h1><button id="unlock">Unlock</button>
+                    <p id="hand-off"></p><script>
+                    var handOff = parent.sparDesktop && typeof parent.sparDesktop.signIn === 'function';
+                    document.getElementById('hand-off').textContent = handOff ? 'Hand-off available' : 'No hand-off';
+                    document.getElementById('unlock').addEventListener('click', function () {
+                      parent.sparSession.resume();
+                    });
+                    </script></body></html>
+                    """.utf8
+                ).write(to: folder.appendingPathComponent("lock.html"))
+            } catch {
+                return check.expect(false, "couldn't write the pages: \(error)")
+            }
+            guard let python = serverPython else {
+                return check.expect(false, "Python isn't on PATH to serve the page")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let address = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let server = Process()
+            server.executableURL = python
+            server.arguments = [
+                "-m", "http.server", "\(port)", "--bind", "127.0.0.1", "--directory", folder.path,
+            ]
+            do {
+                try server.run()
+            } catch {
+                return check.expect(false, "the page's server didn't start: \(error)")
+            }
+            defer { server.terminate() }
+            await check.waitFor("the page's server") {
+                (try? await URLSession.shared.data(from: address)) != nil
+            }
+            let app = running(RemoteWindowGroup(server: address), Log())
+            _ = app.openInitialWindow()
+            guard let remote = app.remote else {
+                return check.expect(false, "the app has no remote group")
+            }
+            let window = remote.firstWindow
+            await waitFor(window, toShow: "The app is showing", check)
+            _ = await run("document.getElementById('lock').click(); 'ok'", in: window)
+            let frameText = { () async -> String in
+                await run(
+                    """
+                    (function () {
+                      var frame = document.querySelector('iframe.spar-suspended');
+                      return frame && frame.contentDocument ? frame.contentDocument.body.innerText : '';
+                    })()
+                    """, in: window) ?? ""
+            }
+            await check.waitFor("the lock page in its frame", seconds: 90) {
+                await frameText().contains("The fixture is locked")
+            }
+            // The bridge is the top frame's, which the lock page reaches through its parent.
+            let lockPage = await frameText()
+            check.expect(
+                lockPage.contains("Hand-off available"), "the lock page says \(lockPage)")
+            _ = await run(
+                "document.querySelector('iframe.spar-suspended').contentDocument"
+                    + ".getElementById('unlock').click(); 'ok'", in: window)
+            await waitFor(window, toShow: "The app is back", check)
             await closeAll(app, check)
         }
 

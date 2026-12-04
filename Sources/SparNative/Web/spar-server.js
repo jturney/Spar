@@ -5817,10 +5817,12 @@ var Renderer = class {
   send;
   registry;
   session;
+  options;
   root;
   instance;
   ended = false;
   constructor(options) {
+    this.options = options;
     this.send = options.send;
     this.registry = options.registry ?? new PluginRegistry(options.plugins);
     this.root = options.root;
@@ -5828,7 +5830,23 @@ var Renderer = class {
     options.root.classList.add("spar-root");
     ensureIconSprite(options.root);
     const embedding = options.instance === void 0 ? void 0 : { emit: options.instance.emit };
-    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots, options.files, options.urls);
+    this.session = this.newSession(embedding);
+  }
+  newSession(embedding) {
+    const { root: root2, send, slots, files, urls } = this.options;
+    return new Session(root2, send, this.registry, embedding, slots, files, urls);
+  }
+  /**
+   * Removes everything the app rendered and forgets its nodes, strings and listeners, so nothing
+   * of the app is left on the page, and starts over with an empty root, which the next frames
+   * fill as a first mount does. An app's session only.
+   */
+  suspend() {
+    if (this.instance !== void 0) {
+      return;
+    }
+    this.session.close();
+    this.session = this.newSession(void 0);
   }
   /** Sends the `hello` message Swift waits for before sending patches. */
   start() {
@@ -5838,6 +5856,9 @@ var Renderer = class {
       plugins: this.registry.namespaces,
       platform: platformOf(this.root.ownerDocument.defaultView)
     };
+    if (this.options.suspends === true) {
+      hello["suspend"] = true;
+    }
     if (this.instance === void 0) {
       hello["location"] = this.root.ownerDocument.defaultView?.location.hash ?? "";
     } else {
@@ -6141,7 +6162,8 @@ function status(element, value) {
 
 // src/server.ts
 var keptMessages = 1e3;
-var controlKeys = /* @__PURE__ */ new Set(["session", "resume", "expired", "refused", "navigate"]);
+var controlKeys = /* @__PURE__ */ new Set(["session", "resume", "expired", "refused", "navigate", "suspend"]);
+var suspendCloseCode = 4e3;
 var ServerExtensionSource = class {
   send;
   loads = /* @__PURE__ */ new Map();
@@ -6228,6 +6250,14 @@ var ServerConnection = class {
   fileHost;
   /** The desktop app, which opens the URLs the session asks for, when the page is in one. */
   urlHost;
+  /** Whether the app is hidden behind the frame the session named, and the socket closed. */
+  isSuspended = false;
+  /** The frame that shows the page the session named, while the page is suspended. */
+  frame;
+  /** Whether a reconnect to resume is waiting for the server's answer. */
+  isResuming = false;
+  /** Whether the server admitted the resume, and the frame stays until the app's tree arrives. */
+  awaitsTree = false;
   constructor(options) {
     this.options = options;
     this.url = options.url ?? sessionURL();
@@ -6245,6 +6275,7 @@ var ServerConnection = class {
       plugins: options.plugins,
       slots: new Switchboard(this.extensions),
       ...this.urlHost === void 0 ? {} : { urls: { host: this.urlHost } },
+      suspends: true,
       files: {
         // A read's answer can be large, and Swift asks again for one lost with the connection, so
         // it isn't kept to send again (docs/server.md, "Files").
@@ -6254,6 +6285,7 @@ var ServerConnection = class {
     });
     this.status = options.status ?? statusElement(options.root.ownerDocument);
     this.status.hidden = true;
+    globalThis.sparSession = { resume: () => this.resumeSuspended() };
     if (this.desktop !== void 0) {
       this.desktop.receive = (message) => this.fromDesktop(message);
       this.desktop.post(JSON.stringify({ ready: true }));
@@ -6289,7 +6321,8 @@ var ServerConnection = class {
   }
   open() {
     const window = this.window === "1" ? "" : `&window=${this.window}`;
-    const query = this.token === void 0 ? "" : `?session=${this.token}${window}&received=${this.received}`;
+    const resume = this.isSuspended ? "&resume=1" : "";
+    const query = this.token === void 0 ? "" : `?session=${this.token}${window}&received=${this.received}${resume}`;
     const socket = (this.options.connect ?? openSocket)(this.url + query);
     this.socket = socket;
     socket.binaryType = "arraybuffer";
@@ -6320,6 +6353,12 @@ var ServerConnection = class {
       }
       this.socket = void 0;
       this.isLive = false;
+      if (this.isSuspended) {
+        if (this.isResuming && !this.awaitsTree) {
+          this.resumeRefused("The server couldn't be reached.");
+        }
+        return;
+      }
       if (!this.isClosed) {
         this.reconnectLater();
       }
@@ -6329,6 +6368,9 @@ var ServerConnection = class {
   receive(bytes) {
     if (bytes[0] !== 0) {
       this.renderer.receive(bytes);
+      if (this.awaitsTree) {
+        this.endSuspension();
+      }
       return;
     }
     const end = bytes.indexOf(0, 1);
@@ -6393,7 +6435,76 @@ var ServerConnection = class {
       this.refuse(message.refused, message.signIn);
     } else if ("navigate" in message) {
       this.navigate(message.navigate);
+    } else if ("suspend" in message) {
+      this.suspend(message.suspend);
     }
+  }
+  /**
+   * The session hides this window behind a page of the server's own origin, such as a lock
+   * screen: the page removes everything the app rendered and forgets its nodes, shows the page in
+   * a frame that fills the window, and closes its connection, keeping the session's token, its
+   * window and the count of what it received. A path that isn't on the server's origin is
+   * ignored.
+   */
+  suspend(path) {
+    if (!isSameOriginPath(path) || this.isSuspended || this.isClosed) {
+      return;
+    }
+    this.isSuspended = true;
+    this.isResuming = false;
+    this.awaitsTree = false;
+    this.isLive = false;
+    this.isReconnecting = false;
+    clearTimeout(this.statusTimer);
+    this.status.hidden = true;
+    this.renderer.suspend();
+    const document2 = this.options.root.ownerDocument;
+    const frame = document2.createElement("iframe");
+    frame.className = "spar-suspended";
+    frame.setAttribute("src", path);
+    frame.setAttribute("style", "position:fixed;inset:0;width:100%;height:100%;border:0;background:Canvas;z-index:2147483647");
+    frame.addEventListener("load", () => {
+      try {
+        const title = frame.contentDocument?.title;
+        if (title !== void 0) {
+          document2.title = title;
+        }
+      } catch {
+      }
+      frame.focus();
+    });
+    (document2.body ?? this.options.root.parentNode ?? this.options.root).append(frame);
+    this.frame = frame;
+    const socket = this.socket;
+    this.socket = void 0;
+    socket?.close(suspendCloseCode);
+  }
+  /** The frame's page asks to bring the app back: the page reconnects to the session with its token. */
+  resumeSuspended() {
+    if (!this.isSuspended || this.isResuming) {
+      return;
+    }
+    this.isResuming = true;
+    this.awaitsTree = false;
+    this.attempts = 0;
+    this.open();
+  }
+  /** The server turned the resume away, and the session stays suspended: the frame's page hears why. */
+  resumeRefused(reason) {
+    this.isResuming = false;
+    this.socket = void 0;
+    const target = this.frame?.contentWindow;
+    if (target !== null && target !== void 0) {
+      target.dispatchEvent(new CustomEvent("spar-resume-refused", { detail: { reason } }));
+    }
+  }
+  /** The app's tree is back: the frame goes, and the page is live as before. */
+  endSuspension() {
+    this.awaitsTree = false;
+    this.isSuspended = false;
+    this.isResuming = false;
+    this.frame?.remove();
+    this.frame = void 0;
   }
   /**
    * The session sends this window to a path on the server's own origin, as a sign-out does: the
@@ -6418,6 +6529,9 @@ var ServerConnection = class {
     this.kept = this.kept.slice(received - first);
     for (const message of this.kept) {
       this.socket?.send(message);
+    }
+    if (this.isSuspended) {
+      this.awaitsTree = true;
     }
     this.isLive = true;
     this.isReconnecting = false;
@@ -6451,7 +6565,7 @@ var ServerConnection = class {
     const delay = delays[Math.min(this.attempts, delays.length - 1)] ?? 1e3;
     this.attempts += 1;
     setTimeout(() => {
-      if (!this.isClosed && this.socket === void 0) {
+      if (!this.isClosed && !this.isSuspended && this.socket === void 0) {
         this.open();
       }
     }, delay);
@@ -6463,6 +6577,10 @@ var ServerConnection = class {
    * ignored.
    */
   refuse(reason, signIn) {
+    if (this.isSuspended && this.isResuming) {
+      this.resumeRefused(reason);
+      return;
+    }
     this.isClosed = true;
     this.isLive = false;
     clearTimeout(this.statusTimer);

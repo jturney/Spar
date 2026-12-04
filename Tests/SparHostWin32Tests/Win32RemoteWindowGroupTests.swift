@@ -69,6 +69,12 @@
             try await run("a-remote-pages-menu-bar-is-the-sessions-merged-with-the-apps-own")
         }
 
+        /// The lock page a suspended session shows loads in a frame of the remote window, reaches
+        /// the desktop bridge through its parent, and brings the app back.
+        @Test func aLockPageLoadsInAFrameOfTheRemoteWindowAndResumes() async throws {
+            try await run("a-lock-page-loads-in-a-frame-of-the-remote-window-and-resumes")
+        }
+
         @Test func aRemotePageCantReachTheAppsOwnScheme() async throws {
             try await run("a-remote-page-cant-reach-the-apps-own-scheme")
         }

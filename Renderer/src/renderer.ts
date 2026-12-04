@@ -31,6 +31,8 @@ export interface RendererOptions {
   files?: FileOptions;
   /** Where the app's `openURL` calls go, if not to new tabs of this page (`openurl.ts`). */
   urls?: URLOptions;
+  /** Whether the page can hide the app and show another page in its place, which `hello` tells the server (`docs/server.md`, "Suspending a session"). */
+  suspends?: boolean;
 }
 
 /** Which extension instance a session renders, and where its events go. */
@@ -52,12 +54,14 @@ export interface InstanceOptions {
 export class Renderer {
   private readonly send: (message: string) => void;
   private readonly registry: PluginRegistry;
-  private readonly session: Session;
+  private session: Session;
+  private readonly options: RendererOptions;
   private readonly root: Element;
   private readonly instance: InstanceOptions | undefined;
   private ended = false;
 
   constructor(options: RendererOptions) {
+    this.options = options;
     this.send = options.send;
     this.registry = options.registry ?? new PluginRegistry(options.plugins);
     this.root = options.root;
@@ -65,7 +69,25 @@ export class Renderer {
     options.root.classList.add("spar-root");
     ensureIconSprite(options.root);
     const embedding = options.instance === undefined ? undefined : { emit: options.instance.emit };
-    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots, options.files, options.urls);
+    this.session = this.newSession(embedding);
+  }
+
+  private newSession(embedding: { emit: (json: string) => void } | undefined): Session {
+    const { root, send, slots, files, urls } = this.options;
+    return new Session(root, send, this.registry, embedding, slots, files, urls);
+  }
+
+  /**
+   * Removes everything the app rendered and forgets its nodes, strings and listeners, so nothing
+   * of the app is left on the page, and starts over with an empty root, which the next frames
+   * fill as a first mount does. An app's session only.
+   */
+  suspend(): void {
+    if (this.instance !== undefined) {
+      return;
+    }
+    this.session.close();
+    this.session = this.newSession(undefined);
   }
 
   /** Sends the `hello` message Swift waits for before sending patches. */
@@ -76,6 +98,9 @@ export class Renderer {
       plugins: this.registry.namespaces,
       platform: platformOf(this.root.ownerDocument.defaultView),
     };
+    if (this.options.suspends === true) {
+      hello["suspend"] = true;
+    }
     if (this.instance === undefined) {
       // The location lets Swift start on a deep link: the path in the URL's fragment.
       hello["location"] = this.root.ownerDocument.defaultView?.location.hash ?? "";

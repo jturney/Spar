@@ -139,6 +139,8 @@
             "a-remote-app-shows-the-servers-app": remoteAppShowsTheServersApp,
             "a-remote-app-draws-the-sessions-menus-and-windows": remoteAppDrawsMenusAndWindows,
             "a-remote-app-signs-in-through-the-browser": remoteAppSignsInThroughTheBrowser,
+            "a-lock-page-loads-in-a-frame-of-the-remote-window-and-resumes":
+                lockPageLoadsInAFrameAndResumes,
             "the-desktop-cookie-goes-with-the-page-and-its-websocket": desktopCookieGoesWithThePage,
             "a-closure-app-starts-fails-tries-again-and-restarts": closureAppStartsAndRestarts,
             "a-toolbar-sits-below-the-safe-area-and-its-buttons-reach-swift":
@@ -658,6 +660,143 @@
                 await text().contains("The sign-in was cancelled.")
             }
             check.expect(!remote.signIn.isActive, "the sign-in is still running after Cancel")
+            remote.close()
+        }
+
+        /// A desktop app whose session suspends its window: the server's lock page loads in a
+        /// frame of the window, reaches the desktop bridge through its parent, and unlocking
+        /// brings the app back with its state.
+        static func lockPageLoadsInAFrameAndResumes(
+            _ check: Check, _ application: UnsafeMutableRawPointer
+        ) async {
+            guard let products = Bundle.main.executableURL?.deletingLastPathComponent() else {
+                return check.expect(false, "no executable folder")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let server = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let fixture = Process()
+            fixture.executableURL = products.appendingPathComponent("ServerFixture")
+            fixture.arguments = ["--port", "\(port)", "--open", "--lock"]
+            do {
+                try fixture.run()
+            } catch {
+                return check.expect(false, "the fixture server didn't start: \(error)")
+            }
+            defer { fixture.terminate() }
+            guard let remote = remoteApp(RemoteWindowGroup(server: server), check, application)
+            else { return }
+            let text = { () async -> String in
+                await withCheckedContinuation { done in
+                    remote.evaluate("document.body ? document.body.innerText : ''") {
+                        done.resume(returning: $0 ?? "")
+                    }
+                }
+            }
+            let frameText = { () async -> String in
+                await withCheckedContinuation { done in
+                    remote.evaluate(
+                        """
+                        (function () {
+                          var frame = document.querySelector('iframe.spar-suspended');
+                          return frame && frame.contentDocument ? frame.contentDocument.body.innerText : '';
+                        })()
+                        """
+                    ) { done.resume(returning: $0 ?? "") }
+                }
+            }
+            let run = { (script: String) async in
+                _ = await withCheckedContinuation { done in
+                    remote.evaluate(script + "; 'ok'") { done.resume(returning: $0) }
+                }
+            }
+            remote.open()
+            // The fixture's server may still be starting: Try Again until it answers.
+            await check.waitFor("the server's app") {
+                let shown = await text()
+                if shown.contains("Can't reach") {
+                    remote.load()
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                return shown.contains("Count 0")
+            }
+            // What the page's connections do from here on, for the failure's report.
+            await run(
+                """
+                (function () {
+                  var Original = window.WebSocket;
+                  window.sparSockets = [];
+                  var Logged = function (url, protocols) {
+                    var socket = new Original(url);
+                    var log = function (entry) { window.sparSockets.push(entry); };
+                    log('new ' + url.replace(/^.*\\/session/, ''));
+                    socket.addEventListener('open', function () { log('open'); });
+                    socket.addEventListener('close', function (e) { log('close ' + e.code); });
+                    socket.addEventListener('message', function (e) {
+                      log(typeof e.data === 'string' ? e.data.slice(0, 80) : 'frame ' + e.data.byteLength);
+                    });
+                    return socket;
+                  };
+                  Logged.prototype = Original.prototype;
+                  window.WebSocket = Logged;
+                })()
+                """)
+            await run(
+                "[...document.querySelectorAll('button')].find((b) => b.innerText.startsWith('Count')).click()"
+            )
+            await check.waitFor("the count") { await text().contains("Count 1") }
+            await run(
+                "[...document.querySelectorAll('button')].find((b) => b.innerText.startsWith('Lock')).click()"
+            )
+            let found = await check.waitFor("the lock page in its frame") {
+                await frameText().contains("The fixture is locked")
+            }
+            if !found {
+                let details = await withCheckedContinuation { done in
+                    remote.evaluate(
+                        """
+                        (function () {
+                          var frames = document.querySelectorAll('iframe');
+                          var frame = frames[0];
+                          var ready = 'none';
+                          var doc = 'none';
+                          try { ready = frame.contentDocument ? frame.contentDocument.readyState : 'no document'; } catch (e) { ready = String(e); }
+                          return JSON.stringify({ frames: frames.length, src: frame ? frame.src : '', ready: ready,
+                            location: String(location), text: document.body.innerText.slice(0, 200) });
+                        })()
+                        """
+                    ) { done.resume(returning: $0 ?? "no answer") }
+                }
+                say("[scenario] the window shows \(details)")
+            }
+            // The bridge is the top frame's, which the lock page reaches through its parent.
+            let lockPage = await frameText()
+            check.expect(lockPage.contains("Hand-off available"), "the lock page says \(lockPage)")
+            await run(
+                "document.querySelector('iframe.spar-suspended').contentDocument.getElementById('unlock').click()"
+            )
+            let back = await check.waitFor("the app to come back") {
+                let shown = await text()
+                return shown.contains("Count 1") && shown.contains("Suspended no")
+            }
+            if !back {
+                let details = await withCheckedContinuation { done in
+                    remote.evaluate(
+                        """
+                        JSON.stringify({
+                          frames: document.querySelectorAll('iframe').length,
+                          app: document.getElementById('app') ? document.getElementById('app').children.length : -1,
+                          resume: typeof (window.sparSession && window.sparSession.resume),
+                          status: [...document.querySelectorAll('.spar-connection-status')].map((e) => e.hidden + ':' + e.textContent),
+                          sockets: window.sparSockets,
+                          text: document.body.innerText.slice(0, 400)
+                        })
+                        """
+                    ) { done.resume(returning: $0 ?? "no answer") }
+                }
+                say("[scenario] after the unlock the window shows \(details)")
+            }
             remote.close()
         }
 

@@ -7812,10 +7812,12 @@ var Renderer = class {
   send;
   registry;
   session;
+  options;
   root;
   instance;
   ended = false;
   constructor(options) {
+    this.options = options;
     this.send = options.send;
     this.registry = options.registry ?? new PluginRegistry(options.plugins);
     this.root = options.root;
@@ -7823,7 +7825,23 @@ var Renderer = class {
     options.root.classList.add("spar-root");
     ensureIconSprite(options.root);
     const embedding = options.instance === void 0 ? void 0 : { emit: options.instance.emit };
-    this.session = new Session(options.root, options.send, this.registry, embedding, options.slots, options.files, options.urls);
+    this.session = this.newSession(embedding);
+  }
+  newSession(embedding) {
+    const { root, send, slots, files, urls } = this.options;
+    return new Session(root, send, this.registry, embedding, slots, files, urls);
+  }
+  /**
+   * Removes everything the app rendered and forgets its nodes, strings and listeners, so nothing
+   * of the app is left on the page, and starts over with an empty root, which the next frames
+   * fill as a first mount does. An app's session only.
+   */
+  suspend() {
+    if (this.instance !== void 0) {
+      return;
+    }
+    this.session.close();
+    this.session = this.newSession(void 0);
   }
   /** Sends the `hello` message Swift waits for before sending patches. */
   start() {
@@ -7833,6 +7851,9 @@ var Renderer = class {
       plugins: this.registry.namespaces,
       platform: platformOf(this.root.ownerDocument.defaultView)
     };
+    if (this.options.suspends === true) {
+      hello["suspend"] = true;
+    }
     if (this.instance === void 0) {
       hello["location"] = this.root.ownerDocument.defaultView?.location.hash ?? "";
     } else {

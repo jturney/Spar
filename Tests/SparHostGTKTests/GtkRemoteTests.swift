@@ -22,6 +22,12 @@
             try await run("a-remote-app-signs-in-through-the-browser")
         }
 
+        /// A session that suspends its window shows the server's lock page in a frame of the
+        /// window, which reaches the desktop bridge through its parent and brings the app back.
+        @Test func aLockPageLoadsInAFrameOfTheRemoteWindowAndResumes() async throws {
+            try await run("a-lock-page-loads-in-a-frame-of-the-remote-window-and-resumes")
+        }
+
         @Test func theDesktopCookieGoesWithThePageAndItsWebSocket() async throws {
             try await run("the-desktop-cookie-goes-with-the-page-and-its-websocket")
         }

@@ -271,3 +271,20 @@ test("a browser without a desktop app keeps one window", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Count 1" })).toBeVisible();
   await expect(page.getByText("Note 1", { exact: true })).toHaveCount(0);
 });
+
+test("a desktop window that is locked comes back with its tree, its state and its menus", async ({ page }) => {
+  await openWindow(page, { platform: "linux", menus: true });
+  await expect(page.getByText("Signed in as anonymous")).toBeVisible();
+  await page.getByRole("button", { name: "Count 0" }).click();
+  await expect(page.getByRole("button", { name: "Count 1" })).toBeVisible();
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  const lock = page.frameLocator("iframe.spar-suspended");
+  await expect(lock.getByRole("heading", { name: "The fixture is locked" })).toBeVisible();
+  await expect(page.getByText("Signed in as anonymous")).toHaveCount(0);
+  await lock.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(page.getByText("Suspended no")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Count 1" })).toBeVisible();
+  await expect(page.locator("iframe.spar-suspended")).toHaveCount(0);
+  await page.getByRole("button", { name: "Count 1" }).click();
+  await expect(page.getByRole("button", { name: "Count 2" })).toBeVisible();
+});

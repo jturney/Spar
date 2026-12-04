@@ -354,7 +354,7 @@ SparServer.run(
 
 - **The page's own request is checked.**
   With `signIn` set, a request for `/` runs `authenticate`, with `ServerRequest.purpose` set to `.page`, and a client it refuses gets a `303` to `<path>?return=<the path and query it asked for>`.
-  Session requests have purpose `.session`, so a hook that is costly or counts attempts can tell the two apart.
+  Session requests have purpose `.session`, and a suspended window's reconnect has `.resume` (see "Suspending a session"), so a hook that is costly or counts attempts can tell them apart.
   Without `signIn`, the page is served to everyone, as before.
 - **A refused session names the sign-in page.**
   A WebSocket refused as not signed in, at connection, at a `reauthenticateEvery` pass or by `endSessions`, gets the path in its `refused` message (`docs/protocol.md`), and the page goes there with `?return=` its own location, in a browser tab and in a desktop window alike.
@@ -394,6 +394,82 @@ Button("Sign Out") { ServerSession.navigate(toPath: "/sign-out") }
   In a desktop app, the session's other windows close as the session ends, as they do when a session goes.
 - It does nothing outside a server session, with a warning in debug builds.
 - The message is `{"navigate":"<path>"}` (`docs/protocol.md`); an older page ignores it.
+
+### Suspending a session
+
+`ServerSession.suspend(toPath:)` hides every window of the session behind a page the server serves, such as a lock screen whose unlock is a WebAuthn ceremony, while the session's process, state and unsaved edits stay alive.
+It is static, so a view or a command can call it, and the session comes back to exactly where it was.
+Navigating the tab away, as `navigate(toPath:)` does, can't do this: the page's token lives only in its memory, so leaving the page ends the session.
+
+```swift
+Button("Lock") { ServerSession.suspend(toPath: "/lock") }
+```
+
+```mermaid
+sequenceDiagram
+    participant P as Page (renderer)
+    participant F as Lock page (same-origin frame)
+    participant S as Supervisor
+    participant R as Session process
+    R->>S: ServerSession.suspend(toPath: "/lock")
+    S->>P: {"suspend":"/lock"} (every window)
+    P->>P: remove the app's DOM, forget its nodes
+    P->>F: full-viewport frame at /lock
+    P->>S: close the WebSocket (token kept in memory)
+    F->>F: unlock (WebAuthn, or the system flow on a desktop)
+    F->>P: parent.sparSession.resume()
+    P->>S: reconnect with the token, resume=1
+    S->>S: authenticate (purpose .resume)
+    S->>R: the window resumed
+    R->>P: the whole tree again, from the current state
+    P->>P: remove the frame
+```
+
+- **The path** must begin with a single `/`, with no backslash, scheme, space or `//` in its path; a query is allowed.
+  Any other path is refused with a warning on standard error, and nothing happens, in the session and again in the supervisor and the page.
+  It does nothing outside a server session, with a warning in debug builds, and nothing in a session that is already suspended.
+- **The lock page** is the app's, served by a route or the static folder: the app's views can't run a WebAuthn ceremony, so the unlock is a page with its own script.
+  The page is shown in a frame of the same origin, so the server's page policy allows `frame-src 'self'`, and the lock page must allow being framed by its own origin: a policy with `frame-ancestors 'self'`, which `ServerRoute.folder(_:at:index:policy:)` and a route's own `Content-Security-Policy` header can set, replacing the default `frame-ancestors 'none'`.
+  A same-origin frame needs no permissions policy for WebAuthn.
+- **What the page does.**
+  It removes every node of the app from the document and forgets its node table, so nothing of the app's content stays in the page, adds a frame that fills the window at the path, takes the frame's title as its own, and closes its WebSocket with code 4000, keeping the token, its window and the count of the messages it received in memory.
+  The server keeps the session and the window, as for any dropped connection, and no reconnect window runs for a suspended window.
+- **What the session does.**
+  `ServerSession.isSuspended` is true from the call until the first window comes back, and is observable, so a view or a command can read it.
+  The runtime keeps running, with its views, state and models, and what it would send a suspended window is dropped.
+  - The supervisor sends no frame and no text message to a suspended window, and accepts nothing from it but the resume reconnect: its events and everything else are dropped, so a page that ignores `suspend` freezes and leaks no new content.
+  - The session isn't idle: `idleTime` and `reconnectWindow` don't end it, and `Limits.suspendTime` (8 hours by default) bounds it instead, from the moment it was suspended; set it beside an app's own lock limit so the two agree.
+  - `reauthenticateEvery` keeps running, so `endSessions(of:)` and a user the hook no longer admits still end a suspended session.
+  - A window the session opens while suspended starts suspended, and is told so as its first message.
+- **Resuming.**
+  The lock page calls `parent.sparSession.resume()`, which only a same-origin frame can reach.
+  The page reconnects with its token and `resume=1`, and the hook runs with `ServerRequest.purpose == .resume`: it refuses until the app's unlock has happened, which it knows from its own store.
+  The user must also be the session's.
+  - A refusal answers `{"refused":…}` to that reconnect only, the session stays suspended, and the frame's window gets a `spar-resume-refused` event whose `detail.reason` is the reason, so the lock page can say so and try again.
+    Spar sets no limit on refused resumes: the app's hook rate-limits its own unlock, as it must for sign-in.
+  - The first admitted resume ends the suspension for the session.
+    The session's runtime then writes that window's whole tree again from the view graph as it is now, in one frame, as a first mount into an empty root would, with the same ids and handler ids, what the user had typed, and the dialogs and popovers that were open, and the page removes the frame once the tree is there.
+    `@State` and models are untouched, and the runtime's later frames carry on from the new tree.
+    Every other window comes back the same way on its own resume.
+    A window that doesn't resume within `suspendTime` is let go.
+  - What the page held outside the tree isn't kept: scroll positions, the focus, text typed into a secure field, and a menu that was open.
+  The app's state is.
+- **Reloading** a suspended page loses its token and starts a new session, as it does for any session.
+  The lock state is the app's, per user, in its store, and `suspend` is per session: keep a locked user's new sessions on the lock page by refusing them with `purpose: .page` while the user is locked, with the lock page as `signIn.path`, or by calling `suspend` as the session starts.
+- **Older pages.**
+  A page tells the server in its `hello` that it can suspend (`"suspend":true`).
+  A session whose page said it can't, or an older page's, is ended when it is suspended, with a message to reload, rather than left showing the app, which it would otherwise keep on screen.
+- **Desktop apps.**
+  A remote window loads the lock page in the frame, and the desktop bridge, which is the top frame's only, is reached by the lock page as `parent.sparDesktop`: `parent.sparDesktop.signIn()` hands off to the system flow as in "Signing in to a server" (`docs/desktop.md`), and the frame resumes when the hand-off's cookies are set.
+- The remount covers the app's tree, an extension's slot among its elements, but not what runs inside the slot: an extension instance's frames aren't sent while suspended and aren't written again, so its content should be treated as lost after unlocking.
+
+```swift
+authenticate: { request in
+    guard let user = await accounts.user(signedInWith: request.cookies["session"]) else { return nil }
+    if request.purpose == .resume, !(await accounts.hasJustUnlocked(user)) { return nil }
+    return user
+}
+```
 
 ## The client's address
 
@@ -463,6 +539,7 @@ Before putting it in a log that can't be edited, decide whether to keep it at al
 | `memoryPerSession` | 1 GiB resident | The session ends. The supervisor checks every 5 seconds. |
 | `fileBytesPerSecond` | 8 MiB a second | The session's reads of the user's files wait. A page that sends more than twice that at once, and a message, ends its session: it's sending what the session didn't ask for. |
 | `routeRequests` | 64 | Another request to a route is a 503. Routes also have a body size (`maxBodySize`) and a `timeout` of their own, and no per-client rate. |
+| `suspendTime` | 8 hours | A suspended session (see "Suspending a session") ends, and its pages start new sessions on reload. Nothing else ends it for being quiet. |
 | `openFiles` | 32 | The app opens or saves no more files until it lets one go: `openFiles` and `saveFile` return nothing, and the session reports a warning. Chosen files past the limit are let go at once. |
 
 The memory limit is on resident memory, read from `/proc` on Linux and the process's task information on macOS, rather than an address-space limit, since Swift reserves much more address space than it uses.

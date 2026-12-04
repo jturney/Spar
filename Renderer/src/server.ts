@@ -92,7 +92,8 @@ type Control =
   | { resume: { received: number } }
   | { expired: true }
   | { refused: string; signIn?: string }
-  | { navigate: string };
+  | { navigate: string }
+  | { suspend: string };
 
 /** A text message from the page's session: counted, as its frames are. */
 type SessionText =
@@ -109,7 +110,22 @@ type DesktopText =
   | { perform: string }
   | { appCommand: string };
 
-const controlKeys = new Set(["session", "resume", "expired", "refused", "navigate"]);
+const controlKeys = new Set(["session", "resume", "expired", "refused", "navigate", "suspend"]);
+
+/**
+ * The close code of a page that hides the app behind another page and keeps its token: not a
+ * normal closure, so the server keeps the session instead of ending it.
+ */
+const suspendCloseCode = 4000;
+
+/**
+ * What a suspended page's frame calls on `parent.sparSession`, the top page's, which only a page of
+ * the server's own origin can reach.
+ */
+export interface SparSession {
+  /** Asks the server to bring the app back; if its authentication hook refuses, the frame hears `spar-resume-refused`. */
+  resume(): void;
+}
 
 /**
  * The extensions a Spar server runs for the page, as helper processes beside its session: the
@@ -228,6 +244,14 @@ export class ServerConnection {
   private readonly fileHost: FileHost | undefined;
   /** The desktop app, which opens the URLs the session asks for, when the page is in one. */
   private readonly urlHost: URLHost | undefined;
+  /** Whether the app is hidden behind the frame the session named, and the socket closed. */
+  private isSuspended = false;
+  /** The frame that shows the page the session named, while the page is suspended. */
+  private frame: HTMLIFrameElement | undefined;
+  /** Whether a reconnect to resume is waiting for the server's answer. */
+  private isResuming = false;
+  /** Whether the server admitted the resume, and the frame stays until the app's tree arrives. */
+  private awaitsTree = false;
 
   constructor(options: ServerOptions & { plugins: Record<string, string> }) {
     this.options = options;
@@ -252,6 +276,7 @@ export class ServerConnection {
       plugins: options.plugins,
       slots: new Switchboard(this.extensions),
       ...(this.urlHost === undefined ? {} : { urls: { host: this.urlHost } }),
+      suspends: true,
       files: {
         // A read's answer can be large, and Swift asks again for one lost with the connection, so
         // it isn't kept to send again (docs/server.md, "Files").
@@ -261,6 +286,7 @@ export class ServerConnection {
     });
     this.status = options.status ?? statusElement(options.root.ownerDocument);
     this.status.hidden = true;
+    (globalThis as { sparSession?: SparSession }).sparSession = { resume: () => this.resumeSuspended() };
     if (this.desktop !== undefined) {
       this.desktop.receive = (message) => this.fromDesktop(message);
       // The desktop app may have news from before the page listened, such as its window being key.
@@ -302,7 +328,9 @@ export class ServerConnection {
 
   private open(): void {
     const window = this.window === "1" ? "" : `&window=${this.window}`;
-    const query = this.token === undefined ? "" : `?session=${this.token}${window}&received=${this.received}`;
+    const resume = this.isSuspended ? "&resume=1" : "";
+    const query =
+      this.token === undefined ? "" : `?session=${this.token}${window}&received=${this.received}${resume}`;
     const socket = (this.options.connect ?? openSocket)(this.url + query);
     this.socket = socket;
     socket.binaryType = "arraybuffer";
@@ -334,6 +362,13 @@ export class ServerConnection {
       }
       this.socket = undefined;
       this.isLive = false;
+      if (this.isSuspended) {
+        if (this.isResuming && !this.awaitsTree) {
+          // The server closed the connection without an answer.
+          this.resumeRefused("The server couldn't be reached.");
+        }
+        return;
+      }
       if (!this.isClosed) {
         this.reconnectLater();
       }
@@ -344,6 +379,10 @@ export class ServerConnection {
   private receive(bytes: Uint8Array): void {
     if (bytes[0] !== 0) {
       this.renderer.receive(bytes);
+      if (this.awaitsTree) {
+        // The app is back in the page: the frame that hid it goes.
+        this.endSuspension();
+      }
       return;
     }
     const end = bytes.indexOf(0, 1);
@@ -415,7 +454,81 @@ export class ServerConnection {
       this.refuse(message.refused, message.signIn);
     } else if ("navigate" in message) {
       this.navigate(message.navigate);
+    } else if ("suspend" in message) {
+      this.suspend(message.suspend);
     }
+  }
+
+  /**
+   * The session hides this window behind a page of the server's own origin, such as a lock
+   * screen: the page removes everything the app rendered and forgets its nodes, shows the page in
+   * a frame that fills the window, and closes its connection, keeping the session's token, its
+   * window and the count of what it received. A path that isn't on the server's origin is
+   * ignored.
+   */
+  private suspend(path: string): void {
+    if (!isSameOriginPath(path) || this.isSuspended || this.isClosed) {
+      return;
+    }
+    this.isSuspended = true;
+    this.isResuming = false;
+    this.awaitsTree = false;
+    this.isLive = false;
+    this.isReconnecting = false;
+    clearTimeout(this.statusTimer);
+    this.status.hidden = true;
+    this.renderer.suspend();
+    const document = this.options.root.ownerDocument;
+    const frame = document.createElement("iframe");
+    frame.className = "spar-suspended";
+    frame.setAttribute("src", path);
+    frame.setAttribute("style", "position:fixed;inset:0;width:100%;height:100%;border:0;background:Canvas;z-index:2147483647");
+    frame.addEventListener("load", () => {
+      try {
+        const title = frame.contentDocument?.title;
+        if (title !== undefined) {
+          document.title = title;
+        }
+      } catch {
+        // Not the server's own origin after all; the title stays.
+      }
+      frame.focus();
+    });
+    (document.body ?? this.options.root.parentNode ?? this.options.root).append(frame);
+    this.frame = frame;
+    const socket = this.socket;
+    this.socket = undefined;
+    socket?.close(suspendCloseCode);
+  }
+
+  /** The frame's page asks to bring the app back: the page reconnects to the session with its token. */
+  private resumeSuspended(): void {
+    if (!this.isSuspended || this.isResuming) {
+      return;
+    }
+    this.isResuming = true;
+    this.awaitsTree = false;
+    this.attempts = 0;
+    this.open();
+  }
+
+  /** The server turned the resume away, and the session stays suspended: the frame's page hears why. */
+  private resumeRefused(reason: string): void {
+    this.isResuming = false;
+    this.socket = undefined;
+    const target = this.frame?.contentWindow;
+    if (target !== null && target !== undefined) {
+      target.dispatchEvent(new CustomEvent("spar-resume-refused", { detail: { reason } }));
+    }
+  }
+
+  /** The app's tree is back: the frame goes, and the page is live as before. */
+  private endSuspension(): void {
+    this.awaitsTree = false;
+    this.isSuspended = false;
+    this.isResuming = false;
+    this.frame?.remove();
+    this.frame = undefined;
   }
 
   /**
@@ -444,6 +557,10 @@ export class ServerConnection {
     this.kept = this.kept.slice(received - first);
     for (const message of this.kept) {
       this.socket?.send(message);
+    }
+    if (this.isSuspended) {
+      // The server admitted the resume; the frame stays until the app's tree arrives.
+      this.awaitsTree = true;
     }
     this.isLive = true;
     this.isReconnecting = false;
@@ -480,7 +597,8 @@ export class ServerConnection {
     const delay = delays[Math.min(this.attempts, delays.length - 1)] ?? 1000;
     this.attempts += 1;
     setTimeout(() => {
-      if (!this.isClosed && this.socket === undefined) {
+      // A page that has hidden the app connects again only when its lock page asks.
+      if (!this.isClosed && !this.isSuspended && this.socket === undefined) {
         this.open();
       }
     }, delay);
@@ -493,6 +611,10 @@ export class ServerConnection {
    * ignored.
    */
   private refuse(reason: string, signIn?: string): void {
+    if (this.isSuspended && this.isResuming) {
+      this.resumeRefused(reason);
+      return;
+    }
     this.isClosed = true;
     this.isLive = false;
     clearTimeout(this.statusTimer);

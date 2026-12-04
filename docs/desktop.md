@@ -107,6 +107,14 @@ This is the native-app pattern of RFC 8252: an external user agent, a redirect b
 - A server on this machine (the `server` closure) works unchanged.
 - `RemoteApp.connection.signIn()` starts the same flow from the app's own code, such as a "Sign In Again" command, at the sign-in page the server last named; it does nothing before one has.
 
+### A locked session
+
+When the session suspends (`docs/server.md`, "Suspending a session"), a remote window hides the app behind a frame at the path the session names, in the window itself, and closes its connection.
+The desktop bridge, `window.sparDesktop`, is given to the top frame only, so the lock page reaches it as `parent.sparDesktop`, which a frame of the server's own origin can: `parent.sparDesktop.signIn()` hands off to the system's authentication session or browser as above, and the lock page calls `parent.sparSession.resume()` once the hand-off's cookies are set.
+Each window of the session shows the lock page and resumes on its own.
+The window stays open, with its web view and its menu bar, while the session is suspended; a window the user closes while suspended leaves the session as it does otherwise.
+Each host's tests load a lock page in a remote window and resume it: macOS in `RemoteSuspendHostTests`, Linux in the `a-lock-page-loads-in-a-frame-of-the-remote-window-and-resumes` scenario against the fixture server, and Windows against a stand-in server, since the Windows host has no Spar server of its own.
+
 A real passkey ceremony can't run in the tests.
 Each host's tests stand in for the system: macOS replaces the session, and Linux and Windows replace the default browser's launch, so the whole flow runs offscreen, the loopback listener included.
 

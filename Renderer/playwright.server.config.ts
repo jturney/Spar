@@ -71,7 +71,7 @@ export default defineConfig({
     },
     {
       // A server with a sign-in (browser/server.spec.ts): its pages are for signed-in clients.
-      command: `${bin}/ServerFixture --port ${signInPort} --sign-in`,
+      command: `${bin}/ServerFixture --port ${signInPort} --sign-in --lock`,
       url: `http://127.0.0.1:${signInPort}/sign-in`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",
@@ -79,7 +79,7 @@ export default defineConfig({
     },
     {
       // A desktop app's windows (browser/server-desktop.spec.ts), everyone anonymous.
-      command: `${bin}/ServerFixture --port ${fixturePort} --open`,
+      command: `${bin}/ServerFixture --port ${fixturePort} --open --lock`,
       url: `http://127.0.0.1:${fixturePort}/`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",

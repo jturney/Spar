@@ -98,6 +98,7 @@ Some kinds carry more fields:
 For an `input[type=range]` (a slider), `input` reports are coalesced, and the renderer dispatches `spar-editing` events; see "Sliders" under Renderer semantics.
 For an `input[type=search]` with a `data-spar-debounce` attribute, `input` reports are held, and Enter dispatches `spar-submit`; see "Search fields" under Renderer semantics.
 
+In a server's page, `hello` also carries `"suspend":true`: the page can hide the app behind a frame when the session asks (`docs/server.md`, "Suspending a session").
 `hello` also carries `location`: the page's location fragment when it loaded (`#/...`), or empty, so Swift can start on a deep link.
 
 ### Extension instance sessions
@@ -572,7 +573,16 @@ The server's control messages:
 | `{"expired":true}` | On a reconnect the server can't accept: the session has ended, or no longer has what the page missed; or when a session ends for sitting idle. The server closes the socket with 1000, and the page starts a new session. |
 | `{"refused":"<reason>"}` | When the server turns the client away: its authentication hook doesn't admit it, the page's origin isn't allowed, a limit was met, or its user's sessions were ended. The server closes the socket with 1008 (policy violation); the page stops, shows the reason, and doesn't reconnect. |
 | `{"refused":"<reason>","signIn":"<path>"}` | The same, when the reason is that the client isn't signed in (`You're not signed in.` or `You've been signed out.`) and the server has a sign-in (`docs/server.md`, "Signing in"). `signIn` is the path of the app's sign-in page. After showing the reason, a page that finds the path begins with a single `/`, with no backslash, space or control character, goes to `<path>?return=<its own path and query, percent-encoded>`; any other value is ignored. An older page ignores the field. |
+| `{"suspend":"<path>"}` | When the session's app calls `ServerSession.suspend(toPath:)`, to every window's page, not kept for a reconnect, and as the first message on a connection to a window that is suspended, in place of `resume`. A page whose `hello` said it can suspend, if the path begins with a single `/` and has no backslash, space or control character, removes every node of the app from the document and forgets its nodes, strings and listeners, shows a frame at the path that fills the window, and closes the socket with code 4000, which the server doesn't take for leaving; it keeps the token, its window and the count of messages it received. Any other path is ignored. A page that did not say it can suspend, as an older one, doesn't understand the message, so the server ends its session instead, with `{"refused":"This page is out of date, so it can't be locked. Reload it."}`. |
 | `{"navigate":"<path>"}` | When the session's app calls `ServerSession.navigate(toPath:)`; only the session's first window's page gets it, and it isn't kept for a reconnect. The page, if the path begins with a single `/` and has no backslash, space or control character, leaves on purpose as when it closes (1000), so the session ends at once, tells a desktop app the session has gone (`{"ended":true}`), and calls `location.replace(<path>)`. Any other path is ignored. An older page ignores the message and stays. |
+
+A suspended window comes back by reconnecting as for a dropped connection, `/session?session=<token>[&window=<id>]&received=<n>`, with `&resume=1`.
+The server runs the authentication hook with purpose `resume`, and a refusal answers `{"refused":…}` on that connection alone, closed with 1008, while the session stays suspended.
+On admission the server answers `{"resume":{"received":<n>}}` as for any reconnect, then the window's whole tree in one frame: the runtime starts its string table again, so the frame defines every string it uses from the first id, then creates the nodes from the root down with the ids and handler ids they had, sets their properties, styles, classes, listeners, text and the text inputs hold, inserts them, and reopens the dialogs and popovers that were open.
+That is what a first mount into an empty root sends, with the session's string table and the handler ids unchanged, so the runtime's own frames carry on from it.
+The page starts a new node model and string table when it suspends, so it takes the frame as a first mount; it removes its frame once the frame has arrived.
+The server sends the window nothing between the suspension and that frame: it holds back what the session sends until the session says the window's tree is about to go out.
+A reconnect without `resume=1` to a suspended window gets `{"suspend":"<path>"}` and no frame.
 
 Extensions run on the server, beside the page's session (`docs/server.md`, "Extensions"):
 

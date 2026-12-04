@@ -286,6 +286,137 @@ describe("server transport", () => {
     });
   });
 
+  describe("a session that suspends the page", () => {
+    /** The frames in the page the test's root sits in. */
+    const frames = (context: ReturnType<typeof setup>) =>
+      (context.root.parentNode?.childNodes ?? []).filter((node) => (node as { localName?: string }).localName === "iframe");
+
+    /** A page with a session and a paragraph, suspended to `/lock`. */
+    async function suspended(options: Partial<ServerOptions> = {}) {
+      const started = await start(options);
+      const socket = started.latest();
+      socket.open();
+      socket.control({ session: token });
+      socket.frame(paragraph(new FrameBuilder(), 2, "secret"));
+      socket.control({ suspend: "/lock" });
+      return { ...started, socket };
+    }
+
+    test("its hello says it can suspend", async () => {
+      const { latest } = await start();
+      latest().open();
+      assert.equal(JSON.parse(latest().sent[0] ?? "{}").suspend, true);
+    });
+
+    test("nothing of the app stays in the page, a frame shows the path, and the connection closes without ending the session", async () => {
+      const { context, socket, sockets } = await suspended();
+      assert.equal(serialize(context.root), '<main class="spar-root"></>', "no node of the app");
+      const [frame] = frames(context);
+      assert.equal((frame as unknown as { getAttribute(name: string): string }).getAttribute("src"), "/lock");
+      assert.equal(socket.closedWith, 4000, "not 1000 or 1001, which end the session");
+      socket.drop();
+      assert.equal(sockets.length, 1, "it doesn't reconnect by itself");
+    });
+
+    test("a path that isn't on the server's own origin, and a second suspend, change nothing", async () => {
+      const { context, socket } = await suspended();
+      socket.control({ suspend: "/other" });
+      assert.equal(frames(context).length, 1);
+      const bad = await start();
+      bad.latest().open();
+      bad.latest().control({ session: token });
+      for (const path of ["https://evil.example/", "//evil.example", "/\\evil.example", "lock", "", "/a b"]) {
+        bad.latest().control({ suspend: path });
+      }
+      assert.equal(frames(bad.context).length, 0);
+      assert.equal(bad.latest().closedWith, undefined);
+    });
+
+    test("resume() reconnects with the token, what was received and resume=1; the frame goes when the tree arrives", async () => {
+      const { context, sockets } = await suspended();
+      const session = (globalThis as { sparSession?: { resume(): void } }).sparSession;
+      assert.ok(session);
+      session.resume();
+      assert.equal(sockets.length, 2);
+      const back = sockets[1] as FakeSocket;
+      assert.equal(back.url, `ws://spar.test/session?session=${token}&received=1&resume=1`);
+      back.open();
+      back.control({ resume: { received: 1 } });
+      assert.equal(frames(context).length, 1, "the frame stays until the tree is there");
+      // The page's strings start over, as the tree the session sends again does.
+      back.frame(paragraph(new FrameBuilder(), 2, "secret"));
+      assert.equal(serialize(context.root), '<main class="spar-root"><p>"secret"</></>');
+      assert.equal(frames(context).length, 0);
+      // The page is live again: a drop reconnects as for any session.
+      back.drop();
+    });
+
+    test("a refused resume leaves the page suspended and tells the frame, and it can try again", async () => {
+      const { context, sockets } = await suspended();
+      const session = (globalThis as { sparSession?: { resume(): void } }).sparSession;
+      session?.resume();
+      const refused = sockets[1] as FakeSocket;
+      refused.open();
+      refused.control({ refused: "You're not signed in.", signIn: "/sign-in" });
+      refused.drop();
+      assert.equal(frames(context).length, 1);
+      assert.equal(serialize(context.root), '<main class="spar-root"></>');
+      session?.resume();
+      assert.equal(sockets.length, 3, "another attempt");
+      assert.match((sockets[2] as FakeSocket).url, /resume=1$/);
+    });
+
+    test("the old connection's close, arriving after resume() has begun, doesn't undo it", async () => {
+      const { context, sockets, socket } = await suspended();
+      (globalThis as { sparSession?: { resume(): void } }).sparSession?.resume();
+      socket.drop();
+      const back = sockets[1] as FakeSocket;
+      back.open();
+      back.control({ resume: { received: 1 } });
+      back.frame(paragraph(new FrameBuilder(), 2, "secret"));
+      assert.equal(serialize(context.root), '<main class="spar-root"><p>"secret"</></>');
+      assert.equal(frames(context).length, 0);
+      assert.equal(sockets.length, 2, "no other connection was made");
+    });
+
+    test("a reconnect that was already waiting when the page suspended doesn't make a connection of its own", async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const started = await start();
+      const first = started.latest();
+      first.open();
+      first.control({ session: token });
+      first.frame(paragraph(new FrameBuilder(), 2, "secret"));
+      // The connection drops, and the page waits to reconnect.
+      first.drop();
+      assert.equal(started.sockets.length, 1);
+      // Before it does, the server's suspend reaches the page on a connection it held on to.
+      started.connection["suspend"]("/lock");
+      t.mock.timers.tick(1000);
+      assert.equal(started.sockets.length, 1, "the page connects only when its lock page says so");
+    });
+
+    test("a refused resume followed at once by another resume makes one connection each", async () => {
+      const { sockets } = await suspended();
+      const session = (globalThis as { sparSession?: { resume(): void } }).sparSession;
+      session?.resume();
+      session?.resume();
+      assert.equal(sockets.length, 2, "a resume under way isn't started again");
+      (sockets[1] as FakeSocket).open();
+      (sockets[1] as FakeSocket).control({ refused: "No." });
+      session?.resume();
+      assert.equal(sockets.length, 3);
+    });
+
+    test("a session that has ended makes the page start over", async () => {
+      const restart = mock.fn();
+      const { sockets } = await suspended({ restart });
+      (globalThis as { sparSession?: { resume(): void } }).sparSession?.resume();
+      (sockets[1] as FakeSocket).open();
+      (sockets[1] as FakeSocket).control({ expired: true });
+      assert.equal(restart.mock.callCount(), 1);
+    });
+  });
+
   test("closing the connection ends it for good", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const { sockets, connection, latest } = await start();
