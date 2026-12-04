@@ -88,6 +88,27 @@ describe("server transport", () => {
     assert.equal(serialize(context.root), '<main class="spar-root"><p>"hi"</></>');
   });
 
+  test("a message made before the socket opened goes out when it does, so the server's count and the page's agree", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const desktop: DesktopBridge = { version: 1, platform: "linux", menus: true, windows: true, post: () => {} };
+    const { sockets, latest } = await start({ desktop });
+    // The desktop app says its window is key before the connection is up.
+    desktop.receive?.({ key: true });
+    const first = latest();
+    first.open();
+    first.control({ session: token });
+    assert.ok(first.sent.some((message) => message.includes('"key":true')), first.sent.join("|"));
+    // The server counted every message that went out; the page counts the same ones.
+    const counted = first.sent.length;
+    first.drop();
+    t.mock.timers.tick(10);
+    const second = latest();
+    second.open();
+    second.control({ resume: { received: counted } });
+    assert.deepEqual(second.sent, [], "nothing the server has is sent again");
+    assert.equal(sockets.length, 2);
+  });
+
   test("after a drop, it reconnects with its token and frame count, sends what the server missed, and applies the replay", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const { context, sockets, status, latest } = await start();

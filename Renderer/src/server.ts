@@ -337,8 +337,13 @@ export class ServerConnection {
     socket.onopen = () => {
       this.attempts = 0;
       if (this.token === undefined) {
-        // A new session: the page says hello, and its messages go straight out.
+        // A new session: its messages go straight out. What was made before the socket opened, as
+        // the desktop app saying its window is key, goes first, since the page counted it: the
+        // server's count of what it got must be the page's count of what it sent.
         this.isLive = true;
+        for (const message of this.kept) {
+          socket.send(message);
+        }
         this.start();
       }
     };

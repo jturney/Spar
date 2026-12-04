@@ -6330,6 +6330,9 @@ var ServerConnection = class {
       this.attempts = 0;
       if (this.token === void 0) {
         this.isLive = true;
+        for (const message of this.kept) {
+          socket.send(message);
+        }
         this.start();
       }
     };
