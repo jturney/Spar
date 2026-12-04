@@ -276,7 +276,7 @@
             let remote = try app.webView
             #expect(remote.configuration.urlSchemeHandler(forURLScheme: "app") == nil)
             let fetched =
-                try await remote.callAsyncJavaScript(
+                try await remote.callAsyncJavaScriptBounded(
                     """
                     try {
                       const answer = await fetch('app://spar/index.html');
@@ -287,7 +287,7 @@
                     """, arguments: [:], in: nil, contentWorld: .page) as? String
             #expect(fetched == "refused")
             // Nor can the page go there.
-            _ = try await remote.callAsyncJavaScript(
+            _ = try await remote.callAsyncJavaScriptBounded(
                 "location.href = 'app://spar/index.html';", arguments: [:], in: nil,
                 contentWorld: .page)
             try await Task.sleep(for: .milliseconds(200))

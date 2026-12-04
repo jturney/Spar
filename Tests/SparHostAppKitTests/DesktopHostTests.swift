@@ -172,7 +172,7 @@
     struct DesktopHostTests {
         /// Evaluates a JavaScript function body in the page and returns its result.
         private func run(_ host: DesktopHost, _ body: String) async throws -> Any? {
-            try await host.webView.callAsyncJavaScript(
+            try await host.webView.callAsyncJavaScriptBounded(
                 body, arguments: [:], in: nil, contentWorld: .page)
         }
 

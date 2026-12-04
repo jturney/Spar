@@ -12,22 +12,53 @@
     actor ImageCatalogLock {
         static let shared = ImageCatalogLock()
 
-        private var held = false
-        private var waiting: [CheckedContinuation<Void, Never>] = []
+        /// Waiting past this, the holder is stuck: the waiter fails, naming it, rather than
+        /// waiting out the job.
+        static let patience: Duration = .seconds(120)
 
-        func acquire() async {
-            if held {
-                await withCheckedContinuation { waiting.append($0) }
-            } else {
-                held = true
+        struct Stuck: Error, CustomStringConvertible {
+            let holder: String
+            var description: String {
+                "waited over two minutes for the image catalog, held by \(holder)"
             }
+        }
+
+        private var holder: String?
+        private var waiting:
+            [(id: Int, name: String, continuation: CheckedContinuation<Bool, Never>)] = []
+        private var nextID = 0
+
+        func acquire(as name: String) async throws {
+            guard holder != nil else {
+                holder = name
+                return
+            }
+            let id = nextID
+            nextID += 1
+            let granted = await withCheckedContinuation { continuation in
+                waiting.append((id, name, continuation))
+                Task {
+                    try? await Task.sleep(for: Self.patience)
+                    self.expire(id)
+                }
+            }
+            if !granted {
+                throw Stuck(holder: holder ?? "no one")
+            }
+        }
+
+        private func expire(_ id: Int) {
+            guard let index = waiting.firstIndex(where: { $0.id == id }) else { return }
+            waiting.remove(at: index).continuation.resume(returning: false)
         }
 
         func release() {
             if waiting.isEmpty {
-                held = false
+                holder = nil
             } else {
-                waiting.removeFirst().resume()
+                let next = waiting.removeFirst()
+                holder = next.name
+                next.continuation.resume(returning: true)
             }
         }
     }
@@ -42,7 +73,7 @@
         ) async throws {
             // A suite is scoped around its tests, which are scoped on their own.
             guard testCase != nil else { return try await function() }
-            await ImageCatalogLock.shared.acquire()
+            try await ImageCatalogLock.shared.acquire(as: test.name)
             do {
                 try await function()
             } catch {

@@ -28,7 +28,7 @@
         /// Runs a script in the page and returns its result.
         @discardableResult
         private func page(_ script: String) async throws -> Any? {
-            try await window.host.webView.callAsyncJavaScript(
+            try await window.host.webView.callAsyncJavaScriptBounded(
                 script, arguments: [:], in: nil, contentWorld: .page)
         }
 

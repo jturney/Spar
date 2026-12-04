@@ -185,13 +185,13 @@
             #expect(app.settingsWindow == nil)
             for _ in 0..<400 {
                 let found =
-                    try await main.host.webView.callAsyncJavaScript(
+                    try await main.host.webView.callAsyncJavaScriptBounded(
                         "return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Open preferences');",
                         arguments: [:], in: nil, contentWorld: .page) as? Bool
                 if found == true { break }
                 try await Task.sleep(for: .milliseconds(10))
             }
-            _ = try await main.host.webView.callAsyncJavaScript(
+            _ = try await main.host.webView.callAsyncJavaScriptBounded(
                 "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Open preferences').click();",
                 arguments: [:], in: nil, contentWorld: .page)
             try await wait(for: "the settings window") { app.settingsWindow != nil }

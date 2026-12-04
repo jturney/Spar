@@ -157,14 +157,14 @@
         }
 
         private func pageText(_ item: MenuBarExtraItem) async -> String {
-            let text = try? await item.host.webView.callAsyncJavaScript(
+            let text = try? await item.host.webView.callAsyncJavaScriptBounded(
                 "return document.getElementById('app')?.innerText ?? '';", arguments: [:],
                 in: nil, contentWorld: .page)
             return text as? String ?? ""
         }
 
         private func clickInPopover(_ item: MenuBarExtraItem, _ title: String) async throws {
-            _ = try await item.host.webView.callAsyncJavaScript(
+            _ = try await item.host.webView.callAsyncJavaScriptBounded(
                 """
                 [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '\(title)').click();
                 """, arguments: [:], in: nil, contentWorld: .page)
@@ -374,11 +374,11 @@
             }
             let window = try #require(app.openInitialWindow())
             try await waitUntil("the button") {
-                try await window.host.webView.callAsyncJavaScript(
+                try await window.host.webView.callAsyncJavaScriptBounded(
                     "return document.getElementById('app')?.innerText.includes('Quit from window');",
                     arguments: [:], in: nil, contentWorld: .page) as? Bool == true
             }
-            _ = try await window.host.webView.callAsyncJavaScript(
+            _ = try await window.host.webView.callAsyncJavaScriptBounded(
                 "[...document.querySelectorAll('button')][0].click();", arguments: [:], in: nil,
                 contentWorld: .page)
             try await waitUntil("the reply") { journal.entries.contains("reply true") }

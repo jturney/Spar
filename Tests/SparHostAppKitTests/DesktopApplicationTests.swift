@@ -224,7 +224,7 @@
     @Suite(.serialized, .timeLimit(.minutes(1)))
     struct DesktopWindowTests {
         private func run(_ host: DesktopHost, _ body: String) async throws -> Any? {
-            try await host.webView.callAsyncJavaScript(
+            try await host.webView.callAsyncJavaScriptBounded(
                 body, arguments: [:], in: nil, contentWorld: .page)
         }
 
@@ -484,7 +484,7 @@
     @Suite(.serialized, .timeLimit(.minutes(1)))
     struct EditingCommandTests {
         private func run(_ host: DesktopHost, _ body: String) async throws -> Any? {
-            try await host.webView.callAsyncJavaScript(
+            try await host.webView.callAsyncJavaScriptBounded(
                 body, arguments: [:], in: nil, contentWorld: .page)
         }
 
@@ -654,7 +654,7 @@
             try await waitForSave(app, "Save Plan", enabled: true)
 
             // The view publishing the value goes, and its value with it.
-            _ = try await second.host.webView.callAsyncJavaScript(
+            _ = try await second.host.webView.callAsyncJavaScriptBounded(
                 """
                 for (let i = 0; i < 200 && !document.querySelector('button'); i++) {
                   await new Promise((resolve) => setTimeout(resolve, 10));
@@ -727,7 +727,7 @@
             let window = try #require(app.openInitialWindow())
             window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
             let run = { (script: String) in
-                try await window.host.webView.callAsyncJavaScript(
+                try await window.host.webView.callAsyncJavaScriptBounded(
                     script, arguments: [:], in: nil, contentWorld: .page)
             }
             // The reader fills the window's content, so its width is the window's.
@@ -800,7 +800,7 @@
             var shown = false
             for _ in 0..<400 where !shown {
                 shown =
-                    try await window.host.webView.callAsyncJavaScript(
+                    try await window.host.webView.callAsyncJavaScriptBounded(
                         "return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Open 4');",
                         arguments: [:], in: nil, contentWorld: .page) as? Bool == true
                 if !shown {
@@ -808,7 +808,7 @@
                 }
             }
             #expect(shown, "the page shows the link")
-            _ = try await window.host.webView.callAsyncJavaScript(
+            _ = try await window.host.webView.callAsyncJavaScriptBounded(
                 "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Open 4').click();",
                 arguments: [:], in: nil, contentWorld: .page)
             try await waitUntil({ goItem(app, "Back")?.isEnabled == true }, "Back to be enabled")

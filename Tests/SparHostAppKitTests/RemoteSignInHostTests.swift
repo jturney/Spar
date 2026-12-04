@@ -130,7 +130,7 @@
             let webView = try remote.webView
             // The bridge offers the sign-in page the call, and the page calls it.
             let offered =
-                try await webView.callAsyncJavaScript(
+                try await webView.callAsyncJavaScriptBounded(
                     "return typeof window.sparDesktop.signIn;", arguments: [:], in: nil,
                     contentWorld: .page) as? String
             #expect(offered == "function")

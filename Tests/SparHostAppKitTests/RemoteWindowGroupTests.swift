@@ -88,7 +88,7 @@
         }
 
         func text(of webView: WKWebView) async -> String {
-            (try? await webView.callAsyncJavaScript(
+            (try? await webView.callAsyncJavaScriptBounded(
                 "return document.body ? document.body.innerText : '';", arguments: [:], in: nil,
                 contentWorld: .page)) as? String ?? ""
         }
@@ -115,7 +115,7 @@
 
         /// Clicks the page's button whose text starts with `label`.
         func click(_ label: String, in webView: WKWebView) async throws {
-            _ = try await webView.callAsyncJavaScript(
+            _ = try await webView.callAsyncJavaScriptBounded(
                 """
                 [...document.querySelectorAll('button')]
                   .find((each) => each.innerText.startsWith(label)).click();
@@ -123,7 +123,7 @@
         }
 
         func clickLink(_ label: String, in webView: WKWebView) async throws {
-            _ = try await webView.callAsyncJavaScript(
+            _ = try await webView.callAsyncJavaScriptBounded(
                 """
                 [...document.querySelectorAll('a')]
                   .find((each) => each.innerText.startsWith(label)).click();
@@ -158,14 +158,14 @@
             // The server tells desktop apps from browsers by the web view's user agent.
             try await waitForText("Client desktop", in: remote)
             let agent =
-                try await remote.webView.callAsyncJavaScript(
+                try await remote.webView.callAsyncJavaScriptBounded(
                     "return navigator.userAgent;", arguments: [:], in: nil, contentWorld: .page)
                 as? String
             #expect(agent?.contains(RemotePolicy.userAgentToken) == true)
             // The window takes the page's title.
             #expect(try remote.window.title == "Fixture")
             // The app answers clicks, as in a browser.
-            _ = try await remote.webView.callAsyncJavaScript(
+            _ = try await remote.webView.callAsyncJavaScriptBounded(
                 """
                 [...document.querySelectorAll('button')]
                   .find((each) => each.innerText.startsWith('Count')).click();
@@ -191,7 +191,7 @@
             #expect(add.keyEquivalentModifierMask == [.command, .shift])
             // The page draws no menu bar of its own.
             let bars =
-                try await remote.webView.callAsyncJavaScript(
+                try await remote.webView.callAsyncJavaScriptBounded(
                     "return document.querySelectorAll('[role=menubar]').length;", arguments: [:],
                     in: nil, contentWorld: .page) as? Int
             #expect(bars == 0)
@@ -241,15 +241,15 @@
             remote.openInitialWindow()
             try await waitForText("Signed in as anonymous", in: remote)
             // Each navigation is decided before the next starts, so none replaces another.
-            _ = try await remote.webView.callAsyncJavaScript(
+            _ = try await remote.webView.callAsyncJavaScriptBounded(
                 "location.href = 'https://docs.example/help';", arguments: [:], in: nil,
                 contentWorld: .page)
             try await wait(for: "the help page to open") { opened.count == 1 }
-            _ = try await remote.webView.callAsyncJavaScript(
+            _ = try await remote.webView.callAsyncJavaScriptBounded(
                 "location.href = 'file:///etc/passwd';", arguments: [:], in: nil,
                 contentWorld: .page)
             // A link that would open a window goes the same way.
-            _ = try await remote.webView.callAsyncJavaScript(
+            _ = try await remote.webView.callAsyncJavaScriptBounded(
                 "window.open('https://news.example/');", arguments: [:], in: nil,
                 contentWorld: .page)
             try await wait(for: "the news page to open") { opened.count == 2 }
@@ -275,7 +275,7 @@
             try await waitForText("Signed in as anonymous", in: remote)
             try await waitForText("File link", in: remote)
             let anchors =
-                try await remote.webView.callAsyncJavaScript(
+                try await remote.webView.callAsyncJavaScriptBounded(
                     """
                     return [...document.querySelectorAll('a')].map((each) => [
                       each.innerText, each.getAttribute('href'), each.getAttribute('target'),
@@ -315,7 +315,7 @@
             remote.openInitialWindow()
             try await waitForText("Signed in as anonymous", in: remote)
             try await waitForText("File link", in: remote)
-            _ = try await remote.webView.callAsyncJavaScript(
+            _ = try await remote.webView.callAsyncJavaScriptBounded(
                 """
                 const link = [...document.querySelectorAll('a')]
                   .find((each) => each.innerText.startsWith('Help link'));
@@ -432,7 +432,7 @@
             #expect(stored?.sameSitePolicy == .sameSiteStrict)
             #expect(stored?.expiresDate == nil)
             let visible =
-                try await remote.webView.callAsyncJavaScript(
+                try await remote.webView.callAsyncJavaScriptBounded(
                     "return document.cookie;", arguments: [:], in: nil, contentWorld: .page)
                 as? String
             #expect(visible?.contains("spar-desktop") == false)
@@ -492,13 +492,13 @@
             try await waitForText("Can't start Fixture", in: remote)
             try await waitForText("no server address is set", in: remote)
             // Try Again, as a person would.
-            _ = try await remote.webView.callAsyncJavaScript(
+            _ = try await remote.webView.callAsyncJavaScriptBounded(
                 "document.querySelector('a.spar-button').click();", arguments: [:], in: nil,
                 contentWorld: .page)
             try await waitForText("Signed in as anonymous", in: remote)
             #expect(runs == 2)
             // The server's page can't follow the app's own link.
-            _ = try await remote.webView.callAsyncJavaScript(
+            _ = try await remote.webView.callAsyncJavaScriptBounded(
                 "location.href = 'spar-remote:retry';", arguments: [:], in: nil,
                 contentWorld: .page)
             try await Task.sleep(for: .milliseconds(300))
@@ -611,7 +611,7 @@
             try await waitForText("Try Again", in: remote)
             // Once the server is up, Try Again opens the app.
             try await startServer(port: port)
-            _ = try await remote.webView.callAsyncJavaScript(
+            _ = try await remote.webView.callAsyncJavaScriptBounded(
                 "document.querySelector('a.spar-button').click();", arguments: [:], in: nil,
                 contentWorld: .page)
             try await waitForText("Signed in as anonymous", in: remote)
