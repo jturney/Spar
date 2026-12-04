@@ -46,8 +46,7 @@
                     state.lock.unlock()
                     if silent > seconds {
                         report(step: step, silent: silent)
-                        fflush(stdout)
-                        fflush(stderr)
+                        fflush(nil)
                         _exit(3)
                     }
                 }
