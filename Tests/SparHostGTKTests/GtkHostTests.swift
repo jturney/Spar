@@ -148,7 +148,9 @@
             until condition: () async -> Bool
         ) async {
             let deadline = Date().addingTimeInterval(seconds)
+            HangWatch.beat("waiting for \(what.prefix(120))")
             while Date() < deadline {
+                HangWatch.beat()
                 // A bounded number of events per pass: while the page animates, GTK always has
                 // another, and an unbounded loop would never get back to the condition.
                 for _ in 0..<200 where g_main_context_iteration(nil, 0) != 0 {}
@@ -191,7 +193,10 @@
         private func open(
             _ root: any View, plugins: [any FrameworkPlugin.Type] = [], showing text: String
         ) async -> GtkAppWindow {
+            HangWatch.start()
+            HangWatch.beat("opening a window")
             let window = GtkAppWindow(application: nil, title: "Test", plugins: plugins, root: root)
+            HangWatch.beat("the window is open")
             await pump("the first render") {
                 await evaluate(window.page, "document.body.innerText")?.contains(text) == true
             }
@@ -200,7 +205,11 @@
 
         @Test func aFormTakesTypingTogglesListsSheetsAndItsPluginsFields() async throws {
             let window = await open(Profile(), plugins: [FormsPlugin.self], showing: "Profile")
-            defer { window.close() }
+            defer {
+                HangWatch.beat("closing the window")
+                window.close()
+                HangWatch.beat("the window is closed")
+            }
             let page = window.page
             let text = { await evaluate(page, "document.body.innerText") ?? "" }
 
