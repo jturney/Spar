@@ -138,6 +138,7 @@
             "an-extension-renders-and-tells-the-app": extensionRendersAndTellsTheApp,
             "a-remote-app-shows-the-servers-app": remoteAppShowsTheServersApp,
             "a-remote-app-draws-the-sessions-menus-and-windows": remoteAppDrawsMenusAndWindows,
+            "a-remote-app-signs-in-through-the-browser": remoteAppSignsInThroughTheBrowser,
             "the-desktop-cookie-goes-with-the-page-and-its-websocket": desktopCookieGoesWithThePage,
             "a-closure-app-starts-fails-tries-again-and-restarts": closureAppStartsAndRestarts,
             "a-toolbar-sits-below-the-safe-area-and-its-buttons-reach-swift":
@@ -435,6 +436,215 @@
             await remote.removeCookie(cookie)
             let left = await remote.cookies(for: server)
             check.expect(!left.contains("spar-desktop"), "the cookie stayed: \(left)")
+            remote.close()
+        }
+
+        /// What the user's browser does with the sign-in address the app hands it.
+        enum BrowserMode {
+            /// Signs in on the server's page and goes to the app's callback.
+            case approve
+            /// Does so with another state.
+            case forgedState
+            /// Does so with an error, as when the user declines.
+            case declined
+            /// First asks the listener for another path, which it must refuse.
+            case otherPathFirst
+            /// Opens, and the user takes their time: no callback comes.
+            case wait
+        }
+
+        /// Doesn't follow a redirect, and keeps where it led, so the callback in it can be read.
+        final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+            private let lock = NSLock()
+            private var target: URL?
+
+            var location: URL? { lock.withLock { target } }
+
+            func urlSession(
+                _ session: URLSession, task: URLSessionTask,
+                willPerformHTTPRedirection response: HTTPURLResponse,
+                newRequest request: URLRequest,
+                completionHandler: @escaping (URLRequest?) -> Void
+            ) {
+                lock.withLock { target = request.url }
+                completionHandler(nil)
+            }
+        }
+
+        /// The user's browser, as a scenario plays it: it asks the server's sign-in page for the
+        /// callback, as the browser would without the app's cookies, and goes to the app's
+        /// loopback listener with it.
+        static func browse(
+            _ url: URL, mode: BrowserMode, _ check: Check,
+            opened: @escaping @MainActor (URL) -> Void
+        ) {
+            opened(url)
+            guard mode != .wait else { return }
+            Task.detached {
+                let catcher = NoRedirect()
+                let browser = URLSession(
+                    configuration: .ephemeral, delegate: catcher, delegateQueue: nil)
+                _ = try? await browser.data(from: url)
+                guard let location = catcher.location,
+                    var callback = URLComponents(url: location, resolvingAgainstBaseURL: false)
+                else {
+                    await MainActor.run { check.expect(false, "the sign-in page sent no callback") }
+                    return
+                }
+                if mode == .forgedState {
+                    callback.queryItems = callback.queryItems?.map {
+                        $0.name == "state" ? URLQueryItem(name: "state", value: "forged") : $0
+                    }
+                }
+                if mode == .declined {
+                    callback.queryItems = [URLQueryItem(name: "error", value: "access_denied")]
+                }
+                if mode == .otherPathFirst, let port = callback.port,
+                    let other = URL(string: "http://127.0.0.1:\(port)/other")
+                {
+                    let status = (try? await URLSession.shared.data(from: other))
+                        .flatMap { ($0.1 as? HTTPURLResponse)?.statusCode }
+                    await MainActor.run {
+                        let got = String(describing: status)
+                        check.expect(status == 404, "another path got \(got)")
+                    }
+                }
+                if let callbackURL = callback.url {
+                    _ = try? await URLSession.shared.data(from: callbackURL)
+                }
+            }
+        }
+
+        /// A desktop app whose server has a sign-in: a window that isn't signed in is at the
+        /// server's sign-in page, whose button hands the sign-in to the default browser, which
+        /// the scenario plays; a callback of another state, an error, a Cancel and a timeout each
+        /// leave the window signed out, and a good one signs it in.
+        static func remoteAppSignsInThroughTheBrowser(
+            _ check: Check, _ application: UnsafeMutableRawPointer
+        ) async {
+            guard let products = Bundle.main.executableURL?.deletingLastPathComponent() else {
+                return check.expect(false, "no executable folder")
+            }
+            let port = Int.random(in: 20_000...40_000)
+            guard let server = URL(string: "http://127.0.0.1:\(port)/") else {
+                return check.expect(false, "no server address")
+            }
+            let fixture = Process()
+            fixture.executableURL = products.appendingPathComponent("ServerFixture")
+            fixture.arguments = ["--port", "\(port)", "--sign-in"]
+            do {
+                try fixture.run()
+            } catch {
+                return check.expect(false, "the fixture server didn't start: \(error)")
+            }
+            defer { fixture.terminate() }
+            guard let remote = remoteApp(RemoteWindowGroup(server: server), check, application)
+            else { return }
+            let text = { () async -> String in
+                await withCheckedContinuation { done in
+                    remote.evaluate("document.body ? document.body.innerText : ''") {
+                        done.resume(returning: $0 ?? "")
+                    }
+                }
+            }
+            let run = { (script: String) async in
+                _ = await withCheckedContinuation { done in
+                    remote.evaluate(script + "; 'ok'") { done.resume(returning: $0) }
+                }
+            }
+            let clickSignIn = {
+                await run(
+                    "[...document.querySelectorAll('button')].find((b) => b.innerText.startsWith('Sign in')).click()"
+                )
+            }
+            // The addresses the browser was asked to open, and what it does with them.
+            var opened: [URL] = []
+            var mode = BrowserMode.approve
+            remote.openURL.launch = { url in
+                browse(url, mode: mode, check) { opened.append($0) }
+                return true
+            }
+            remote.open()
+            // The fixture's server may still be starting: Try Again until it answers.
+            await check.waitFor("the sign-in page") {
+                let shown = await text()
+                if shown.contains("Can't reach") {
+                    remote.load()
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                return shown.contains("Sign in to the fixture")
+            }
+            let tryAgain = {
+                await run("document.querySelector('a.spar-button').click()")
+                await check.waitFor("the sign-in page again") {
+                    await text().contains("Sign in to the fixture")
+                }
+            }
+
+            // A callback with another state signs nobody in.
+            mode = .forgedState
+            await clickSignIn()
+            await check.waitFor("the can't-sign-in page") {
+                await text().contains("The sign-in didn't come back to this window.")
+            }
+            await tryAgain()
+
+            // A declined sign-in neither.
+            mode = .declined
+            await clickSignIn()
+            await check.waitFor("the declined page") {
+                await text().contains("The sign-in was declined.")
+            }
+            await tryAgain()
+
+            // The listener refuses another path, and goes on waiting for the callback.
+            mode = .otherPathFirst
+            await clickSignIn()
+            await check.waitFor("the window to be signed in") {
+                await text().contains("Signed in as Ada")
+            }
+            check.expect(!remote.signIn.isActive, "the sign-in is still running")
+            check.expect(opened.count == 3, "the browser was asked to open \(opened.count) pages")
+            if let first = opened.first {
+                let items = URLComponents(url: first, resolvingAgainstBaseURL: false)?.queryItems
+                let redirect = items?.first { $0.name == "redirect_uri" }?.value ?? ""
+                check.expect(first.path == "/sign-in", "it opened \(first.path)")
+                check.expect(
+                    redirect.hasPrefix("http://127.0.0.1:") && redirect.hasSuffix("/spar-callback"),
+                    "the redirect was \(redirect)")
+                check.expect(
+                    items?.contains { $0.name == "code_verifier" } == false,
+                    "the verifier went to the browser")
+            }
+            await check.waitFor("the desktop session") { await text().contains("Client desktop") }
+
+            // A user who closes the browser and cancels, and one who takes too long, are signed
+            // out; the cookie from the sign-in above is gone before each.
+            remote.signIn.timeout = .milliseconds(1500)
+            mode = .wait
+            await run("location.assign('/sign-in?return=/')")
+            await check.waitFor("the sign-in page for the last two") {
+                await text().contains("Sign in to the fixture")
+            }
+            await clickSignIn()
+            await check.waitFor("the waiting page") {
+                await text().contains("Continue signing in in your browser")
+            }
+            await check.waitFor("the timeout") {
+                await text().contains("The sign-in took too long.")
+            }
+            check.expect(!remote.signIn.isActive, "the sign-in is still running after the timeout")
+            await tryAgain()
+            remote.signIn.timeout = .seconds(600)
+            await clickSignIn()
+            await check.waitFor("the waiting page again") {
+                await text().contains("Continue signing in in your browser")
+            }
+            await run("location.href = 'spar-remote:cancel'")
+            await check.waitFor("the cancelled page") {
+                await text().contains("The sign-in was cancelled.")
+            }
+            check.expect(!remote.signIn.isActive, "the sign-in is still running after Cancel")
             remote.close()
         }
 

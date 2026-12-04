@@ -15,6 +15,13 @@
             try await run("a-remote-app-draws-the-sessions-menus-and-windows")
         }
 
+        /// The server's sign-in page hands the sign-in to the default browser, which the scenario
+        /// plays against a real loopback listener: a good callback signs the window in; another
+        /// state, a declined sign-in, Cancel and a timeout don't.
+        @Test func aRemoteAppSignsInThroughTheBrowser() async throws {
+            try await run("a-remote-app-signs-in-through-the-browser")
+        }
+
         @Test func theDesktopCookieGoesWithThePageAndItsWebSocket() async throws {
             try await run("the-desktop-cookie-goes-with-the-page-and-its-websocket")
         }
