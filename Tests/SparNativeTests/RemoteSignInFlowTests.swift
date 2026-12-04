@@ -88,6 +88,7 @@
                     sessions.append(session)
                     return session
                 }
+                signIn.minimumWait = .zero
             }
 
             var session: FakeSession { sessions[sessions.count - 1] }
@@ -226,6 +227,50 @@
             #expect(session.cancelled == 1)
             #expect(harness.window.shown.last?.contains("The sign-in took too long.") == true)
             #expect(harness.window.loaded.isEmpty)
+        }
+
+        @Test func aSignInThatFinishesAtOnceLeavesTheWaitingPageUpForAMoment() async {
+            let harness = Harness()
+            harness.signIn.minimumWait = .milliseconds(300)
+            harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
+            await harness.settle()
+            let session = harness.session
+            session.answer(.callback(session.callback()))
+            await harness.settle()
+            #expect(!harness.signIn.isActive)
+            #expect(harness.window.loaded.isEmpty, "the page replaced the waiting page at once")
+            for _ in 0..<200 where harness.window.loaded.isEmpty {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(harness.window.loaded.count == 1)
+            #expect(harness.window.shown.count == 1)
+        }
+
+        @Test func aPageWaitingToReplaceTheWaitingPageGivesWayToANewAttemptOrAClosedWindow()
+            async
+        {
+            let harness = Harness()
+            harness.signIn.minimumWait = .milliseconds(300)
+            harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
+            await harness.settle()
+            harness.session.answer(.failed("It broke."))
+            await harness.settle()
+            // A new attempt began before the page for the first came.
+            harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
+            await harness.settle()
+            try? await Task.sleep(for: .milliseconds(500))
+            #expect(harness.window.shown.count == 2, "only the two waiting pages")
+            // And a window that closed has none: the second attempt ends, and a third begins.
+            harness.session.answer(.failed("Second."))
+            await harness.waitUntilIdle()
+            let before = harness.window.shown.count
+            harness.signIn.begin(path: "/sign-in", server: server, in: harness.window)
+            await harness.settle()
+            harness.session.answer(.failed("Third."))
+            await harness.settle()
+            harness.signIn.windowClosed(harness.window)
+            try? await Task.sleep(for: .milliseconds(500))
+            #expect(harness.window.shown.count == before + 1, "only the third's waiting page")
         }
 
         @Test func theTimeoutIsTenMinutes() {

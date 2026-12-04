@@ -201,6 +201,14 @@
         private let appName: String
         private var current: Current?
         private var serial = 0
+        /// When the waiting page was put up.
+        private var waitingShownAt: ContinuousClock.Instant?
+        /// The window of the latest attempt, whose closing drops a page waiting to be shown.
+        private weak var attemptWindow: AnyObject?
+        /// The least time the waiting page stays up before another page replaces it: a page that
+        /// replaces one still loading can abort it, and a host may then show its unreachable
+        /// page over both. A sign-in the browser finishes at once waits this long.
+        package var minimumWait: Duration = .seconds(1)
 
         private struct Current {
             let id: Int
@@ -261,6 +269,8 @@
                 id: id, attempt: attempt, window: window, server: server, session: session,
                 timer: timer)
             window.showShellPage(RemotePolicy.signInWaitingPage(app: appName))
+            waitingShownAt = .now
+            attemptWindow = window
             Task { [weak self] in
                 let result = await session.run(start)
                 self?.finished(id, result)
@@ -270,11 +280,19 @@
         /// The user chose Cancel on the waiting page.
         package func cancel() {
             guard let current = end() else { return }
-            show(problem: "The sign-in was cancelled.", server: current.server, in: current.window)
+            present {
+                self.show(
+                    problem: "The sign-in was cancelled.", server: current.server,
+                    in: current.window)
+            }
         }
 
         /// A window closed: its attempt, if it has one, ends, with no page to show.
         package func windowClosed(_ window: any RemoteShellWindow) {
+            if attemptWindow === window {
+                // A page still waiting to replace the waiting page has no window to go to.
+                serial += 1
+            }
             guard current?.window === window else { return }
             end()
         }
@@ -288,14 +306,33 @@
         private func end() -> Current? {
             guard let current else { return nil }
             self.current = nil
+            serial += 1
             current.timer.cancel()
             current.session.cancel()
             return current
         }
 
+        /// Runs `work` once the waiting page has been up for ``minimumWait``, unless another
+        /// attempt began or this one ended in the meantime.
+        private func present(_ work: @escaping @MainActor () -> Void) {
+            let remaining = waitingShownAt.map { minimumWait - $0.duration(to: .now) } ?? .zero
+            waitingShownAt = nil
+            guard remaining > .zero else { return work() }
+            let mark = serial
+            Task { [weak self] in
+                try? await Task.sleep(for: remaining)
+                guard let self, self.serial == mark else { return }
+                work()
+            }
+        }
+
         private func timedOut(_ id: Int) {
             guard current?.id == id, let current = end() else { return }
-            show(problem: "The sign-in took too long.", server: current.server, in: current.window)
+            present {
+                self.show(
+                    problem: "The sign-in took too long.", server: current.server,
+                    in: current.window)
+            }
         }
 
         private func finished(_ id: Int, _ result: RemoteSignInResult) {
@@ -303,21 +340,22 @@
             guard let current, current.id == id else { return }
             self.current = nil
             current.timer.cancel()
+            let server = current.server
+            let window = current.window
             switch result {
             case .callback(let callback):
-                switch current.attempt.completionURL(forCallback: callback, server: current.server)
-                {
+                switch current.attempt.completionURL(forCallback: callback, server: server) {
                 case .success(let url):
-                    current.window.load(url)
+                    present { window.load(url) }
                 case .failure(let failure):
-                    show(problem: failure.message, server: current.server, in: current.window)
+                    present { self.show(problem: failure.message, server: server, in: window) }
                 }
             case .cancelled:
-                show(
-                    problem: "The sign-in was cancelled.", server: current.server,
-                    in: current.window)
+                present {
+                    self.show(problem: "The sign-in was cancelled.", server: server, in: window)
+                }
             case .failed(let problem):
-                show(problem: problem, server: current.server, in: current.window)
+                present { self.show(problem: problem, server: server, in: window) }
             }
         }
 
