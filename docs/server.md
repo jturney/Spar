@@ -310,6 +310,30 @@ swift run --skip-build WorkspaceRemote --spawn-server
 - `--spawn-server --check` does the same without a window: it starts the child, asks for its page, closes the pipe, and exits 0 once the server has ended too.
   CI runs it on macOS and Linux.
 
+### Native windows beside the server's
+
+A desktop app that needs windows of its own beside the server's, such as Settings for the server's address before any server is reached, is an ordinary `App` with a `RemoteWindowGroup` among its scenes (`docs/desktop.md`, "Remote windows beside local ones"):
+
+```swift
+@main
+struct LibraryApp: App {
+    var body: some Scene {
+        RemoteWindowGroup(server: { secret in try await LocalServer.start(secret: secret) })
+            .onQuit { await LocalServer.stop() }
+        Settings { ServerSettingsView() }
+    }
+}
+```
+
+- `RemoteWindowGroup` takes what `RemoteApp.run` takes: a fixed `server: URL` or the `server` closure, and `allowedNavigation`; `.onQuit(timeout:perform:)` on it is `RemoteApp.run`'s `onQuit` and `quitTimeout`.
+- Everything above holds for its windows: the starting, can't-start and unreachable pages, Try Again, the desktop secret, `RemoteApp.connection` and `@Environment(\.remoteConnection)`, which the app's own views, settings included, read too.
+- When the app has a `Settings` scene, the can't-start page has an Open Settings… button beside Try Again, since a missing server address is the likeliest reason a server can't start.
+  It links to `spar-remote:settings`, which only the app's own pages may follow, as `spar-remote:retry`.
+- While one of the server's windows is key, the menu bar is the session's, with the app's own `CommandMenu`s, `CommandGroup(after: .appInfo)` items and Settings item spliced in; while one of the app's own windows is key, it's the app's.
+- The app quits when its last window closes, counting its own windows and the server's together, and never the settings window.
+- On macOS, `RemoteApp.run` is this: an app whose only scene is a `RemoteWindowGroup`.
+  On Linux and Windows, `RemoteApp.run` keeps its own shell for now, and a `RemoteWindowGroup` shows nothing.
+
 ### The desktop secret
 
 Every process on the machine can reach a server on loopback, so a server the app starts must refuse sessions that aren't the app's own.
@@ -468,7 +492,7 @@ Restarting a server ends its sessions; their pages start new ones when it's back
 
 `npm run test:server` in `Renderer/` runs the Workspace browser walk (`browser/workspace.spec.ts`) against `WorkspaceServer`, in Chromium and WebKit, with the same screenshots as the Wasm build.
 It also cuts the connection mid-session (`browser/server.spec.ts`): the user's click while it's down happens when it's back, frames the page missed are replayed once, and a page that's gone longer than the reconnect window (6 seconds in the tests) starts over.
-The desktop hosts test a remote app against the fixture server: `RemoteApplicationTests` on macOS, `GtkRemoteTests` on Linux and `aRemoteAppShowsTheServersPage` on Windows, which serves a static page with Python's `http.server`, since SparServer doesn't run on Windows.
+The desktop hosts test a remote app against the fixture server: `RemoteWindowGroupTests` on macOS (through `RemoteWindowGroup`, which `RemoteApp.run` is there), `GtkRemoteTests` on Linux and `aRemoteAppShowsTheServersPage` on Windows, which serves a static page with Python's `http.server`, since SparServer doesn't run on Windows.
 Each also checks the session's menus and windows: the macOS and Linux tests against the fixture server's Fixture menu and note windows, and `aRemoteAppOpensTheWindowsItsPageAsksFor` on Windows through the bridge of a static page.
 `browser/server-desktop.spec.ts` stands in for a desktop app's bridge in Chromium and WebKit.
 `browser/server-openurl.spec.ts` clicks the fixture server's link buttons: a click opens a new tab through the page, a file or custom scheme opens nothing, and a stand-in desktop app's bridge gets the request and answers it.

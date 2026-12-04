@@ -2,7 +2,7 @@
 
 On macOS, a Spar app runs as a native process: Swift drives a `WKWebView` in a window of its own, and the same renderer as in the browser draws the page.
 `swift run Counter` opens Counter this way.
-A desktop app can also show an app that runs on a Spar server, with none of its code: `RemoteApp` (`docs/server.md`, "Desktop apps on a server").
+A desktop app can also show an app that runs on a Spar server, with none of its code: `RemoteApp` (`docs/server.md`, "Desktop apps on a server"), or a `RemoteWindowGroup` beside its own windows (see "Remote windows beside local ones").
 
 ## Scenes and windows
 
@@ -49,6 +49,37 @@ var body: some Scene {
   An app with a `MenuBarExtra` in the menu bar keeps running, as it does without settings, and keeps the settings window while it runs.
 - The browser, WebAssembly and a server's sessions ignore the scene, with a warning once in the browser, as they ignore `MenuBarExtra`.
 - There is no `scenePhase`.
+
+## Remote windows beside local ones
+
+`RemoteWindowGroup` is a scene of windows that show a Spar server's app, beside the app's own windows and its `Settings`.
+On macOS, `RemoteApp.run` is an app whose only scene is one of these.
+
+```swift
+@main
+struct ViewerApp: App {
+    var body: some Scene {
+        RemoteWindowGroup(server: { secret in try await LocalServer.start(secret: secret) })
+            .onQuit { await LocalServer.stop() }
+        Settings { ConnectionSettingsView() }
+            .commands { CommandGroup(after: .appInfo) { Button("Switch Server…") { switchServer() } } }
+    }
+}
+```
+
+- It takes a fixed `server: URL` or a `server` closure, and `allowedNavigation`, as `RemoteApp.run` does (`docs/server.md`, "Desktop apps on a server"); the starting, can't-start and unreachable pages, the `spar-remote:retry` link, the desktop cookie, `RemoteApp.connection` and `@Environment(\.remoteConnection)` behave as they do there.
+- Its title is the windows' title until the page sets one, and defaults to the app's name.
+- If it is the app's first scene (no `WindowGroup` without a value type comes before it), its first window opens at launch, as the first `WindowGroup`'s does; after one, it opens no window.
+- Its other windows are the ones the server's session opens; `openWindow(id:)` names the app's own groups only.
+- `.defaultSize(width:height:)` on it sizes its first window, title bar included; without one, the first window opens as `RemoteApp`'s does.
+  The first window saves its frame as `Spar remote <app name>`.
+- `.onQuit` on it, or on any other scene, runs through the app's `QuitCoordinator`, after the remote pages have told their sessions they are leaving.
+- When the app has a `Settings` scene, the can't-start page has an Open Settings… button beside Try Again, which opens it through the `spar-remote:settings` link; a server's page can't follow that link.
+- An app has one `RemoteWindowGroup`; a second is ignored, with a warning on standard error.
+- Each remote window keeps a `WKWebViewConfiguration` of its own, with no handler for the `app` scheme the app's own windows load from, so a remote page can't request `app://spar/…`.
+- The last-window rule counts the app's own windows and the remote ones together, and never the settings window: closing the last remote window with only Settings open quits the app, and a `MenuBarExtra` in the menu bar keeps it running, as without remote windows.
+- Only macOS shows it for now; on Linux and Windows `RemoteApp.run` keeps its own shell.
+  The browser, WebAssembly and a server's sessions ignore it, so an app whose only scene is a `RemoteWindowGroup` reports in the browser that it has no `WindowGroup` to show.
 
 ## Menu bar items
 
@@ -176,6 +207,17 @@ The standard menus are always there: the app menu (About, Hide, Hide Others, Sho
 The Edit commands work in text fields, and the Swift binding follows each one.
 A `Settings` scene adds its own item to these (see "Settings"): after About in the app menu on macOS, and above Quit or Exit in File on Linux and Windows.
 
+In an app with a `RemoteWindowGroup` (see "Remote windows beside local ones"), the bar follows the kind of window that is key.
+While one of the app's own windows is key, settings included, it's the app's own bar.
+While a remote window is key, it's the session's menus, converted once to the same layout the app's own bar is rendered from, with the app's commands spliced in:
+
+- the app's `CommandMenu`s go before the session's trailing Window and Help menus;
+- its `CommandGroup(after: .appInfo)` items go after the session's About;
+- the Settings item goes where the platform puts it: after About, in a group of its own, on macOS.
+
+The app's other command groups (`.newItem`, `.saveItem`, `.help`, and anything `before` or `replacing`) stay in its own windows' bar, since the session's menus have their own commands in those places.
+A command's `@FocusedValue` is `nil` while a remote window is key: remote windows publish no focused values to this process.
+
 ### Menus in the browser
 
 A browser has no menu bar of its own, so the page draws one when the app asks with `.browserMenuBar(.visible)` on a scene:
@@ -267,7 +309,7 @@ Every desktop host sends a link the user follows to a new window (a click on one
 A call still waiting when its page or session ends answers `false` (`PageURLs.finish`, called from `Runtime.pageEnded`), so nothing waits forever for an answer that can't come.
 
 Tests replace the service's `launch` so nothing opens: `OpenURLServiceTests` checks the scheme policy, `DesktopWindowTests` a view's call on macOS, each remote shell's tests the links a page opens and a session's requests through the bridge, and `Renderer/browser/openurl.spec.ts` the new tab and the activation rule in Chromium and WebKit.
-`LinkTests` checks a `Link`'s element, `Renderer/browser/link.spec.ts` that a click, Enter and a middle click open tabs by themselves and the styling reads its tokens, `DesktopWindowTests` and `RemoteApplicationTests` that a click on a link reaches the system and leaves the window, and `OpenURLServiceTests` the shared policy.
+`LinkTests` checks a `Link`'s element, `Renderer/browser/link.spec.ts` that a click, Enter and a middle click open tabs by themselves and the styling reads its tokens, `DesktopWindowTests` and `RemoteWindowGroupTests` that a click on a link reaches the system and leaves the window, and `OpenURLServiceTests` the shared policy.
 
 ## Quitting
 
@@ -283,6 +325,9 @@ Each host reaches that sequence its own way:
 
 A second SIGTERM or SIGINT while the quit runs ends the app at once.
 Nothing runs when the app crashes or is killed.
+
+On macOS this is the ordinary app's path: `RemoteApp.run` is an app with a `RemoteWindowGroup`, and an app with remote windows beside its own quits the same way, its remote pages leaving before any handler runs.
+`applicationShouldTerminateAfterLastWindowClosed` counts the app's own windows other than settings and the remote ones together.
 
 Windows ends a process as soon as every app has returned from `WM_ENDSESSION`, so the quit can't be started and left to finish later.
 Microsoft documents 5 seconds for each of `WM_QUERYENDSESSION` and `WM_ENDSESSION`, after which Windows shows the user the apps holding the session open, and ends an app without a visible window ("Shutdown Changes for Windows Vista" and the two messages' pages, checked on 2026-12-02); the 2-second cap stays well inside that.
@@ -482,6 +527,9 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 - a slider dragged over real IPC, with the host delaying each answer, is never pulled from where the user held it, and `onEditingChanged` hears one begin and one end.
 
 - a remote app's quit: `applicationShouldTerminate` answers `.terminateLater`, the handler runs once, then the reply; SIGTERM, sent to the test process with the app's signal sources installed, quits the same way.
+
+- a `RemoteWindowGroup` against the fixture server (`RemoteWindowGroupTests`), which also carries every check `RemoteApp` had on macOS: beside a local group and `Settings` in one app; a group after a local one opens nothing at launch; the merged bar has the session's menus and the app's `CommandMenu`, `CommandGroup(after: .appInfo)` and "Settings…" in the rule's places, and runs both kinds of command; Settings opens one window from a remote window's menu and from Command-comma; a remote and a local window each own the bar when key; closing the last remote window with only Settings open closes it and lets the app quit, while a local window keeps it; a second group warns and is ignored; the can't-start page's Open Settings… appears only with a `Settings` scene and opens it; a remote page's `fetch` of `app://spar/…` is refused and its configuration has no `app` handler; `.defaultSize` sizes the first window.
+  `MergedMenusTests` in SparMenus checks the conversion and the splice for macOS and Linux with no toolkit.
 
 - a `Settings` scene: `openSettings()` and the menu item open one window and never two, it opens at 520 by 420 points or its scene's size and saves its frame as `Spar settings`, the menu has "Settings…" with Command-comma after About and none without the scene, the settings window doesn't keep the app alive (the last other window closing closes it, and a menu bar item still keeps both), and `onQuit` handlers run together on Quit and SIGTERM with a stuck one cancelled at its timeout (`SettingsSceneTests`).
 
