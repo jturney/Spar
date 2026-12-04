@@ -186,7 +186,14 @@
         /// Ends a session; its page, if connected, is told why, or that it expired.
         func end(_ session: ClientSession, reason: String? = nil) {
             remove(session)
-            session.end(reason: reason)
+            session.end(reason: reason, signIn: signInPath(for: reason))
+        }
+
+        /// The sign-in page a page refused for `reason` is sent to: only when the reason is that
+        /// it isn't, or is no longer, signed in, and the server has a sign-in.
+        func signInPath(for reason: String?) -> String? {
+            guard reason == Self.notSignedIn || reason == Self.signedOut else { return nil }
+            return configuration.signIn?.path
         }
 
         /// Ends every session of a user.
@@ -422,7 +429,7 @@
 
         private func refuse(_ reason: String, on channel: any Channel) {
             waiting = nil
-            ClientSession.close(channel, reason: reason)
+            ClientSession.close(channel, reason: reason, signIn: registry.signInPath(for: reason))
         }
 
         /// Closes the connection as the WebSocket protocol asks: the reason, then a close frame,

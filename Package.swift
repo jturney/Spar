@@ -78,6 +78,8 @@ import PackageDescription
                 // SparApp, not SparUI: a server has no desktop host, and doesn't link one.
                 "SparApp", "SparNative", "SparRuntime", "SparDevTools", "SparBundleSigning",
                 "SparMenus",
+                // SHA-256, for PKCE in the sign-in a desktop app's window completes.
+                .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
@@ -131,7 +133,8 @@ let package = Package(
     ] + serverProducts,
     dependencies: javaScriptKit + nio + sparkle + [
         // Ed25519 for extension bundles' signatures off Apple's platforms, in SparBundleSigning
-        // only; Jet approved it for that. On Apple's platforms it's CryptoKit.
+        // only; Jet approved it for that. SparServer uses its SHA-256 for the sign-in PKCE
+        // challenge, which Jet approved too. On Apple's platforms it's CryptoKit.
         .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.1.1")
     ],
     targets: [

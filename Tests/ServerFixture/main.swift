@@ -11,7 +11,7 @@
 //       [--require-address <address>] [--desktop-secret <secret>] [--exit-with-parent]
 //       [--routes] [--route-body-limit <bytes>] [--route-timeout <s>] [--route-requests <n>]
 //       [--static-folder <folder>] [--static-at <prefix>] [--static-policy <policy>]
-//       [--bad-route <path>]... [--bad-route-prefix <path>]...
+//       [--bad-route <path>]... [--bad-route-prefix <path>]... [--sign-in]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
@@ -26,6 +26,12 @@
 // and of the authentication hook's calls, at `/api/calls`. `--static-folder` serves a folder at
 // `/static`, or at `--static-at`. `--bad-route` and `--bad-route-prefix` add a route at a path
 // that the server must refuse to start with.
+//
+// `--sign-in` gives the server a sign-in at `/sign-in` (Renderer/server-test/security.test.ts and
+// the desktop hosts' tests): its page signs a browser tab in as `ada` and, in a desktop app's
+// window, hands the sign-in to the system; asked for a sign-in by a desktop app or a browser
+// (`redirect_uri`, `state`, `code_challenge`) it signs `ada` in at once and sends the code back.
+// The codes are single use. `/api/calls` counts the hook's calls for the page and for a code.
 //
 // For a desktop app showing it (Renderer/browser/server-desktop.spec.ts), it has a Fixture menu
 // whose commands change a model every window shares and follow the frontmost window, and a group
@@ -260,13 +266,47 @@ final class RouteCounts: @unchecked Sendable {
     private let lock = NSLock()
     private var handledCount = 0
     private var authenticatedCount = 0
+    private var pageCount = 0
+    private var exchangedCount = 0
 
     func handled() { lock.withLock { handledCount += 1 } }
-    func authenticated() { lock.withLock { authenticatedCount += 1 } }
+    func authenticated(for purpose: ServerRequest.Purpose = .session) {
+        lock.withLock {
+            authenticatedCount += 1
+            if purpose == .page { pageCount += 1 }
+        }
+    }
+    func exchanged() { lock.withLock { exchangedCount += 1 } }
     var snapshot: [String: Int] {
-        lock.withLock { ["handled": handledCount, "authenticated": authenticatedCount] }
+        lock.withLock {
+            [
+                "handled": handledCount, "authenticated": authenticatedCount,
+                "pages": pageCount, "exchanged": exchangedCount,
+            ]
+        }
     }
 }
+
+/// The codes the fixture's sign-in page has issued, each with the challenge it was asked with.
+final class SignInCodes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var challenges: [String: String] = [:]
+
+    func issue(challenge: String) -> String {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        for index in bytes.indices { bytes[index] = UInt8.random(in: .min ... .max) }
+        let code = bytes.map { String(format: "%02x", $0) }.joined()
+        lock.withLock { challenges[code] = challenge }
+        return code
+    }
+
+    /// The challenge a code was issued with, once: the code is gone after.
+    func take(_ code: String) -> String? {
+        lock.withLock { challenges.removeValue(forKey: code) }
+    }
+}
+
+let signInCodes = SignInCodes()
 
 let counts = RouteCounts()
 
@@ -299,6 +339,76 @@ struct Echo: Encodable {
             cookies: request.cookies, marker: request.header("X-Marker"),
             remote: request.remoteAddress, peer: request.peerAddress,
             uri: request.serverRequest.uri, body: String(decoding: request.body, as: UTF8.self)))
+}
+
+/// The fixture's cookie for `ada`, which the hook admits. It isn't `Secure`, since the tests are
+/// on plain HTTP.
+func signedInCookie() throws -> ServerCookie {
+    try ServerCookie(name: "fixture-user", value: "ada", secure: false)
+}
+
+/// The sign-in page and what it needs. They opt out of the desktop secret, as a system browser
+/// that doesn't have it must reach them.
+func signInRoutes(includingCalls: Bool) -> [ServerRoute] {
+    let page = """
+        <!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><title>Sign in</title></head>
+        <body><h1>Sign in to the fixture</h1><button id="go">Sign in</button>
+        <script src="/sign-in/page.js"></script></body></html>
+        """
+    let script = """
+        document.getElementById("go").addEventListener("click", () => {
+          if (window.sparDesktop && typeof window.sparDesktop.signIn === "function") {
+            window.sparDesktop.signIn();
+            return;
+          }
+          const back = new URLSearchParams(location.search).get("return") || "/";
+          location.assign("/sign-in/browser?return=" + encodeURIComponent(back));
+        });
+        """
+    let policy =
+        "default-src 'none'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+        + "form-action 'none'"
+    var routes: [ServerRoute] = [
+        ServerRoute(
+            methods: [.get], path: "/sign-in", requiresDesktopSecret: false,
+            handler: { request in
+                if request.queryItems.contains(where: { $0.name == "redirect_uri" }) {
+                    // A desktop app's authentication session or browser: signed in at once.
+                    guard let start = SignInStart(request: request) else {
+                        return RouteResponse.text("bad sign-in request", status: 400)
+                    }
+                    let code = signInCodes.issue(challenge: start.codeChallenge)
+                    return RouteResponse(
+                        status: 303,
+                        headers: [("Location", start.redirect(code: code).absoluteString)])
+                }
+                return RouteResponse(
+                    headers: [
+                        ("Content-Type", "text/html; charset=utf-8"),
+                        ("Content-Security-Policy", policy),
+                    ], body: Data(page.utf8))
+            }),
+        ServerRoute(
+            methods: [.get], path: "/sign-in/page.js", requiresDesktopSecret: false,
+            handler: { _ in
+                RouteResponse(
+                    headers: [("Content-Type", "text/javascript; charset=utf-8")],
+                    body: Data(script.utf8))
+            }),
+        ServerRoute(
+            methods: [.get], path: "/sign-in/browser", requiresDesktopSecret: false,
+            handler: { request in
+                RouteResponse(
+                    status: 303,
+                    headers: [("Location", SignInStart.returnPath(from: request))],
+                    cookies: [try signedInCookie()])
+            }),
+    ]
+    if includingCalls {
+        routes.append(.get("/api/calls") { _ in try .json(counts.snapshot) })
+    }
+    return routes
 }
 
 func fixtureRoutes() -> [ServerRoute] {
@@ -358,6 +468,9 @@ func fixtureRoutes() -> [ServerRoute] {
                 }),
         ]
     }
+    if arguments.contains("--sign-in") {
+        routes += signInRoutes(includingCalls: !arguments.contains("--routes"))
+    }
     if let folder = value("--static-folder") {
         routes.append(
             .folder(
@@ -401,7 +514,7 @@ let idleLimit = number("--idle-limit").map { TimeInterval($0) }
 let signedOut = value("--signed-out")
 let requiredAddress = value("--require-address")
 let authenticate: SparServer.Authenticate = { request in
-    counts.authenticated()
+    counts.authenticated(for: request.purpose)
     guard let id = request.cookies["fixture-user"], !id.isEmpty else { return nil }
     if let requiredAddress, request.remoteAddress != requiredAddress { return nil }
     if let idleLimit {
@@ -469,4 +582,15 @@ SparServer.run(
         settingsDirectory: value("--settings-directory").map {
             URL(fileURLWithPath: $0, isDirectory: true)
         },
-        routes: fixtureRoutes()))
+        routes: fixtureRoutes(),
+        signIn: arguments.contains("--sign-in")
+            ? SignIn(
+                path: "/sign-in",
+                exchange: { code in
+                    counts.exchanged()
+                    guard let challenge = signInCodes.take(code.code),
+                        code.verifies(challenge: challenge)
+                    else { return nil }
+                    return [try? signedInCookie()].compactMap { $0 }
+                })
+            : nil))

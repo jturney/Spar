@@ -135,6 +135,13 @@
             /// another, or a path the server answers itself, or is not a valid path, stops the
             /// server at startup.
             public var routes: [ServerRoute]
+            /// How the app's users sign in, when its sign-in page is served beside the session;
+            /// `nil` by default. With it, the page's own request runs ``authenticate`` too and
+            /// sends a client it refuses to the sign-in page, a session refused as not signed in
+            /// tells its page the same, and a desktop app's window can sign in through the
+            /// system's browser, completing it at `/spar/sign-in`, a path the server answers
+            /// itself. See ``SignIn``.
+            public var signIn: SignIn?
 
             /// Creates a configuration.
             public init(
@@ -151,8 +158,10 @@
                 exitWithParent: Bool = false,
                 onParentExit: (@Sendable () async -> Void)? = nil,
                 settingsDirectory: URL? = nil,
-                routes: [ServerRoute] = []
+                routes: [ServerRoute] = [],
+                signIn: SignIn? = nil
             ) {
+                self.signIn = signIn
                 self.routes = routes
                 self.settingsDirectory = settingsDirectory?.absoluteURL.standardizedFileURL
                 self.desktopSecret = desktopSecret
@@ -314,12 +323,24 @@
         /// ``SparServer/Limits/idleTime``, which counts every message from the page, so that it
         /// reclaims abandoned sessions.
         public package(set) var lastUserInput: Date?
+        /// What the request is for.
+        public var purpose: Purpose
 
-        /// Creates a request. `peerAddress` is `remoteAddress` unless given.
+        /// What a request is for, so a hook that is costly or counts attempts can tell them apart.
+        public enum Purpose: Sendable, Hashable {
+            /// A session's WebSocket, as it opens or reopens, or a reauthentication of one.
+            case session
+            /// The page's own request, when the server has a ``SignIn``.
+            case page
+        }
+
+        /// Creates a request. `peerAddress` is `remoteAddress` unless given, and the purpose is a
+        /// session's.
         public init(
             uri: String, headers: [(name: String, value: String)], remoteAddress: String?,
-            peerAddress: String? = nil
+            peerAddress: String? = nil, purpose: Purpose = .session
         ) {
+            self.purpose = purpose
             self.uri = uri
             self.headers = headers
             self.remoteAddress = remoteAddress

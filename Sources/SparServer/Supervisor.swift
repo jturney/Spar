@@ -7,6 +7,7 @@
     import NIOHTTP1
     import NIOPosix
     import NIOWebSocket
+    import SparApp
     import SparNative
 
     /// The supervisor: an HTTP server for the page, with a WebSocket at `/session` per client.
@@ -43,13 +44,23 @@
             } catch {
                 fail("the page's assets can't be read: \(error)")
             }
+            if let signIn = configuration.signIn,
+                RouteTable.segments(ofRoutePath: signIn.path) == nil
+            {
+                fail("the sign-in page \"\(signIn.path)\" is not a valid path")
+            }
             let routeTable: RouteTable
             do {
-                routeTable = try RouteTable(configuration.routes, assets: assets)
+                routeTable = try RouteTable(
+                    configuration.routes, assets: assets,
+                    serverRoutes: configuration.signIn.map {
+                        [SignInCompletion.route($0, ledger: SignInLedger())]
+                    } ?? [])
             } catch {
                 fail("\(error)")
             }
-            if !configuration.routes.isEmpty && configuration.limits.routeRequests < 1 {
+            let hasRoutes = !configuration.routes.isEmpty || configuration.signIn != nil
+            if hasRoutes && configuration.limits.routeRequests < 1 {
                 fail("the limit on route requests must be at least 1")
             }
             guard let executable = Bundle.main.executableURL else {
@@ -61,7 +72,7 @@
                 configuration: configuration, replayLimit: replayLimit)
             self.registry = registry
             let routes =
-                configuration.routes.isEmpty
+                !hasRoutes
                 ? nil
                 : RouteRuntime(table: routeTable, registry: registry, configuration: configuration)
             let largestMessage = configuration.limits.messageSize
@@ -103,7 +114,12 @@
                                 }
                             ))
                         try pipeline.addHandler(
-                            PageHandler(assets: assets, routes: routes), name: PageHandler.name)
+                            PageHandler(
+                                assets: assets, routes: routes,
+                                access: configuration.signIn.map {
+                                    PageAccess(registry: registry, signInPath: $0.path)
+                                }),
+                            name: PageHandler.name)
                     }
                 }
             registry.watch(on: MultiThreadedEventLoopGroup.singleton.next())
@@ -155,6 +171,23 @@
         }
     }
 
+    /// What the page's own request is checked with, when the server has a sign-in.
+    struct PageAccess: Sendable {
+        let registry: SessionRegistry
+        let signInPath: String
+
+        /// Whether a request is one for the page itself.
+        func guards(_ head: HTTPRequestHead) -> Bool {
+            (head.method == .GET || head.method == .HEAD)
+                && URLComponents(string: head.uri)?.path == "/"
+        }
+
+        /// Where a client the hook refuses goes: the sign-in page, told what it asked for.
+        func redirect(for uri: String) -> String {
+            "\(signInPath)?return=\(Sign.encode(uri))"
+        }
+    }
+
     /// Answers the page's requests for itself and its assets, read once at startup.
     final class PageHandler: ChannelInboundHandler, RemovableChannelHandler {
         typealias InboundIn = HTTPServerRequestPart
@@ -165,13 +198,16 @@
 
         private let assets: PageAssets
         private let routes: RouteRuntime?
+        /// Who may be served the page, when the server has a sign-in.
+        private let access: PageAccess?
         private var request: HTTPRequestHead?
         /// The request to one of the app's routes being answered, if it is one.
         private var exchange: RouteExchange?
 
-        init(assets: PageAssets, routes: RouteRuntime? = nil) {
+        init(assets: PageAssets, routes: RouteRuntime? = nil, access: PageAccess? = nil) {
             self.assets = assets
             self.routes = routes
+            self.access = access
         }
 
         func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -191,7 +227,36 @@
                 }
                 guard let head = request else { return }
                 request = nil
-                respond(to: head, context: context)
+                if let access, access.guards(head) {
+                    admit(head, access: access, context: context)
+                } else {
+                    respond(to: head, context: context)
+                }
+            }
+        }
+
+        /// Runs the authentication hook for the page's own request: the page, or a redirect to
+        /// the sign-in page for a client it refuses.
+        private func admit(
+            _ head: HTTPRequestHead, access: PageAccess, context: ChannelHandlerContext
+        ) {
+            let headers = head.headers.map { (name: $0.name, value: $0.value) }
+            let resolution = access.registry.resolveAddress(
+                peer: context.channel.remoteAddress?.ipAddress, headers: headers)
+            let request = ServerRequest(
+                uri: head.uri, headers: headers, remoteAddress: resolution.address,
+                peerAddress: resolution.peer, purpose: .page)
+            let registry = access.registry
+            let promise = context.eventLoop.makePromise(of: ServerUser?.self)
+            promise.completeWithTask { await registry.authenticate(request) }
+            let handler = NIOLoopBound(self, eventLoop: context.eventLoop)
+            let bound = NIOLoopBound(context, eventLoop: context.eventLoop)
+            promise.futureResult.whenSuccess { user in
+                let context = bound.value
+                guard context.channel.isActive else { return }
+                handler.value.respond(
+                    to: head, context: context,
+                    redirect: user == nil ? access.redirect(for: head.uri) : nil)
             }
         }
 
@@ -206,12 +271,17 @@
             exchange = nil
         }
 
-        private func respond(to request: HTTPRequestHead, context: ChannelHandlerContext) {
+        private func respond(
+            to request: HTTPRequestHead, context: ChannelHandlerContext, redirect: String? = nil
+        ) {
             let path = URLComponents(string: request.uri)?.path ?? ""
             var headers = HTTPHeaders()
             let status: HTTPResponseStatus
             var body: ByteBuffer?
-            if request.method != .GET && request.method != .HEAD {
+            if let redirect {
+                status = .seeOther
+                headers.add(name: "Location", value: redirect)
+            } else if request.method != .GET && request.method != .HEAD {
                 status = .methodNotAllowed
                 headers.add(name: "Allow", value: "GET, HEAD")
             } else if let asset = assets.asset(at: path) {

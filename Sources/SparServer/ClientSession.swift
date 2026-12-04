@@ -370,7 +370,7 @@
         /// Ends the session: closing its input ends it, and it's stopped in case it doesn't.
         /// Connected pages are told why, if there's a reason, and stop; without one, as when the
         /// session sat idle, they're told the session expired, and start a new one.
-        func end(reason: String? = nil) {
+        func end(reason: String? = nil, signIn: String? = nil) {
             let channels = state.withLockedValue { state in
                 state.hasEnded = true
                 let channels = state.windows.values.compactMap(\.channel)
@@ -380,7 +380,7 @@
                 return channels
             }
             for channel in channels {
-                Self.close(channel, reason: reason)
+                Self.close(channel, reason: reason, signIn: signIn)
             }
             let input = self.input
             let process = self.process
@@ -407,9 +407,10 @@
 
         /// Tells a page why it's turned away, or that its session expired, and closes its
         /// connection, through the connection's handler, which owns the closing handshake.
-        static func close(_ channel: any Channel, reason: String?) {
+        static func close(_ channel: any Channel, reason: String?, signIn: String? = nil) {
             channel.eventLoop.execute {
-                channel.pipeline.fireUserInboundEventTriggered(SessionClosing(reason: reason))
+                channel.pipeline.fireUserInboundEventTriggered(
+                    SessionClosing(reason: reason, signIn: signIn))
             }
         }
 
@@ -418,7 +419,11 @@
         /// starts a new one.
         static func writeClosing(_ closing: SessionClosing, to channel: any Channel) {
             if let reason = closing.reason {
-                write(control: ["refused": reason], to: channel)
+                var control: [String: any Sendable] = ["refused": reason]
+                if let signIn = closing.signIn {
+                    control["signIn"] = signIn
+                }
+                write(control: control, to: channel)
             } else {
                 write(control: ["expired": true], to: channel)
             }
@@ -472,5 +477,7 @@
     /// for a session that expired. Sent through the pipeline to the connection's handler.
     struct SessionClosing: Sendable {
         let reason: String?
+        /// The server's sign-in page, when the reason is that the client isn't signed in.
+        var signIn: String? = nil
     }
 #endif

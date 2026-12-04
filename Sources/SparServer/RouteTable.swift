@@ -84,7 +84,11 @@
 
         let entries: [Entry]
 
-        init(_ routes: [ServerRoute], assets: PageAssets) throws {
+        /// - Parameter serverRoutes: The routes the server answers itself, such as the sign-in
+        ///   completion; they're added after the app's, whose paths may not cover them.
+        init(
+            _ routes: [ServerRoute], assets: PageAssets, serverRoutes: [ServerRoute] = []
+        ) throws {
             var entries: [Entry] = []
             for route in routes {
                 guard let segments = Self.segments(ofRoutePath: route.path) else {
@@ -120,6 +124,12 @@
                         "route \"\(entry.route.path)\" overlaps the server's own \(owned.path)")
                 }
             }
+            for route in serverRoutes {
+                guard let segments = Self.segments(ofRoutePath: route.path) else {
+                    throw RouteError("the server's route \"\(route.path)\" is not a valid path")
+                }
+                entries.append(Entry(route: route, segments: segments, folder: nil))
+            }
             self.entries = entries
         }
 
@@ -153,6 +163,8 @@
                 Owned(path: "/session", segments: ["session"], match: .prefix),
                 Owned(path: "/assets", segments: ["assets"], match: .prefix),
                 Owned(path: "/plugins", segments: ["plugins"], match: .prefix),
+                Owned(
+                    path: SignInCompletion.path, segments: ["spar", "sign-in"], match: .exact),
             ]
             for path in assets.paths.sorted() where path != "/" {
                 owned.append(

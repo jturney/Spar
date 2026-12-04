@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { request as httpRequest } from "node:http";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -1875,6 +1875,8 @@ describe("what a server with routes refuses to start with", () => {
     [["--bad-route-prefix", "/session"], /overlaps the server's own \/session/],
     [["--bad-route", "/assets/x"], /route "\/assets\/x" overlaps the server's own \/assets/],
     [["--bad-route-prefix", "/assets"], /overlaps the server's own \/assets/],
+    [["--bad-route", "/spar/sign-in"], /route "\/spar\/sign-in" overlaps the server's own \/spar\/sign-in/],
+    [["--bad-route-prefix", "/spar"], /overlaps the server's own \/spar\/sign-in/],
     [["--bad-route", "/plugins.json"], /route "\/plugins\.json" overlaps the server's own \/plugins\.json/],
     [["--bad-route", "/plugins/x.js"], /overlaps the server's own \/plugins/],
     [["--bad-route", "/spar-server.js"], /route "\/spar-server\.js" overlaps the server's own \/spar-server\.js/],
@@ -1949,6 +1951,231 @@ describe("routes and the desktop secret", () => {
   test("the static folder follows the same default", async () => {
     assert.equal((await send(port, "GET", "/static/app.js")).status, 403);
     assert.equal((await send(port, "GET", "/static/app.js", { headers: { Cookie: "spar-desktop=s3cret" } })).status, 200);
+  });
+});
+
+/** A PKCE verifier and its S256 challenge, as a desktop app makes them. */
+function pkce(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString("base64url");
+  return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
+}
+
+/** What a desktop app's authentication session asks the sign-in page for. */
+function signInStart(challenge: string, state = "state-1", redirect = "http://127.0.0.1:5000/spar-callback"): string {
+  const query = new URLSearchParams({
+    redirect_uri: redirect,
+    state,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+  });
+  return `/sign-in?${query.toString()}`;
+}
+
+/** The code in the callback a sign-in page sent the user back to. */
+function callbackCode(reply: Reply): { code: string; state: string } {
+  assert.equal(reply.status, 303);
+  const url = new URL(reply.headers["location"] ?? "");
+  return { code: url.searchParams.get("code") ?? "", state: url.searchParams.get("state") ?? "" };
+}
+
+describe("signing in on a server", () => {
+  let port = 0;
+  let log = (): string => "";
+  before(async () => {
+    ({ port, log } = await startServer(["--sign-in"]));
+  });
+
+  async function calls(): Promise<Record<string, number>> {
+    return json(await send(port, "GET", "/api/calls")) as unknown as Record<string, number>;
+  }
+
+  test("the page's own request runs the hook, and sends a client it refuses to the sign-in page", async () => {
+    const refused = await send(port, "GET", "/");
+    assert.equal(refused.status, 303);
+    assert.equal(refused.headers["location"], "/sign-in?return=%2F");
+    const withQuery = await send(port, "GET", "/?a=b&c=d");
+    assert.equal(withQuery.headers["location"], "/sign-in?return=%2F%3Fa%3Db%26c%3Dd");
+    const head = await send(port, "HEAD", "/");
+    assert.equal(head.status, 303);
+    const admitted = await send(port, "GET", "/", { headers: { Cookie: "fixture-user=ada" } });
+    assert.equal(admitted.status, 200);
+    assert.match(admitted.headers["content-type"] ?? "", /text\/html/);
+  });
+
+  test("only the page is checked, and the hook is told it is for the page", async () => {
+    const before = await calls();
+    assert.equal((await send(port, "GET", "/spar.css")).status, 200);
+    assert.equal((await send(port, "GET", "/plugins.json")).status, 200);
+    assert.equal((await send(port, "GET", "/sign-in")).status, 200);
+    assert.equal((await calls())["authenticated"], before["authenticated"]);
+    await send(port, "GET", "/");
+    const after = await calls();
+    assert.equal(after["pages"], (before["pages"] ?? 0) + 1);
+    assert.equal(after["authenticated"], (before["authenticated"] ?? 0) + 1);
+    // A session's connection is the hook's other purpose.
+    const client = new Client(port);
+    await client.hello();
+    await client.refusal();
+    const last = await calls();
+    assert.equal(last["pages"], after["pages"]);
+    assert.equal(last["authenticated"], (after["authenticated"] ?? 0) + 1);
+  });
+
+  test("a session refused as not signed in names the sign-in page", async () => {
+    const client = new Client(port);
+    await client.hello();
+    assert.equal(await client.refusal(), "You're not signed in.");
+    assert.deepEqual(client.controls.find((control) => "refused" in control), {
+      refused: "You're not signed in.",
+      signIn: "/sign-in",
+    });
+  });
+
+  test("a refusal that isn't about signing in doesn't", async () => {
+    const client = new Client(port, { user: "ada", origin: "https://evil.example" });
+    await client.hello();
+    assert.equal(await client.refusal(), "This page can't open a session on this server.");
+    assert.deepEqual(client.controls.find((control) => "refused" in control), {
+      refused: "This page can't open a session on this server.",
+    });
+  });
+
+  test("a session ended by its own sign-out names the sign-in page too", async () => {
+    const ada = await signIn(port, "ada");
+    ada.click("Sign out");
+    assert.equal(await ada.refusal(), "You've been signed out.");
+    assert.equal(ada.controls.find((control) => "refused" in control)?.["signIn"], "/sign-in");
+  });
+
+  test("a session the hook stops admitting, at a reauthentication, names the sign-in page", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "spar-server-test-"));
+    const signedOut = join(folder, "signed-out");
+    writeFileSync(signedOut, "");
+    const { port: checking } = await startServer(["--sign-in", "--reauthenticate", "1", "--signed-out", signedOut]);
+    const ada = await signIn(checking, "ada");
+    writeFileSync(signedOut, "ada\n");
+    assert.equal(await ada.refusal(), "You've been signed out.");
+    assert.deepEqual(ada.controls.find((control) => "refused" in control), {
+      refused: "You've been signed out.",
+      signIn: "/sign-in",
+    });
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  test("a server without a sign-in serves the page to everyone and names no page", async () => {
+    const { port: plain } = await startServer();
+    assert.equal((await send(plain, "GET", "/")).status, 200);
+    const client = new Client(plain);
+    await client.hello();
+    await client.refusal();
+    assert.deepEqual(client.controls.find((control) => "refused" in control), { refused: "You're not signed in." });
+  });
+
+  test("the sign-in page signs a browser tab in and sends it back to a same-origin return", async () => {
+    const back = await send(port, "GET", "/sign-in/browser?return=%2Fa%3Fb%3Dc");
+    assert.equal(back.status, 303);
+    assert.equal(back.headers["location"], "/a?b=c");
+    assert.match(back.cookies[0] ?? "", /^fixture-user=ada;/);
+    for (const bad of ["https://evil.example/", "//evil.example", "/\\evil.example", "evil", ""]) {
+      const refused = await send(port, "GET", `/sign-in/browser?return=${encodeURIComponent(bad)}`);
+      assert.equal(refused.headers["location"], "/", bad);
+    }
+  });
+
+  test("a code from the sign-in page, with its verifier, signs the window in once", async () => {
+    const { verifier, challenge } = pkce();
+    const sent = callbackCode(await send(port, "GET", signInStart(challenge, "abc-123")));
+    assert.equal(sent.state, "abc-123");
+    assert.match(sent.code, /^[0-9a-f]{32}$/);
+    const done = await send(port, "GET", `/spar/sign-in?code=${sent.code}&code_verifier=${verifier}`);
+    assert.equal(done.status, 303);
+    assert.equal(done.headers["location"], "/");
+    assert.match(done.cookies[0] ?? "", /^fixture-user=ada;/);
+    assert.equal(done.headers["cache-control"], "no-store");
+    assert.equal(done.headers["referrer-policy"], "no-referrer");
+    // The cookie it set admits the window's page.
+    const page = await send(port, "GET", "/", { headers: { Cookie: "fixture-user=ada" } });
+    assert.equal(page.status, 200);
+  });
+
+  test("a repeated code is refused without calling the app's hook", async () => {
+    const { verifier, challenge } = pkce();
+    const { code } = callbackCode(await send(port, "GET", signInStart(challenge)));
+    const uri = `/spar/sign-in?code=${code}&code_verifier=${verifier}`;
+    const first = await send(port, "GET", uri);
+    assert.equal(first.status, 303);
+    const exchanged = (await calls())["exchanged"];
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const again = await send(port, "GET", uri);
+      assert.equal(again.status, 400);
+      assert.equal(again.cookies.length, 0);
+      assert.match(again.text, /expired or was already used/);
+      assert.match(again.text, /href="\/sign-in"/);
+    }
+    assert.equal((await calls())["exchanged"], exchanged);
+  });
+
+  test("a code with the wrong verifier, or none, doesn't sign anyone in", async () => {
+    const { challenge } = pkce();
+    const wrong = callbackCode(await send(port, "GET", signInStart(challenge)));
+    const refused = await send(port, "GET", `/spar/sign-in?code=${wrong.code}&code_verifier=${pkce().verifier}`);
+    assert.equal(refused.status, 400);
+    assert.equal(refused.cookies.length, 0);
+    const none = callbackCode(await send(port, "GET", signInStart(challenge)));
+    const without = await send(port, "GET", `/spar/sign-in?code=${none.code}`);
+    assert.equal(without.status, 400);
+    assert.equal(without.cookies.length, 0);
+    assert.equal((await send(port, "GET", "/spar/sign-in")).status, 400);
+  });
+
+  test("the sign-in page refuses a redirect that isn't the desktop app's", async () => {
+    const { challenge } = pkce();
+    for (const redirect of ["https://evil.example/spar-callback", "http://localhost:5000/spar-callback", "http://127.0.0.1:5000/other"]) {
+      assert.equal((await send(port, "GET", signInStart(challenge, "s", redirect))).status, 400, redirect);
+    }
+    const plain = signInStart(challenge).replace("code_challenge_method=S256", "code_challenge_method=plain");
+    assert.equal((await send(port, "GET", plain)).status, 400);
+  });
+
+  test("a code and its verifier never reach the server's output", async () => {
+    const { verifier, challenge } = pkce();
+    const { code } = callbackCode(await send(port, "GET", signInStart(challenge, "state-in-log")));
+    await send(port, "GET", `/spar/sign-in?code=${code}&code_verifier=${verifier}`);
+    await send(port, "GET", `/spar/sign-in?code=${code}&code_verifier=${verifier}`);
+    assert.ok(!log().includes(code), "the code was written to the log");
+    assert.ok(!log().includes(verifier), "the verifier was written to the log");
+    assert.ok(!log().includes("state-in-log"), "the state was written to the log");
+  });
+
+  test("the completion route only answers GET", async () => {
+    const reply = await send(port, "POST", "/spar/sign-in?code=a", { sameOrigin: true, body: "" });
+    assert.equal(reply.status, 405);
+  });
+});
+
+describe("the completion route and the desktop secret", () => {
+  let port = 0;
+  before(async () => {
+    ({ port } = await startServer(["--sign-in", "--desktop-secret", "s3cret"]));
+  });
+
+  test("it needs the secret's cookie, as the app's own window has it", async () => {
+    const { verifier, challenge } = pkce();
+    // The app's sign-in routes opt out, as the system's browser doesn't have the cookie.
+    const { code } = callbackCode(await send(port, "GET", signInStart(challenge)));
+    const uri = `/spar/sign-in?code=${code}&code_verifier=${verifier}`;
+    assert.equal((await send(port, "GET", uri)).status, 403);
+    assert.equal((await send(port, "GET", uri, { headers: { Cookie: "spar-desktop=wrong" } })).status, 403);
+    // The code wasn't used up by the refusals.
+    const done = await send(port, "GET", uri, { headers: { Cookie: "spar-desktop=s3cret" } });
+    assert.equal(done.status, 303);
+    assert.match(done.cookies[0] ?? "", /^fixture-user=ada;/);
+  });
+
+  test("the page without the secret is sent to the sign-in page", async () => {
+    assert.equal((await send(port, "GET", "/")).status, 303);
+    const admitted = await send(port, "GET", "/", { headers: { Cookie: "spar-desktop=s3cret; fixture-user=ada" } });
+    assert.equal(admitted.status, 200);
   });
 });
 

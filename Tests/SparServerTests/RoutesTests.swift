@@ -104,10 +104,42 @@
                     == "route \"/session/x\" overlaps the server's own /session")
         }
 
+        @Test func aRouteCantCoverTheSignInCompletionPath() {
+            for candidate in [
+                route("/spar/sign-in"), route("/spar/sign-in", [.post]),
+                route("/spar/sign-in", match: .prefix), route("/spar", match: .prefix),
+            ] {
+                #expect(
+                    message([candidate]) == "route \"\(candidate.path)\" overlaps the server's "
+                        + "own /spar/sign-in",
+                    "\(candidate.path)")
+            }
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("spar-routes-\(UUID().uuidString)")
+            try? FileManager.default.createDirectory(
+                at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            #expect(message([.folder(folder, at: "/spar")]) != nil)
+        }
+
+        @Test func theServersOwnRoutesAreAddedAfterTheAppsAndAnswerTheirPath() throws {
+            let table = try RouteTable(
+                [route("/a")], assets: assets,
+                serverRoutes: [
+                    SignInCompletion.route(
+                        SignIn(path: "/sign-in", exchange: { _ in nil }), ledger: SignInLedger())
+                ])
+            #expect(table.entries.map(\.route.path) == ["/a", "/spar/sign-in"])
+            let found = try #require(RequestPath(uri: "/spar/sign-in?code=x"))
+            #expect(table.candidates(for: found).count == 1)
+        }
+
         @Test func aRouteBesideTheServersPathsIsFine() {
             // A prefix that is the first segment of a renderer file covers nothing but that
             // path's own segments, so only the whole name does.
-            #expect(message([route("/spar", match: .prefix)]) == nil)
+            #expect(message([route("/spar-sign-in")]) == nil)
+            #expect(message([route("/spar/sign-ins")]) == nil)
+            #expect(message([route("/spar/other", match: .prefix)]) == nil)
             #expect(message([route("/plugins.js")]) == nil)
             #expect(message([route("/sessions")]) == nil)
             #expect(message([route("/assetsx")]) == nil)
