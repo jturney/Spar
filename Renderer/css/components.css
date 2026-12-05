@@ -1919,6 +1919,18 @@ spar-charts-chart.spar-chart-proportion {
   white-space: nowrap;
 }
 
+/* The page a suspended session shows in place of the app, such as a lock screen, filling the
+   window. It is styled here, not in a style attribute: the server's page allows no inline style. */
+.spar-suspended {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--spar-color-bg);
+  z-index: 2147483647;
+}
+
 /* The layout overlay, a development aid: outlines on a canvas, and the element under the pointer
    highlighted and labelled. It never takes the pointer. Pink, so it can't be mistaken for the
    app's own colors. */

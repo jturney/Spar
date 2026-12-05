@@ -180,6 +180,13 @@ test("a locked session hides the app behind the lock page, and unlocking brings 
   expect(await page.evaluate(() => document.body.innerText.includes("unsaved words"))).toBe(false);
   await expect(page).toHaveTitle("Locked");
   expect(await page.evaluate(() => document.querySelector("iframe.spar-suspended")?.getAttribute("src"))).toBe("/lock");
+  // The lock page fills the window, under the server's own style policy, which allows no inline style.
+  const box = await page.evaluate(() => {
+    const frame = document.querySelector("iframe.spar-suspended");
+    const rect = frame?.getBoundingClientRect();
+    return { position: frame ? getComputedStyle(frame).position : "", x: rect?.x, y: rect?.y, width: rect?.width, height: rect?.height, viewport: [innerWidth, innerHeight] };
+  });
+  expect(box).toEqual({ position: "fixed", x: 0, y: 0, width: box.viewport[0], height: box.viewport[1], viewport: box.viewport });
 
   // The hook refuses a resume until the page has been unlocked, and the lock page says so.
   await lock.getByRole("button", { name: "Try without unlocking" }).click();

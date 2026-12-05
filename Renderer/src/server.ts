@@ -487,7 +487,6 @@ export class ServerConnection {
     const frame = document.createElement("iframe");
     frame.className = "spar-suspended";
     frame.setAttribute("src", path);
-    frame.setAttribute("style", "position:fixed;inset:0;width:100%;height:100%;border:0;background:Canvas;z-index:2147483647");
     frame.addEventListener("load", () => {
       try {
         const title = frame.contentDocument?.title;
