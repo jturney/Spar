@@ -4,8 +4,9 @@
     /// Runs swift-testing from this executable, through the testing library's documented ABI
     /// entry point (`swt_abiv0_getEntryPoint`: a JSON configuration in, JSON event records out),
     /// the interface it offers tools that run tests themselves. It prints what the records say
-    /// and decides the exit code from them, because the entry point itself returns 0 when tests
-    /// fail.
+    /// and decides the exit code from them, because the entry point's return value doesn't say
+    /// whether tests failed. The library's own console output, which stays on in its quiet mode,
+    /// adds the issues and the final summary line.
     enum TestRunner {
         private typealias EntryPoint =
             @convention(thin) @Sendable (
@@ -78,6 +79,7 @@
                     write(payload.messages ?? [])
                 case "testEnded" where isFunction:
                     ended += 1
+                    failures += (payload.messages ?? []).contains { $0.symbol == "fail" } ? 1 : 0
                     write(payload.messages ?? [])
                 case "issueRecorded":
                     if let issue = payload.issue, issue.isFailure, !issue.isKnown {
@@ -91,7 +93,7 @@
                     }
                     write(messages)
                 case "runEnded":
-                    write(payload.messages ?? [])
+                    failures += (payload.messages ?? []).contains { $0.symbol == "fail" } ? 1 : 0
                 default:
                     break
                 }
@@ -142,11 +144,9 @@
             bytes.copyBytes(from: json)
             let tally = Tally()
             do {
-                let code = try await entry(UnsafeRawBufferPointer(bytes)) { tally.handle($0) }
-                if code != 0 {
-                    complain("the testing library returned \(code)")
-                    return code
-                }
+                // The returned code isn't the verdict: it is 0 for a run with failures on
+                // some platforms and 1 for a clean one on others, so the records decide.
+                _ = try await entry(UnsafeRawBufferPointer(bytes)) { tally.handle($0) }
             } catch {
                 complain("the test run threw: \(error)")
                 return 1
