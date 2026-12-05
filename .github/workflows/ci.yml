@@ -133,57 +133,57 @@ jobs:
       # in time to name it; stdbuf keeps the runner's output flowing through a kill.
       - name: "GTK: a page renders and answers clicks"
         timeout-minutes: 3
-        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter aPageRendersItsViewAndAnswersClicks
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter aPageRendersItsViewAndAnswersClicks
 
       - name: "GTK: the page navigates nowhere else"
         timeout-minutes: 3
-        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter thePageNavigatesNowhereElse
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter thePageNavigatesNowhereElse
 
       - name: "GTK: a form takes typing, toggles, lists, sheets and its plugin's fields"
         timeout-minutes: 3
-        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter aFormTakesTypingTogglesListsSheetsAndItsPluginsFields
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter aFormTakesTypingTogglesListsSheetsAndItsPluginsFields
 
       - name: "GTK: a drag moves an item between lists, by pointer and by keyboard"
         timeout-minutes: 3
-        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter aDragMovesAnItemBetweenListsByPointerAndByKeyboard
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter aDragMovesAnItemBetweenListsByPointerAndByKeyboard
 
       - name: "GTK: the Counter app runs on GTK's main loop"
         timeout-minutes: 3
-        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter theCounterAppRunsOnGTKsMainLoop
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter theCounterAppRunsOnGTKsMainLoop
 
       - name: "GTK: the menu bar"
         timeout-minutes: 3
-        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkMenuTests
+        run: timeout 90 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter GtkMenuTests
 
       - name: "GTK: a toolbar sits below the safe area and its buttons reach Swift"
         timeout-minutes: 3
-        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkToolbarTests
+        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter GtkToolbarTests
 
       - name: "GTK: windows"
         timeout-minutes: 3
-        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkWindowTests
+        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter GtkWindowTests
 
       # The session bus is dbus-run-session's own, so the tests' fake StatusNotifierWatcher is the
       # only one on it (dbus-x11 installs dbus-run-session).
       - name: "GTK: menu bar items, against a fake watcher on the session bus"
         timeout-minutes: 3
-        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkMenuBarExtraTests
+        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter GtkMenuBarExtraTests
 
       - name: "GTK: the settings scene and the quit handlers"
         timeout-minutes: 3
-        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkSettingsSceneTests
+        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter GtkSettingsSceneTests
 
       - name: "GTK: a remote window group beside local windows and settings"
         timeout-minutes: 4
-        run: timeout 200 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkRemoteWindowGroupSceneTests
+        run: timeout 200 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter GtkRemoteWindowGroupSceneTests
 
       - name: "GTK: an extension sealed with the publisher's key"
         timeout-minutes: 3
-        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkExtensionTests
+        run: timeout 150 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter GtkExtensionTests
 
       - name: "GTK: a desktop app whose page comes from a Spar server"
         timeout-minutes: 5
-        run: timeout 270 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift test --skip-build --filter GtkRemoteTests
+        run: timeout 270 xvfb-run -a dbus-run-session -- stdbuf -oL -eL swift run --skip-build SparGtkTests --filter GtkRemoteTests
 
       - name: "GTK: screenshots of the examples"
         timeout-minutes: 5
@@ -198,7 +198,7 @@ jobs:
 
       - name: Test everything else
         timeout-minutes: 10
-        run: swift test --skip-build --skip SparHostGTKTests --skip GtkMenuTests
+        run: swift test --skip-build
 
       - name: A desktop app starts its own server and stops it
         timeout-minutes: 2

@@ -319,16 +319,23 @@ let package = Package(
                 "SparNative", "SparCore", "SparRuntime", "SparBundleSigning",
                 .product(name: "Crypto", package: "swift-crypto"),
             ]),
-        .testTarget(
-            name: "SparHostGTKTests",
+        // The Linux host's tests. This is an executable that runs swift-testing itself, because
+        // GTK and WebKitGTK belong to the thread that initialized them: the test runner parks
+        // its real main thread, so the main actor would run on whichever Dispatch worker was
+        // free. Here the real main thread runs GTK's loop and the main queue, as in an app, and
+        // every test of the main actor runs on it. `swift run SparGtkTests --filter <name>`.
+        // It does nothing elsewhere.
+        .executableTarget(
+            name: "SparGtkTests",
             dependencies: [
                 "SparCore", "SparRuntime", "SparNative", "SparApp", "SparMenus", "SparForms",
                 "SparBundleSigning",
                 .product(name: "Crypto", package: "swift-crypto"),
                 .target(name: "SparHostGTK", condition: .when(platforms: [.linux])),
-            ] + gtkModule),
+            ] + gtkModule,
+            path: "Tests/SparHostGTKTests"),
         // The Linux host's scenarios that need an app's threading, each run as a process of
-        // its own by SparHostGTKTests, which finds it next to itself. It does nothing elsewhere.
+        // its own by SparGtkTests, which finds it next to itself. It does nothing elsewhere.
         .executableTarget(
             name: "SparGtkScenarios",
             dependencies: [

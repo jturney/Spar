@@ -121,7 +121,11 @@
             }
             if process.isRunning {
                 kill(process.processIdentifier, SIGKILL)
-                process.waitUntilExit()
+                // Not `waitUntilExit()`: this runs on the thread that runs GTK's loop.
+                let reaped = Date().addingTimeInterval(10)
+                while process.isRunning, Date() < reaped {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
                 Issue.record(
                     "the app didn't exit; it said:\n\(log.map(Self.text) ?? "")",
                     sourceLocation: sourceLocation)

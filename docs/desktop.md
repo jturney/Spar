@@ -589,7 +589,7 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 
 Removing the renderer's `seq` rule fails the typing test every time, and removing the rule that drops `setInputValue` while a slider report is held fails the slider test, so this is where the rules are guarded against real latency.
 
-`Tests/SparHostGTKTests` drives WebKitGTK in GTK windows under a virtual display in CI, each suite in a step of its own with a time limit, and a GLib critical fails the test:
+`Tests/SparHostGTKTests` is an executable, `SparGtkTests`, that runs swift-testing through its ABI entry point while its real main thread runs GTK's loop and the main queue, as an app does, so every main-actor test runs on the thread GTK and WebKitGTK were initialized on (`swift run SparGtkTests --filter <name>`; a test that finds GTK on another thread records an issue naming it). It drives WebKitGTK in GTK windows under a virtual display in CI, each suite in a step of its own with a time limit, and a GLib critical fails the test:
 
 - a page renders and answers clicks, navigates nowhere else, and takes typing, toggles, lists, sheets and a plugin's fields;
 - the Counter app, started as its own process, becomes ready on GTK's main loop and quits on SIGTERM;
