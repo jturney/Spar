@@ -19,7 +19,9 @@
     @MainActor
     enum GtkMainThread {
         private static var owner: pthread_t?
+        private static var ownerName = "no thread"
         private static var last: pthread_t?
+        private static var lastName = "no thread"
         private static var keeping = false
 
         /// Initializes GTK on this thread and keeps the main actor on it. Call it from the
@@ -27,7 +29,9 @@
         static func start() {
             if owner == nil {
                 owner = pthread_self()
+                ownerName = describeCurrent()
                 last = owner
+                lastName = ownerName
             }
             reportIfMoved("starting GTK")
             gtk_init()
@@ -54,19 +58,20 @@
         private static func reportIfMoved(_ step: String) {
             let here = pthread_self()
             guard let before = last, pthread_equal(here, before) == 0 else { return }
-            last = here
-            let first = owner.map(describe) ?? "no thread"
+            let now = describeCurrent()
             Issue.record(
-                "GTK ran on \(describe(here)) at \(step), after \(describe(before)); it was initialized on \(first)"
+                "GTK ran on \(now) at \(step), after \(lastName); it was initialized on \(ownerName)"
             )
+            last = here
+            lastName = now
         }
 
-        private static func describe(_ thread: pthread_t) -> String {
-            let size = 32
-            var name = [CChar](repeating: 0, count: size)
-            pthread_getname_np(thread, &name, size)
-            let id = String(UInt(bitPattern: thread), radix: 16)
-            return "thread \"\(String(cString: name))\" 0x\(id)"
+        /// The calling thread's name, from `/proc`, and its handle.
+        private static func describeCurrent() -> String {
+            let name =
+                (try? String(contentsOfFile: "/proc/thread-self/comm", encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "?"
+            return "thread \"\(name)\" 0x\(String(UInt(pthread_self()), radix: 16))"
         }
     }
 #endif
