@@ -39,7 +39,7 @@
         private let bar: GtkMenuBar
 
         init() throws {
-            gtk_init()
+            GtkMainThread.start()
             application = try #require(
                 spar_application_new("dev.spar.tests.menus\(UInt32.random(in: 0...UInt32.max))"))
             #expect(spar_application_register(application) != 0, "the session bus is missing")
@@ -53,7 +53,7 @@
         private func pump(_ what: String, until condition: () -> Bool) async {
             let deadline = Date().addingTimeInterval(10)
             while Date() < deadline, !condition() {
-                for _ in 0..<200 where g_main_context_iteration(nil, 0) != 0 {}
+                GtkMainThread.iterate("waiting for \(what.prefix(100))")
                 try? await Task.sleep(for: .milliseconds(10))
             }
             #expect(condition(), "timed out waiting for \(what)")

@@ -78,7 +78,7 @@
         private let application: UnsafeMutableRawPointer
 
         init() throws {
-            gtk_init()
+            GtkMainThread.start()
             application = try #require(
                 spar_application_new("dev.spar.tests.settings\(UInt32.random(in: 0...UInt32.max))"))
             #expect(spar_application_register(application) != 0, "the session bus is missing")
@@ -104,7 +104,7 @@
         ) async {
             let deadline = Date().addingTimeInterval(seconds)
             while Date() < deadline {
-                for _ in 0..<200 where g_main_context_iteration(nil, 0) != 0 {}
+                GtkMainThread.iterate("waiting for \(what.prefix(100))")
                 if condition() { return }
                 try? await Task.sleep(for: .milliseconds(10))
             }
@@ -114,7 +114,7 @@
         private func idle(_ seconds: Double) async {
             let deadline = Date().addingTimeInterval(seconds)
             while Date() < deadline {
-                for _ in 0..<200 where g_main_context_iteration(nil, 0) != 0 {}
+                GtkMainThread.iterate("idling")
                 try? await Task.sleep(for: .milliseconds(10))
             }
         }
