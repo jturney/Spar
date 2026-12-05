@@ -105,6 +105,9 @@ jobs:
       WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
       WEBKIT_DISABLE_DMABUF_RENDERER: "1"
       LIBGL_ALWAYS_SOFTWARE: "1"
+      # GTK draws its own widgets with Cairo: its GL renderer, on software GL under Xvfb, sometimes
+      # can't make its context current and then aborts on an assertion.
+      GSK_RENDERER: cairo
       GDK_BACKEND: x11
       # A GLib critical is a bug, so it stops the test.
       G_DEBUG: fatal-criticals
