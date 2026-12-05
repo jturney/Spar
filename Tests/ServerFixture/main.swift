@@ -255,14 +255,41 @@ struct FixtureView: View {
     }
 }
 
+/// A split view whose columns are padded stacks, for the page's menu bar to clear
+/// (Renderer/browser/server-menubar.spec.ts).
+struct FixtureSplit: View {
+    var body: some View {
+        NavigationSplitView {
+            VStack(alignment: .leading) {
+                Button("Sidebar button") {}
+                Text("Sidebar text")
+            }
+            .padding()
+        } detail: {
+            VStack(alignment: .leading) {
+                Text("Detail title").font(.title)
+                Text("Detail text")
+            }
+            .padding()
+        }
+    }
+}
+
 struct FixtureApp: App {
     #if DEBUG
         static let assetsSource: String? = #filePath
     #endif
 
     var body: some Scene {
-        WindowGroup("Fixture") { FixtureView() }
-            .commands { FixtureCommands() }
+        WindowGroup("Fixture") {
+            if CommandLine.arguments.contains("--split") {
+                FixtureSplit()
+            } else {
+                FixtureView()
+            }
+        }
+        .commands { FixtureCommands() }
+        .browserMenuBar(CommandLine.arguments.contains("--menu-bar") ? .visible : .automatic)
         WindowGroup("Note", for: Int.self) { number in NoteView(number: number) }
     }
 }

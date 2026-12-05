@@ -147,6 +147,28 @@ test("a click opens a menu below its button, and choosing an item sends it and c
   expect(await heard(browserPage)).toEqual([10]);
 });
 
+test("a shown menu bar is cleared by the root's content, and a hidden one draws nothing", async ({
+  page: browserPage,
+}) => {
+  await withMenuBar(browserPage);
+  const bar = browserPage.getByRole("menubar");
+  await browserPage.evaluate(() => {
+    const content = document.createElement("div");
+    content.id = "content";
+    content.textContent = "Content";
+    document.getElementById("root")?.append(content);
+  });
+  const content = browserPage.locator("#content");
+  const barBox = await bar.boundingBox();
+  expect(barBox?.height).toBeGreaterThan(0);
+  expect((await content.boundingBox())?.y).toBeGreaterThanOrEqual((barBox?.y ?? 0) + (barBox?.height ?? 0));
+
+  await bar.evaluate((element) => element.setAttribute("hidden", ""));
+  await expect(bar).toBeHidden();
+  // The root starts below the page's field, and its content starts at the root's top.
+  expect((await content.boundingBox())?.y).toBe((await browserPage.locator("#root").boundingBox())?.y);
+});
+
 test("a click outside closes the open menu", async ({ page: browserPage }) => {
   await withMenuBar(browserPage);
   await file(browserPage).click();

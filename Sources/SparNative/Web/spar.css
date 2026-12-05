@@ -2345,6 +2345,9 @@ spar-devtools-inspector {
   background-color: var(--spar-color-surface);
   color: var(--spar-color-text);
 }
+.spar-menubar[hidden] {
+  display: none;
+}
 :root:has(.spar-menubar:not([hidden])) {
   --spar-safe-area-top: var(--spar-menubar-height);
 }

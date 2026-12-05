@@ -14,9 +14,13 @@ const port = 8765;
 const atlasPort = 8768;
 const fixturePort = 8770;
 const signInPort = 8771;
+const splitPort = 8772;
+const splitBarPort = 8773;
 const bin = process.env["SPAR_SERVER_BIN"] ?? "../.build/debug";
 const extensions = process.env["SPAR_SERVER_EXTENSIONS"] ?? "../.build/server-extensions";
 process.env["SPAR_FIXTURE_SERVER"] = `http://127.0.0.1:${fixturePort}`;
+process.env["SPAR_SPLIT_SERVER"] = `http://127.0.0.1:${splitPort}`;
+process.env["SPAR_SPLIT_BAR_SERVER"] = `http://127.0.0.1:${splitBarPort}`;
 process.env["SPAR_SIGNIN_SERVER"] = `http://127.0.0.1:${signInPort}`;
 process.env["SPAR_EXAMPLE_SERVERS"] = JSON.stringify({
   Workspace: `http://127.0.0.1:${port}`,
@@ -30,6 +34,7 @@ export default defineConfig({
     "server.spec.ts",
     "server-extensions.spec.ts",
     "server-desktop.spec.ts",
+    "server-menubar.spec.ts",
     "server-files.spec.ts",
     "server-assets.spec.ts",
     "server-openurl.spec.ts",
@@ -81,6 +86,22 @@ export default defineConfig({
       // A desktop app's windows (browser/server-desktop.spec.ts), everyone anonymous.
       command: `${bin}/ServerFixture --port ${fixturePort} --open --lock`,
       url: `http://127.0.0.1:${fixturePort}/`,
+      reuseExistingServer: !process.env["CI"],
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      // A split view whose columns are padded stacks, under the page's menu bar (browser/server-menubar.spec.ts).
+      command: `${bin}/ServerFixture --port ${splitPort} --open --split`,
+      url: `http://127.0.0.1:${splitPort}/`,
+      reuseExistingServer: !process.env["CI"],
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      // The same, with the page's menu bar shown.
+      command: `${bin}/ServerFixture --port ${splitBarPort} --open --split --menu-bar`,
+      url: `http://127.0.0.1:${splitBarPort}/`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",
       stderr: "pipe",

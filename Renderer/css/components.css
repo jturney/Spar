@@ -2292,6 +2292,12 @@ spar-devtools-inspector {
   color: var(--spar-color-text);
 }
 
+/* A hidden bar keeps its commands' shortcuts and draws nothing: `display: flex` above would
+   otherwise beat the attribute's own `display: none`. */
+.spar-menubar[hidden] {
+  display: none;
+}
+
 /* A shown menu bar is the top of the page's safe area: the content, a split view's columns and
    sheets clear it as they clear a window's title bar. A hidden bar takes no room. */
 :root:has(.spar-menubar:not([hidden])) {
