@@ -12,11 +12,15 @@
 //       [--routes] [--route-body-limit <bytes>] [--route-timeout <s>] [--route-requests <n>]
 //       [--static-folder <folder>] [--static-at <prefix>] [--static-policy <policy>]
 //       [--bad-route <path>]... [--bad-route-prefix <path>]... [--sign-in]
+//       [--lock-file <file>] [--lock-path <path>]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
 // `--idle-limit` makes the hook refuse a session whose user did nothing for that many seconds,
 // counted from the later of their first admission and the request's `lastUserInput`.
+// `--lock-file` gives the configuration a `suspendPath` hook that answers `/lock` (or
+// `--lock-path`) for as long as the file exists, and `nil` once it doesn't, as an app whose lock
+// lives in its own store does.
 // `--require-address` makes the hook refuse a client whose resolved address is another.
 // `--desktop-secret` and `--exit-with-parent` set the configuration's fields of those names, as a
 // desktop app that starts its own server does; a real app never puts the secret on a command line.
@@ -665,6 +669,14 @@ let parentExitHook: (@Sendable () async -> Void)? =
         ?? (arguments.contains("--parent-exit-hook")
             ? { @Sendable in writeToStandardError("hook ran") } : nil)
 
+let lockFile = value("--lock-file")
+let lockPath = value("--lock-path") ?? "/lock"
+let suspendPath: SparServer.SuspendPath? = lockFile.map { file in
+    { @Sendable _, _ in
+        FileManager.default.fileExists(atPath: file) ? lockPath : nil
+    }
+}
+
 SparServer.run(
     FixtureApp.self,
     configuration: .init(
@@ -675,6 +687,7 @@ SparServer.run(
         forwardedHeader: forwardedHeader,
         authenticate: arguments.contains("--open") ? nil : authenticate,
         reauthenticateEvery: number("--reauthenticate").map { .seconds($0) },
+        suspendPath: suspendPath,
         limits: limits,
         extensions: extensions,
         desktopSecret: value("--desktop-secret"),

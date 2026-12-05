@@ -2582,3 +2582,103 @@ describe("how long a suspended session is kept", () => {
     assert.deepEqual(gone.controls, [{ expired: true }]);
   });
 });
+
+describe("a lock the server holds", () => {
+  let port = 0;
+  let folder = "";
+  const lockFile = () => join(folder, "locked");
+  const lock = () => writeFileSync(lockFile(), "");
+  const unlock = () => rmSync(lockFile(), { force: true });
+  before(async () => {
+    folder = mkdtempSync(join(tmpdir(), "spar-lock-"));
+    ({ port } = await startServer(["--lock", "--lock-file", lockFile(), "--reauthenticate", "1"]));
+  });
+  after(() => rmSync(folder, { recursive: true, force: true }));
+
+  const quiet = (ms = 500) => new Promise((resolve) => setTimeout(resolve, ms));
+  const suspended = (client: Client) => client.controls.some((control) => "suspend" in control);
+  const resumed = (client: Client) => client.controls.some((control) => "resume" in control);
+
+  /** A page that can suspend, whose first window has rendered. */
+  async function page(user: string): Promise<Client> {
+    const client = new Client(port, { user });
+    await client.hello({ suspend: true });
+    await client.shows(`Signed in as ${user[0]?.toUpperCase()}${user.slice(1)}`);
+    return client;
+  }
+
+  /** What a page does to come back: reconnects to its window with the token and `resume=1`. */
+  const comesBack = (user: string, client: Client) =>
+    new Client(port, {
+      user,
+      unlocked: true,
+      query: `?session=${client.token}&received=${client.received}&resume=1`,
+    });
+
+  test("a new connection while locked starts suspended, is sent no frame, and comes back once unlocked", async () => {
+    lock();
+    const ada = new Client(port, { user: "ada" });
+    await ada.hello({ suspend: true });
+    await ada.until(() => suspended(ada), "the suspend");
+    assert.deepEqual(
+      ada.controls.map((control) => Object.keys(control)[0]),
+      ["session", "suspend"],
+      "the suspend is the first thing after the token",
+    );
+    assert.deepEqual(ada.controls[1], { suspend: "/lock" });
+    // Its app runs, but nothing of it reaches the page, however long it waits.
+    await quiet(1500);
+    assert.equal(ada.frames, 0);
+    await ada.close(4000);
+
+    // Locked, the resume is refused, though the lock page was unlocked; the session stays.
+    const refused = comesBack("ada", ada);
+    assert.equal(await refused.refusal(), "This session is locked.");
+    assert.equal(refused.frames, 0);
+
+    unlock();
+    const back = comesBack("ada", ada);
+    await back.until(() => resumed(back), "the resume");
+    await back.shows("Signed in as Ada");
+    await back.shows("Suspended no");
+    // The app can suspend itself again, which it couldn't if it still thought it was suspended.
+    back.click("Lock");
+    await back.until(() => suspended(back), "the app's own suspend");
+    await back.close(4000);
+  });
+
+  test("a pass suspends a running session, doesn't end it while suspended, and a resume after unlocking restores it", async () => {
+    unlock();
+    const ada = await page("ada");
+    ada.click("Count 0");
+    await ada.shows("Count 1");
+    lock();
+    await ada.until(() => suspended(ada), "the pass's suspend", 8000);
+    assert.deepEqual(
+      ada.controls.filter((control) => "suspend" in control),
+      [{ suspend: "/lock" }],
+    );
+    const frames = ada.frames;
+    // Several passes go by while locked, and then while unlocked but not yet resumed.
+    await quiet(3500);
+    unlock();
+    await quiet(2500);
+    assert.equal(ada.frames, frames);
+    await ada.close(4000);
+
+    const back = comesBack("ada", ada);
+    await back.until(() => resumed(back), "the resume");
+    await back.shows("Count 1");
+    await back.shows("Suspended no");
+    await back.close();
+  });
+
+  test("a page that can't suspend is ended when the hook asks for a lock", async () => {
+    lock();
+    const old = new Client(port, { user: "ada" });
+    await old.hello();
+    assert.equal(await old.refusal(), "This page is out of date, so it can't be locked. Reload it.");
+    assert.equal(old.frames, 0);
+    unlock();
+  });
+});

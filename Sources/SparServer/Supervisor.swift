@@ -245,16 +245,18 @@
                 uri: head.uri, headers: headers, remoteAddress: resolution.address,
                 peerAddress: resolution.peer, purpose: .page)
             let registry = access.registry
-            let promise = context.eventLoop.makePromise(of: ServerUser?.self)
-            promise.completeWithTask { await registry.authenticate(request) }
+            let promise = context.eventLoop.makePromise(of: Admission?.self)
+            // The suspend hook is asked too, as everywhere the authentication hook is; the page
+            // is served as usual, and its session starts suspended when it connects.
+            promise.completeWithTask { await registry.admit(request) }
             let handler = NIOLoopBound(self, eventLoop: context.eventLoop)
             let bound = NIOLoopBound(context, eventLoop: context.eventLoop)
-            promise.futureResult.whenSuccess { user in
+            promise.futureResult.whenSuccess { admission in
                 let context = bound.value
                 guard context.channel.isActive else { return }
                 handler.value.respond(
                     to: head, context: context,
-                    redirect: user == nil ? access.redirect(for: head.uri) : nil)
+                    redirect: admission == nil ? access.redirect(for: head.uri) : nil)
             }
         }
 

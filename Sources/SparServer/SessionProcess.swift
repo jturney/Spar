@@ -187,6 +187,11 @@
                 ServerSession.connection.address = address
                 return
             }
+            if object["suspended"] is String {
+                // The server suspended the session, as its authentication hook asked.
+                ServerSession.connection.isSuspended = true
+                return
+            }
             if let window = object["windowResumed"] as? String {
                 resume(window)
                 return
@@ -340,6 +345,16 @@
     /// server's own origin.
     struct SuspendWindows: Codable {
         var suspend: String
+
+        var json: String {
+            (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        }
+    }
+
+    /// What the server tells a session when it suspends it, rather than the session asking: the
+    /// path its windows' pages show. The page protocol doesn't change.
+    struct SessionSuspended: Codable {
+        var suspended: String
 
         var json: String {
             (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"

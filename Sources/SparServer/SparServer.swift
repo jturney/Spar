@@ -42,6 +42,11 @@
         /// user to admit, or `nil` to refuse. It runs in the supervisor, for every connection.
         public typealias Authenticate = @Sendable (ServerRequest) async -> ServerUser?
 
+        /// Says where an admitted user must wait, if anywhere: a path of the server's own origin
+        /// to suspend their session at, or `nil` to let them in. It runs in the supervisor,
+        /// after ``Authenticate`` has admitted the user. See ``Configuration/suspendPath``.
+        public typealias SuspendPath = @Sendable (ServerRequest, ServerUser) async -> String?
+
         /// How the server runs: where it listens, who it admits, and its limits.
         public struct Configuration: Sendable {
             /// The address to listen on. The default, `127.0.0.1`, takes connections from this
@@ -77,6 +82,32 @@
             /// request its connection opened with; a session it refuses, or that's become
             /// someone else, ends. `nil` checks only when a connection opens.
             public var reauthenticateEvery: Duration?
+            /// Where an admitted user must wait, if anywhere: a same-origin path the server
+            /// suspends their session at, as ``ServerSession/suspend(toPath:)`` does, or `nil`
+            /// to let them in. It is asked only for a user ``authenticate`` admitted, in every
+            /// place ``authenticate`` runs, so an app whose lock lives in its own store holds it
+            /// across new connections, reloads, the reauthentication pass and resumes.
+            ///
+            /// What an answer means depends on the request's ``ServerRequest/Purpose``:
+            ///
+            /// | Request | `nil` | A path |
+            /// |---|---|---|
+            /// | `.session`, a new connection | the session starts as usual | the session starts suspended at the path: its page is told to suspend before it is sent any frame |
+            /// | `.session`, a reconnect or reauthentication of a running session | nothing changes | the session is suspended at the path |
+            /// | `.session`, a reauthentication of a suspended session | it stays suspended until its page resumes | it stays suspended, and isn't ended |
+            /// | `.resume` | the resume is admitted | the resume is refused, and the session stays suspended |
+            /// | `.page` | the page is served | the page is served |
+            ///
+            /// A user ``authenticate`` refuses, or whose id changed, still ends the session. A
+            /// session already suspended keeps its path. A path that isn't a same-origin path, as
+            /// ``ServerSession/suspend(toPath:)`` requires, is reported on standard error and
+            /// treated as `nil`. A page that can't be suspended ends its session instead.
+            ///
+            /// An app's Lock command can mark the lock in its own store and call
+            /// ``ServerSession/suspend(toPath:)``; this hook then answers with the lock page's
+            /// path while the store says locked, and `nil` once it says unlocked. `nil` by
+            /// default: nothing is suspended but by the app itself.
+            public var suspendPath: SuspendPath?
             /// What a client may use.
             public var limits: Limits
             /// The extensions the server runs for its pages, as helper processes beside each
@@ -152,6 +183,7 @@
                 forwardedHeader: ForwardedHeader = .xForwardedFor,
                 authenticate: Authenticate? = nil,
                 reauthenticateEvery: Duration? = nil,
+                suspendPath: SuspendPath? = nil,
                 limits: Limits = Limits(),
                 extensions: ServerExtensions? = nil,
                 desktopSecret: String? = nil,
@@ -175,6 +207,7 @@
                 self.forwardedHeader = forwardedHeader
                 self.authenticate = authenticate
                 self.reauthenticateEvery = reauthenticateEvery
+                self.suspendPath = suspendPath
                 self.limits = limits
                 self.extensions = extensions
             }

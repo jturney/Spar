@@ -457,7 +457,7 @@ sequenceDiagram
   - What the page held outside the tree isn't kept: scroll positions, the focus, text typed into a secure field, and a menu that was open.
   The app's state is.
 - **Reloading** a suspended page loses its token and starts a new session, as it does for any session.
-  The lock state is the app's, per user, in its store, and `suspend` is per session: keep a locked user's new sessions on the lock page by refusing them with `purpose: .page` while the user is locked, with the lock page as `signIn.path`, or by calling `suspend` as the session starts.
+  The lock state is the app's, per user, in its store, and `suspend` is per session: `suspendPath` (below) keeps a locked user's new sessions on the lock page.
 - **Older pages.**
   A page tells the server in its `hello` that it can suspend (`"suspend":true`).
   A session whose page said it can't, or an older page's, is ended when it is suspended, with a message to reload, rather than left showing the app, which it would otherwise keep on screen.
@@ -470,6 +470,51 @@ authenticate: { request in
     guard let user = await accounts.user(signedInWith: request.cookies["session"]) else { return nil }
     if request.purpose == .resume, !(await accounts.hasJustUnlocked(user)) { return nil }
     return user
+}
+```
+
+#### Suspending from the server
+
+`SparServer.Configuration.suspendPath` is an optional hook, asked only for a user `authenticate` admitted, in every place `authenticate` runs: a new connection, a reconnect, each reauthentication pass, a resume and the page's own request.
+It answers a same-origin path, with the rules of `suspend(toPath:)`, or `nil`.
+It lets an app's lock hold across reloads, new tabs, a hand-made WebSocket, the user's other sessions and the app's own idle rule, which a session calling `suspend(toPath:)` for itself can't reach.
+
+```swift
+public typealias SuspendPath = @Sendable (ServerRequest, ServerUser) async -> String?
+```
+
+| Request | `nil` | A path |
+|---|---|---|
+| `.session`, a new connection | the session starts as usual | the session starts suspended: its app still mounts, but no frame ever reaches the page, and the first thing the page gets after its token is the suspend |
+| `.session`, a reconnect or a reauthentication pass of a running session | nothing changes | the session is suspended at the path, as if it had called `suspend(toPath:)` |
+| `.session`, a reconnect or a pass over a suspended session | it stays suspended until its page resumes | it stays suspended at the path it has, and isn't ended |
+| `.resume` | the resume is admitted | the resume is refused (`spar-resume-refused`, with the reason "This session is locked."), and the session stays suspended |
+| `.page` | the page is served | the page is served; its session then starts suspended, by the first row |
+
+- A user `authenticate` refuses, or whose id changed, still ends the session, whatever the hook says.
+- A path that isn't a same-origin path is reported on standard error and treated as `nil`.
+- A page that didn't say `"suspend":true` in its `hello` can't be suspended, so a session the hook gives a path is ended with the message to reload, as `suspend(toPath:)` does.
+  For a new connection that is decided when the page's `hello` arrives.
+- `ServerSession.isSuspended` is true in the session when the server suspended it, as when it suspended itself.
+  The supervisor tells the session process in a record of its own, which isn't part of the page protocol.
+- Resuming is the same remount as before: the session's runtime writes the whole tree again, and the supervisor drops what the app sent while the window was suspended.
+  A session that started suspended is given its page's `hello` while suspended, so its app has mounted by then, and nothing else the page sends.
+- `suspendTime` still ends a session suspended for too long, whoever suspended it.
+
+The lock pattern: the Lock command marks the lock in the app's store and suspends its own session; the hook answers the lock page's path while the store says locked, so the user's other sessions follow within one `reauthenticateEvery`, and a reload or a new tab starts on the lock page.
+Unlocking is the app's own ceremony, which clears the mark, and the hook then answers `nil` to the `.resume`.
+
+```swift
+Button("Lock") {
+    Task {
+        await accounts.markLocked(userID)
+        ServerSession.suspend(toPath: "/lock")
+    }
+}
+
+// In the configuration:
+suspendPath: { request, user in
+    await accounts.isLocked(user.id) ? "/lock" : nil
 }
 ```
 
@@ -870,7 +915,8 @@ Each also checks the session's menus and windows: the macOS and Linux tests agai
 `server-test/security.test.ts` talks to a fixture server (`Tests/ServerFixture`, whose authentication and limits the tests set) over raw WebSockets, as an attacker would: clients that aren't signed in, pages from other origins, made-up, malformed and other users' tokens, joining a window the session never opened or another user's, messages that aren't the renderer's, binary and oversized messages, floods, read answers nobody asked for and floods of them, too many sessions, idle and oversized sessions, signing out, and reauthentication; the client's address, with `X-Forwarded-For` and `Forwarded` sent from the loopback client to fixture servers that trust it or don't (`--trusted-proxy`, `--forwarded-header`, `--require-address`), including spoofed chains, garbage and huge headers, several header lines, and a reconnect from another address (`ClientAddressTests` and `SessionAddressTests` cover the parser, the resolver and the session's side); and for extensions, unknown, malformed, changed and other publishers' bundles, messages for instances that don't exist, and a helper that dies.
 It also checks a desktop app's secret: no cookie, an empty one, one a character short, long or wrong, and the secret under another name are all refused, on a new connection and a reconnect, with or without a hook, and nothing presented reaches the server's log; and a server with `exitWithParent` exits when its standard input closes, ending its sessions, after running `onParentExit` for at most 5 seconds, even when the app closed all three of the server's pipes before it was serving; `onParentExit` without `exitWithParent` is refused at startup.
 `AdmissionTests` covers the comparison.
-`UserInputTests` covers the kinds that count as the user's input, in both the supervisor's and the session's recording, and `server-test/security.test.ts` runs the fixture server with `--idle-limit`, whose hook refuses a session whose user did nothing for that long, so a client that only reports sizes and hovers is signed out and one that clicks isn't.
+`UserInputTests` covers the kinds that count as the user's input, in both the supervisor's and the session's recording, and `SessionSuspendPathTests` covers `suspendPath` for each kind of request, and `server-test/security.test.ts` runs the fixture server with `--lock-file`, whose hook answers `/lock` while the file exists: a new connection starts suspended with no frame, a pass suspends a running session and leaves a suspended one, a resume is refused until the file is gone, and a page that can't suspend is ended.
+`server-test/security.test.ts` runs the fixture server with `--idle-limit`, whose hook refuses a session whose user did nothing for that long, so a client that only reports sizes and hovers is signed out and one that clicks isn't.
 Build the servers first, with `swift build --product <Server>` for `WorkspaceServer`, `AtlasServer` and `ServerFixture`, and the signed Stamps bundle with `scripts/server-extensions.sh .build/server-extensions Stamps=stamps:card`; `SPAR_SERVER_EXTENSIONS` names another folder of them.
 `SPAR_SERVER_BIN` names the folder the servers are in, by default the debug build's.
 CI's Server job runs it against a debug build from the Linux job, with Swift's runtime linked in, on a machine with no GTK or WebKitGTK.

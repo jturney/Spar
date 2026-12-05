@@ -16,6 +16,8 @@
         static let signedOut = "You've been signed out."
         /// What a page is told when its session ends because it couldn't be suspended.
         static let outdatedPage = "This page is out of date, so it can't be locked. Reload it."
+        /// What a page is told when it asks to resume while its session must stay suspended.
+        static let locked = "This session is locked."
         /// What a page is told when the authentication hook doesn't admit it.
         static let notSignedIn = "You're not signed in."
 
@@ -81,6 +83,24 @@
             return await authenticate(request)
         }
 
+        /// Who the request is, as ``authenticate(_:)`` says, and where the configuration's
+        /// `suspendPath` says the user must wait, if anywhere; `nil` if nobody. The hook is
+        /// asked only for a user the authentication admitted. A path that isn't a same-origin
+        /// path is reported and treated as none.
+        func admit(_ request: ServerRequest) async -> Admission? {
+            guard let user = await authenticate(request) else { return nil }
+            guard let suspendPath = configuration.suspendPath,
+                let path = await suspendPath(request, user)
+            else { return Admission(user: user, suspendPath: nil) }
+            guard ServerSession.isSameOriginPath(path) else {
+                StandardError.write(
+                    "[Spar] warning: the suspendPath hook gave a path that isn't local, so it "
+                        + "was ignored\n")
+                return Admission(user: user, suspendPath: nil)
+            }
+            return Admission(user: user, suspendPath: path)
+        }
+
         /// Whether `presented` is `secret`, in time that depends only on their lengths, so how
         /// long a refusal takes tells nothing of how much of a guess was right.
         static func isSecret(_ presented: String, _ secret: String) -> Bool {
@@ -95,9 +115,12 @@
         }
 
         /// Starts a session for a new client, attached to its WebSocket; or why it can't.
+        ///
+        /// With a `suspendPath`, the session starts suspended there: its page is told to suspend
+        /// before it is sent anything of the app.
         func start(
             for user: ServerUser, request: ServerRequest, on channel: any Channel,
-            forwardingWasMalformed: Bool = false
+            forwardingWasMalformed: Bool = false, suspendPath: String? = nil
         ) -> Result<ClientSession, Refusal> {
             let open = sessions.withLockedValue { Array($0.values) }
             guard open.count < configuration.limits.sessions else {
@@ -148,6 +171,9 @@
                 end(session)
                 return .failure(Refusal("The server couldn't start a session."))
             }
+            if let suspendPath {
+                session.suspend(toPath: suspendPath, startsSuspended: true)
+            }
             return .success(session)
         }
 
@@ -156,13 +182,22 @@
         /// user's, and the window must still be able to replay what the page missed; `nil` if the
         /// session or the window has ended. A page whose window is suspended is told so, and
         /// comes back only with `isResume`, which the authentication hook has admitted.
+        ///
+        /// With a `suspendPath`, a resume is refused, and the session stays suspended; any other
+        /// return suspends the session first, so the page is sent nothing of the app.
         func resume(
             _ token: String, window: String, received: Int, isResume: Bool, user: ServerUser,
-            request: ServerRequest, on channel: any Channel
+            request: ServerRequest, on channel: any Channel, suspendPath: String? = nil
         ) -> Result<ClientSession, Refusal>? {
             guard let session = sessions.withLockedValue({ $0[token] }) else { return nil }
             guard session.description.user.id == user.id else {
                 return .failure(Refusal(Self.signedOut))
+            }
+            if let suspendPath {
+                if isResume { return .failure(Refusal(Self.locked)) }
+                if session.suspend(toPath: suspendPath) == .outdated {
+                    return .failure(Refusal(Self.outdatedPage))
+                }
             }
             return session.reattach(
                 channel, window: window, received: received, isResume: isResume,
@@ -277,9 +312,11 @@
                 var request = session.request
                 request.purpose = .session
                 request.lastUserInput = session.lastUserInput
-                let user = await authenticate(request)
-                if user?.id != session.description.user.id {
+                let admission = await admit(request)
+                if admission?.user.id != session.description.user.id {
                     end(session, reason: Self.signedOut)
+                } else if let path = admission?.suspendPath {
+                    session.suspend(toPath: path)
                 }
             }
         }
@@ -303,6 +340,12 @@
                     ("0"..."9").contains($0) || ("a"..."f").contains($0)
                 }
         }
+    }
+
+    /// Who the authentication hook admitted, and where the suspend hook says they must wait.
+    struct Admission: Sendable {
+        let user: ServerUser
+        let suspendPath: String?
     }
 
     /// Why a client is turned away, in words for the person using the page.
@@ -402,35 +445,37 @@
                 uri: head.uri, headers: headers, remoteAddress: resolution.address,
                 peerAddress: resolution.peer, purpose: purpose)
             let registry = self.registry
-            let promise = channel.eventLoop.makePromise(of: ServerUser?.self)
-            promise.completeWithTask { await registry.authenticate(request) }
+            let promise = channel.eventLoop.makePromise(of: Admission?.self)
+            promise.completeWithTask { await registry.admit(request) }
             let handler = NIOLoopBound(self, eventLoop: channel.eventLoop)
-            promise.futureResult.whenSuccess { user in
-                handler.value.admit(user, request: request, kind: kind, on: channel)
+            promise.futureResult.whenSuccess { admission in
+                handler.value.admit(admission, request: request, kind: kind, on: channel)
             }
         }
 
         /// Starts or resumes the client's session, once the hook has said who it is.
         private func admit(
-            _ user: ServerUser?, request: ServerRequest, kind: SessionRequest,
+            _ admission: Admission?, request: ServerRequest, kind: SessionRequest,
             on channel: any Channel
         ) {
             guard channel.isActive else { return }
-            guard let user else {
+            guard let admission else {
                 refuse(SessionRegistry.notSignedIn, on: channel)
                 return
             }
+            let user = admission.user
             let result: Result<ClientSession, Refusal>?
             switch kind {
             case .new:
                 result = registry.start(
                     for: user, request: request, on: channel,
-                    forwardingWasMalformed: forwardingWasMalformed)
+                    forwardingWasMalformed: forwardingWasMalformed,
+                    suspendPath: admission.suspendPath)
             case .resume(let token, let window, let received, let isResume):
                 self.window = window
                 result = registry.resume(
                     token, window: window, received: received, isResume: isResume, user: user,
-                    request: request, on: channel)
+                    request: request, on: channel, suspendPath: admission.suspendPath)
             case .invalid:
                 result = nil
             }

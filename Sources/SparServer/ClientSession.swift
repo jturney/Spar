@@ -103,6 +103,11 @@
             /// Whether the window's page said, in its `hello`, that it can suspend: `nil`
             /// before its `hello`.
             var canSuspend: Bool?
+            /// Whether the window's session started suspended, so its runtime has yet to be
+            /// given the page's `hello`: until that arrives, the window's messages reach the
+            /// session though it is suspended, so the app mounts, and what it then sends is
+            /// dropped. A resume's remount gives the page its tree.
+            var awaitsHello = false
         }
 
         private struct State {
@@ -221,7 +226,7 @@
             } else if let request = try? JSONDecoder().decode(NavigatePage.self, from: data) {
                 navigate(toPath: request.navigate)
             } else if let request = try? JSONDecoder().decode(SuspendWindows.self, from: data) {
-                suspend(toPath: request.suspend)
+                suspend(toPath: request.suspend, tellsSession: false)
             } else if let request = try? JSONDecoder().decode(WindowRemounted.self, from: data) {
                 state.withLockedValue { $0.windows[request.remounted]?.isHeld = false }
             } else if let request = try? JSONDecoder().decode(ExpectWindow.self, from: data),
@@ -253,23 +258,43 @@
             Self.write(control: ["navigate": path], to: channel)
         }
 
+        /// What came of a request to suspend.
+        enum SuspendOutcome: Equatable {
+            /// The session was suspended.
+            case suspended
+            /// It already was, or has ended, and keeps its path.
+            case already
+            /// A page can't be suspended, so the session ended instead.
+            case outdated
+            /// The path isn't one of the server's own origin; nothing happened.
+            case invalid
+        }
+
         /// Suspends the session: every window's page is told to hide the app behind the page at
         /// `path`, which is a control message that isn't kept, and from then on no frame goes to
         /// any window and no message from one reaches the session. A page that said in its
         /// `hello` that it can't suspend would go on showing the app, so the session ends
         /// instead. A path that isn't on the server's own origin is dropped.
-        func suspend(toPath path: String) {
+        ///
+        /// A suspension the server starts, rather than the session, is told to the session, so it
+        /// knows it is suspended. With `startsSuspended`, the session has only just begun and its
+        /// first window's page hasn't said `hello`: the session still gets that message, so the
+        /// app mounts, and the page's `hello` ends the session if it can't suspend.
+        @discardableResult
+        func suspend(
+            toPath path: String, tellsSession: Bool = true, startsSuspended: Bool = false
+        ) -> SuspendOutcome {
             guard ServerSession.isSameOriginPath(path) else {
                 StandardError.write(
                     "[Spar] warning: a session asked to suspend to a path that isn't local\n")
-                return
+                return .invalid
             }
-            enum Outcome {
+            enum Result {
                 case already
                 case outdated
                 case suspended([any Channel])
             }
-            let outcome = state.withLockedValue { state -> Outcome in
+            let result = state.withLockedValue { state -> Result in
                 guard !state.isSuspended, !state.hasEnded else { return .already }
                 if state.windows.values.contains(where: { $0.canSuspend == false }) {
                     return .outdated
@@ -281,21 +306,38 @@
                 for window in state.windows.keys {
                     state.windows[window]?.suspendedAt = now
                     state.windows[window]?.isHeld = true
+                    if startsSuspended, window == Self.firstWindow {
+                        state.windows[window]?.awaitsHello = true
+                    }
                     if let channel = state.windows[window]?.channel {
                         channels.append(channel)
                     }
                 }
                 return .suspended(channels)
             }
-            switch outcome {
+            switch result {
             case .already:
-                return
+                return .already
             case .outdated:
                 outdatedPage(self)
+                return .outdated
             case .suspended(let channels):
+                if tellsSession {
+                    tell(SessionSuspended(suspended: path).json)
+                }
                 for channel in channels {
                     Self.write(control: ["suspend": path], to: channel)
                 }
+                return .suspended
+            }
+        }
+
+        /// Writes an info record to the session process.
+        private func tell(_ record: String) {
+            let data = HelperRecord.info(record).encoded
+            let input = self.input
+            writes.async {
+                try? input.write(contentsOf: data)
             }
         }
 
@@ -329,7 +371,7 @@
 
         /// Sends a message from the session to a window's page, keeping it for a reconnect.
         /// A suspended window gets nothing: its page will be given the whole tree again.
-        private func send(_ message: Outgoing, to window: String) {
+        func send(_ message: Outgoing, to window: String) {
             state.withLockedValue { state in
                 guard let link = state.windows[window], link.suspendedAt == nil, !link.isHeld
                 else { return }
@@ -405,6 +447,7 @@
                     if isResume {
                         resumed = true
                         state.windows[window]?.suspendedAt = nil
+                        state.windows[window]?.awaitsHello = false
                         state.isSuspended = false
                     } else {
                         Self.write(control: ["suspend": state.suspendPath], to: channel)
@@ -484,6 +527,7 @@
             let isFileRead = PageMessage.isFileRead(message)
             if message.hasPrefix(#"{"t":"hello""#) { noteHello(message, from: window) }
             let isUserInput = !isFileRead && UserInput.counts(message: message)
+            let isHello = message.hasPrefix(#"{"t":"hello""#)
             var isSuspended = false
             let allowed = state.withLockedValue { state in
                 guard state.windows[window] != nil else { return true }
@@ -497,7 +541,14 @@
                     if !isFileRead {
                         state.windows[window]?.received += 1
                     }
-                    isSuspended = true
+                    // The first window of a session that started suspended still gives the app
+                    // its page's `hello`, and what comes before it, so the app has mounted by
+                    // the time it is resumed.
+                    if state.windows[window]?.awaitsHello == true {
+                        if isHello { state.windows[window]?.awaitsHello = false }
+                    } else {
+                        isSuspended = true
+                    }
                     return true
                 }
                 if isFileRead {
@@ -528,7 +579,15 @@
                     as? [String: Any]
             else { return }
             let canSuspend = object["suspend"] as? Bool == true
-            state.withLockedValue { $0.windows[window]?.canSuspend = canSuspend }
+            // A session the server suspended before its page said hello can't be hidden from a
+            // page that can't suspend, so it ends, as a suspension of a running session does.
+            let outdated = state.withLockedValue { state in
+                state.windows[window]?.canSuspend = canSuspend
+                return !canSuspend && state.isSuspended && !state.hasEnded
+            }
+            if outdated {
+                outdatedPage(self)
+            }
         }
 
         /// Ends the session: closing its input ends it, and it's stopped in case it doesn't.

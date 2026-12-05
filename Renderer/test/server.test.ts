@@ -339,6 +339,32 @@ describe("server transport", () => {
       assert.equal(sockets.length, 1, "it doesn't reconnect by itself");
     });
 
+    test("a suspend that arrives before any frame hides the page, and the resume brings the first tree", async () => {
+      const { context, sockets, latest } = await start();
+      const socket = latest();
+      socket.open();
+      // The session started suspended: its token, then the suspend, and no frame between.
+      socket.control({ session: token });
+      socket.control({ suspend: "/lock" });
+      assert.equal(serialize(context.root), '<main class="spar-root"></>');
+      assert.equal(frames(context).length, 1);
+      assert.equal(socket.closedWith, 4000);
+      assert.equal(JSON.parse(socket.sent[0] ?? "{}").t, "hello", "the hello was sent before the suspend came");
+      socket.drop();
+      assert.equal(sockets.length, 1, "it doesn't reconnect by itself");
+      const session = (globalThis as { sparSession?: { resume(): void } }).sparSession;
+      assert.ok(session);
+      session.resume();
+      const back = sockets[1] as FakeSocket;
+      assert.equal(back.url, `ws://spar.test/session?session=${token}&received=0&resume=1`);
+      back.open();
+      back.control({ resume: { received: 1 } });
+      assert.equal(frames(context).length, 1, "the frame stays until the tree is there");
+      back.frame(paragraph(new FrameBuilder(), 2, "first"));
+      assert.equal(serialize(context.root), '<main class="spar-root"><p>"first"</></>');
+      assert.equal(frames(context).length, 0);
+    });
+
     test("a path that isn't on the server's own origin, and a second suspend, change nothing", async () => {
       const { context, socket } = await suspended();
       socket.control({ suspend: "/other" });
