@@ -382,7 +382,11 @@ final class ViewGraph: DependencyReader {
             case .element(var element) = node.kind,
             element.actions[target.event] != nil || element.modifierActions[target.event] != nil
         else {
-            warn("event \(event.kind) for handler \(handler.rawValue), which no longer exists")
+            // The page sends a drag's end right after its drop, and the move the drop made may
+            // have removed the source; the drop has already ended the drag in Swift.
+            if event.kind != "spar-dragend" {
+                warn("event \(event.kind) for handler \(handler.rawValue), which no longer exists")
+            }
             return
         }
         // The page doesn't send events for disabled controls; this guards against one that

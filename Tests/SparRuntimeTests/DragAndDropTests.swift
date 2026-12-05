@@ -125,6 +125,28 @@ private struct Board: View {
         #expect(host.warnings.isEmpty)
     }
 
+    /// The page sends `spar-drop` and then `spar-dragend` back to back; the move the drop makes
+    /// can remove the source, and its end then reaches a handler that has gone. That is how a
+    /// drop ends, not a mistake to warn about.
+    @Test func aDragEndForASourceTheDropRemovedIsNotAWarning() throws {
+        let log = Log()
+        let host = HeadlessHost(delivery: .manual)
+        try host.mount(Board(log: log))
+        try host.deliverFrames()
+        let card = try #require(host.find(text: "Card A"))
+        let second = try list(host, "Second")
+        try host.send(EventPayload(kind: "spar-dragstart"), to: card)
+        try host.send(EventPayload(kind: "spar-dragenter"), to: second)
+        try host.deliverEvents()
+        try host.deliverFrames()
+        try host.send(EventPayload(kind: "spar-drop", x: 12.5, y: 40), to: second)
+        try host.send(EventPayload(kind: "spar-dragend", value: "dropped"), to: card)
+        try host.deliverEvents()
+        try host.deliverFrames()
+        #expect(log.drops.count == 1)
+        #expect(host.warnings.isEmpty)
+    }
+
     @Test func leavingADestinationUntargetsIt() throws {
         let log = Log()
         let host = HeadlessHost()
