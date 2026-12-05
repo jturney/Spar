@@ -163,7 +163,7 @@
             .appendingPathComponent("spar-windows-\(UUID().uuidString).json")
 
         init() throws {
-            gtk_init()
+            GtkMainThread.start()
             application = try #require(
                 spar_application_new("dev.spar.tests.windows\(UInt32.random(in: 0...UInt32.max))"))
             #expect(spar_application_register(application) != 0, "the session bus is missing")
@@ -183,7 +183,7 @@
         ) async {
             let deadline = Date().addingTimeInterval(seconds)
             while Date() < deadline {
-                for _ in 0..<200 where g_main_context_iteration(nil, 0) != 0 {}
+                GtkMainThread.iterate("waiting for \(what.prefix(100))")
                 if await condition() {
                     return
                 }

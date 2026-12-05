@@ -139,7 +139,7 @@
     @Suite(.serialized, .timeLimit(.minutes(2)))
     struct GtkHostTests {
         init() {
-            gtk_init()
+            GtkMainThread.start()
         }
 
         /// Runs GTK's events until `condition` holds, or fails after `seconds`.
@@ -153,7 +153,7 @@
                 HangWatch.beat()
                 // A bounded number of events per pass: while the page animates, GTK always has
                 // another, and an unbounded loop would never get back to the condition.
-                for _ in 0..<200 where g_main_context_iteration(nil, 0) != 0 {}
+                GtkMainThread.iterate("waiting for \(what.prefix(100))")
                 if await condition() {
                     return
                 }
