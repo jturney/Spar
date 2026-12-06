@@ -1,5 +1,6 @@
 #if os(Linux)
     import Foundation
+    import SparNative
 
     /// Runs swift-testing from this executable, through the testing library's documented ABI
     /// entry point (`swt_abiv0_getEntryPoint`: a JSON configuration in, JSON event records out),
@@ -159,7 +160,7 @@
         }
 
         private static func complain(_ line: String) {
-            FileHandle.standardError.write(Data("[tests] \(line)\n".utf8))
+            StandardError.write("[tests] \(line)\n")
         }
     }
 #endif

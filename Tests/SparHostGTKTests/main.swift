@@ -9,6 +9,7 @@
     import CGtk
     import Foundation
     import SparHostGTK
+    import SparNative
 
     var filters: [String] = []
     var skips: [String] = []
@@ -22,8 +23,7 @@
             skips.append(value)
             arguments.removeFirst()
         default:
-            FileHandle.standardError.write(
-                Data("usage: SparGtkTests [--filter <regex>]... [--skip <regex>]...\n".utf8))
+            StandardError.write("usage: SparGtkTests [--filter <regex>]... [--skip <regex>]...\n")
             exit(2)
         }
     }
