@@ -500,6 +500,10 @@ typedef struct Page {
     // The id of the newest navigation WebView2 let start, so a completion of an older one, which
     // WebView2 reports as aborted when a newer one replaces it, isn't taken for a failure.
     UINT64 latest_navigation;
+    // Set once a navigation was asked for and cleared when WebView2 starts a navigation. Until
+    // then the navigation it will replace can still end, as aborted, and it is still the latest
+    // one WebView2 let start, so that end isn't a failure of what the page was asked to show.
+    BOOL awaiting_start;
     struct Page *next_waiting;
 } Page;
 
@@ -633,6 +637,7 @@ static HRESULT navigation_starting(void *data, void *sender, void *raw) {
     }
     char *text = narrow(uri);
     CoTaskMemFree(uri);
+    page->awaiting_start = FALSE;
     if (!page->callbacks.allows || !page->callbacks.allows(page->callbacks.context, text)) {
         args->lpVtbl->put_Cancel(args, TRUE);
     } else {
@@ -686,6 +691,11 @@ static HRESULT navigation_completed(void *data, void *sender, void *raw) {
             page->callbacks.context, succeeded ? 1 : 0, succeeded ? 0 : (int32_t)status);
     }
     if (!page->callbacks.navigation_failed || succeeded) {
+        return S_OK;
+    }
+    // A navigation was asked for but hasn't started: this is the one it will replace ending as
+    // aborted, which would show the unreachable page over the page about to load.
+    if (page->awaiting_start) {
         return S_OK;
     }
     // A navigation a newer one replaced ends as aborted, not canceled. Taking that for a failure
@@ -935,6 +945,9 @@ int32_t spar_wv2_navigate(void *raw, const char *url) {
     WCHAR *address = wide(url);
     HRESULT result = page->view->lpVtbl->Navigate(page->view, address);
     free(address);
+    if (SUCCEEDED(result)) {
+        page->awaiting_start = TRUE;
+    }
     return (int32_t)result;
 }
 
@@ -951,6 +964,9 @@ int32_t spar_wv2_navigate_to_string(void *raw, const char *html) {
     WCHAR *text = wide(html);
     HRESULT result = page->view->lpVtbl->NavigateToString(page->view, text);
     free(text);
+    if (SUCCEEDED(result)) {
+        page->awaiting_start = TRUE;
+    }
     return (int32_t)result;
 }
 
