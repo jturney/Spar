@@ -78,6 +78,8 @@ class Client {
   private readonly inputs = new Map<number, number>();
   private readonly placeholders = new Map<number, string>();
   frames = 0;
+  /** How many frames had arrived when the first suspend control did, or undefined before it. */
+  framesAtSuspend: number | undefined;
   /** The session's own text messages, which a page counts among what it received. */
   texts_ = 0;
   /** Frames for extension instances, marked with their session. */
@@ -125,6 +127,7 @@ class Client {
           this.texts_ += 1;
         }
         if ("suspend" in control) {
+          this.framesAtSuspend ??= this.frames;
           // The page forgets the app's nodes and strings, and is given them again after a resume.
           this.strings.clear();
           this.texts.clear();
@@ -2370,14 +2373,15 @@ describe("suspending a session", () => {
     const ada = await page("ada");
     const count = ada.handler("Count 0");
     const draft = ada.inputHandler("Draft");
-    const frames = ada.frames;
     ada.click("Lock");
     await ada.until(() => suspended(ada), "the suspension");
     // A page that doesn't hide the app, as an attacker's wouldn't, can still send events.
     ada.send({ t: "event", h: count, kind: "click" });
     ada.send({ t: "event", h: draft, kind: "input", value: "sneaky", seq: 1 });
     await quiet();
-    assert.equal(ada.frames, frames);
+    // Frames before the suspend control can be late renders of the first window (it becoming the
+    // frontmost one); none may follow it.
+    assert.equal(ada.frames, ada.framesAtSuspend);
     const back = comesBack("ada", ada, { unlocked: true });
     await back.until(() => back.controls.some((control) => "resume" in control), "the resume");
     await back.shows("Count 0");
