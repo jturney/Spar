@@ -500,10 +500,13 @@ typedef struct Page {
     // The id of the newest navigation WebView2 let start, so a completion of an older one, which
     // WebView2 reports as aborted when a newer one replaces it, isn't taken for a failure.
     UINT64 latest_navigation;
-    // Set once a navigation was asked for and cleared when WebView2 starts a navigation. Until
-    // then the navigation it will replace can still end, as aborted, and it is still the latest
-    // one WebView2 let start, so that end isn't a failure of what the page was asked to show.
-    BOOL awaiting_start;
+    // How many navigations were asked for and haven't started yet. WebView2 starts them one at a
+    // time and a start can arrive after a newer request was made, so one flag would be cleared by
+    // the earlier request's start while the later one is still outstanding. While the count is
+    // above zero the navigation a pending one will replace can still end, as aborted, and it is
+    // still the latest one WebView2 let start, so that end isn't a failure of what the page was
+    // asked to show.
+    unsigned pending_navigations;
     struct Page *next_waiting;
 } Page;
 
@@ -637,7 +640,10 @@ static HRESULT navigation_starting(void *data, void *sender, void *raw) {
     }
     char *text = narrow(uri);
     CoTaskMemFree(uri);
-    page->awaiting_start = FALSE;
+    // Each start, allowed or cancelled, answers one request.
+    if (page->pending_navigations > 0) {
+        page->pending_navigations -= 1;
+    }
     if (!page->callbacks.allows || !page->callbacks.allows(page->callbacks.context, text)) {
         args->lpVtbl->put_Cancel(args, TRUE);
     } else {
@@ -685,6 +691,14 @@ static HRESULT navigation_completed(void *data, void *sender, void *raw) {
     }
     if (!succeeded) {
         args->lpVtbl->get_WebErrorStatus(args, &status);
+    } else {
+        // WebView2 doesn't document that every request is followed by a start, so a request that
+        // never started mustn't hide failures for good: the latest navigation loading settles it.
+        UINT64 finished = 0;
+        if (SUCCEEDED(args->lpVtbl->get_NavigationId(args, &finished))
+            && finished == page->latest_navigation) {
+            page->pending_navigations = 0;
+        }
     }
     if (page->callbacks.navigation_ended) {
         page->callbacks.navigation_ended(
@@ -693,9 +707,9 @@ static HRESULT navigation_completed(void *data, void *sender, void *raw) {
     if (!page->callbacks.navigation_failed || succeeded) {
         return S_OK;
     }
-    // A navigation was asked for but hasn't started: this is the one it will replace ending as
+    // Navigations were asked for but haven't started: this is the one they will replace ending as
     // aborted, which would show the unreachable page over the page about to load.
-    if (page->awaiting_start) {
+    if (page->pending_navigations > 0) {
         return S_OK;
     }
     // A navigation a newer one replaced ends as aborted, not canceled. Taking that for a failure
@@ -946,7 +960,7 @@ int32_t spar_wv2_navigate(void *raw, const char *url) {
     HRESULT result = page->view->lpVtbl->Navigate(page->view, address);
     free(address);
     if (SUCCEEDED(result)) {
-        page->awaiting_start = TRUE;
+        page->pending_navigations += 1;
     }
     return (int32_t)result;
 }
@@ -965,7 +979,7 @@ int32_t spar_wv2_navigate_to_string(void *raw, const char *html) {
     HRESULT result = page->view->lpVtbl->NavigateToString(page->view, text);
     free(text);
     if (SUCCEEDED(result)) {
-        page->awaiting_start = TRUE;
+        page->pending_navigations += 1;
     }
     return (int32_t)result;
 }
