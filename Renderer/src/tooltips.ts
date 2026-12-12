@@ -7,7 +7,8 @@
  * - Moving to another element within a moment of one hiding shows the next at once.
  * - The pointer may move onto the tooltip. Escape hides it without moving the focus, and so does
  *   pressing, scrolling or leaving.
- * - It sits below the element, above it when there is no room below, inside the window.
+ * - It sits below the element, above it when there is no room below, inside the window. An element
+ *   with `display: contents`, as a menu's anchor is, sits it by the boxes of its content.
  * - The text is also the element's `aria-description`, which Swift sets, so the tooltip itself
  *   is hidden from assistive technology.
  * - A menu picker's button with no `.help` of its own shows its full title when, and only when,
@@ -16,7 +17,7 @@
  *   technology.
  */
 
-import { placeFixed } from "./placement.ts";
+import { type Rect, placeFixed } from "./placement.ts";
 
 const TARGET = "[data-spar-help]";
 /** A menu picker's button, whose title may be cut: its tooltip is the full title. */
@@ -322,7 +323,7 @@ export class Tooltips {
   private place(tip: HTMLElement, target: HTMLElement): void {
     const view = this.document.defaultView;
     const offset = this.token("--spar-popover-offset", "px") ?? DEFAULT_OFFSET;
-    const rect = target.getBoundingClientRect();
+    const rect = this.anchorRect(target);
     // Measured with no position, so the width isn't squeezed by where the last tooltip sat.
     tip.style.left = "0px";
     tip.style.top = "0px";
@@ -331,6 +332,43 @@ export class Tooltips {
       { left: rect.left, top: rect.top - offset, right: rect.right, bottom: rect.bottom + offset },
       { width: view?.innerWidth ?? 0, height: view?.innerHeight ?? 0 },
     );
+  }
+
+  /**
+   * The rectangle the tooltip sits beside. An element with `display: contents` (a menu's anchor)
+   * has no box of its own, and reports a rectangle of zeros, which would put the tooltip at the
+   * window's corner; its rectangle is that of the boxes of its content instead.
+   */
+  private anchorRect(target: HTMLElement): Rect {
+    const own = target.getBoundingClientRect();
+    const view = this.document.defaultView;
+    if (typeof view?.getComputedStyle !== "function" || view.getComputedStyle(target).display !== "contents") {
+      return own;
+    }
+    const union: Rect = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+    const add = (element: Element): void => {
+      // A menu or popover that is open sits in the top layer, away from its anchor.
+      if (element.hasAttribute("popover")) {
+        return;
+      }
+      if (view.getComputedStyle(element).display === "contents") {
+        for (const child of element.children) {
+          add(child);
+        }
+        return;
+      }
+      const rect = element.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) {
+        union.left = Math.min(union.left, rect.left);
+        union.top = Math.min(union.top, rect.top);
+        union.right = Math.max(union.right, rect.right);
+        union.bottom = Math.max(union.bottom, rect.bottom);
+      }
+    };
+    for (const child of target.children) {
+      add(child);
+    }
+    return union.left <= union.right ? union : own;
   }
 
   private delay(): number {

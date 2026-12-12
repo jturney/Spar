@@ -231,3 +231,120 @@ for (const scheme of ["light", "dark"] as const) {
     });
   });
 }
+
+/** Items with `.help` inside a horizontal scroll view, itself placed by `style`, optionally inside a sheet. */
+async function mountScroll(browserPage: Page, options: { inSheet?: boolean; pageStyle?: string } = {}): Promise<void> {
+  await open(browserPage);
+  const b = new FrameBuilder();
+  const attribute = (node: number, key: string, value: string) => b.prop(node, key, b.str(value));
+  const parent = options.inSheet === true ? 50 : 1;
+  if (options.inSheet === true) {
+    b.create(50, "dialog");
+    attribute(50, "class", "spar-sheet");
+  }
+  b.create(10, "div");
+  attribute(10, "class", "spar-scroll spar-scroll-x");
+  b.push({ op: "setStyle", node: 10, key: b.sid("width"), value: b.str("240px") });
+  b.create(11, "div");
+  attribute(11, "class", "spar-scroll-content spar-hstack");
+  b.insert(10, 11);
+  for (let index = 0; index < 8; index++) {
+    const node = 20 + index;
+    b.create(node, "button").text(node + 100, `Item ${index}`).insert(node, node + 100);
+    attribute(node, "type", "button");
+    attribute(node, "data-spar-help", `Help ${index}`);
+    attribute(node, "aria-description", `Help ${index}`);
+    b.insert(11, node);
+  }
+  b.insert(parent, 10);
+  if (options.inSheet === true) {
+    b.insert(1, 50);
+    b.push({ op: "call", node: 50, method: b.sid("showModal"), args: [] });
+  }
+  await receive(browserPage, b.frame());
+}
+
+for (const variant of [
+  { name: "page", inSheet: false },
+  { name: "sheet", inSheet: true },
+]) {
+  test(`a tooltip for an item of a scrolled horizontal scroll view sits beside the item (${variant.name})`, async ({
+    page: browserPage,
+  }) => {
+    await mountScroll(browserPage, { inSheet: variant.inSheet });
+    const scroll = browserPage.locator(".spar-scroll");
+    // Scrolled before the first hover, then again after a tooltip has shown.
+    for (const left of [150, 300]) {
+      await scroll.evaluate((element, value) => {
+        element.scrollLeft = value;
+      }, left);
+      await browserPage.waitForTimeout(100);
+      const item = browserPage.getByRole("button", { name: "Item 4" });
+      await item.scrollIntoViewIfNeeded();
+      await item.hover();
+      await expect(tooltip(browserPage)).toBeVisible();
+      const { tip, target } = await boxes(browserPage, "Item 4");
+      expect(tip.y).toBeGreaterThanOrEqual(target.y + target.height);
+      expect(Math.abs(tip.x - target.x)).toBeLessThan(1);
+      await browserPage.mouse.move(600, 500);
+      await expect(tooltip(browserPage)).toBeHidden();
+    }
+  });
+}
+
+for (const variant of [
+  { name: "page", inSheet: false },
+  { name: "sheet", inSheet: true },
+]) {
+  test(`a tooltip for a menu, whose anchor element has no box of its own, sits beside its button in a scrolled scroll view (${variant.name})`, async ({
+    page: browserPage,
+  }) => {
+    await open(browserPage);
+    const b = new FrameBuilder();
+    const attribute = (node: number, key: string, value: string) => b.prop(node, key, b.str(value));
+    if (variant.inSheet) {
+      b.create(50, "dialog");
+      attribute(50, "class", "spar-sheet");
+    }
+    b.create(10, "div");
+    attribute(10, "class", "spar-scroll spar-scroll-x");
+    b.push({ op: "setStyle", node: 10, key: b.sid("width"), value: b.str("240px") });
+    b.create(11, "div");
+    attribute(11, "class", "spar-scroll-content spar-hstack");
+    b.insert(10, 11);
+    for (let index = 0; index < 8; index++) {
+      // Swift puts `.help` of a menu on its `display: contents` anchor, around the button and the menu.
+      const anchor = 200 + index * 10;
+      b.create(anchor, "div");
+      attribute(anchor, "class", "spar-menu-anchor");
+      attribute(anchor, "data-spar-help", `Help ${index}`);
+      b.create(anchor + 1, "button").text(anchor + 2, `Menu ${index}`).insert(anchor + 1, anchor + 2);
+      attribute(anchor + 1, "type", "button");
+      attribute(anchor + 1, "class", "spar-button spar-menu-button");
+      b.create(anchor + 3, "div");
+      attribute(anchor + 3, "class", "spar-menu");
+      attribute(anchor + 3, "popover", "auto");
+      b.insert(anchor, anchor + 1);
+      b.insert(anchor, anchor + 3);
+      b.insert(11, anchor);
+    }
+    b.insert(variant.inSheet ? 50 : 1, 10);
+    if (variant.inSheet) {
+      b.insert(1, 50);
+      b.push({ op: "call", node: 50, method: b.sid("showModal"), args: [] });
+    }
+    await receive(browserPage, b.frame());
+    await browserPage.locator(".spar-scroll").evaluate((element) => {
+      element.scrollLeft = 200;
+    });
+    await browserPage.waitForTimeout(100);
+    const button = browserPage.getByRole("button", { name: "Menu 4" });
+    await button.scrollIntoViewIfNeeded();
+    await button.hover();
+    await expect(tooltip(browserPage)).toBeVisible();
+    await expect(tooltip(browserPage)).toHaveText("Help 4");
+    const { tip, target } = await boxes(browserPage, "Menu 4");
+    expect(tip.y).toBeGreaterThanOrEqual(target.y + target.height);
+    expect(Math.abs(tip.x - target.x)).toBeLessThan(1);
+  });
+}

@@ -2420,7 +2420,7 @@ var Tooltips = class {
   place(tip, target) {
     const view = this.document.defaultView;
     const offset = this.token("--spar-popover-offset", "px") ?? DEFAULT_OFFSET;
-    const rect = target.getBoundingClientRect();
+    const rect = this.anchorRect(target);
     tip.style.left = "0px";
     tip.style.top = "0px";
     placeFixed(
@@ -2428,6 +2428,41 @@ var Tooltips = class {
       { left: rect.left, top: rect.top - offset, right: rect.right, bottom: rect.bottom + offset },
       { width: view?.innerWidth ?? 0, height: view?.innerHeight ?? 0 }
     );
+  }
+  /**
+   * The rectangle the tooltip sits beside. An element with `display: contents` (a menu's anchor)
+   * has no box of its own, and reports a rectangle of zeros, which would put the tooltip at the
+   * window's corner; its rectangle is that of the boxes of its content instead.
+   */
+  anchorRect(target) {
+    const own = target.getBoundingClientRect();
+    const view = this.document.defaultView;
+    if (typeof view?.getComputedStyle !== "function" || view.getComputedStyle(target).display !== "contents") {
+      return own;
+    }
+    const union = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+    const add = (element) => {
+      if (element.hasAttribute("popover")) {
+        return;
+      }
+      if (view.getComputedStyle(element).display === "contents") {
+        for (const child of element.children) {
+          add(child);
+        }
+        return;
+      }
+      const rect = element.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) {
+        union.left = Math.min(union.left, rect.left);
+        union.top = Math.min(union.top, rect.top);
+        union.right = Math.max(union.right, rect.right);
+        union.bottom = Math.max(union.bottom, rect.bottom);
+      }
+    };
+    for (const child of target.children) {
+      add(child);
+    }
+    return union.left <= union.right ? union : own;
   }
   delay() {
     return this.token("--spar-tooltip-delay", "ms") ?? DEFAULT_DELAY;

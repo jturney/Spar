@@ -327,6 +327,8 @@ A popover is not modal: the rest of the page stays live and its shortcuts keep w
 - The pointer may move onto the tooltip without it hiding.
   It hides 150ms after the pointer leaves both the element and the tooltip, at once when the element loses focus, on a press, on any scroll, and on Escape.
   Escape hides it only when it shows, and then ends there: the key goes no further and the focus does not move, so a dialog under it stays open.
+- It sits below the element, or above it when there is no room, inside the window.
+  An element with `display: contents`, such as the anchor of a menu, a context menu or a popover, which a `.help` on that view marks, has no box of its own: the tooltip sits by the union of the boxes of its children, leaving out those with the `popover` attribute.
 - A change to the attribute while the tooltip shows changes its text; removing the attribute or the element hides it.
 - A menu picker's button (`.spar-picker-button`) with no `data-spar-help` of its own or on an ancestor has a tooltip while its title is cut: when the tooltip is about to show, the renderer compares the `scrollWidth` and `clientWidth` of its `span.spar-picker-value`, and shows the value's full text if it is wider, and nothing if it fits.
   Swift sends nothing for it, so it adds no field; the button's `aria-label` already names the full title.
