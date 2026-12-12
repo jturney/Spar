@@ -110,6 +110,14 @@
   border: 0;
 }
 
+/* A word too long for its line is broken where it no longer fits, as SwiftUI does, rather than
+   widening the Text past its column. Unlike break-word, anywhere also lowers the narrowest width
+   the Text can be given, so a stack that sizes it down to its longest word can go below that
+   word. A Text that keeps its line (a fixed size, a limit of one) has no break to take. */
+.spar-text {
+  overflow-wrap: anywhere;
+}
+
 /* Line limits. A limit, or its removal, sets custom properties that every Text below inherits, so
    the nearest limit wins; the Text itself reads them. A Text with no limit above it matches none
    of these rules and is untouched. A limit of one stays on one line and is cut at a character;

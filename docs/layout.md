@@ -267,6 +267,10 @@ To center content, give it `.frame(maxWidth: .infinity, maxHeight: .infinity)`.
 An unlimited `Text` is as wide as its line where there is room.
 It wraps where a container offers it less: a flexible child of a stack, a frame, a column narrower than its line, or a row whose children don't fit, where it is compressible down to its longest word (see "Stacks").
 
+A word too long for the width a `Text` is offered is broken where it no longer fits, as in SwiftUI (`overflow-wrap: anywhere`), so an unbroken token wraps inside its column rather than widening the view.
+The break also lowers the `Text`'s narrowest width, so a row can compress it below that word.
+A `Text` that keeps its line is unaffected: `.fixedSize()` and a limit of 1 do not wrap.
+
 `.lineLimit(_:)` changes this for the `Text` it reaches, which is every `Text` below the view it is applied to (the nearest limit wins, and `lineLimit(nil)` lifts one):
 
 - A limited `Text` compresses along a row down to zero rather than to its longest word.

@@ -655,6 +655,9 @@
   white-space: nowrap;
   border: 0;
 }
+.spar-text {
+  overflow-wrap: anywhere;
+}
 .spar-line-limited {
   --spar-line-display: -webkit-box;
   --spar-line-wrap: normal;
