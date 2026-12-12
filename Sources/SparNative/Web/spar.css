@@ -658,7 +658,8 @@
 .spar-text {
   overflow-wrap: anywhere;
 }
-.spar-hstack .spar-text {
+.spar-hstack > .spar-text,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text {
   overflow-wrap: break-word;
 }
 .spar-line-limited {

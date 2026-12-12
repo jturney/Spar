@@ -118,10 +118,13 @@
   overflow-wrap: anywhere;
 }
 
-/* A row squeezes what it holds down to the narrowest width its content has, its longest word
-   (see docs/layout.md), and gives up width elsewhere first, so under a row a word is broken only
-   when it is wider than the box it has, and the narrowest width stays the word. */
-.spar-hstack .spar-text {
+/* A row squeezes its own children down to the narrowest width their content has, their longest
+   word (see docs/layout.md), and gives up width elsewhere first, so a Text that is a row's child
+   keeps its longest word whole and is broken only when it is wider than its box. Only the row's
+   own children: a Text further down, in a column inside the row, breaks as it does anywhere. The
+   anchor of a context menu or a popover takes no box, so it is reached through. */
+.spar-hstack > .spar-text,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text {
   overflow-wrap: break-word;
 }
 

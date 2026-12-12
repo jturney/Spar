@@ -67,6 +67,16 @@ test("an unbroken word wraps inside a flexible frame", async ({ page }) => {
   expect(m.height).toBeGreaterThan(m.lineHeight * 1.5);
 });
 
+test("a text in a column in a row wraps inside the column and its card", async ({ page }) => {
+  const m = await measure(
+    page,
+    `<div class="spar-hstack spar-align-top"><div class="spar-frame spar-frame-top-leading spar-sized-h" style="width:120px"><div class="spar-vstack spar-align-leading"><div id="probe" class="spar-padding" style="padding:10px"><div class="spar-text" id="word">${word}</div></div></div></div></div>`,
+  );
+  expect(m.width).toBeLessThanOrEqual(120);
+  const text = await page.evaluate(() => (document.getElementById("word") as HTMLElement).getBoundingClientRect().width);
+  expect(text).toBeLessThanOrEqual(100);
+});
+
 test("a row keeps a compressible text at its longest word, as before", async ({ page }) => {
   const m = await measure(
     page,
