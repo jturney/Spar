@@ -10,7 +10,7 @@ Zero, unitless numbers and percentages are allowed.
 
 | Group | Tokens |
 | --- | --- |
-| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`, `text-destructive` for error messages, `text-accent` for accent-colored text, and `text-positive` and `text-negative` for signed changes), accent and destructive and their states, `selection` for selected rows, `chart-1` to `chart-6` for charts' series, `border-field`, `focus-ring`, the switch, `shadow`, `backdrop`, and the layout overlay's `overlay-outline`, `overlay-highlight`, `overlay-label` and `overlay-label-text` |
+| Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`, `text-destructive` for error messages, `text-accent` for accent-colored text, and `text-positive` and `text-negative` for signed changes), accent and destructive and their states, `selection` for selected rows, `category-1` to `category-6` for tags and pills that show one color per category, each with a `text-on-category-1` to `text-on-category-6` for the text on it, `chart-1` to `chart-6` for charts' series, `border-field`, `focus-ring`, the switch, `shadow`, `backdrop`, and the layout overlay's `overlay-outline`, `overlay-highlight`, `overlay-label` and `overlay-label-text` |
 | Type | `--spar-font-family` (Inter), weights, and a size, line height and letter spacing for each style |
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
@@ -142,8 +142,10 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
   The focus ring is not remapped.
   `.tint(.accent)` restores the theme's accent from `--spar-tint-base-*`, which hold the root's values under other names, since a custom property cannot refer to itself.
   A tint between a `.borderedProminent` style and its buttons applies, since the prominent style leaves the accent to be resolved on each button.
-- **Background styles:** `.background(.surface)`, `.elevated`, `.control`, `.selection`, `.accent` and `.destructive` each set the background color and the text color that is checked against it (`--spar-color-text`, or `-text-on-accent` and `-text-on-destructive`), so the pair on screen is the pair the theme test checks.
-  The accent and destructive styles also set `--spar-foreground`, so a caption inside follows.
+- **Background styles:** `.background(.surface)`, `.elevated`, `.control`, `.selection`, `.accent`, `.destructive` and `.category(_:)` each set the background color and the text color that is checked against it (`--spar-color-text`, or `-text-on-accent`, `-text-on-destructive` and `-text-on-category-N`), so the pair on screen is the pair the theme test checks.
+  The accent, destructive and category styles also set `--spar-foreground`, so a caption inside follows.
+  `.category(_:)` takes any integer and wraps it onto the six colors (0 is the first, 6 is the first again, -1 is the sixth), so an app can pass a category's index or a stable number for it.
+  The six backgrounds are soft tints for pills, with dark text in the light scheme and muted dark tints with light text in the dark scheme.
   Because the accent follows a tint, `.background(.accent)` inside `.tint(.destructive)` is the destructive color.
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
 - **Hover:** every `:hover` rule, in the controls' rules and in `.hoverEffect(_:)`'s, is inside `@media (hover: hover) and (pointer: fine)`, so a tap on a touch screen leaves nothing looking hovered.

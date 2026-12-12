@@ -166,7 +166,7 @@ No op is new: this is runtime-internal.
 | `.clipShape(_:)` | `spar-radius-<sm, md, lg>` for a rounded `rect`, `spar-clip` for a square one, `spar-radius-full` for a capsule, `spar-clip-circle` for a circle |
 | `.border(_:)` | `spar-border-<divider, field, accent, destructive>`: an inset outline of `--spar-border-width`, so the size never changes; a control's focus ring replaces it while focused |
 | `.tint(_:)` | `spar-tint-<accent, destructive>`, which remap the accent family for the subtree; of two tints on one element the one closer to the content wins |
-| `.background(_ style:)` | `spar-bg-<surface, elevated, control, selection, accent, destructive>`: the background color and the text color that goes with it |
+| `.background(_ style:)` | `spar-bg-<surface, elevated, control, selection, accent, destructive, category-1 to category-6>`: the background color and the text color that goes with it |
 | `.controlSize(_:)` | `spar-control-size-<small, regular, large>`, which redefine `--spar-control-height` and `--spar-control-padding` for the subtree; small also takes the caption size. Of two sizes on one element the one closer to the content wins, and `regular` returns to the default inside a larger or smaller one |
 | `.labelsHidden()` | `spar-labels-hidden`, which visually hides the label of every control below it with the clip pattern of `spar-visually-hidden`, so the label takes no room and stays the control's accessible name; see below |
 | `.lineLimit(_:)` | `spar-line-limited` (and `spar-line-limit-one` for a limit of 1) with the style `--spar-line-limit`; `nil` sends `spar-line-unlimited`, which lifts a limit from further out. The limit is inherited by every `Text` below, the nearest wins; a limit of zero or less warns and sends nothing |

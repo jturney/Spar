@@ -2559,6 +2559,42 @@ spar-devtools-inspector {
   color: var(--spar-foreground);
 }
 
+.spar-bg-category-1 {
+  --spar-foreground: var(--spar-color-text-on-category-1);
+  background-color: var(--spar-color-category-1);
+  color: var(--spar-foreground);
+}
+
+.spar-bg-category-2 {
+  --spar-foreground: var(--spar-color-text-on-category-2);
+  background-color: var(--spar-color-category-2);
+  color: var(--spar-foreground);
+}
+
+.spar-bg-category-3 {
+  --spar-foreground: var(--spar-color-text-on-category-3);
+  background-color: var(--spar-color-category-3);
+  color: var(--spar-foreground);
+}
+
+.spar-bg-category-4 {
+  --spar-foreground: var(--spar-color-text-on-category-4);
+  background-color: var(--spar-color-category-4);
+  color: var(--spar-foreground);
+}
+
+.spar-bg-category-5 {
+  --spar-foreground: var(--spar-color-text-on-category-5);
+  background-color: var(--spar-color-category-5);
+  color: var(--spar-foreground);
+}
+
+.spar-bg-category-6 {
+  --spar-foreground: var(--spar-color-text-on-category-6);
+  background-color: var(--spar-color-category-6);
+  color: var(--spar-foreground);
+}
+
 /* `.hoverEffect(_:)`: a look for a view while a mouse or pen is over it. These rules are pure CSS,
    so the look follows the pointer with no round trip, and they apply only where a pointer can
    hover, so a tap on a touch screen leaves nothing behind. They come last so they win over a

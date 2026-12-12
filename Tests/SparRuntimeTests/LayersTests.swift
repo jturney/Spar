@@ -163,6 +163,23 @@ import Testing
         #expect(host.warnings.isEmpty)
     }
 
+    @Test func aCategoryBackgroundWrapsOntoSixColors() throws {
+        let cases: [(Int, Int)] = [
+            (0, 1), (1, 2), (5, 6), (6, 1), (7, 2), (-1, 6), (-6, 1), (-7, 6), (1_000_003, 2),
+            (Int.min, 5), (Int.max, 2),
+        ]
+        for (index, color) in cases {
+            let host = HeadlessHost()
+            try host.mount(Text("t").background(.category(index)))
+            let element = try #require(host.find(text: "t"))
+            #expect(
+                element.classes == ["spar-text", "spar-bg-category-\(color)", "spar-compress-h"],
+                "\(index)")
+        }
+        #expect(BackgroundStyle.category(6) == .category(0))
+        #expect(BackgroundStyle.category(1) != .category(2))
+    }
+
     @Test func aBackgroundStyleAddsNoElement() throws {
         let host = HeadlessHost()
         try host.mount(Text("a").background(.surface))

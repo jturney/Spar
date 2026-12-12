@@ -92,6 +92,24 @@ extension View {
 public struct BackgroundStyle: Hashable, Sendable {
     package enum Name: String, Sendable {
         case surface, elevated, control, selection, accent, destructive
+        case category1 = "category-1"
+        case category2 = "category-2"
+        case category3 = "category-3"
+        case category4 = "category-4"
+        case category5 = "category-5"
+        case category6 = "category-6"
+
+        /// The name of the category colour for `index`, wrapping around the six colours.
+        package init(categoryIndex index: Int) {
+            switch ((index % 6) + 6) % 6 {
+            case 0: self = .category1
+            case 1: self = .category2
+            case 2: self = .category3
+            case 3: self = .category4
+            case 4: self = .category5
+            default: self = .category6
+            }
+        }
     }
 
     package let name: Name
@@ -112,6 +130,17 @@ public struct BackgroundStyle: Hashable, Sendable {
     public static let accent = BackgroundStyle(.accent)
     /// The destructive color, with text that reads on it.
     public static let destructive = BackgroundStyle(.destructive)
+
+    /// One of six soft background colors for tags and pills that show a color per category,
+    /// with the text color that is checked against it.
+    ///
+    /// Any integer maps onto the six colors by wrapping: 0 gives the first, 1 the second, and
+    /// so on to 5 for the sixth, then 6 gives the first again. Negative numbers wrap too, so -1
+    /// gives the sixth. Pass a category's index or any stable number for it.
+    /// - Parameter index: The category's number, of any size and sign.
+    public static func category(_ index: Int) -> BackgroundStyle {
+        BackgroundStyle(Name(categoryIndex: index))
+    }
 }
 
 /// Fills the modified view's box. Apply it with ``View/background(_:)``.

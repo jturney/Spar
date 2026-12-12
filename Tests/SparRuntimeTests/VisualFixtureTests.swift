@@ -919,6 +919,11 @@ private struct LayersFixture: View {
                 Text("Accent").padding(8).background(.accent)
                 Text("Destructive").padding(8).background(.destructive)
             }
+            HStack(spacing: 8) {
+                ForEach(0..<6, id: \.self) { index in
+                    Text("Tag \(index + 1)").padding(8).background(.category(index))
+                }
+            }
             Text("View background").font(.headline)
             Text("A tile")
                 .padding(12)

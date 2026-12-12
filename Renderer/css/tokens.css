@@ -48,6 +48,19 @@
   --spar-color-switch-thumb: #ffffff;
   --spar-color-divider: #e2e5ea;
   --spar-color-selection: #dbe6fd;
+  /* Category backgrounds for tags and pills, with the text on each. */
+  --spar-color-category-1: #d3e6f5;
+  --spar-color-text-on-category-1: #0b3a5c;
+  --spar-color-category-2: #fbe3b3;
+  --spar-color-text-on-category-2: #5c3b00;
+  --spar-color-category-3: #cdeadf;
+  --spar-color-text-on-category-3: #07412d;
+  --spar-color-category-4: #f9d5c0;
+  --spar-color-text-on-category-4: #6a2a00;
+  --spar-color-category-5: #e3dcf5;
+  --spar-color-text-on-category-5: #35236b;
+  --spar-color-category-6: #f4d6e5;
+  --spar-color-text-on-category-6: #6b1f46;
   --spar-color-chart-1: #0072b2;
   --spar-color-chart-2: #bd8300;
   --spar-color-chart-3: #009e73;
@@ -211,6 +224,19 @@
     --spar-color-switch-thumb: #ffffff;
     --spar-color-divider: #2a2f38;
     --spar-color-selection: #1f3a66;
+    /* Category backgrounds for tags and pills, with the text on each. */
+    --spar-color-category-1: #17344d;
+    --spar-color-text-on-category-1: #cfe6f8;
+    --spar-color-category-2: #4a3510;
+    --spar-color-text-on-category-2: #fbe3b3;
+    --spar-color-category-3: #12402f;
+    --spar-color-text-on-category-3: #c6ecdc;
+    --spar-color-category-4: #4d2610;
+    --spar-color-text-on-category-4: #fad0b8;
+    --spar-color-category-5: #2c2350;
+    --spar-color-text-on-category-5: #ddd5f6;
+    --spar-color-category-6: #4a1f38;
+    --spar-color-text-on-category-6: #f5d3e4;
     --spar-color-chart-1: #0072b2;
     --spar-color-chart-2: #e69f00;
     --spar-color-chart-3: #009e73;
