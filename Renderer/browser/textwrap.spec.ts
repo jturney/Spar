@@ -67,12 +67,20 @@ test("an unbroken word wraps inside a flexible frame", async ({ page }) => {
   expect(m.height).toBeGreaterThan(m.lineHeight * 1.5);
 });
 
-test("an unbroken word wraps in a row that compresses it", async ({ page }) => {
+test("a row keeps a compressible text at its longest word, as before", async ({ page }) => {
   const m = await measure(
     page,
     `<div class="spar-hstack spar-align-top"><div id="probe" class="spar-text spar-compress-h">${word}</div><div class="spar-text">tail</div></div>`,
   );
-  expect(m.width).toBeLessThan(150);
+  expect(m.width).toBeGreaterThan(150);
+  expect(m.height).toBeCloseTo(m.lineHeight, 0);
+});
+
+test("a row's text wraps at its words and keeps its longest word whole", async ({ page }) => {
+  const m = await measure(
+    page,
+    `<div class="spar-hstack spar-align-top"><div id="probe" class="spar-text spar-compress-h">short words ${word} more words</div><div class="spar-text">tail</div></div>`,
+  );
   expect(m.height).toBeGreaterThan(m.lineHeight * 1.5);
 });
 

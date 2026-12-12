@@ -658,6 +658,9 @@
 .spar-text {
   overflow-wrap: anywhere;
 }
+.spar-hstack .spar-text {
+  overflow-wrap: break-word;
+}
 .spar-line-limited {
   --spar-line-display: -webkit-box;
   --spar-line-wrap: normal;
