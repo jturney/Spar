@@ -274,5 +274,19 @@
             let session = SystemSignInSession(scheme: "spar-com.example.app", anchor: nil)
             #expect(session.redirectURI == "spar-com.example.app:/signin")
         }
+
+        @Test func theSystemSessionsCompletionCanBeCalledOffTheMainThread() async throws {
+            let session = SystemSignInSession(scheme: "spar-com.example.app", anchor: nil)
+            let completion = SystemSignInSession.completion(for: session)
+            let callback = try #require(URL(string: "spar-com.example.app:/signin?code=c"))
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().async {
+                    completion(callback, nil)
+                    done.resume()
+                }
+            }
+            for _ in 0..<100 where session.result == nil { await Task.yield() }
+            #expect(session.result == .callback(callback))
+        }
     }
 #endif

@@ -27,7 +27,7 @@
         private weak var anchor: NSWindow?
         private var session: ASWebAuthenticationSession?
         private var continuation: CheckedContinuation<RemoteSignInResult, Never>?
-        private var result: RemoteSignInResult?
+        private(set) var result: RemoteSignInResult?
 
         init(scheme: String, anchor: NSWindow?) {
             self.scheme = scheme
@@ -36,11 +36,8 @@
         }
 
         func run(_ url: URL) async -> RemoteSignInResult {
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) {
-                [weak self] callback, error in
-                let outcome = Self.outcome(callback: callback, error: error)
-                Task { @MainActor in self?.finish(outcome) }
-            }
+            let session = ASWebAuthenticationSession(
+                url: url, callbackURLScheme: scheme, completionHandler: Self.completion(for: self))
             session.presentationContextProvider = self
             session.prefersEphemeralWebBrowserSession = false
             self.session = session
@@ -67,6 +64,20 @@
             session = nil
             continuation?.resume(returning: result)
             continuation = nil
+        }
+
+        /// The handler the system's session calls when the sign-in ends, on a queue of its own.
+        ///
+        /// It's made outside the main actor so it isn't isolated to it: a closure formed in a
+        /// main-actor method would be, and the runtime's isolation check would fire when the
+        /// system called it. It hops to the main actor itself to finish.
+        nonisolated static func completion(for session: SystemSignInSession)
+            -> @Sendable (URL?, (any Error)?) -> Void
+        {
+            { [weak session] callback, error in
+                let outcome = outcome(callback: callback, error: error)
+                Task { @MainActor in session?.finish(outcome) }
+            }
         }
 
         nonisolated private static func outcome(callback: URL?, error: (any Error)?)
