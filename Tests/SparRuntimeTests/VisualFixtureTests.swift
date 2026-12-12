@@ -921,7 +921,7 @@ private struct LayersFixture: View {
             }
             HStack(spacing: 8) {
                 ForEach(0..<6, id: \.self) { index in
-                    Text("Tag \(index + 1)").padding(8).background(.category(index))
+                    Text("Tag\(index + 1)").padding(8).background(.category(index))
                 }
             }
             Text("View background").font(.headline)

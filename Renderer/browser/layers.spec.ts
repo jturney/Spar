@@ -44,6 +44,11 @@ for (const scheme of ["light", "dark"] as const) {
         ["Selection", "--spar-color-selection", "--spar-color-text"],
         ["Accent", "--spar-color-accent", "--spar-color-text-on-accent"],
         ["Destructive", "--spar-color-destructive", "--spar-color-text-on-destructive"],
+        ...[1, 2, 3, 4, 5, 6].map((n): [string, string, string] => [
+          `Tag${n}`,
+          `--spar-color-category-${n}`,
+          `--spar-color-text-on-category-${n}`,
+        ]),
       ];
       for (const [text, background, color] of pairs) {
         // The style is on the padding element around the text.
