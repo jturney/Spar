@@ -118,13 +118,17 @@
   overflow-wrap: anywhere;
 }
 
-/* A row squeezes its own children down to the narrowest width their content has, their longest
-   word (see docs/layout.md), and gives up width elsewhere first, so a Text that is a row's child
-   keeps its longest word whole and is broken only when it is wider than its box. Only the row's
-   own children: a Text further down, in a column inside the row, breaks as it does anywhere. The
-   anchor of a context menu or a popover takes no box, so it is reached through. */
+/* A row squeezes a compressible child down to the narrowest width its content has, its longest
+   word (see docs/layout.md), and gives up width elsewhere first, so a Text in such a child keeps
+   its longest word whole and is broken only when it is wider than its box. The runtime marks the
+   child, and each container around a Text up to a view that fixes the width, with
+   spar-compress-h; a fixed width blocks the mark, so a Text in a column of its own width still
+   breaks. A flexible child is left out too: it takes the row's space, so its Text breaks to the
+   space it has. The anchor of a context menu or a popover takes no box, so it is reached through. */
 .spar-hstack > .spar-text,
-.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text {
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text,
+.spar-hstack > .spar-compress-h:not(.spar-fill-h) .spar-text,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-compress-h:not(.spar-fill-h) .spar-text {
   overflow-wrap: break-word;
 }
 

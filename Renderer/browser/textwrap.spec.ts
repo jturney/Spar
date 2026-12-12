@@ -68,13 +68,30 @@ test("an unbroken word wraps inside a flexible frame", async ({ page }) => {
 });
 
 test("a text in a column in a row wraps inside the column and its card", async ({ page }) => {
+  // The classes the runtime sends: a fixed width blocks compress-h, so the frame has none.
   const m = await measure(
     page,
-    `<div class="spar-hstack spar-align-top"><div class="spar-frame spar-frame-top-leading spar-sized-h" style="width:120px"><div class="spar-vstack spar-align-leading"><div id="probe" class="spar-padding" style="padding:10px"><div class="spar-text" id="word">${word}</div></div></div></div></div>`,
+    `<div class="spar-hstack spar-align-top spar-compress-h"><div class="spar-frame spar-frame-top-leading spar-sized-h" style="width:120px"><div class="spar-vstack spar-align-leading spar-compress-h"><div id="probe" class="spar-padding spar-compress-h" style="padding:10px"><div class="spar-text spar-compress-h" id="word">${word}</div></div></div></div></div>`,
   );
   expect(m.width).toBeLessThanOrEqual(120);
   const text = await page.evaluate(() => (document.getElementById("word") as HTMLElement).getBoundingClientRect().width);
   expect(text).toBeLessThanOrEqual(100);
+});
+
+test("a text in a flexible column in a row wraps inside it", async ({ page }) => {
+  const m = await measure(
+    page,
+    `<div class="spar-hstack spar-align-top"><div class="spar-frame spar-frame-top-leading spar-fill-h spar-compress-h"><div class="spar-vstack spar-align-leading spar-compress-h"><div id="probe" class="spar-padding spar-compress-h" style="padding:10px"><div class="spar-text spar-compress-h" id="word">${word}</div></div></div></div></div>`,
+  );
+  expect(m.width).toBeLessThanOrEqual(150);
+});
+
+test("a text in a padded child of a row keeps its words whole", async ({ page }) => {
+  const m = await measure(
+    page,
+    `<div class="spar-hstack spar-align-top"><div id="probe" class="spar-padding spar-compress-h" style="padding:10px"><div class="spar-text spar-compress-h">Tag1</div></div><div class="spar-padding spar-compress-h" style="padding:10px"><div class="spar-text spar-compress-h">Tag2</div></div><div class="spar-padding spar-compress-h" style="padding:10px"><div class="spar-text spar-compress-h">${word}</div></div></div>`,
+  );
+  expect(m.height).toBeCloseTo(m.lineHeight + 20, 0);
 });
 
 test("a row keeps a compressible text at its longest word, as before", async ({ page }) => {

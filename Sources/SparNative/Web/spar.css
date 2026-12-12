@@ -659,7 +659,9 @@
   overflow-wrap: anywhere;
 }
 .spar-hstack > .spar-text,
-.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text {
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text,
+.spar-hstack > .spar-compress-h:not(.spar-fill-h) .spar-text,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-compress-h:not(.spar-fill-h) .spar-text {
   overflow-wrap: break-word;
 }
 .spar-line-limited {

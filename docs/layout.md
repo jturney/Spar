@@ -269,7 +269,8 @@ It wraps where a container offers it less: a flexible child of a stack, a frame,
 
 A word too long for the width a `Text` is offered is broken where it no longer fits, as in SwiftUI (`overflow-wrap: anywhere`), so an unbroken token wraps inside its column rather than widening the view.
 The break also lowers the `Text`'s narrowest width, so a column or a frame can give it less than its longest word.
-Under a row (`HStack`) the narrowest width stays the longest word, as "Stacks" says: the word is broken only when it is wider than the box it is in, and the row overflows rather than squeezing a `Text` to a few characters.
+Under a row (`HStack`) a compressible child keeps its narrowest width, its longest word, as "Stacks" says: the word is broken only when it is wider than the box it is in, and the row overflows rather than squeezing a `Text` to a few characters.
+A flexible child, and a view with a fixed width, are not compressible, so a `Text` in a column of its own width or in a flexible column breaks to the space it has.
 A `Text` that keeps its line is unaffected: `.fixedSize()` and a limit of 1 do not wrap.
 
 `.lineLimit(_:)` changes this for the `Text` it reaches, which is every `Text` below the view it is applied to (the nearest limit wins, and `lineLimit(nil)` lifts one):
