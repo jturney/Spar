@@ -338,22 +338,29 @@
   align-items: flex-end;
 }
 :is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-v,
-.spar-hstack > .spar-fill-h {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-v,
+.spar-hstack > .spar-fill-h,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h {
   flex-grow: 1;
 }
 :is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-h,
-.spar-hstack > .spar-fill-v {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h,
+.spar-hstack > .spar-fill-v,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-v {
   align-self: stretch;
 }
-.spar-hstack > .spar-fill-h {
+.spar-hstack > .spar-fill-h,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h {
   flex-basis: 0;
   min-width: min-content;
 }
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-capped-h {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-capped-h,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-capped-h {
   align-self: auto;
   width: 100%;
 }
-.spar-hstack > .spar-capped-v {
+.spar-hstack > .spar-capped-v,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-capped-v {
   align-self: auto;
   height: 100%;
 }
@@ -494,10 +501,12 @@
 :is(.spar-zalign-bottom-leading, .spar-grid-align-bottom-leading, .spar-zalign-bottom, .spar-grid-align-bottom, .spar-zalign-bottom-trailing, .spar-grid-align-bottom-trailing) {
   align-items: end;
 }
-.spar-zstack > .spar-fill-h {
+.spar-zstack > .spar-fill-h,
+.spar-zstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h {
   justify-self: stretch;
 }
-.spar-zstack > .spar-fill-v {
+.spar-zstack > .spar-fill-v,
+.spar-zstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-v {
   align-self: stretch;
 }
 .spar-layers {
@@ -528,10 +537,12 @@
 .spar-grid > :not(.spar-grid-row) {
   grid-column: 1 / -1;
 }
-:is(.spar-grid, .spar-grid-row) > .spar-fill-h {
+:is(.spar-grid, .spar-grid-row) > .spar-fill-h,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h {
   justify-self: stretch;
 }
-:is(.spar-grid, .spar-grid-row) > .spar-fill-v {
+:is(.spar-grid, .spar-grid-row) > .spar-fill-v,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-v {
   align-self: stretch;
 }
 .spar-grid-col-leading {

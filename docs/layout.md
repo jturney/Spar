@@ -39,6 +39,7 @@ Flexibility comes from a few views and spreads outward through every container, 
 | `Image` with `.resizable()` and a ratio | yes | no |
 
 The runtime works flexibility out and sends it to the renderer as the classes `spar-fill-h` and `spar-fill-v`, so the CSS only ever looks at an element's direct children.
+The one exception is the anchor of a `.contextMenu` or a `.popover`, which takes no box (`display: contents`): the rules reach through it, so a flexible view under one grows and fills exactly as it does without the anchor.
 When a change makes an element gain or lose flexibility, the runtime updates that element and each container around it whose flexibility changes as a result, in the same frame.
 
 ## Stacks

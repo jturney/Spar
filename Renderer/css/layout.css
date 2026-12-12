@@ -166,31 +166,39 @@
   align-items: flex-end;
 }
 
-/* Flexible children: grow along a row or column, fill across it. */
+/* Flexible children: grow along a row or column, fill across it. The anchor of a context menu
+   or a popover takes no box, so its content is the stack's child and is reached through it. */
 :is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-v,
-.spar-hstack > .spar-fill-h {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-v,
+.spar-hstack > .spar-fill-h,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h {
   flex-grow: 1;
 }
 
 :is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-fill-h,
-.spar-hstack > .spar-fill-v {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h,
+.spar-hstack > .spar-fill-v,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-v {
   align-self: stretch;
 }
 
 /* A flexible child of a row starts from nothing rather than its one-line width, so text in it
    wraps to its share of the row; it's never narrower than its longest word or fixed content. */
-.spar-hstack > .spar-fill-h {
+.spar-hstack > .spar-fill-h,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h {
   flex-basis: 0;
   min-width: min-content;
 }
 
 /* A frame with a finite maximum fills up to it, then the parent's alignment places it. */
-:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-capped-h {
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > .spar-capped-h,
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-capped-h {
   align-self: auto;
   width: 100%;
 }
 
-.spar-hstack > .spar-capped-v {
+.spar-hstack > .spar-capped-v,
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-capped-v {
   align-self: auto;
   height: 100%;
 }
@@ -405,11 +413,13 @@
   align-items: end;
 }
 
-.spar-zstack > .spar-fill-h {
+.spar-zstack > .spar-fill-h,
+.spar-zstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h {
   justify-self: stretch;
 }
 
-.spar-zstack > .spar-fill-v {
+.spar-zstack > .spar-fill-v,
+.spar-zstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-v {
   align-self: stretch;
 }
 
@@ -459,11 +469,13 @@
 
 /* A cell that is flexible fills its track; the others are placed by the alignment. A column's
    own alignment, which the runtime gives its cells as a class, replaces the grid's. */
-:is(.spar-grid, .spar-grid-row) > .spar-fill-h {
+:is(.spar-grid, .spar-grid-row) > .spar-fill-h,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h {
   justify-self: stretch;
 }
 
-:is(.spar-grid, .spar-grid-row) > .spar-fill-v {
+:is(.spar-grid, .spar-grid-row) > .spar-fill-v,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-v {
   align-self: stretch;
 }
 
