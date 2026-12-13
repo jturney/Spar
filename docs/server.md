@@ -209,7 +209,7 @@ A `ServerCookie` checks its attributes when it is made, and throws rather than s
 The defaults are `Path=/`, `Secure`, `HttpOnly` and `SameSite=Lax`, and one `Set-Cookie` header is written per cookie, with `Max-Age` and no `Expires`.
 `ServerCookie.expired(_:path:)` removes a cookie.
 `secure: false` is for a development server on plain HTTP, and a `__Host-` name refuses it.
-WebKit on macOS, which is Safari's engine and the macOS host's web view, drops a `__Host-` cookie set over `http://localhost`, so a remote window signed in to a development server on plain HTTP comes back to the sign-in page.
+The macOS host's web view never sends a `__Host-` cookie back to a server on plain HTTP, on `localhost` and `127.0.0.1` alike, so a remote window signed in to a development server on plain HTTP comes back to the sign-in page.
 Such a server uses a name without the prefix, with `secure: false`.
 
 ### The static folder
