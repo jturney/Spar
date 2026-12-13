@@ -210,7 +210,8 @@ The defaults are `Path=/`, `Secure`, `HttpOnly` and `SameSite=Lax`, and one `Set
 `ServerCookie.expired(_:path:)` removes a cookie.
 `secure: false` is for a development server on plain HTTP, and a `__Host-` name refuses it.
 The macOS host's web view never sends a `__Host-` cookie back to a server on plain HTTP, on `localhost` and `127.0.0.1` alike, so a remote window signed in to a development server on plain HTTP comes back to the sign-in page.
-Such a server uses a name without the prefix, with `secure: false`.
+A `Secure` cookie without the prefix is sent back in Spar's tests, but was seen not to be in one app's window, for a reason not yet found.
+So a server on plain HTTP uses a name without the prefix, with `secure: false`.
 
 ### The static folder
 
