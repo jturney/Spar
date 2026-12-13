@@ -554,6 +554,18 @@
 .spar-grid-col-trailing {
   justify-self: end;
 }
+:is(.spar-grid, .spar-grid-row) > .spar-text,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text {
+  max-width: var(--spar-line-max-width, none);
+}
+:is(.spar-grid, .spar-grid-row) > .spar-text:is(.spar-line-limited, .spar-line-unlimited),
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text:is(.spar-line-limited, .spar-line-unlimited) {
+  min-width: min-content;
+}
+:is(.spar-grid, .spar-grid-row) > .spar-text.spar-line-limit-one,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text.spar-line-limit-one {
+  min-width: 1em;
+}
 .spar-grid > .spar-divider {
   height: var(--spar-border-width);
   justify-self: stretch;
@@ -661,7 +673,11 @@
 .spar-hstack > .spar-text,
 .spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text,
 .spar-hstack > .spar-compress-h:not(.spar-fill-h) .spar-text,
-.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-compress-h:not(.spar-fill-h) .spar-text {
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-compress-h:not(.spar-fill-h) .spar-text,
+:is(.spar-grid, .spar-grid-row) > .spar-text,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text,
+:is(.spar-grid, .spar-grid-row) > .spar-compress-h:not(.spar-fill-h) .spar-text,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-compress-h:not(.spar-fill-h) .spar-text {
   overflow-wrap: break-word;
 }
 .spar-line-limited {

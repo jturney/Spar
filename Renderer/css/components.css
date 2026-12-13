@@ -124,11 +124,17 @@
    child, and each container around a Text up to a view that fixes the width, with
    spar-compress-h; a fixed width blocks the mark, so a Text in a column of its own width still
    breaks. A flexible child is left out too: it takes the row's space, so its Text breaks to the
-   space it has. The anchor of a context menu or a popover takes no box, so it is reached through. */
+   space it has. The anchor of a context menu or a popover takes no box, so it is reached through.
+   A grid's cells are marked and reached the same way: a column is as narrow as its cells' longest
+   words, and no narrower. */
 .spar-hstack > .spar-text,
 .spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text,
 .spar-hstack > .spar-compress-h:not(.spar-fill-h) .spar-text,
-.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-compress-h:not(.spar-fill-h) .spar-text {
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-compress-h:not(.spar-fill-h) .spar-text,
+:is(.spar-grid, .spar-grid-row) > .spar-text,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text,
+:is(.spar-grid, .spar-grid-row) > .spar-compress-h:not(.spar-fill-h) .spar-text,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-compress-h:not(.spar-fill-h) .spar-text {
   overflow-wrap: break-word;
 }
 

@@ -491,6 +491,25 @@
   justify-self: end;
 }
 
+/* A Text that is a cell with a line limit is clipped, which takes its automatic minimum width in
+   a column down to zero and lets the box, sized to its line, spill over the next cell. It is held
+   to its track, and its column keeps room for the ellipsis of a limit of one, or the longest
+   word of a larger one. */
+:is(.spar-grid, .spar-grid-row) > .spar-text,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text {
+  max-width: var(--spar-line-max-width, none);
+}
+
+:is(.spar-grid, .spar-grid-row) > .spar-text:is(.spar-line-limited, .spar-line-unlimited),
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text:is(.spar-line-limited, .spar-line-unlimited) {
+  min-width: min-content;
+}
+
+:is(.spar-grid, .spar-grid-row) > .spar-text.spar-line-limit-one,
+:is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text.spar-line-limit-one {
+  min-width: 1em;
+}
+
 /* A divider outside a row is a line across every column. */
 .spar-grid > .spar-divider {
   height: var(--spar-border-width);

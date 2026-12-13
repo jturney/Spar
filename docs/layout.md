@@ -70,7 +70,7 @@ A view is compressible along a row when it can be narrower than its content on o
 | `Text` | yes |
 | `Picker`, menu style | yes, down to its chrome; one with too many options to size by keeps its width (see "Frame") |
 | `HStack`, `VStack`, `ZStack`, `.padding`, `Section`, `GroupBox`, `.overlay` and `.background` (the base), `.contextMenu`, `.popover` | if a child is |
-| `Grid` | if a cell is; its columns give up width toward their narrowest cells |
+| `Grid` | if a cell is; its columns give up width toward their narrowest cells, never below them (see "Grid") |
 | `.frame(width:)` | no |
 | `.fixedSize()`, horizontally | no |
 | `.fixedSize()`, vertically only | if its content is |
@@ -162,6 +162,13 @@ A `Grid` lines up the cells of its `GridRow`s in columns.
   There is no `gridColumnAlignment` modifier.
   A cell that spans several columns belongs to none of them and uses the grid's alignment.
 - Text in a `1fr` column wraps to the column's share, down to its longest word.
+- A column never goes below its cells' longest words, the floor a row gives a compressible child.
+  The runtime marks the cells with `spar-compress-h` as it marks a row's children, and the stylesheet reaches a `Text` in a marked cell, through a context menu or popover anchor, as it does in a row, so the `Text` breaks only between words.
+  A `Text` in a cell whose frame fixes the width still breaks to that width, and a `Text` in a flexible column breaks to the space the column has.
+- A `Text` with a line limit of one in a cell is cut with an ellipsis, and its column keeps room for that ellipsis at least.
+  A cell is never wider than its column, so no cell is drawn over by its neighbour.
+- When the columns cannot fit at those widths, the grid is wider than its container and overflows it; it does not squeeze its columns further or overlap its cells.
+  Put the grid in a `ScrollView(.horizontal)` to scroll it; the grid itself does not scroll.
 - `Form` does not use a `Grid`: each field builds its label and input inside one element, so a grid cannot line the labels of fields up.
 
 ## Overlay and background
