@@ -285,6 +285,8 @@ A `ViewThatFits` shows the first of its children that fits the space it is offer
 
 Lifecycle: every child is mounted as long as the container is, so `onAppear`, `onDisappear` and `.task` of a child that is not shown run when the container appears and disappears, not when the child is shown or hidden.
 This differs from SwiftUI, where only the chosen child is in the tree.
+A presentation modifier in a child, such as `.confirmationDialog` or `.sheet`, is mounted once per child, so one state change presents it once for each child that has it.
+Put a presentation on the `ViewThatFits` itself, or outside it, rather than in its children.
 
 `Tests/SparRuntimeTests/ViewThatFitsTests.swift` covers what the runtime sends, `Renderer/test/fits.test.ts` the choice, and `Renderer/browser/fits.spec.ts` the choice in Chromium and WebKit, on the frames of the `fits` and `fits-longer-city` visual fixtures.
 
