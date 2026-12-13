@@ -58,11 +58,78 @@ function rejects(context: ReturnType<typeof mounted>, ops: Op[], code: string) {
   assert.equal(context.root.listenerCount(), listeners);
 }
 
+/** A renderer whose page's zone a test sets, with the page it listens on. */
+function zoned(initial: string | undefined) {
+  const context = setup();
+  const page = { zone: initial };
+  const renderer = new Renderer({ root: context.root as unknown as Element, send: context.send, timeZone: () => page.zone });
+  renderer.start();
+  context.messages.length = 0;
+  return { ...context, page, renderer };
+}
+
+describe("the page's time zone", () => {
+  test("a change is sent when the window gets the focus", () => {
+    const { document, messages, page } = zoned("Europe/Paris");
+    document.defaultView.dispatch("focus");
+    assert.deepEqual(messages, [], "nothing changed, nothing sent");
+    page.zone = "Asia/Tokyo";
+    document.defaultView.dispatch("focus");
+    assert.deepEqual(messages, [{ t: "timeZone", timeZone: "Asia/Tokyo" }]);
+    document.defaultView.dispatch("focus");
+    assert.equal(messages.length, 1, "the same zone is not sent again");
+  });
+
+  test("a change is sent when the tab becomes visible, and not when it is hidden", () => {
+    const { document, messages, page } = zoned("Europe/Paris");
+    page.zone = "America/New_York";
+    document.visibilityState = "hidden";
+    document.dispatchEvent(new FakeEvent("visibilitychange"));
+    assert.deepEqual(messages, []);
+    document.visibilityState = "visible";
+    document.dispatchEvent(new FakeEvent("visibilitychange"));
+    assert.deepEqual(messages, [{ t: "timeZone", timeZone: "America/New_York" }]);
+  });
+
+  test("a reconnect's hello carries the zone it has now, and the page doesn't repeat it", () => {
+    const { document, messages, page, renderer } = zoned("Europe/Paris");
+    const listeners = document.defaultView.listenerCount();
+    page.zone = "Asia/Tokyo";
+    renderer.start();
+    assert.equal((messages[0] as { timeZone: string }).timeZone, "Asia/Tokyo");
+    messages.length = 0;
+    document.defaultView.dispatch("focus");
+    assert.deepEqual(messages, []);
+    assert.equal(document.defaultView.listenerCount(), listeners, "no more listeners, however often it says hello");
+  });
+
+  test("a page with no zone sends none, until it has one", () => {
+    const { document, messages, page, renderer } = zoned(undefined);
+    renderer.start();
+    assert.equal("timeZone" in (messages[0] as object), false);
+    document.defaultView.dispatch("focus");
+    assert.equal(messages.length, 1);
+    page.zone = "Asia/Tokyo";
+    document.defaultView.dispatch("focus");
+    assert.deepEqual(messages[1], { t: "timeZone", timeZone: "Asia/Tokyo" });
+  });
+});
+
 describe("hello", () => {
-  test("start sends hello with the protocol range, no plugins, and the location", () => {
+  test("start sends hello with the protocol range, no plugins, the location and the time zone", () => {
+    const context = setup();
+    const renderer = new Renderer({ root: context.root as unknown as Element, send: context.send, timeZone: () => "Europe/Paris" });
+    renderer.start();
+    assert.deepEqual(context.messages, [
+      { t: "hello", protocol: [2, 6], plugins: [], platform: "apple", location: "", timeZone: "Europe/Paris" },
+    ]);
+  });
+
+  test("hello takes the time zone from Intl when the page has no override", () => {
     const { renderer, messages } = makeRenderer();
     renderer.start();
-    assert.deepEqual(messages, [{ t: "hello", protocol: [2, 5], plugins: [], platform: "apple", location: "" }]);
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    assert.deepEqual(messages, [{ t: "hello", protocol: [2, 6], plugins: [], platform: "apple", location: "", timeZone: zone }]);
   });
 
   test("hello names the platform, which decides what a shortcut's .command means", () => {

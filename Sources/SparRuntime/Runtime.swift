@@ -2,6 +2,13 @@ import Observation
 import SparCore
 import SparProtocol
 
+// Not full Foundation: on Wasm it links FoundationInternationalization and ICU data into every app.
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
+
 /// Turns a view tree into patch frames and keeps the renderer's tree up to date.
 ///
 /// State changes, environment changes and changes to `@Observable` models mark the views that
@@ -103,6 +110,15 @@ public final class Runtime {
         if diagnostics == .development, let install = DevToolsHook.install {
             install(self, overlayShortcut)
         }
+    }
+
+    /// The time zone the page reported, which views read as `@Environment(\.timeZone)`; `nil`
+    /// until the page has said.
+    package var viewerTimeZone: TimeZone? { graph.viewerTimeZone }
+
+    /// Takes the time zone the page reports, and re-renders the views that read it if it changed.
+    package func setViewerTimeZone(_ zone: TimeZone) {
+        graph.setViewerTimeZone(zone)
     }
 
     // MARK: Development tools

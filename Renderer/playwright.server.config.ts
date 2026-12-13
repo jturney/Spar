@@ -38,6 +38,7 @@ export default defineConfig({
     "server-files.spec.ts",
     "server-assets.spec.ts",
     "server-openurl.spec.ts",
+    "server-timezone.spec.ts",
   ],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",

@@ -1,6 +1,13 @@
 import SparCore
 import SparProtocol
 
+// Not full Foundation: on Wasm it links FoundationInternationalization and ICU data into every app.
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
+
 /// The Swift end of a connection to a renderer, whatever carries the bytes.
 ///
 /// A backend gives it a way to send encoded frames and hands it each message the renderer
@@ -38,6 +45,9 @@ public final class RendererConnection {
     public let history = NavigationHistory()
     /// Whether this connection's window or page shows the layout overlay.
     package let layoutOverlay = LayoutOverlay()
+    /// Told the page's time zone each time it reports one, in its `hello` and when it changes:
+    /// a host that keeps the latest zone of its pages, as a server's session does.
+    package var onTimeZone: (@MainActor (TimeZone) -> Void)?
 
     /// Creates a connection.
     ///
@@ -127,7 +137,13 @@ public final class RendererConnection {
                     "the renderer speaks protocol \(versions), not \(FrameHeader.protocolVersion)")
                 return
             }
-            guard runtime == nil else { return }
+            // The zone is the page's own report, checked here; a page that comes back after a
+            // dropped connection says it again.
+            let zone = ViewerTimeZone.resolve(hello.timeZone)
+            guard runtime == nil else {
+                learn(zone)
+                return
+            }
             let report = self.report
             var onRender: (@MainActor (RenderRecord) -> Void)?
             if logRenders {
@@ -148,6 +164,7 @@ public final class RendererConnection {
                 onRender: onRender,
                 onWarning: { report(.warning, $0) })
             self.runtime = runtime
+            learn(zone)
             mount(runtime)
         case .event(let event):
             runtime?.dispatch(
@@ -167,10 +184,20 @@ public final class RendererConnection {
             runtime?.finishLeaving(nodes)
         case .error(let code, let offset, let detail):
             report(.error, "the renderer rejected a frame: \(code) at \(offset): \(detail)")
+        case .timeZone(let name):
+            if runtime != nil {
+                learn(ViewerTimeZone.resolve(name))
+            }
         case .input, .end:
             // Only an extension instance's session sends these.
             report(.warning, "ignoring an extension instance's message: this is an app's session")
         }
+    }
+
+    /// Takes the zone the page reported: the views that read it are updated, and the host is told.
+    private func learn(_ zone: TimeZone) {
+        runtime?.setViewerTimeZone(zone)
+        onTimeZone?(zone)
     }
 
     private func deliver(_ frame: PatchFrame) {

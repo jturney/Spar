@@ -15,6 +15,9 @@ public enum RendererMessage: Equatable, Sendable {
     case end
     /// Elements whose exit transitions finished, so Swift can remove them.
     case left([NodeID])
+    /// The page's time zone changed: the IANA name it now reports, or `nil` when the message's
+    /// field isn't a string. The name is the page's text, not yet checked.
+    case timeZone(String?)
 
     /// The fields of a `hello` message.
     public struct Hello: Equatable, Sendable {
@@ -28,17 +31,22 @@ public enum RendererMessage: Equatable, Sendable {
         public var instance: Instance?
         /// The platform the page runs on, which decides the keys a shortcut's `.command` means.
         public var platform: RendererPlatform
+        /// The IANA name of the page's time zone, as the page wrote it and not yet checked, or
+        /// `nil` when the page sent none, or sent something that isn't a string.
+        public var timeZone: String?
 
         /// Creates the fields of a `hello` message.
         public init(
             versions: ClosedRange<Int>, plugins: [String] = [], location: String = "",
-            instance: Instance? = nil, platform: RendererPlatform = .apple
+            instance: Instance? = nil, platform: RendererPlatform = .apple,
+            timeZone: String? = nil
         ) {
             self.versions = versions
             self.plugins = plugins
             self.location = location
             self.instance = instance
             self.platform = platform
+            self.timeZone = timeZone
         }
     }
 
@@ -154,7 +162,7 @@ public enum RendererMessage: Equatable, Sendable {
                 Hello(
                     versions: low...high, plugins: plugins ?? [],
                     location: try reader.optionalString("location") ?? "", instance: instance,
-                    platform: platform))
+                    platform: platform, timeZone: reader.lenientString("timeZone")))
         case "event":
             let handler = try reader.integer("h", in: 1...Int64(WireLimits.maxUnsigned))
             let mods = try reader.optionalArray("mods")?.map { value throws(MessageError) in
@@ -196,6 +204,8 @@ public enum RendererMessage: Equatable, Sendable {
                             try FieldReader.integer(
                                 value, field: "nodes", in: 2...Int64(WireLimits.maxUnsigned))))
                 })
+        case "timeZone":
+            self = .timeZone(reader.lenientString("timeZone"))
         case let other:
             throw .unknownType(other)
         }
@@ -242,6 +252,13 @@ private struct FieldReader {
         case .string(let value): return value
         default: throw .invalidField(name)
         }
+    }
+
+    /// A string, or `nil` when the field is absent or isn't a string: for a field whose wrong
+    /// type means "none", not a message to refuse.
+    func lenientString(_ name: String) -> String? {
+        if case .string(let value)? = fields[name] { return value }
+        return nil
     }
 
     func array(_ name: String) throws(MessageError) -> [JSONValue] {

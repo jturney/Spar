@@ -3,8 +3,8 @@ var FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
   magic: [85, 73],
   /** The patch protocol version this renderer speaks. */
-  protocolVersion: 5,
-  /** The oldest version it reads: v3, v4 and v5 only add to v2, so a v2 build's frames read the same. */
+  protocolVersion: 6,
+  /** The oldest version it reads: v3 to v6 only add to v2, so a v2 build's frames read the same. */
   oldestVersion: 2,
   /** The frame kind of a patch batch, the only kind in version 1. */
   patchBatchKind: 1,
@@ -5856,6 +5856,10 @@ var Renderer = class {
   root;
   instance;
   ended = false;
+  /** The time zone last sent to Swift, in `hello` or a `timeZone` message. */
+  reportedZone;
+  /** Removes the focus and visibility listeners that watch for a new time zone, once they're added. */
+  stopWatchingZone;
   constructor(options) {
     this.options = options;
     this.send = options.send;
@@ -5894,6 +5898,11 @@ var Renderer = class {
     if (this.options.suspends === true) {
       hello["suspend"] = true;
     }
+    this.reportedZone = this.currentZone();
+    if (this.reportedZone !== void 0) {
+      hello["timeZone"] = this.reportedZone;
+    }
+    this.watchTimeZone();
     if (this.instance === void 0) {
       hello["location"] = this.root.ownerDocument.defaultView?.location.hash ?? "";
     } else {
@@ -5901,6 +5910,49 @@ var Renderer = class {
       hello["element"] = this.instance.element;
     }
     this.send(JSON.stringify(hello));
+  }
+  /** The page's time zone, as an IANA name. */
+  currentZone() {
+    if (this.options.timeZone !== void 0) {
+      return this.options.timeZone();
+    }
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch {
+      return void 0;
+    }
+  }
+  /**
+   * Tells Swift when the page's time zone has changed since it last said. A browser has no event
+   * for it, so the page looks again when its window gets the focus and when its tab becomes
+   * visible: a person who travels, or changes the system's zone, comes back to the page.
+   */
+  watchTimeZone() {
+    if (this.stopWatchingZone !== void 0) {
+      return;
+    }
+    const document2 = this.root.ownerDocument;
+    const view = document2.defaultView;
+    const onVisibility = () => {
+      if (document2.visibilityState === "visible") {
+        this.checkTimeZone();
+      }
+    };
+    const onFocus = () => this.checkTimeZone();
+    view?.addEventListener("focus", onFocus);
+    document2.addEventListener("visibilitychange", onVisibility);
+    this.stopWatchingZone = () => {
+      view?.removeEventListener("focus", onFocus);
+      document2.removeEventListener("visibilitychange", onVisibility);
+    };
+  }
+  checkTimeZone() {
+    const zone = this.currentZone();
+    if (this.ended || zone === void 0 || zone === this.reportedZone) {
+      return;
+    }
+    this.reportedZone = zone;
+    this.send(JSON.stringify({ t: "timeZone", timeZone: zone }));
   }
   /** The page is going away: URL requests the desktop app hasn't answered are answered not opened. */
   closeURLs() {
@@ -5921,6 +5973,8 @@ var Renderer = class {
       return;
     }
     this.ended = true;
+    this.stopWatchingZone?.();
+    this.stopWatchingZone = void 0;
     this.send(JSON.stringify({ t: "end" }));
     this.session.close();
     this.root.classList.remove("spar-root");

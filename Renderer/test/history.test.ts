@@ -20,10 +20,11 @@ describe("history and the title (protocol v2)", () => {
     renderer.start();
     assert.deepEqual(messages.at(-1), {
       t: "hello",
-      protocol: [2, 5],
+      protocol: [2, 6],
       plugins: [],
       platform: "apple",
       location: '#/[{"record":{"_0":7}}]',
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
   });
 

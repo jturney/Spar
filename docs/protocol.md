@@ -1,4 +1,4 @@
-# Patch protocol v5
+# Patch protocol v6
 
 This is the source of truth for the wire format between the Spar runtime and a renderer.
 Any new op or field means a protocol version bump and Jet's approval.
@@ -11,7 +11,7 @@ The same format is used in Wasm (shared memory), on desktop (IPC) and from a ser
 
 ```text
 bytes 0-1   magic 0x55 0x49 ("UI")
-byte  2     protocol version = 5 (a renderer also reads 2 to 4; see "Versioning")
+byte  2     protocol version = 6 (a renderer also reads 2 to 5; see "Versioning")
 byte  3     frame kind: 0x01 patch batch
 bytes 4-7   payload length, u32 little-endian
 payload     sequence of ops, applied in order
@@ -59,8 +59,8 @@ payload     sequence of ops, applied in order
 ## Messages (renderer → Swift), UTF-8 JSON
 
 ```text
-{"t":"hello","protocol":[2,5],"plugins":["charts"],"platform":"apple","location":"#/[...]"}   sent once at start
-{"t":"hello","protocol":[2,5],"plugins":[],"instance":"x1","element":"reports/summary"}
+{"t":"hello","protocol":[2,6],"plugins":["charts"],"platform":"apple","location":"#/[...]","timeZone":"Europe/Paris"}   sent once at start
+{"t":"hello","protocol":[2,6],"plugins":[],"timeZone":"Europe/Paris","instance":"x1","element":"reports/summary"}
 {"t":"input","value":"{\"year\":2026}"}
 {"t":"end"}
 {"t":"event","h":42,"kind":"click"}
@@ -69,6 +69,7 @@ payload     sequence of ops, applied in order
 {"t":"event","h":46,"kind":"spar-drop","x":12.5,"y":40}
 {"t":"sizes","sizes":[{"h":45,"width":320.5,"height":200}]}
 {"t":"left","nodes":[12,40]}
+{"t":"timeZone","timeZone":"Asia/Tokyo"}
 {"t":"error","code":"unknownOp","offset":312,"detail":"unknown op 0x1F at offset 312"}
 ```
 
@@ -77,6 +78,21 @@ There is at most one `sizes` message per rendering frame, and Swift applies all 
 
 `offset` is the frame-relative byte offset of the error: the offending field for decoding errors, or the first byte of the op for the errors in "Renderer semantics".
 `detail` is for people and may change; code that reacts to errors uses `code` and `offset`.
+
+### The viewer's time zone
+
+`hello` carries `timeZone` (v6): the IANA name of the page's time zone, from `Intl.DateTimeFormat().resolvedOptions().timeZone`, such as `Europe/Paris`.
+A page that can't tell sends none.
+A reconnect says `hello` again, so it carries the zone again.
+
+A browser has no event for a change of zone, so the page looks again when its window gets the focus and when its tab becomes visible, and, if the zone differs from the last one it sent, in `hello` or here, sends `{"t":"timeZone","timeZone":"<IANA name>"}`.
+Extension instance sessions send the same message.
+
+The runtime reads the name as untrusted text.
+A name is taken only if it is 1 to 64 bytes of ASCII letters, digits, `/`, `_`, `-` and `+`, and the platform knows it as a zone; the runtime then uses the zone's own identifier and never the page's text again.
+A name that fails, a missing one, and a field that isn't a string all give UTC, and neither refuses the message nor ends the session.
+Apps read the zone as `@Environment(\.timeZone)`, and a server's code outside views as `ServerSession.timeZone`.
+A `timeZone` message before `hello` is ignored.
 
 ### Event messages
 
@@ -677,4 +693,8 @@ It only adds to v4, so a v5 renderer reads v2 to v4 frames too, and says `"proto
 Frames are written as v5 and the ops and values are unchanged; a renderer that speaks only v4 refuses them by their version byte.
 v5 also adds opening a URL (above): the `openURL` call on the root, the `sparopen` event, and the desktop bridge's `openURL` and `urlAnswer` messages.
 A renderer that lacks it ignores the call and never answers, so a call to `openURL` would wait forever; a v5 renderer says it has it by speaking v5.
-v5 stays open for further additions until it is frozen.
+**v6** adds the viewer's time zone (above): `hello`'s `timeZone`, and the `timeZone` message.
+A renderer that lacks it says no zone, so an app reads UTC; a v6 renderer says it has it by speaking v6.
+It only adds to v5, so a v6 renderer reads v2 to v5 frames too, and says `"protocol":[2,6]` in its `hello`: an extension built for an earlier version still runs in a v6 app, and a v6 runtime accepts any `hello` whose range includes 6.
+Frames are written as v6 and the ops and values are unchanged; a renderer that speaks only v5 refuses them by their version byte.
+v6 stays open for further additions until it is frozen.

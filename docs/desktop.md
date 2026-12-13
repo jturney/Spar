@@ -19,6 +19,8 @@ var body: some Scene {
 - Each window is a `DesktopHost` with its own runtime; windows share state through the app's models.
 - `@Environment(\.openWindow)` opens a group's window by id, or the window for a value; a value whose window is already open brings that window to the front.
   `@Environment(\.dismissWindow)` closes the window a view is in.
+- `@Environment(\.timeZone)` is the zone the window's web view reports, which is the system's: each window's page says it in `hello`, as a browser's does (`docs/protocol.md`, "The viewer's time zone"), so an app's own windows and a remote app's read the same value, and a view that reads it is updated when the page notices a new zone on focus.
+  No host code is involved.
 - A window opens at 1000 by 720 points, or at the size `.defaultSize(width:height:)` gives its group, the first time; a `.defaultSize` nearer a group wins over one around several.
   It's the whole window's size, title bar included.
 - The first window of each group saves its frame and reopens where it was, by the name `Spar <group id>`, rather than at its default size.

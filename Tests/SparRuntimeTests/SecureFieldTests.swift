@@ -221,7 +221,7 @@ private struct Limited: View {
                             "Password",
                             text: Binding(get: { self.text }, set: { self.text = $0 })))
                 })
-            connection.receive(#"{"t":"hello","protocol":[2,5]}"#)
+            connection.receive(#"{"t":"hello","protocol":[2,6]}"#)
         }
 
         var handler: UInt64 {

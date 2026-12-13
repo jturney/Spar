@@ -111,6 +111,28 @@ import Testing
                 == .error(code: "unknownOp", offset: 312, detail: "unknown op 0x1F at offset 312"))
     }
 
+    @Test func decodesThePagesTimeZone() throws {
+        let hello = try RendererMessage(
+            json: #"{"t":"hello","protocol":[2,6],"timeZone":"Europe/Paris"}"#)
+        #expect(hello == .hello(.init(versions: 2...6, timeZone: "Europe/Paris")))
+        #expect(
+            try RendererMessage(json: #"{"t":"timeZone","timeZone":"Asia/Tokyo"}"#)
+                == .timeZone("Asia/Tokyo"))
+    }
+
+    @Test func aTimeZoneThatIsMissingOrNotAStringIsNoneAndNotAnError() throws {
+        for field in [#""#, #","timeZone":5"#, #","timeZone":null"#, #","timeZone":["UTC"]"#] {
+            #expect(
+                try RendererMessage(json: #"{"t":"hello","protocol":[2,6]\#(field)}"#)
+                    == .hello(.init(versions: 2...6, timeZone: nil)), "hello \(field)")
+        }
+        for field in [#""#, #","timeZone":5"#, #","timeZone":{"id":"UTC"}"#] {
+            #expect(
+                try RendererMessage(json: #"{"t":"timeZone"\#(field)}"#) == .timeZone(nil),
+                "message \(field)")
+        }
+    }
+
     @Test func ignoresFieldsTheProtocolDoesNotDefine() throws {
         #expect(
             try RendererMessage(json: #"{"t":"event","h":1,"kind":"click","extra":{"x":1}}"#)

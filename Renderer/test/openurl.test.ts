@@ -46,7 +46,7 @@ function page(options: { activation?: boolean | "unsupported"; host?: URLHost; t
   return { ...context, renderer, builder, opened, answers, call, settle };
 }
 
-describe("opening a URL (protocol v5)", () => {
+describe("opening a URL (protocol v6)", () => {
   test("a web or mail address opens in a new tab with no opener or referrer, and the page answers opened", async () => {
     const { opened, answers, call, settle } = page();
     for (const [id, url] of [

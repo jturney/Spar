@@ -346,6 +346,13 @@ export class FakeWindow {
     return count;
   }
 
+  /** Delivers an event with no fields of its own, as `focus` is, to the listeners of its type. */
+  dispatch(type: string): void {
+    for (const listener of [...(this.listeners.get(type) ?? [])]) {
+      listener(new FakeEvent(type));
+    }
+  }
+
   /** Moves through history as the back and forward buttons do, firing popstate. */
   go(delta: number): void {
     this.position += delta;

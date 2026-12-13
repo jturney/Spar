@@ -227,15 +227,16 @@ class Client {
   }
 
   /** Says hello; with `suspend`, as a page that can hide the app behind another page does. */
-  async hello(options: { suspend?: boolean } = {}): Promise<void> {
+  async hello(options: { suspend?: boolean; timeZone?: unknown } = {}): Promise<void> {
     await this.opened;
     this.send({
       t: "hello",
-      protocol: [2, 5],
+      protocol: [2, 6],
       plugins: [],
       platform: "other",
       location: "",
       ...(options.suspend === true ? { suspend: true } : {}),
+      ...("timeZone" in options ? { timeZone: options.timeZone } : {}),
     });
   }
 
@@ -306,10 +307,11 @@ class Client {
 async function signIn(
   port: number,
   user: string,
-  options: { origin?: string | null; headers?: Record<string, string> } = {},
+  options: { origin?: string | null; headers?: Record<string, string>; timeZone?: unknown } = {},
 ): Promise<Client> {
-  const client = new Client(port, { user, ...options });
-  await client.hello();
+  const { timeZone, ...connection } = options;
+  const client = new Client(port, { user, ...connection });
+  await client.hello("timeZone" in options ? { timeZone } : {});
   await client.shows(`Signed in as ${user[0]?.toUpperCase()}${user.slice(1)}`);
   return client;
 }
@@ -482,6 +484,83 @@ describe("what a misbehaving page gets", () => {
     large.send(JSON.stringify({ t: "event", h: 1, kind: "input", value: "x".repeat(100_000) }));
     await large.until(() => large.closedWith !== undefined, "the connection to close");
     assert.notEqual(large.closedWith, 1000);
+  });
+});
+
+describe("the viewer's time zone", () => {
+  let port = 0;
+  before(async () => {
+    ({ port } = await startServer());
+  });
+
+  /** Waits for the view and the session to show `zone`, which a zone with no offset names UTC or GMT. */
+  async function zoneIs(client: Client, zone: string): Promise<void> {
+    const pattern = zone === "UTC" ? "(UTC|GMT)" : zone;
+    await client.until(
+      () => new RegExp(`View zone ${pattern}\\b`).test(client.text) && new RegExp(`Session zone ${pattern}\\b`).test(client.text),
+      `the zone ${zone}; the page has ${client.text}`,
+    );
+  }
+
+  test("the zone in hello reaches the view and the session, and a report changes both", async () => {
+    const ada = await signIn(port, "ada", { timeZone: "Asia/Tokyo" });
+    await zoneIs(ada, "Asia/Tokyo");
+    ada.send({ t: "timeZone", timeZone: "America/New_York" });
+    await zoneIs(ada, "America/New_York");
+    await ada.close();
+  });
+
+  test("a hello with no zone, as an older page sends, is UTC", async () => {
+    const ada = await signIn(port, "ada");
+    await zoneIs(ada, "UTC");
+    await ada.close();
+  });
+
+  test("a malformed zone in hello leaves the session alive and at UTC", async () => {
+    for (const timeZone of [
+      5,
+      null,
+      ["Asia/Tokyo"],
+      { id: "Asia/Tokyo" },
+      "",
+      "Not/AZone",
+      "<script>alert(1)</script>",
+      "../../etc/localtime",
+      "Asia/Tokyo\n",
+      "Europe/Zürich",
+      "A".repeat(10_000),
+    ]) {
+      const ada = await signIn(port, "ada", { timeZone });
+      await zoneIs(ada, "UTC");
+      assert.equal(ada.text.includes("script"), false, "the page's text is never shown");
+      ada.click("Count");
+      await ada.shows("Count 1");
+      await ada.close();
+    }
+  });
+
+  test("a malformed zone in a report leaves the session alive and at UTC", async () => {
+    const ada = await signIn(port, "ada", { timeZone: "Asia/Tokyo" });
+    await zoneIs(ada, "Asia/Tokyo");
+    let count = 0;
+    for (const report of [
+      { t: "timeZone", timeZone: 5 },
+      { t: "timeZone", timeZone: null },
+      { t: "timeZone" },
+      { t: "timeZone", timeZone: "Not/AZone" },
+      { t: "timeZone", timeZone: "<img src=x onerror=alert(1)>" },
+      { t: "timeZone", timeZone: "A".repeat(10_000) },
+    ]) {
+      ada.send({ t: "timeZone", timeZone: "Asia/Tokyo" });
+      await zoneIs(ada, "Asia/Tokyo");
+      ada.send(report);
+      await zoneIs(ada, "UTC");
+      assert.equal(ada.text.includes("onerror"), false);
+      ada.click("Count");
+      count += 1;
+      await ada.shows(`Count ${count}`);
+    }
+    await ada.close();
   });
 });
 
@@ -919,7 +998,7 @@ describe("extensions on a server", () => {
     const loaded = await ada.sessionText("loaded");
     assert.equal(loaded["id"], "stamps");
     assert.deepEqual(JSON.parse(loaded["info"] as string).elements, ["card"]);
-    const hello = { t: "hello", protocol: [2, 5], plugins: [], platform: "other", instance: "x1", element: "stamps/card" };
+    const hello = { t: "hello", protocol: [2, 6], plugins: [], platform: "other", instance: "x1", element: "stamps/card" };
     ada.send({ instance: "x1", message: JSON.stringify(hello) });
     ada.send({ instance: "x1", message: JSON.stringify({ t: "input", value: JSON.stringify({ city: "Kyoto" }) }) });
     await ada.until(() => ada.instanceFrames > 0, "the instance's frames");
@@ -992,7 +1071,7 @@ describe("extensions on a server", () => {
     const ada = await signIn(port, "ada");
     ada.send({ load: "stamps" });
     await ada.sessionText("loaded");
-    const hello = { t: "hello", protocol: [2, 5], plugins: [], platform: "other", instance: "x1", element: "stamps/card" };
+    const hello = { t: "hello", protocol: [2, 6], plugins: [], platform: "other", instance: "x1", element: "stamps/card" };
     ada.send({ instance: "x1", message: JSON.stringify(hello) });
     ada.send({ instance: "x1", message: JSON.stringify({ t: "input", value: JSON.stringify({ city: "Lisbon" }) }) });
     await ada.until(() => ada.instanceFrames > 0, "the instance's frames");

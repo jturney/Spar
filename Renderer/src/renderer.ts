@@ -33,6 +33,8 @@ export interface RendererOptions {
   urls?: URLOptions;
   /** Whether the page can hide the app and show another page in its place, which `hello` tells the server (`docs/server.md`, "Suspending a session"). */
   suspends?: boolean;
+  /** The page's time zone as an IANA name, or `undefined` if it has none. Defaults to the browser's own, from `Intl`. Tests set it. */
+  timeZone?: () => string | undefined;
 }
 
 /** Which extension instance a session renders, and where its events go. */
@@ -59,6 +61,10 @@ export class Renderer {
   private readonly root: Element;
   private readonly instance: InstanceOptions | undefined;
   private ended = false;
+  /** The time zone last sent to Swift, in `hello` or a `timeZone` message. */
+  private reportedZone: string | undefined;
+  /** Removes the focus and visibility listeners that watch for a new time zone, once they're added. */
+  private stopWatchingZone: (() => void) | undefined;
 
   constructor(options: RendererOptions) {
     this.options = options;
@@ -101,6 +107,12 @@ export class Renderer {
     if (this.options.suspends === true) {
       hello["suspend"] = true;
     }
+    // A reconnect says hello again, so Swift hears the zone again.
+    this.reportedZone = this.currentZone();
+    if (this.reportedZone !== undefined) {
+      hello["timeZone"] = this.reportedZone;
+    }
+    this.watchTimeZone();
     if (this.instance === undefined) {
       // The location lets Swift start on a deep link: the path in the URL's fragment.
       hello["location"] = this.root.ownerDocument.defaultView?.location.hash ?? "";
@@ -109,6 +121,52 @@ export class Renderer {
       hello["element"] = this.instance.element;
     }
     this.send(JSON.stringify(hello));
+  }
+
+  /** The page's time zone, as an IANA name. */
+  private currentZone(): string | undefined {
+    if (this.options.timeZone !== undefined) {
+      return this.options.timeZone();
+    }
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Tells Swift when the page's time zone has changed since it last said. A browser has no event
+   * for it, so the page looks again when its window gets the focus and when its tab becomes
+   * visible: a person who travels, or changes the system's zone, comes back to the page.
+   */
+  private watchTimeZone(): void {
+    if (this.stopWatchingZone !== undefined) {
+      return;
+    }
+    const document = this.root.ownerDocument;
+    const view = document.defaultView;
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        this.checkTimeZone();
+      }
+    };
+    const onFocus = () => this.checkTimeZone();
+    view?.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    this.stopWatchingZone = () => {
+      view?.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }
+
+  private checkTimeZone(): void {
+    const zone = this.currentZone();
+    if (this.ended || zone === undefined || zone === this.reportedZone) {
+      return;
+    }
+    this.reportedZone = zone;
+    this.send(JSON.stringify({ t: "timeZone", timeZone: zone }));
   }
 
   /** The page is going away: URL requests the desktop app hasn't answered are answered not opened. */
@@ -132,6 +190,8 @@ export class Renderer {
       return;
     }
     this.ended = true;
+    this.stopWatchingZone?.();
+    this.stopWatchingZone = undefined;
     this.send(JSON.stringify({ t: "end" }));
     this.session.close();
     this.root.classList.remove("spar-root");

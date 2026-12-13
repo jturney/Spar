@@ -86,7 +86,7 @@
             }
 
             makeConnection = { window in
-                RendererConnection(
+                let connection = RendererConnection(
                     plugins: Application.plugins,
                     send: { bytes in write(.frame(instance: window, bytes: bytes), to: records) },
                     report: report,
@@ -100,6 +100,9 @@
                                 runtime),
                             in: runtime, session: session)
                     })
+                // The latest zone any window's page reported is the session's.
+                connection.onTimeZone = { zone in ServerSession.connection.timeZone = zone }
+                return connection
             }
 
             // Records are read off the main thread and handled on it, in order, as an

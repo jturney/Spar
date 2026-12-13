@@ -2,6 +2,13 @@ import Observation
 import SparCore
 import SparProtocol
 
+// Not full Foundation: on Wasm it links FoundationInternationalization and ICU data into every app.
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
+
 /// The persistent graph of mounted views, and the reconciler that keeps it and the renderer's
 /// tree in step with new view values.
 ///
@@ -323,6 +330,21 @@ final class ViewGraph: DependencyReader {
     /// The platform the page runs on, which decides what a shortcut's `.command` means.
     var platform: RendererPlatform = .apple
 
+    /// The time zone the page reported, which views read as `\.timeZone`; `nil` until it has
+    /// said, when they see the key's default.
+    private(set) var viewerTimeZone: TimeZone?
+
+    /// Takes a new time zone from the page, and re-renders the views that read `\.timeZone`.
+    func setViewerTimeZone(_ zone: TimeZone) {
+        guard zone != viewerTimeZone else { return }
+        viewerTimeZone = zone
+        let keyPath: AnyKeyPath = \EnvironmentValues.timeZone
+        for reader in keyReaders[keyPath] ?? [] {
+            invalidate(reader)
+            note(.environment(EnvironmentValues.name(of: keyPath)), for: reader)
+        }
+    }
+
     var builder = PatchBatchBuilder()
     let warn: @MainActor (String) -> Void
     /// The window's drag in progress, which `.draggable` and `.dropDestination` report to.
@@ -599,6 +621,9 @@ final class ViewGraph: DependencyReader {
             current = node.parent
         }
         var values = EnvironmentValues()
+        if let viewerTimeZone {
+            values.timeZone = viewerTimeZone
+        }
         for writer in writers.reversed() {
             writer.apply(to: &values)
         }

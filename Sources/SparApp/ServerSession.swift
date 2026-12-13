@@ -90,6 +90,22 @@ public struct ServerSession: Sendable, Hashable, Codable {
     /// serves one client, so every ``ServerSession`` value reports the same time.
     @MainActor public var lastUserInput: Date? { Self.connection.lastUserInput }
 
+    /// The time zone of the person using the session, as their page reported it: the zone to
+    /// show times and calendar days in, for code that runs outside a view's body, such as a model
+    /// or a job. A view reads it as `@Environment(\.timeZone)`, which also updates the view when
+    /// it changes.
+    ///
+    /// It is the zone the latest `hello` or time zone report from any of the session's windows
+    /// named, so it follows the person to a new zone when a window's page notices the change,
+    /// which it does when the window gets the focus and when its tab becomes visible. A page
+    /// that reported a zone this server can't use, or none, gives UTC. Before any page has said,
+    /// and outside a server, it is `TimeZone.current`.
+    ///
+    /// A change updates a view or model that read it, as it is for an `@Observable` model. The
+    /// session process serves one client, so every ``ServerSession`` value reports the same
+    /// zone.
+    @MainActor public var timeZone: TimeZone { Self.connection.timeZone }
+
     /// The state of the session's connection that changes while the session runs, which
     /// ``remoteAddress`` reads so that what read it is told of a change.
     @MainActor package static let connection = ServerConnection()
@@ -206,6 +222,7 @@ package final class ServerConnection {
     package var address: String?
     package var lastUserInput: Date?
     package var isSuspended = false
+    package var timeZone = TimeZone.current
 
     package init() {}
 }

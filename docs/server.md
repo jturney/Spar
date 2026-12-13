@@ -574,6 +574,38 @@ The server never writes it anywhere: not to standard error, not in its warnings.
 The app owns what happens to it.
 Before putting it in a log that can't be edited, decide whether to keep it at all, or a truncated form (for IPv4 the last octet zeroed, for IPv6 the last 80 bits), or a keyed hash, and for how long.
 
+## The viewer's time zone
+
+An app's views run on the server, so `TimeZone.current` there is the server's zone, not the viewer's.
+The viewer's own zone is `@Environment(\.timeZone)` in a view, and `ServerSession.timeZone` for code outside views, such as a model:
+
+```swift
+struct LastSeen: View {
+    @Environment(\.timeZone) private var timeZone
+    let date: Date
+
+    var body: some View {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return Text("Last seen \(calendar.component(.hour, from: date)) o'clock")
+    }
+}
+```
+
+The page says its zone in `hello`, from `Intl.DateTimeFormat().resolvedOptions().timeZone`, and again in each reconnect's `hello` (`docs/protocol.md`, "The viewer's time zone").
+A browser has no event for a change of zone, so the page looks again when its window gets the focus and when its tab becomes visible, and sends a `timeZone` message if the zone is not the one it last sent.
+A person who travels, or changes the system's zone, sees the app follow when they come back to its tab: a view that reads `\.timeZone` is updated then, and not before.
+
+The page's text is untrusted.
+The session takes a name of 1 to 64 ASCII letters, digits, `/`, `_`, `-` and `+` that `TimeZone(identifier:)` knows, and uses the zone's own identifier from then on; the page's text is never put in markup or in a log.
+Any other name, a missing one (an older page), and a field that isn't a string give UTC, not the server's zone, so what an app shows doesn't depend on where it's deployed.
+A bad report doesn't end the session.
+Before any page has said (a headless test, a preview), and outside a server, the zone is `TimeZone.current`.
+
+A session with several windows has one `ServerSession.timeZone`, the zone the latest report from any window named; each window's views read the zone its own page reported.
+On the desktop, in a remote window or an app's own, the web view runs the same page script, so it reports the system's zone the same way, and in Wasm the app reads the zone its page reports.
+Wasm builds link Foundation without its internationalization data, so a name there is accepted only if the platform's `TimeZone(identifier:)` knows it, and is UTC otherwise.
+
 ## Limits
 
 `SparServer.Limits`, in the configuration, bounds what a client may use:
@@ -909,6 +941,8 @@ Each also checks the session's menus and windows: the macOS and Linux tests agai
 `browser/server-files.spec.ts` opens a file on the fixture server through the browser's chooser, which the session reads 4 bytes at a time, also when the connection drops under a read's answer; saves one through a stand-in save picker; and opens and saves through a stand-in desktop app's bridge.
 `Tests/SparNativeTests/RemoteWindowsTests.swift` runs a page's file calls through a desktop app's files, with stand-in panels and real files.
 `browser/server-extensions.spec.ts` opens Atlas on `AtlasServer`, whose Stamps card comes from a helper on the server, and stamps it, before and after a dropped connection.
+`browser/server-timezone.spec.ts` sets the page's zone with `timezoneId` and checks that the fixture's view and `ServerSession.timeZone` show it, and, in Chromium, that a zone changed under the open page is noticed on `focus` and on `visibilitychange`.
+`server-test/security.test.ts` sends the zone in `hello` and in a `timeZone` message, as well as malformed, oversized and mistyped ones, which leave the session alive and at UTC.
 `browser/server-assets.spec.ts` checks, in Chromium and WebKit, that an `Image("fixture-mark.png")` loads from `/assets/` at its header's size, and (Chromium) that a remote image is blocked by the policy.
 `RoutesTests` covers the route table (path shapes, overlap, the server's own paths, matching), cookies, response headers, the origin rule and the static folder's listing, links, limits and tags, with no sockets.
 `server-test/security.test.ts` runs the routes against the fixture server (`--routes`, `--route-body-limit`, `--route-timeout`, `--route-requests`, `--static-folder`, `--bad-route`) over raw sockets, with the path as written: cookies in and out, the 413 for `Content-Length` and chunked bodies, the origin check, the paths no route matches, the startup failures, traversal and links in the static folder, a file swapped for a link after startup, a 24 MiB file streamed whole, `304`, the desktop secret, a handler that throws with a marker in the request that must not reach the log, the deadline and the cap, the hook not running for a route, and a session working beside routes.

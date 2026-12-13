@@ -205,6 +205,7 @@ struct FixtureWord: View {
 struct FixtureView: View {
     @Environment(\.serverSession) private var session
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.timeZone) private var timeZone
     @State private var count = 0
     @State private var draft = ""
 
@@ -216,6 +217,8 @@ struct FixtureView: View {
             Text("Client \(session?.client.rawValue ?? "none")")
             Text("Address \(session?.remoteAddress ?? "none")")
             Text("Input \(session?.lastUserInput == nil ? "none" : "seen")")
+            Text("View zone \(timeZone.identifier)")
+            Text("Session zone \(session?.timeZone.identifier ?? "none")")
             Button("Count \(count)") { count += 1 }
             TextField("Draft", text: $draft)
             Text("Draft is \(draft)")
