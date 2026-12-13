@@ -564,7 +564,7 @@
 }
 :is(.spar-grid, .spar-grid-row) > .spar-text.spar-line-limit-one,
 :is(.spar-grid, .spar-grid-row) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text.spar-line-limit-one {
-  min-width: 1em;
+  min-width: 1lh;
 }
 .spar-grid > .spar-divider {
   height: var(--spar-border-width);
