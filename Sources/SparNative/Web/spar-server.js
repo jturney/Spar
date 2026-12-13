@@ -3,8 +3,8 @@ var FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
   magic: [85, 73],
   /** The patch protocol version this renderer speaks. */
-  protocolVersion: 6,
-  /** The oldest version it reads: v3 to v6 only add to v2, so a v2 build's frames read the same. */
+  protocolVersion: 7,
+  /** The oldest version it reads: v3 to v7 only add to v2, so a v2 build's frames read the same. */
   oldestVersion: 2,
   /** The frame kind of a patch batch, the only kind in version 1. */
   patchBatchKind: 1,
@@ -125,6 +125,224 @@ var ClippedText = class {
   }
 };
 
+// src/fits.ts
+var TOLERANCE = 1 / 32;
+function chooseFit(ideals, offered, axes) {
+  if (ideals.length === 0) {
+    return -1;
+  }
+  const index = ideals.findIndex((ideal) => {
+    const wide = !axes.horizontal || offered.width === null || ideal.width <= offered.width + TOLERANCE;
+    const tall = !axes.vertical || offered.height === null || ideal.height <= offered.height + TOLERANCE;
+    return wide && tall;
+  });
+  return index >= 0 ? index : ideals.length - 1;
+}
+function parseFitAxes(value) {
+  const names = (value ?? "").split(/\s+/);
+  const horizontal = names.includes("horizontal");
+  const vertical = names.includes("vertical");
+  return horizontal || vertical ? { horizontal, vertical } : { horizontal: true, vertical: true };
+}
+var CONTAINER = "[data-spar-fits]";
+var MEASURING2 = [
+  ["position", "absolute"],
+  ["visibility", "hidden"],
+  ["pointer-events", "none"],
+  ["inset-inline-start", "0"],
+  ["inset-block-start", "0"],
+  ["width", "max-content"],
+  ["max-width", "none"]
+];
+var KEPT = /* @__PURE__ */ new Set(["width", "max-width"]);
+var PROBE = "spar-fits-probe";
+function isElement(node) {
+  return node.nodeType === 1;
+}
+function containersAround(node) {
+  const result = [];
+  let element = isElement(node) ? node : node.parentElement;
+  while (element !== null) {
+    const container = element.closest(CONTAINER);
+    if (container === null) {
+      break;
+    }
+    result.push(container);
+    element = container.parentElement;
+  }
+  return result;
+}
+var ViewsThatFit = class {
+  root;
+  mutations;
+  resizes;
+  watched = /* @__PURE__ */ new Set();
+  /**
+   * The element each container is watched through. A container is not observed itself: deciding
+   * can change its height, which a resize observer's callback may not do to what it observes
+   * without a "loop completed with undelivered notifications" error. A probe is an empty, hidden
+   * child as wide as the container, and as tall only where the height is offered, so the choice
+   * never changes its size.
+   */
+  probes = /* @__PURE__ */ new Map();
+  fontListener = () => this.evaluateAll();
+  closed = false;
+  constructor(root2) {
+    this.root = root2;
+    const view = root2.ownerDocument.defaultView;
+    this.mutations = view?.MutationObserver === void 0 ? null : new view.MutationObserver((records) => this.mutated(records));
+    this.mutations?.observe(root2, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["data-spar-fits", "class", "style"]
+    });
+    this.resizes = view?.ResizeObserver === void 0 ? null : new view.ResizeObserver((entries) => this.resized(entries));
+    root2.ownerDocument.fonts?.addEventListener?.("loadingdone", this.fontListener);
+  }
+  /** Stops watching, as the session closes. Candidates keep the state they were left in. */
+  close() {
+    this.closed = true;
+    this.mutations?.disconnect();
+    this.resizes?.disconnect();
+    this.root.ownerDocument.fonts?.removeEventListener?.("loadingdone", this.fontListener);
+    for (const container of this.watched) {
+      for (const child of Array.from(container.children)) {
+        child.removeAttribute("hidden");
+      }
+      this.probes.get(container)?.remove();
+    }
+    this.watched.clear();
+    this.probes.clear();
+  }
+  mutated(records) {
+    this.settle(this.collect(records));
+  }
+  /** The containers the records touch, and each one in a subtree they add. */
+  collect(records) {
+    const dirty = /* @__PURE__ */ new Set();
+    for (const record2 of records) {
+      for (const container of containersAround(record2.target)) {
+        dirty.add(container);
+      }
+      for (const added of Array.from(record2.addedNodes)) {
+        if (!isElement(added)) {
+          continue;
+        }
+        for (const inner of Array.from(added.querySelectorAll(CONTAINER))) {
+          dirty.add(inner);
+        }
+        for (const container of containersAround(added)) {
+          dirty.add(container);
+        }
+      }
+    }
+    return dirty;
+  }
+  resized(entries) {
+    const dirty = /* @__PURE__ */ new Set();
+    for (const entry of entries) {
+      const container = entry.target.parentElement;
+      if (container !== null && this.watched.has(container)) {
+        dirty.add(container);
+      }
+    }
+    this.settle(dirty);
+  }
+  evaluateAll() {
+    if (!this.closed) {
+      this.settle(new Set(this.watched));
+    }
+  }
+  /** Decides each dirty container, innermost first, then discards what deciding itself changed. */
+  settle(dirty) {
+    if (this.closed) {
+      return;
+    }
+    for (const container of this.collect(this.mutations?.takeRecords() ?? [])) {
+      dirty.add(container);
+    }
+    for (const container of this.watched) {
+      if (!container.isConnected) {
+        this.watched.delete(container);
+        const probe = this.probes.get(container);
+        if (probe !== void 0) {
+          this.resizes?.unobserve(probe);
+          this.probes.delete(container);
+        }
+      }
+    }
+    const ordered = [...dirty].filter((container) => container.isConnected);
+    ordered.sort((a, b) => a.contains(b) ? 1 : b.contains(a) ? -1 : 0);
+    for (const container of ordered) {
+      if (!this.watched.has(container)) {
+        this.watched.add(container);
+        const probe = container.ownerDocument.createElement("div");
+        probe.className = PROBE;
+        probe.setAttribute("aria-hidden", "true");
+        container.append(probe);
+        this.probes.set(container, probe);
+        this.resizes?.observe(probe);
+      }
+      this.decide(container);
+    }
+    this.mutations?.takeRecords();
+  }
+  decide(container) {
+    if (container.getClientRects().length === 0) {
+      return;
+    }
+    const axes = parseFitAxes(container.getAttribute("data-spar-fits"));
+    const candidates = Array.from(container.children).filter((child) => isElement(child) && !child.classList.contains(PROBE));
+    if (candidates.length === 0) {
+      return;
+    }
+    for (const candidate of candidates) {
+      candidate.hidden = true;
+    }
+    const box = container.getBoundingClientRect();
+    const offered = {
+      width: axes.horizontal && box.width > TOLERANCE ? box.width : null,
+      height: axes.vertical && box.height > TOLERANCE ? box.height : null
+    };
+    this.probes.get(container)?.classList.toggle(`${PROBE}-tall`, offered.height !== null);
+    const ideals = candidates.map((candidate) => this.ideal(candidate));
+    const chosen = chooseFit(ideals, offered, axes);
+    candidates.forEach((candidate, index) => {
+      candidate.hidden = index !== chosen;
+    });
+  }
+  /** A candidate's max-content size, measured out of the flow and unseen. */
+  ideal(candidate) {
+    const view = candidate.ownerDocument.defaultView;
+    const style = candidate.style;
+    const hadStyle = candidate.hasAttribute("style");
+    candidate.hidden = false;
+    const contents = view?.getComputedStyle(candidate).display === "contents";
+    const properties = [...MEASURING2, ...contents ? [["display", "flex"], ["flex-direction", "column"]] : []];
+    const saved = properties.map(([name]) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
+    for (const [name, value] of properties) {
+      if (!KEPT.has(name) || style.getPropertyValue(name) === "") {
+        style.setProperty(name, value);
+      }
+    }
+    const rect = candidate.getBoundingClientRect();
+    for (const [name, value, priority] of saved) {
+      if (value === "") {
+        style.removeProperty(name);
+      } else {
+        style.setProperty(name, value, priority);
+      }
+    }
+    if (!hadStyle && candidate.getAttribute("style") === "") {
+      candidate.removeAttribute("style");
+    }
+    candidate.hidden = true;
+    return { width: rect.width, height: rect.height };
+  }
+};
+
 // src/placement.ts
 function pointRect(x, y) {
   return { left: x, top: y, right: x, bottom: y };
@@ -182,11 +400,11 @@ function menuOf(button) {
   const next = button.nextElementSibling;
   return next?.getAttribute("role") === "menu" ? next : null;
 }
-function isElement(target) {
+function isElement2(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function isFocusable(target) {
-  return isElement(target) && typeof target.focus === "function";
+  return isElement2(target) && typeof target.focus === "function";
 }
 function isDisabled(item) {
   return item.getAttribute("aria-disabled") === "true" || item.hasAttribute("disabled");
@@ -243,7 +461,7 @@ var Menus = class {
     this.listeners.push([target, type, listener, capture]);
   }
   inRoot(target) {
-    return isElement(target) && this.root.contains(target);
+    return isElement2(target) && this.root.contains(target);
   }
   barOf(element) {
     return element.closest('[role="menubar"]');
@@ -397,7 +615,7 @@ var Menus = class {
       return;
     }
     const target = event.target;
-    if (isElement(target) && open.menu.contains(target)) {
+    if (isElement2(target) && open.menu.contains(target)) {
       return;
     }
     this.closeMenu("button");
@@ -413,7 +631,7 @@ var Menus = class {
     }
     const bar = this.barOf(target);
     const from = event.relatedTarget;
-    if (bar !== null && !(isElement(from) && bar.contains(from)) && this.open === null) {
+    if (bar !== null && !(isElement2(from) && bar.contains(from)) && this.open === null) {
       if (isFocusable(from) && from.closest('[role="menu"]') === null) {
         this.returnFocus = from;
       }
@@ -479,7 +697,7 @@ var Menus = class {
   keydown(event) {
     this.altAlone = event.key === "Alt" && !event.ctrlKey && !event.metaKey && !event.shiftKey;
     const shown = this.open;
-    if (event.key === "Escape" && shown !== null && shown.manual && !(isElement(event.target) && shown.menu.contains(event.target))) {
+    if (event.key === "Escape" && shown !== null && shown.manual && !(isElement2(event.target) && shown.menu.contains(event.target))) {
       event.preventDefault();
       this.closeMenu("button");
       return;
@@ -510,7 +728,7 @@ var Menus = class {
       }
     }
     const target = event.target;
-    if (!isElement(target)) {
+    if (!isElement2(target)) {
       return;
     }
     const open = this.open;
@@ -682,7 +900,7 @@ function pageClock() {
     clearTimer: (handle) => clearTimeout(handle)
   };
 }
-function isElement2(target) {
+function isElement3(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function hasClass(element, name) {
@@ -690,7 +908,7 @@ function hasClass(element, name) {
 }
 function withClass(start, name) {
   for (let at = start; at !== null && at !== void 0; at = at.parentNode) {
-    if (isElement2(at) && hasClass(at, name)) {
+    if (isElement3(at) && hasClass(at, name)) {
       return at;
     }
   }
@@ -732,7 +950,7 @@ var SearchFields = class {
   }
   /** Whether an element is a search field's input, which this module looks after. */
   isSearch(element) {
-    return isElement2(element) && element.localName === "input" && element.getAttribute("type") === "search" && hasClass(element, "spar-search-input");
+    return isElement3(element) && element.localName === "input" && element.getAttribute("type") === "search" && hasClass(element, "spar-search-input");
   }
   /** The quiet time a field's reports wait for, in milliseconds; zero sends them at once. */
   debounce(element) {
@@ -825,7 +1043,7 @@ var SearchFields = class {
 var MIN_REPORT_INTERVAL = 16;
 var FRAME_BACKSTOP = 100;
 var MOVING_KEYS = /* @__PURE__ */ new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
-function isElement3(target) {
+function isElement4(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function pageClock2(document2) {
@@ -916,7 +1134,7 @@ var Sliders = class {
   }
   /** Whether an element is a range input, which this module looks after. */
   isRange(element) {
-    return isElement3(element) && element.localName === "input" && element.getAttribute("type") === "range";
+    return isElement4(element) && element.localName === "input" && element.getAttribute("type") === "range";
   }
   /** Whether a report is held for the element, so Swift's answers to it are dropped. */
   holds(element) {
@@ -1141,7 +1359,7 @@ var DEFAULT_ARROW = 8;
 var EDGE_MARGIN2 = 8;
 var SWALLOW_MILLISECONDS = 500;
 var FOCUSABLE = '[autofocus], button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"]), [contenteditable]:not([contenteditable="false"])';
-function isElement4(target) {
+function isElement5(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 var Popovers = class {
@@ -1195,7 +1413,7 @@ var Popovers = class {
       return;
     }
     const previous = popover.previousElementSibling;
-    const anchor = isElement4(previous) ? previous : null;
+    const anchor = isElement5(previous) ? previous : null;
     try {
       popover.showPopover?.();
     } catch {
@@ -1275,7 +1493,7 @@ var Popovers = class {
   pressed(event) {
     this.armed = null;
     const target = event.target;
-    if (!isElement4(target)) {
+    if (!isElement5(target)) {
       return;
     }
     for (const entry of this.open.values()) {
@@ -1293,7 +1511,7 @@ var Popovers = class {
   clicked(event) {
     const armed = this.armed;
     this.armed = null;
-    if (armed !== null && isElement4(event.target) && armed.anchor.contains(event.target) && this.now() <= armed.until) {
+    if (armed !== null && isElement5(event.target) && armed.anchor.contains(event.target) && this.now() <= armed.until) {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -1365,7 +1583,7 @@ var Popovers = class {
   scrolled(event) {
     const target = event.target;
     for (const entry of [...this.open.values()]) {
-      if (target === this.document || isElement4(target) && entry.anchor !== null && target.contains(entry.anchor)) {
+      if (target === this.document || isElement5(target) && entry.anchor !== null && target.contains(entry.anchor)) {
         this.place(entry);
       }
     }
@@ -1498,7 +1716,7 @@ function tabStopIndex(selected, active) {
   const first = selected.indexOf(true);
   return first >= 0 ? first : 0;
 }
-function isElement5(target) {
+function isElement6(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function hasClass2(element, name) {
@@ -1579,7 +1797,7 @@ var Lists = class {
   }
   /** The row and list of an event's target, when the list is selectable. */
   rowOf(target) {
-    if (!isElement5(target)) {
+    if (!isElement6(target)) {
       return void 0;
     }
     const row = target.closest(ROW);
@@ -1614,14 +1832,14 @@ var Lists = class {
   mutated(records) {
     for (const record2 of records) {
       const target = record2.target;
-      if (isElement5(target)) {
+      if (isElement6(target)) {
         const list = target.closest(LIST);
         if (list !== null) {
           this.changed.add(list);
         }
       }
       for (const node of record2.addedNodes) {
-        if (isElement5(node)) {
+        if (isElement6(node)) {
           this.scan(node);
         }
       }
@@ -1812,7 +2030,7 @@ var Lists = class {
   }
   scrolled(event) {
     const target = event.target;
-    if (isElement5(target) && hasClass2(target, WINDOWED)) {
+    if (isElement6(target) && hasClass2(target, WINDOWED)) {
       this.scheduleCheck(target);
     }
   }
@@ -1875,11 +2093,11 @@ var Lists = class {
 // src/contextmenus.ts
 var EDITABLE = 'textarea, input:not([type="button"], [type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="submit"], [type="reset"], [type="image"]), [contenteditable]:not([contenteditable="false"])';
 var SWALLOW_MILLISECONDS2 = 500;
-function isElement6(target) {
+function isElement7(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function isEditableText(target) {
-  return isElement6(target) && target.closest(EDITABLE) !== null;
+  return isElement7(target) && target.closest(EDITABLE) !== null;
 }
 function menuOf2(anchor) {
   const last = anchor.lastElementChild;
@@ -1933,7 +2151,7 @@ var ContextMenus = class {
     this.listeners.push([target, type, listener]);
   }
   inRoot(target) {
-    return isElement6(target) && this.root.contains(target);
+    return isElement7(target) && this.root.contains(target);
   }
   contextMenu(event) {
     const target = event.target;
@@ -2034,7 +2252,7 @@ function radioTarget(available, from, key, rtl) {
   }
   return null;
 }
-function isElement7(target) {
+function isElement8(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 var RadioGroups = class {
@@ -2050,7 +2268,7 @@ var RadioGroups = class {
     this.root.removeEventListener("keydown", this.listener, true);
   }
   keydown(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !isElement7(event.target)) {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !isElement8(event.target)) {
       return;
     }
     const current = event.target.closest(RADIO);
@@ -2120,7 +2338,7 @@ function toolbarTarget(count, from, key, rtl) {
   }
   return ((from + (forward ? 1 : -1)) % count + count) % count;
 }
-function isElement8(target) {
+function isElement9(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 var Toolbars = class {
@@ -2139,7 +2357,7 @@ var Toolbars = class {
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.defaultPrevented) {
       return;
     }
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || !isElement8(event.target)) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || !isElement9(event.target)) {
       return;
     }
     const target = event.target;
@@ -2182,11 +2400,11 @@ var realTimers = {
   set: (callback, milliseconds) => setTimeout(callback, milliseconds),
   clear: (handle) => clearTimeout(handle)
 };
-function isElement9(target) {
+function isElement10(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 function targetOf(target) {
-  if (!isElement9(target)) {
+  if (!isElement10(target)) {
     return null;
   }
   return target.closest(TARGET) ?? target.closest(PICKER_BUTTON);
@@ -2277,7 +2495,7 @@ var Tooltips = class {
       return;
     }
     const to = event.relatedTarget;
-    const stays = isElement9(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
+    const stays = isElement10(to) && (this.target.contains(to) || (this.tip?.contains(to) ?? false));
     if (!stays && targetOf(event.target) === this.target) {
       this.leave();
     }
@@ -2409,7 +2627,7 @@ var Tooltips = class {
     tip.addEventListener("pointerover", () => this.cancelHide());
     tip.addEventListener("pointerout", (event) => {
       const to = event.relatedTarget;
-      const stays = isElement9(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
+      const stays = isElement10(to) && ((this.target?.contains(to) ?? false) || tip.contains(to));
       if (!stays) {
         this.leave();
       }
@@ -2643,7 +2861,7 @@ function isControl(element) {
   const role = element.getAttribute("role");
   return role !== null && CONTROL_ROLES.has(role);
 }
-function isElement10(target) {
+function isElement11(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 var Drags = class _Drags {
@@ -2734,7 +2952,7 @@ var Drags = class _Drags {
     if (this.drag !== null || event.button !== 0 || event.isPrimary === false) {
       return;
     }
-    const source = isElement10(event.target) ? event.target.closest(SOURCE) : null;
+    const source = isElement11(event.target) ? event.target.closest(SOURCE) : null;
     if (source === null || !this.root.contains(source) || this.isUnavailable(source)) {
       return;
     }
@@ -2815,7 +3033,7 @@ var Drags = class _Drags {
     }
   }
   nativeDragstart(event) {
-    if (isElement10(event.target) && event.target.closest(SOURCE) !== null) {
+    if (isElement11(event.target) && event.target.closest(SOURCE) !== null) {
       event.preventDefault();
     }
   }
@@ -3046,7 +3264,7 @@ var Drags = class _Drags {
       return;
     }
     const source = event.target;
-    if (event.key !== " " && event.key !== "Enter" || typeof source?.matches !== "function" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !isElement10(source) || !source.matches(SOURCE) || !this.root.contains(source) || isControl(source) || this.isUnavailable(source)) {
+    if (event.key !== " " && event.key !== "Enter" || typeof source?.matches !== "function" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !isElement11(source) || !source.matches(SOURCE) || !this.root.contains(source) || isControl(source) || this.isUnavailable(source)) {
       return;
     }
     event.preventDefault();
@@ -3174,7 +3392,7 @@ var Drags = class _Drags {
     const added = [];
     for (const record2 of records) {
       for (const node of record2.addedNodes) {
-        if (!isElement10(node)) {
+        if (!isElement11(node)) {
           continue;
         }
         if (node.matches(SOURCE)) {
@@ -3225,7 +3443,7 @@ var Drags = class _Drags {
   // MARK: Draggable elements
   sourcesChanged(records) {
     for (const record2 of records) {
-      if (record2.type === "attributes" && isElement10(record2.target)) {
+      if (record2.type === "attributes" && isElement11(record2.target)) {
         if (record2.target.hasAttribute("data-spar-drag")) {
           this.prepare(record2.target);
         } else {
@@ -3234,7 +3452,7 @@ var Drags = class _Drags {
         continue;
       }
       for (const node of record2.addedNodes) {
-        if (!isElement10(node)) {
+        if (!isElement11(node)) {
           continue;
         }
         if (node.matches(SOURCE)) {
@@ -3245,7 +3463,7 @@ var Drags = class _Drags {
         }
       }
       for (const node of record2.removedNodes) {
-        if (isElement10(node) && !this.root.contains(node)) {
+        if (isElement11(node) && !this.root.contains(node)) {
           for (const element of this.prepared.keys()) {
             if (element === node || node.contains(element)) {
               this.prepared.delete(element);
@@ -4480,6 +4698,8 @@ var Session = class {
   lists;
   /** Titles the texts a line limit cut with their full text. */
   clippedText;
+  /** Shows the first child of each ViewThatFits that fits the space it is offered. */
+  fits;
   /** The files the app opens and saves through the page, made when it first asks. */
   files;
   fileOptions;
@@ -4519,6 +4739,7 @@ var Session = class {
     this.popovers = new Popovers(root2);
     this.lists = new Lists(root2);
     this.clippedText = new ClippedText(this.document);
+    this.fits = new ViewsThatFit(root2);
     this.clickListener = (event) => {
       const target = event.target;
       this.lastClicked = target?.closest?.(FOCUSABLE3) ?? target;
@@ -4572,6 +4793,7 @@ var Session = class {
     this.popovers.close();
     this.lists.close();
     this.clippedText.close();
+    this.fits.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();

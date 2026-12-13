@@ -786,6 +786,65 @@ private struct FixedSizeFixture: View {
 
 /// Scroll views: a bounded column of buttons that scrolls, with a fixed header and footer around
 /// it, and a row of tiles that scrolls sideways.
+/// A list of cities in a vertical scroll view; each row picks the widest layout that fits: with
+/// a sparkline, without it, or with the temperature under the name.
+private struct FitsRow: View {
+    let city: String
+    let note: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                nameColumn.frame(maxWidth: .infinity, alignment: .leading)
+                Text("~~~~").frame(width: 64, height: 24).background(.surface)
+                temperatureColumn.frame(width: 72, alignment: .trailing)
+                Button("Open") {}.buttonStyle(.borderless)
+            }
+            HStack(spacing: 12) {
+                nameColumn.frame(maxWidth: .infinity, alignment: .leading)
+                temperatureColumn.frame(width: 72, alignment: .trailing)
+                Button("Open") {}.buttonStyle(.borderless)
+            }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    nameColumn
+                    temperatureColumn
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Open") {}.buttonStyle(.borderless)
+            }
+        }
+    }
+
+    private var nameColumn: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(city).font(.headline)
+            Text(note).font(.caption)
+        }
+    }
+
+    private var temperatureColumn: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text("21 degrees")
+            Text("Mon 14 Dec").font(.caption)
+        }
+    }
+}
+
+private struct FitsFixture: View {
+    var city = "Lisbon"
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                FitsRow(city: city, note: "Clear")
+                FitsRow(city: "Oslo", note: "Light snow")
+            }
+            .padding(8)
+        }
+    }
+}
+
 private struct ScrollFixture: View {
     var rows = 30
 
@@ -1238,6 +1297,7 @@ private struct SplitPlainFixture: View {
         case "sections": SectionsFixture()
         case "layers": LayersFixture()
         case "grid": GridFixture()
+        case "fits", "fits-longer-city": FitsFixture()
         case "images": ImagesFixture()
         default: Gallery()
         }
@@ -1247,7 +1307,8 @@ private struct SplitPlainFixture: View {
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "rows", "fixedsize", "scroll",
         "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
-        "scroll-to", "scroll-to-call", "images", "pickers", "radios", "contextmenu", "lists",
+        "fits", "fits-longer-city", "scroll-to", "scroll-to-call", "images", "pickers", "radios",
+        "contextmenu", "lists",
         "lists-sidebar",
         "popover-bottom", "popover-top", "popover-leading", "popover-trailing", "popover-clamped",
         "toolbar", "toolbar-split", "split-plain",
@@ -1270,6 +1331,12 @@ private struct SplitPlainFixture: View {
             // The frame a scrollTo to the 25th row sends, after the mount frame.
             try #require(proxy).scrollTo(25, anchor: .top)
             scheduler.runPendingFrames()
+            bytes = try #require(frames.dropFirst().first).encoded()
+        }
+        if name == "fits-longer-city" {
+            // The frame that gives the first row a much longer name.
+            runtime.update(
+                FitsFixture(city: "Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch"))
             bytes = try #require(frames.dropFirst().first).encoded()
         }
         if name == "scroll-grown" {

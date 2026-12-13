@@ -121,7 +121,7 @@ describe("hello", () => {
     const renderer = new Renderer({ root: context.root as unknown as Element, send: context.send, timeZone: () => "Europe/Paris" });
     renderer.start();
     assert.deepEqual(context.messages, [
-      { t: "hello", protocol: [2, 6], plugins: [], platform: "apple", location: "", timeZone: "Europe/Paris" },
+      { t: "hello", protocol: [2, 7], plugins: [], platform: "apple", location: "", timeZone: "Europe/Paris" },
     ]);
   });
 
@@ -129,7 +129,7 @@ describe("hello", () => {
     const { renderer, messages } = makeRenderer();
     renderer.start();
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    assert.deepEqual(messages, [{ t: "hello", protocol: [2, 6], plugins: [], platform: "apple", location: "", timeZone: zone }]);
+    assert.deepEqual(messages, [{ t: "hello", protocol: [2, 7], plugins: [], platform: "apple", location: "", timeZone: zone }]);
   });
 
   test("hello names the platform, which decides what a shortcut's .command means", () => {

@@ -8,6 +8,7 @@
 import { eventMessage, type InputState } from "./events.ts";
 import { type Op, ProtocolError, type Value } from "./protocol.ts";
 import { ClippedText } from "./clipped-text.ts";
+import { ViewsThatFit } from "./fits.ts";
 import { Menus } from "./menus.ts";
 import { HeldReports } from "./held-reports.ts";
 import { SearchFields } from "./searchfields.ts";
@@ -231,6 +232,8 @@ export class Session {
   private readonly lists: Lists;
   /** Titles the texts a line limit cut with their full text. */
   private readonly clippedText: ClippedText;
+  /** Shows the first child of each ViewThatFits that fits the space it is offered. */
+  private readonly fits: ViewsThatFit;
   /** The files the app opens and saves through the page, made when it first asks. */
   private files: PageFiles | undefined;
   private readonly fileOptions: FileOptions | undefined;
@@ -281,6 +284,7 @@ export class Session {
     this.popovers = new Popovers(root);
     this.lists = new Lists(root);
     this.clippedText = new ClippedText(this.document);
+    this.fits = new ViewsThatFit(root);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
     // return the focus; the clicked element stands in.
     this.clickListener = (event) => {
@@ -340,6 +344,7 @@ export class Session {
     this.popovers.close();
     this.lists.close();
     this.clippedText.close();
+    this.fits.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();

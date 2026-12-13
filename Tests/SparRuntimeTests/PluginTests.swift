@@ -36,7 +36,7 @@ private struct Unknown: PluginElement {
 
 private enum TestPlugin: FrameworkPlugin {
     static let id = "test"
-    static let protocolVersions = 1...6
+    static let protocolVersions = 1...7
     static func register(in registry: inout PluginRegistry) {
         registry.addElement(Badge.self)
     }
@@ -98,17 +98,17 @@ private enum OldPlugin: FrameworkPlugin {
 
     @Test func aPluginThatDoesntSpeakTheRuntimesProtocolIsRefusedNamingBoth() throws {
         var registry = PluginRegistry()
-        #expect(throws: PluginError.unsupportedProtocol(plugin: "old", speaks: 1...1, runtime: 6)) {
+        #expect(throws: PluginError.unsupportedProtocol(plugin: "old", speaks: 1...1, runtime: 7)) {
             try registry.register(OldPlugin.self)
         }
         #expect(registry.kinds.isEmpty)
         #expect(
-            PluginError.unsupportedProtocol(plugin: "old", speaks: 1...1, runtime: 6).description
-                == #"plugin "old" speaks protocol 1...1, but this runtime speaks 6"#)
+            PluginError.unsupportedProtocol(plugin: "old", speaks: 1...1, runtime: 7).description
+                == #"plugin "old" speaks protocol 1...1, but this runtime speaks 7"#)
 
         let host = HeadlessHost(focusedValues: nil, plugins: [OldPlugin.self])
         #expect(
-            host.warnings == [#"plugin "old" speaks protocol 1...1, but this runtime speaks 6"#])
+            host.warnings == [#"plugin "old" speaks protocol 1...1, but this runtime speaks 7"#])
     }
 
     @Test func kindsMustBeNamespaceSlashName() {

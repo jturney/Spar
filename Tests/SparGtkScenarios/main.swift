@@ -1029,7 +1029,7 @@
                     at: products.appendingPathComponent("Stamps"),
                     to: bundle.appendingPathComponent("Stamps"))
                 try Data(
-                    #"{"id":"stamps","protocol":[6,6],"elements":["card"],"executable":"Stamps"}"#
+                    #"{"id":"stamps","protocol":[7,7],"elements":["card"],"executable":"Stamps"}"#
                         .utf8
                 ).write(to: bundle.appendingPathComponent("manifest.json"))
                 let key = Curve25519.Signing.PrivateKey()

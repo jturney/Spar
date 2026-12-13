@@ -56,7 +56,7 @@
             #expect(UserInput.counts(message: #"{"t":"event","h":999999,"kind":"click"}"#))
             // Other messages from the page don't.
             for message in [
-                #"{"t":"hello","protocol":[2,6],"plugins":[],"platform":"apple","kind":"click"}"#,
+                #"{"t":"hello","protocol":[2,7],"plugins":[],"platform":"apple","kind":"click"}"#,
                 #"{"t":"sizes","sizes":[{"h":45,"width":320.5,"height":200}]}"#,
                 #"{"t":"left","nodes":[12,40]}"#, #"{"t":"end"}"#,
                 #"{"t":"error","code":"unknownOp","offset":312,"detail":"click"}"#,
@@ -170,7 +170,7 @@
             for text in [
                 event("pointerenter"), event("pointerleave"), event("focus"), event("scroll"),
                 #"{"t":"sizes","sizes":[{"h":45,"width":320.5,"height":200}]}"#,
-                #"{"t":"left","nodes":[12]}"#, #"{"t":"hello","protocol":[2,6]}"#,
+                #"{"t":"left","nodes":[12]}"#, #"{"t":"hello","protocol":[2,7]}"#,
                 #"{"t":"end"}"#, #"{"fileRead":"{\"id\":1,\"bytes\":\"YQ==\"}"}"#,
                 #"{"desktop":{"key":true}}"#,
             ] {

@@ -189,6 +189,27 @@ private func baseRendering(
             content: part.partContent,
             layout: .wrapper(forces: [], blocks: []))
     }
+    if let fits = view as? any ViewThatFitsProtocol {
+        var axes = fits.fitAxes
+        var warnings: [String] = []
+        if axes.isEmpty {
+            warnings.append("a ViewThatFits with no axes measures both")
+            axes = [.horizontal, .vertical]
+        }
+        // The page chooses among the children, so which one is shown, and with it what the
+        // container is across an axis it doesn't measure, is not known here: the container is
+        // flexible where a child is, and always along the axes it measures.
+        let names =
+            (axes.contains(.horizontal) ? ["horizontal"] : [])
+            + (axes.contains(.vertical) ? ["vertical"] : [])
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "div", classes: ["spar-fits"] + extraClasses,
+                attributes: ["data-spar-fits": .string(names.joined(separator: " "))]),
+            content: fits.fitContent,
+            layout: .wrapper(forces: fill(of: axes), blocks: []),
+            warnings: warnings)
+    }
     if let scroll = view as? any ScrollViewProtocol {
         var axes = scroll.scrollAxes
         var warnings: [String] = []

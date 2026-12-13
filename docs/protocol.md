@@ -1,4 +1,4 @@
-# Patch protocol v6
+# Patch protocol v7
 
 This is the source of truth for the wire format between the Spar runtime and a renderer.
 Any new op or field means a protocol version bump and Jet's approval.
@@ -11,7 +11,7 @@ The same format is used in Wasm (shared memory), on desktop (IPC) and from a ser
 
 ```text
 bytes 0-1   magic 0x55 0x49 ("UI")
-byte  2     protocol version = 6 (a renderer also reads 2 to 5; see "Versioning")
+byte  2     protocol version = 7 (a renderer also reads 2 to 6; see "Versioning")
 byte  3     frame kind: 0x01 patch batch
 bytes 4-7   payload length, u32 little-endian
 payload     sequence of ops, applied in order
@@ -59,8 +59,8 @@ payload     sequence of ops, applied in order
 ## Messages (renderer → Swift), UTF-8 JSON
 
 ```text
-{"t":"hello","protocol":[2,6],"plugins":["charts"],"platform":"apple","location":"#/[...]","timeZone":"Europe/Paris"}   sent once at start
-{"t":"hello","protocol":[2,6],"plugins":[],"timeZone":"Europe/Paris","instance":"x1","element":"reports/summary"}
+{"t":"hello","protocol":[2,7],"plugins":["charts"],"platform":"apple","location":"#/[...]","timeZone":"Europe/Paris"}   sent once at start
+{"t":"hello","protocol":[2,7],"plugins":[],"timeZone":"Europe/Paris","instance":"x1","element":"reports/summary"}
 {"t":"input","value":"{\"year\":2026}"}
 {"t":"end"}
 {"t":"event","h":42,"kind":"click"}
@@ -516,6 +516,24 @@ If a module fails to load, the renderer sends one `error` with code `pluginLoadF
 The renderer sends the content-box sizes the observer reports, one `sizes` message for each of its callbacks, so at most one per rendering frame.
 An element that isn't rendered, such as one inside an element with `display: none`, isn't reported, so Swift keeps its last size rather than seeing zero.
 
+**The view that fits (v7).** An element with `data-spar-fits` holds the candidates of a `ViewThatFits`: its child elements, in order of preference.
+The attribute names the axes it measures, `horizontal`, `vertical`, or both separated by a space; the runtime also gives the element the class `spar-fits`.
+The renderer shows one child and sets `hidden` on the others, so they take no space and are out of the accessibility tree and the focus order; it sets and clears `hidden` itself, and a frame never does.
+Swift is told nothing and sends no choice: the page decides, so there is no round trip, and a server shows the right child at once.
+The renderer adds one child of its own to the element, `div.spar-fits-probe`: empty, hidden from assistive technology, out of the flow, as wide as the element (and as tall where the height is offered).
+It watches the element's size through it, since a resize observer's callback may not change the size of what it observes; Swift never sees it, and its inserts are unaffected: `before` names a node Swift sent, and a child inserted with `before` 0 goes after the probe.
+The candidates are the element's other children, in order.
+
+- The space offered is the element's own content-box size on each measured axis, taken with every child hidden: the element takes all the space it is offered along a measured axis, so with nothing in it, that is the space.
+  An axis on which that size is zero has no bound (a vertical scroll view's height, or a parent sized by its content), and any child fits it.
+- A child's ideal size is its max-content size: its width with every line of text unwrapped, and its height at that width.
+  The renderer measures each child by taking it out of the flow for the moment (absolutely positioned, `visibility: hidden`, `width: max-content`), reading its box, and restoring its styles; nothing is painted and nothing is observed to change.
+- A child fits when its ideal size is no more than the space offered on every measured axis, within 1/32 px.
+  The first that fits is shown, and the last when none does.
+- It decides again, in the same task as the change and before the next paint, when a child is added or removed, when a text or an attribute (`class`, `style`) inside the element changes, when the probe's size changes, and when fonts finish loading.
+  It never decides between a change and the paint that follows, so a different child is never seen to flash in.
+- An element that isn't rendered (inside `display: none`) keeps its last choice.
+
 **The layout overlay.** Setting `data-spar-overlay` on the root to `layout` shows the layout overlay, and removing it hides it.
 The overlay is a fixed layer, `div.spar-layout-overlay`, appended to the document's body, that never takes the pointer and is hidden from assistive technology.
 It outlines every element with a `spar-` class, and highlights and labels the one under the pointer: `Button 84×32 · offered 480×640 · fills —`, giving its border-box size, its parent's content-box size, and the axes it fills by its `spar-fill-h` and `spar-fill-v` classes.
@@ -697,4 +715,8 @@ A renderer that lacks it ignores the call and never answers, so a call to `openU
 A renderer that lacks it says no zone, so an app reads UTC; a v6 renderer says it has it by speaking v6.
 It only adds to v5, so a v6 renderer reads v2 to v5 frames too, and says `"protocol":[2,6]` in its `hello`: an extension built for an earlier version still runs in a v6 app, and a v6 runtime accepts any `hello` whose range includes 6.
 Frames are written as v6 and the ops and values are unchanged; a renderer that speaks only v5 refuses them by their version byte.
-v6 stays open for further additions until it is frozen.
+**v7** adds the view that fits (above): the `data-spar-fits` attribute, and the renderer behaviour that goes with it.
+A renderer that lacks it shows every child of the container at once, so a `ViewThatFits` shows all its views; a v7 renderer says it has it by speaking v7.
+It only adds to v6, so a v7 renderer reads v2 to v6 frames too, and says `"protocol":[2,7]` in its `hello`: an extension built for an earlier version still runs in a v7 app, and a v7 runtime accepts any `hello` whose range includes 7.
+Frames are written as v7 and the ops and values are unchanged; a renderer that speaks only v6 refuses them by their version byte.
+v7 stays open for further additions until it is frozen.

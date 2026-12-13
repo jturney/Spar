@@ -30,6 +30,7 @@ Flexibility comes from a few views and spreads outward through every container, 
 | `ProgressView`, linear | yes | no |
 | `ProgressView`, circular | no | no |
 | `SizeReader` | yes | yes |
+| `ViewThatFits` | on each axis it measures; otherwise if a child is | the same, for the height |
 | `ScrollView(.vertical)` | if its content is | yes |
 | `ScrollView(.horizontal)` | yes | if its content is |
 | `ScrollView([.horizontal, .vertical])` | yes | yes |
@@ -76,6 +77,7 @@ A view is compressible along a row when it can be narrower than its content on o
 | `.fixedSize()`, vertically only | if its content is |
 | `.frame(minWidth:maxWidth:)` | if its content is; a minimum width wins over its content's narrowest width, so the frame can compress to that minimum and its content then overflows it |
 | `Button`, `Toggle`, `Menu`, `Picker` segmented or radio group | no |
+| `ViewThatFits`, on a measured axis | no, since it is flexible there; across an axis it does not measure, if a child is |
 | `Image`, `Spacer`, `Divider`, `ProgressView` circular | no |
 
 The runtime works compressibility out as it does flexibility and sends it as the class `spar-compress-h`.
@@ -257,6 +259,34 @@ A `SizeReader` is flexible along both axes, and its size never depends on its co
 The CSS gives it size containment, so the browser sizes it without looking at its content, even where an ancestor is sized by its content.
 It lays out its content like the root: a column with the default spacing, at the top leading corner.
 Its content is built from its content-box size, which the renderer reports; see "Sizes" in `docs/protocol.md`.
+
+## ViewThatFits
+
+A `ViewThatFits` shows the first of its children that fits the space it is offered, so a row can change its layout as its width shrinks, also inside a vertical `ScrollView`.
+`ViewThatFits(in: axes)` measures the axes it is given, both by default.
+
+- On each axis it measures, it is flexible: it takes all the space it is offered, since that is what it measures.
+  Along the others it is as large as the child shown.
+  The runtime cannot know which child is shown, since the page chooses, so along an axis it does not measure it is flexible if any child is.
+- The space offered on an axis is the container's own size there.
+  Where nothing gives it room on an axis (a vertical `ScrollView`'s height, or a parent that is as large as its content), it has no bound, and every child fits that axis.
+  A container squeezed to no size on an axis is the same case.
+- A child's ideal size is its max-content size: as wide as it wants, a `Text` on one line, and as tall as it is at that width.
+  A child that wraps text therefore asks for the width of the unwrapped text; give it a line limit, or a frame, to ask for less.
+  A flexible child, such as a `Spacer` or a flexible frame, asks only for its content.
+- A child fits when its ideal size is at most the space offered on every axis measured (within 1/32 px).
+  The first that fits is shown, and the last when none does, so the last child is the one to make narrowest.
+- The child shown is placed at the container's top leading corner, as the root places its content, and a child that is flexible fills the container along that axis.
+  The other children are `hidden`: they take no space, are not read by assistive technology and do not take the focus.
+  They stay mounted, so their state is kept; see `Lifecycle` below.
+- The page chooses, with no message to the app, and chooses again whenever the container's size changes or a child's content does, before the next paint, so the choice is never a frame late and, over a server, costs no round trip (`docs/protocol.md`, "The view that fits").
+- The container is a flex column; a row can hold it as a flexible child like any other.
+  A `ViewThatFits` inside a candidate of another is measured at its ideal width, where it shows its first child that fits there.
+
+Lifecycle: every child is mounted as long as the container is, so `onAppear`, `onDisappear` and `.task` of a child that is not shown run when the container appears and disappears, not when the child is shown or hidden.
+This differs from SwiftUI, where only the chosen child is in the tree.
+
+`Tests/SparRuntimeTests/ViewThatFitsTests.swift` covers what the runtime sends, `Renderer/test/fits.test.ts` the choice, and `Renderer/browser/fits.spec.ts` the choice in Chromium and WebKit, on the frames of the `fits` and `fits-longer-city` visual fixtures.
 
 ## Content with several views
 
