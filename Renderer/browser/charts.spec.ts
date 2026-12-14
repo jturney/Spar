@@ -735,3 +735,417 @@ test("no x label of a numeric or date axis is clipped at the chart's edges", asy
   }
   expect(problems).toEqual([]);
 });
+
+// MARK: Dense and scientific charts
+
+/** Adds a chart drawn from `spec` to the page, `width` by `height`, and waits for it to draw. The gallery goes, so the chart is in view. */
+async function addSized(browserPage: Page, id: string, spec: unknown, width = 600, height = 300): Promise<void> {
+  await browserPage.evaluate(
+    ({ id: chartId, spec: chartSpec, width: w, height: h }) => {
+      document.getElementById("gallery")?.remove();
+      const chart = document.createElement("spar-charts-chart");
+      chart.id = chartId;
+      chart.style.cssText = `width: ${w}px; height: ${h}px; margin: 16px;`;
+      document.body.append(chart);
+      (chart as unknown as { spec: string }).spec = JSON.stringify(chartSpec);
+    },
+    { id, spec, width, height },
+  );
+  await browserPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+/** A decaying signal of `count` points. */
+const decay = (count: number, extra: Record<string, unknown> = {}) => ({
+  title: "Decay",
+  x: { label: "Time", kind: "number" },
+  y: { label: "Signal" },
+  series: [""],
+  marks: Array.from({ length: count }, (_, index) => ({
+    type: "line",
+    series: 0,
+    x: index,
+    y: String(Math.exp(-index / 1500) * Math.sin(index / 7) + (index % 97 === 0 ? 0.5 : 0)),
+  })),
+  ...extra,
+});
+
+/** The number of vertices in a chart's first line. */
+const vertices = (browserPage: Page, id: string) =>
+  browserPage.locator(`#${id} .spar-chart-marks path.spar-chart-line`).first().evaluate((path) => (path.getAttribute("d") ?? "").match(/[ML]/g)?.length ?? 0);
+
+const plotWidth = (browserPage: Page, id: string) => browserPage.locator(`#${id} .spar-chart-plot`).evaluate((plot) => plot.clientWidth);
+
+test("a 5,000-point line has about four vertices a pixel column, no point markers and about 500 table rows", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  await addSized(browserPage, "dense", decay(5000));
+  const width = await plotWidth(browserPage, "dense");
+  const count = await vertices(browserPage, "dense");
+  expect(count).toBeGreaterThan(width);
+  expect(count).toBeLessThanOrEqual(4 * (width + 1));
+  await expect(browserPage.locator("#dense .spar-chart-point")).toHaveCount(0);
+  await expect(browserPage.locator("#dense .spar-chart-marks circle")).toHaveCount(0);
+
+  // The table is a sample, which says so.
+  const rows = await browserPage.locator("#dense .spar-chart-table tbody tr").count();
+  expect(rows).toBeLessThanOrEqual(500);
+  expect(rows).toBeGreaterThanOrEqual(490);
+  await expect(browserPage.locator("#dense .spar-chart-table caption")).toContainText("Showing");
+  await expect(browserPage.locator("#dense .spar-chart-table caption")).toContainText("of 5,000 values");
+  await expect(browserPage.locator("#dense .spar-chart-table tbody tr").first().locator("th")).toHaveText("0");
+  await expect(browserPage.locator("#dense .spar-chart-table tbody tr").last().locator("th")).toHaveText("4999");
+
+  // It is thinned again at another width.
+  await browserPage.locator("#dense").evaluate((chart) => {
+    (chart as HTMLElement).style.width = "300px";
+  });
+  await expect.poll(() => plotWidth(browserPage, "dense")).toBeLessThan(width - 200);
+  const narrow = await plotWidth(browserPage, "dense");
+  await expect.poll(() => vertices(browserPage, "dense")).toBeLessThanOrEqual(4 * (narrow + 1));
+  expect(await vertices(browserPage, "dense")).toBeLessThan(count * 0.7);
+
+  // The pointer still finds a real point.
+  const plot = (await browserPage.locator("#dense .spar-chart-plot").boundingBox())!;
+  await browserPage.mouse.move(plot.x + plot.width / 2, plot.y + plot.height / 2);
+  await expect(browserPage.locator("#dense .spar-chart-tooltip")).toBeVisible();
+  const title = Number(await browserPage.locator("#dense .spar-chart-tooltip-title").textContent());
+  expect(Number.isInteger(title) && title > 2000 && title < 3000).toBe(true);
+  expect(problems).toEqual([]);
+});
+
+test("a small series keeps every row in its table and says nothing of a sample", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  await addSized(browserPage, "small", decay(500));
+  await expect(browserPage.locator("#small .spar-chart-table tbody tr")).toHaveCount(500);
+  await expect(browserPage.locator("#small .spar-chart-table .spar-chart-table-note")).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+test("a log y axis labels powers of ten, breaks a line at zero and grows bars from the bottom", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const spectrum = {
+    title: "Spectrum",
+    x: { label: "Energy", kind: "number" },
+    y: { label: "Intensity", scale: "log" },
+    series: [""],
+    marks: Array.from({ length: 2000 }, (_, index) => ({
+      type: "line",
+      series: 0,
+      x: index,
+      y: index > 900 && index < 910 ? "0" : String(1e-4 + 0.3 * Math.exp(-(((index - 500) / 20) ** 2)) + 0.002 * Math.exp(-(((index - 1400) / 8) ** 2)) + 1e-4 * Math.abs(Math.sin(index))),
+    })),
+  };
+  await addSized(browserPage, "spectrum", spectrum, 600, 480);
+  const ticks = await browserPage.locator("#spectrum .spar-chart-ticks text.spar-chart-tick").evaluateAll((texts) =>
+    texts.filter((text) => (text.textContent ?? "").includes("×10")).map((text) => [text.textContent ?? "", Number(text.getAttribute("y"))] as const),
+  );
+  const labels = ticks.map(([text]) => text);
+  expect(labels.length).toBeGreaterThanOrEqual(4);
+  expect(new Set(labels).size).toBe(labels.length);
+  // Powers of ten, and where there is room, 2 and 5 inside a decade.
+  expect(labels).toContain("1×10⁻⁴");
+  expect(labels).toContain("1×10⁻¹");
+  expect(labels.some((label) => label.startsWith("2×") || label.startsWith("5×"))).toBe(true);
+  // The ticks sit at equal steps per decade, not per value.
+  const at = (label: string) => ticks.find(([text]) => text === label)![1];
+  expect(Math.abs(at("1×10⁻⁴") - at("1×10⁻³") - (at("1×10⁻³") - at("1×10⁻²")))).toBeLessThan(1.5);
+  // The zeros are a gap in the line, not a dive to the bottom.
+  const path = (await browserPage.locator("#spectrum .spar-chart-marks path.spar-chart-line").first().getAttribute("d"))!;
+  expect(path).not.toContain("NaN");
+  expect(path.match(/M/g)!.length).toBe(2);
+
+  const bars = {
+    title: "Bars",
+    x: { label: "Peak", kind: "category" },
+    y: { label: "Intensity", scale: "log" },
+    series: [""],
+    marks: [["a", "0.002"], ["b", "30"], ["c", "5000"], ["d", "0"]].map(([x, y]) => ({ type: "bar", series: 0, x, y })),
+  };
+  await addSized(browserPage, "logbars", bars, 360, 240);
+  const boxes = await browserPage.locator("#logbars .spar-chart-marks .spar-chart-bar").evaluateAll((rects) => rects.map((rect) => rect.getBoundingClientRect()));
+  // The zero has no bar; the others grow from one baseline, the bottom of the axis.
+  expect(boxes).toHaveLength(3);
+  expect(new Set(boxes.map((box) => Math.round(box.bottom))).size).toBe(1);
+  const axis = (await browserPage.locator("#logbars .spar-chart-axis").boundingBox())!;
+  expect(Math.abs(boxes[0]!.bottom - (axis.y + axis.height / 2))).toBeLessThan(1.5);
+  expect(boxes[0]!.height).toBeLessThan(boxes[1]!.height);
+  expect(boxes[1]!.height).toBeLessThan(boxes[2]!.height);
+  expect(problems).toEqual([]);
+});
+
+test("a 1e-5 axis has ticks that are not all zero, and the table and tooltip use the same notation", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const tiny = {
+    title: "Tiny",
+    x: { label: "t", kind: "number" },
+    y: { label: "Current" },
+    series: [""],
+    marks: [0, 1, 2, 3, 4].map((x) => ({ type: "line", series: 0, x, y: String(x * 0.00001) })),
+  };
+  await addSized(browserPage, "tiny", tiny);
+  const labels = await browserPage.locator("#tiny .spar-chart-ticks text.spar-chart-tick").evaluateAll((texts) =>
+    texts.filter((text) => text.getAttribute("text-anchor") === "end").map((text) => text.textContent ?? ""),
+  );
+  expect(labels.length).toBeGreaterThanOrEqual(3);
+  expect(labels.some((label) => label !== "0")).toBe(true);
+  expect(new Set(labels).size).toBe(labels.length);
+  expect(labels.filter((label) => label !== "0").every((label) => label.includes("×10⁻"))).toBe(true);
+  await expect(browserPage.locator("#tiny .spar-chart-table tbody tr").nth(3).locator("td")).toHaveText("3×10⁻⁵");
+  const plot = (await browserPage.locator("#tiny .spar-chart-plot").boundingBox())!;
+  await browserPage.mouse.move(plot.x + plot.width * 0.5, plot.y + plot.height / 2);
+  await expect(browserPage.locator("#tiny .spar-chart-tooltip")).toContainText("2×10⁻⁵");
+  expect(problems).toEqual([]);
+});
+
+test("axis titles sit under the x labels and beside the y labels, turned to read upward", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const titled = decay(60, { x: { label: "Time (s)", kind: "number", titled: true }, y: { label: "Signal (a.u.)", titled: true } });
+  await addSized(browserPage, "titled", titled, 480, 300);
+  const x = await browserPage.locator("#titled .spar-chart-axis-title", { hasText: "Time (s)" }).boundingBox();
+  const y = await browserPage.locator("#titled .spar-chart-axis-title", { hasText: "Signal (a.u.)" }).boundingBox();
+  expect(x).not.toBeNull();
+  expect(y).not.toBeNull();
+  const chart = (await browserPage.locator("#titled").boundingBox())!;
+  const ticks = await browserPage.locator("#titled .spar-chart-ticks text").evaluateAll((texts) =>
+    texts.map((text) => {
+      const box = text.getBoundingClientRect();
+      return { anchor: text.getAttribute("text-anchor"), left: box.left, bottom: box.bottom };
+    }),
+  );
+  const xTicks = ticks.filter((tick) => tick.anchor === "middle");
+  const yTicks = ticks.filter((tick) => tick.anchor === "end");
+  // The x title is under every x label, inside the chart; the y title is left of every y label, taller than wide.
+  expect(x!.y).toBeGreaterThanOrEqual(Math.max(...xTicks.map((tick) => tick.bottom)) - 1);
+  expect(x!.y + x!.height).toBeLessThanOrEqual(chart.y + chart.height + 1);
+  expect(y!.x + y!.width).toBeLessThanOrEqual(Math.min(...yTicks.map((tick) => tick.left)) + 1);
+  expect(y!.x).toBeGreaterThanOrEqual(chart.x - 1);
+  expect(y!.height).toBeGreaterThan(y!.width * 2);
+  // Centered on the plot.
+  const plot = (await browserPage.locator("#titled .spar-chart-plot").boundingBox())!;
+  expect(Math.abs(x!.x + x!.width / 2 - (plot.x + plot.width / 2))).toBeLessThan(plot.width * 0.2);
+  // The label names the table's column, too.
+  await expect(browserPage.locator("#titled .spar-chart-table thead th").first()).toHaveText("Time (s)");
+  await expect(browserPage.locator("#titled .spar-chart-table thead th").nth(1)).toHaveText("Signal (a.u.)");
+  // An untitled chart draws none.
+  await addSized(browserPage, "untitled", decay(60));
+  await expect(browserPage.locator("#untitled .spar-chart-axis-title")).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+test("a rule can be dim or dashed, in token colors", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const rules = decay(60, {
+    marks: [
+      ...decay(60).marks,
+      { type: "rule", x: 10, label: "Line", text: "Plain" },
+      { type: "rule", x: 20, label: "Line", text: "Dim", style: "secondary" },
+      { type: "rule", x: 30, label: "Line", text: "Dashed", dash: [4, 3], width: 1 },
+    ],
+  });
+  await addSized(browserPage, "rules", rules);
+  const lines = await browserPage.locator("#rules .spar-chart-rule").evaluateAll((elements) =>
+    elements.map((element) => ({ stroke: getComputedStyle(element).stroke, dash: element.getAttribute("stroke-dasharray") })),
+  );
+  expect(lines).toHaveLength(3);
+  const secondary = await browserPage.locator("#rules .spar-chart-rule-label").first().evaluate((label) => getComputedStyle(label).fill);
+  expect(lines[1]!.stroke).toBe(secondary);
+  expect(lines[0]!.stroke).not.toBe(secondary);
+  expect(lines[0]!.dash).toBeNull();
+  expect(lines[2]!.dash).toBe("4 3");
+  expect(problems).toEqual([]);
+});
+
+test("a fixed x domain clips a line at the plot's edges, and drops points and rules outside it", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const clipped = {
+    title: "Window",
+    x: { label: "Energy", kind: "number", domain: [10, 20] },
+    y: { label: "Intensity" },
+    series: [""],
+    marks: [
+      ...[0, 8, 12, 18, 24].map((x) => ({ type: "line", series: 0, x, y: String(x), symbol: "circle" })),
+      { type: "rule", x: 5, label: "Line", text: "Outside" },
+      { type: "rule", x: 15, label: "Line", text: "Inside" },
+    ],
+  };
+  await addSized(browserPage, "window", clipped, 400, 240);
+  const path = (await browserPage.locator("#window .spar-chart-marks path.spar-chart-line").first().getAttribute("d"))!;
+  const xs = [...path.matchAll(/[ML]([-\d.]+),/g)].map((match) => Number(match[1]));
+  const grid = await browserPage.locator("#window .spar-chart-grid line").first().evaluate((line) => [Number(line.getAttribute("x1")), Number(line.getAttribute("x2"))]);
+  expect(xs[0]).toBeCloseTo(grid[0]!, 0);
+  expect(xs[xs.length - 1]).toBeCloseTo(grid[1]!, 0);
+  // The two points inside have markers; the edges' ends and the points outside do not.
+  await expect(browserPage.locator("#window .spar-chart-point")).toHaveCount(2);
+  await expect(browserPage.locator("#window .spar-chart-rule")).toHaveCount(1);
+  await expect(browserPage.locator("#window .spar-chart-rule-label")).toHaveText("Inside");
+  // The x axis starts at the domain's end.
+  const labels = await browserPage.locator("#window .spar-chart-ticks text[text-anchor='middle']").evaluateAll((texts) => texts.map((text) => text.textContent));
+  expect(labels[0]).toBe("10");
+  await expect(browserPage.locator("#window .spar-chart-table tbody tr")).toHaveCount(3);
+  expect(problems).toEqual([]);
+});
+
+test("a line has points only where it asks, as circles or squares", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const marks = (symbol?: string) => [0, 1, 2, 3].map((x) => ({ type: "line", series: 0, x, y: String(x * x), ...(symbol === undefined ? {} : { symbol }) }));
+  const make = (id: string, symbol?: string) => addSized(browserPage, id, { x: { label: "x", kind: "number" }, y: { label: "y" }, series: [""], marks: marks(symbol) }, 300, 200);
+  await make("plain");
+  await make("circles", "circle");
+  await make("squares", "square");
+  await expect(browserPage.locator("#plain .spar-chart-point")).toHaveCount(0);
+  await expect(browserPage.locator("#circles circle.spar-chart-point")).toHaveCount(4);
+  await expect(browserPage.locator("#squares rect.spar-chart-point-square")).toHaveCount(4);
+  const circle = await browserPage.locator("#circles circle.spar-chart-point").first().boundingBox();
+  const square = await browserPage.locator("#squares rect.spar-chart-point-square").first().boundingBox();
+  expect(Math.abs(circle!.width - square!.width)).toBeLessThan(1.5);
+  expect(problems).toEqual([]);
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`a spectrum on a log axis with titled axes and dim and dashed rules, a windowed time series and a 1e-5 axis, ${scheme}`, async ({ page: browserPage }) => {
+    await browserPage.emulateMedia({ colorScheme: scheme });
+    await browserPage.setViewportSize({ width: 1100, height: 760 });
+    const problems = await open(browserPage);
+    const spectrum = {
+      title: "Spectrum",
+      x: { label: "Energy (keV)", kind: "number", titled: true },
+      y: { label: "Counts", titled: true, scale: "log" },
+      series: [""],
+      marks: [
+        ...Array.from({ length: 1200 }, (_, index) => ({
+          type: "line",
+          series: 0,
+          x: index / 10,
+          y: String(0.02 + 40 * Math.exp(-(((index - 300) / 12) ** 2)) + 3000 * Math.exp(-(((index - 700) / 6) ** 2)) + 0.5 * Math.exp(-(((index - 950) / 9) ** 2)) + 0.01 * Math.abs(Math.sin(index * 1.7))),
+        })),
+        { type: "rule", x: 30, label: "Line", text: "Kα", style: "secondary" },
+        { type: "rule", x: 70, label: "Line", text: "Kβ", dash: [4, 3], width: 1 },
+        { type: "rule", x: 95, label: "Line", text: "Escape", style: "secondary", dash: [2, 2], width: 1 },
+      ],
+    };
+    const series = {
+      title: "Decay",
+      x: { label: "Time (s)", kind: "number", titled: true, domain: [200, 800] },
+      y: { label: "Signal (a.u.)", titled: true },
+      series: [""],
+      marks: Array.from({ length: 3000 }, (_, index) => ({
+        type: "line",
+        series: 0,
+        x: index / 3,
+        y: String(Math.exp(-index / 1200) * Math.sin(index / 25) + 0.05 * Math.sin(index * 3.1)),
+        ...(index % 500 === 0 ? { symbol: "circle" } : {}),
+      })),
+    };
+    const tiny = {
+      title: "Tiny",
+      x: { label: "Time (s)", kind: "number", titled: true },
+      y: { label: "Current (A)", titled: true },
+      series: [""],
+      marks: [0, 1, 2, 3, 4].map((x) => ({ type: "line", series: 0, x, y: String(x * 0.00001 + 0.00001), symbol: x % 2 === 0 ? "square" : "circle" })),
+    };
+    await browserPage.evaluate(() => document.getElementById("gallery")?.remove());
+    await browserPage.evaluate(() => {
+      const wrapper = document.createElement("div");
+      wrapper.id = "scientific";
+      wrapper.style.cssText = "display: grid; grid-template-columns: 520px 520px; gap: 24px; padding: 16px;";
+      document.body.append(wrapper);
+    });
+    for (const [id, spec] of [["spectrum", spectrum], ["series", series], ["tiny", tiny]] as const) {
+      await browserPage.evaluate(
+        ({ id: chartId, spec: chartSpec }) => {
+          const chart = document.createElement("spar-charts-chart");
+          chart.id = chartId;
+          chart.style.height = "320px";
+          document.getElementById("scientific")!.append(chart);
+          (chart as unknown as { spec: string }).spec = JSON.stringify(chartSpec);
+        },
+        { id, spec },
+      );
+    }
+    await browserPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(browserPage.locator("#scientific")).toHaveScreenshot(`charts-scientific-${scheme}.png`);
+    expect(problems).toEqual([]);
+  });
+}
+
+// MARK: Rules in crowds, and points at one x
+
+/** Rules at `xs` over a line from 0 to 100, labelled `text(x)`, which is empty for none. */
+const rulesOver = (xs: number[], text: (x: number, index: number) => string, extra: (x: number, index: number) => Record<string, unknown> = () => ({})) => ({
+  title: "Rules",
+  x: { label: "Energy", kind: "number" },
+  y: { label: "Counts" },
+  series: [""],
+  marks: [
+    { type: "line", series: 0, x: 0, y: "1" },
+    { type: "line", series: 0, x: 100, y: "2" },
+    ...xs.map((x, index) => ({ type: "rule", x, label: "Line", text: text(x, index), ...extra(x, index) })),
+  ],
+});
+
+test("dozens of rules never push the chart's drawing out of its box, and a label with no row stays in the table", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  // Seven labelled rules close together, whose labels and lines keep stepping each other down, among 60 unlabelled.
+  const labelled = [40, 41, 42, 43, 44, 45, 46];
+  const spec = rulesOver([...labelled, ...Array.from({ length: 60 }, (_, index) => 10 + index)], (x, index) => (index < labelled.length ? `Transition ${x}` : ""));
+  // Duplicated x values are fine: a rule at 40 or so unlabelled beside a labelled one.
+  await addSized(browserPage, "crowd", spec, 600, 280);
+  const chart = (await browserPage.locator("#crowd").boundingBox())!;
+  const outside = await browserPage.locator("#crowd svg *").evaluateAll(
+    (elements, box) =>
+      elements.filter((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.width + rect.height > 0 && (rect.left < box.x - 4 || rect.right > box.x + box.width + 4 || rect.top < box.y - 4 || rect.bottom > box.y + box.height + 4);
+      }).length,
+    chart,
+  );
+  expect(outside).toBe(0);
+  // The plot keeps at least half the plot area's height.
+  const svg = (await browserPage.locator("#crowd .spar-chart-plot svg").boundingBox())!;
+  const grid = await browserPage.locator("#crowd .spar-chart-grid line").evaluateAll((lines) => lines.map((line) => Number(line.getAttribute("y1"))));
+  const axis = await browserPage.locator("#crowd .spar-chart-axis").first().evaluate((line) => Number(line.getAttribute("y1")));
+  expect(axis - Math.min(...grid)).toBeGreaterThanOrEqual(svg.height / 2 - 2);
+  // Some labels are drawn, but not all; every rule's line is.
+  const drawn = await browserPage.locator("#crowd .spar-chart-rule-label").count();
+  expect(drawn).toBeGreaterThan(0);
+  expect(drawn).toBeLessThanOrEqual(7);
+  await expect(browserPage.locator("#crowd .spar-chart-rule")).toHaveCount(67);
+  // The table still lists all seven.
+  const cells = await browserPage.locator("#crowd .spar-chart-table tbody td").allTextContents();
+  for (const x of labelled) {
+    expect(cells.some((cell) => cell.includes(`Transition ${x}`))).toBe(true);
+  }
+  expect(problems).toEqual([]);
+});
+
+test("points at one x keep their order, and their vertical segments are drawn, thinned or not", async ({ page: browserPage }) => {
+  const problems = await open(browserPage);
+  const spikes = (count: number) => ({
+    title: "Spikes",
+    x: { label: "t", kind: "number" },
+    y: { label: "v" },
+    series: [""],
+    marks: Array.from({ length: count }, (_, index) => (index % 100 === 50 ? [0, 0.9, 0] : [0]).map((y) => ({ type: "line", series: 0, x: index, y: String(y) }))).flat(),
+  });
+  const verticals = async (id: string) => {
+    const path = (await browserPage.locator(`#${id} .spar-chart-marks path.spar-chart-line`).first().getAttribute("d"))!;
+    const points = [...path.matchAll(/[ML]([-\d.]+),([-\d.]+)/g)].map((match) => [Number(match[1]), Number(match[2])] as const);
+    return points.slice(1).filter(([x, y], index) => x === points[index]![0] && y !== points[index]![1]).length;
+  };
+  // Three at one x: up and back down, so two vertical segments for each.
+  await addSized(browserPage, "few", spikes(300), 600, 240);
+  expect(await verticals("few")).toBe(6);  // Thousands of points, thinned to the pixels, keep them too.
+  await addSized(browserPage, "many", spikes(6000), 600, 240);
+  await expect(browserPage.locator("#many .spar-chart-point")).toHaveCount(0);
+  const path = (await browserPage.locator("#many .spar-chart-marks path.spar-chart-line").first().getAttribute("d"))!;
+  const ys = [...path.matchAll(/[ML][-\d.]+,([-\d.]+)/g)].map((match) => Number(match[1]));
+  // Each of the 60 spikes keeps its top, and comes back down to the baseline after it.
+  const top = Math.min(...ys);
+  expect(ys.filter((y) => y === top)).toHaveLength(60);
+  ys.forEach((y, index) => {
+    if (y === top) {
+      expect(ys[index - 1]).toBeGreaterThan(top);
+      expect(ys[index + 1]).toBeGreaterThan(top);
+    }
+  });
+  expect(problems).toEqual([]);
+});

@@ -8,31 +8,41 @@
  * technology, which reads the data from a table instead, and "Show data" shows the table to
  * anyone. `docs/charts.md` describes the chart.
  */
-import { dateTicks, tickFormatter, valueFormatter, warnOnce, xFormatter } from "../charts/format.ts";
+import { dateTicks, tickFormatter, valueFormatter, warnOnce, xFormatter, xTickFormatter } from "../charts/format.ts";
 import {
   areaPath,
   bandPath,
   barRect,
   barSpans,
+  type ChartMark,
   type ChartSpec,
   dash,
-  extentValues,
-  includesZero,
+  dataDomain,
+  decimate,
+  extent,
+  isBanded,
+  isLog,
   isRange,
   isRule,
-  linear,
+  layOutRuleLabels,
   linePath,
   nearestX,
   niceTicks,
   type Plot,
+  sampleRows,
   seriesPoints,
   tableColumns,
+  type TableRow,
   tableRows,
   unmatchedTableColumns,
+  valueScale,
+  visibleMarks,
+  xDomain,
   xScale,
   type XScale,
   xValues,
-  yTicks,
+  yAxis,
+  yDomain,
 } from "../charts/geometry.ts";
 import { localeOf } from "../locale.ts";
 import { SparElement } from "../plugin.ts";
@@ -76,15 +86,21 @@ class Chart extends SparElement {
   /** Holds the table, hidden on screen until "Show data": a table can't be narrower than its content. */
   private readonly tableHolder: HTMLDivElement;
   private drawn: Drawn | undefined;
+  /** The x positions and every row of the data, worked out once for the pointer and the keyboard, which read them as they move. */
+  private xs: (string | number)[] = [];
+  private rows: TableRow[] = [];
   /** The x position the keyboard is reading, by index. */
   private reading = -1;
   private frameRequested = false;
+  /** The id of the clip a fixed y domain cuts the marks with. */
+  private readonly clipID: string;
   private resizeObserver: ResizeObserver | undefined;
 
   constructor() {
     super();
     const document = this.ownerDocument;
     const id = `spar-chart-${nextID++}`;
+    this.clipID = `${id}-clip`;
     this.legend = document.createElement("ul");
     this.legend.className = "spar-chart-legend";
     this.plotElement = document.createElement("div");
@@ -215,6 +231,8 @@ class Chart extends SparElement {
       "aria-label",
       `${title || "Chart"}: the arrow keys read its values`,
     );
+    this.xs = xValues(spec);
+    this.rows = tableRows(spec);
     this.buildLegend(spec);
     this.buildTable(spec);
     // A sparkline has no room for the button; its table is still there for assistive technology.
@@ -257,6 +275,15 @@ class Chart extends SparElement {
     const head = document.createElement("thead");
     const headRow = document.createElement("tr");
     const columns = tableColumns(spec);
+    // A big series shows a sample of its rows, which say so, so the table stays small.
+    const sample = sampleRows(this.rows, columns);
+    if (sample !== undefined) {
+      const counts = new Intl.NumberFormat(this.locale, { numberingSystem: "latn" });
+      const note = document.createElement("span");
+      note.className = "spar-chart-table-note";
+      note.textContent = `Showing ${counts.format(sample.length)} of ${counts.format(this.rows.length)} values`;
+      caption.append(note);
+    }
     for (const name of unmatchedTableColumns(spec)) {
       warnOnce(`a chart's tableColumns names "${name}", which is no column's heading; ignoring it`);
     }
@@ -270,7 +297,7 @@ class Chart extends SparElement {
     }
     head.append(headRow);
     const body = document.createElement("tbody");
-    for (const row of tableRows(spec)) {
+    for (const row of sample === undefined ? this.rows : sample.map((index) => this.rows[index]!)) {
       const tr = document.createElement("tr");
       const th = document.createElement("th");
       th.scope = "row";
@@ -316,41 +343,56 @@ class Chart extends SparElement {
       this.drawHorizontal(width, height);
       return;
     }
-    const ticks = yTicks(spec);
-    const tickText = tickFormatter(spec, this.locale, ticks);
+    const [gap, margin, line] = ["--spar-space-2", "--spar-space-3", "--spar-line-height-caption"].map((name) => this.token(name)) as [number, number, number];
     const showsX = spec.x.hidden !== true;
     const showsY = spec.y.hidden !== true;
+    // The y labels' height sets how many a logarithmic axis can fit.
+    const axis = yAxis(spec, height - line * 2 - margin, line * 1.5);
+    const ticks = showsY ? axis.ticks : [];
+    const tickText = tickFormatter(spec, this.locale, axis.ticks);
     // The y labels' width sets the left margin, so long amounts are never cut off.
     const labels = svg(document, "g", { class: "spar-chart-ticks" });
     this.svgElement.append(labels);
     let labelWidth = 0;
-    const yLabels = (showsY ? ticks : []).map((tick) => {
+    const yLabels = ticks.map((tick) => {
       const text = svg(document, "text", { class: "spar-chart-tick", "text-anchor": "end", "dominant-baseline": "middle" });
       text.textContent = tickText(tick);
       labels.append(text);
       labelWidth = Math.max(labelWidth, text.getComputedTextLength?.() ?? 0);
       return text;
     });
-    const [gap, margin, line] = ["--spar-space-2", "--spar-space-3", "--spar-line-height-caption"].map((name) => this.token(name)) as [number, number, number];
     // Without an axis, the plot keeps only enough room that a line at its edge isn't cut off.
     const edge = Math.ceil(this.token("--spar-chart-line-width") / 2 + this.token("--spar-chart-point-radius"));
+    // An axis's title takes a row of its own: a line and a gap.
+    const titleSize = line + gap;
+    const titleY = showsY && spec.y.titled === true;
+    const titleX = showsX && spec.x.titled === true;
     // The first and last x labels are centered on their ticks, so half of each needs room.
     const [firstHalf, lastHalf] = showsX ? this.xLabelOverhang(spec, labels) : [0, 0];
-    const plot: Plot = { left: Math.max(showsY ? Math.ceil(labelWidth) + margin : edge, firstHalf), top: showsY ? gap : edge, width: 0, height: 0 };
+    const plot: Plot = {
+      left: Math.max(showsY ? Math.ceil(labelWidth) + margin : edge, firstHalf) + (titleY ? titleSize : 0),
+      top: showsY ? gap : edge,
+      width: 0,
+      height: 0,
+    };
     plot.width = Math.max(1, width - plot.left - (showsX ? Math.max(margin, lastHalf) : edge));
     // The rules' labels take rows above the plot, as many as keep them from overlapping.
     const x = xScale(spec, plot);
-    const rules = this.layOutRules(spec, plot, x, width, line);
+    // They never take so many that the plot is left less than half the chart's height.
+    const below = (showsX ? line + margin : edge) + (titleX ? titleSize : 0);
+    const maxRows = Math.max(0, Math.floor((height / 2 - plot.top - below) / line));
+    const rules = this.layOutRules(spec, x, width, line, maxRows);
     plot.top += rules.rows * line;
-    plot.height = Math.max(1, height - plot.top - (showsX ? line + margin : edge));
+    plot.height = Math.max(1, height - plot.top - (showsX ? line + margin : edge) - (titleX ? titleSize : 0));
     // Without labels to round to, the y axis spans the data itself, so a sparkline uses its height.
-    const [low, high] = showsY ? [ticks[0] ?? 0, ticks[ticks.length - 1] ?? 1] : dataRange(spec);
-    const y = linear([low, high], [plot.top + plot.height, plot.top]);
-    const baseline = y(Math.min(Math.max(0, low), high));
+    const domain = showsY ? axis.domain : dataDomain(spec);
+    const log = isLog(spec);
+    const y = valueScale(domain, [plot.top + plot.height, plot.top], log);
+    const baseline = log ? y(domain[0]) : y(Math.min(Math.max(0, domain[0]), domain[1]));
     this.drawn = { plot, x, y, horizontal: false };
 
     const grid = svg(document, "g", { class: "spar-chart-grid" });
-    (showsY ? ticks : []).forEach((tick, index) => {
+    ticks.forEach((tick, index) => {
       const at = Math.round(y(tick)) + 0.5;
       grid.append(svg(document, "line", { x1: plot.left, x2: plot.left + plot.width, y1: at, y2: at }));
       yLabels[index]?.setAttribute("x", String(plot.left - gap));
@@ -360,13 +402,20 @@ class Chart extends SparElement {
     if (showsX) {
       this.drawXAxis(spec, plot, x, line, gap);
     }
+    this.drawTitles(spec, plot, line, titleX, titleY);
 
     const marks = svg(document, "g", { class: "spar-chart-marks" });
+    // A fixed y domain cuts what runs past it at the plot's edges.
+    if (yDomain(spec) !== undefined) {
+      this.clip(marks, plot.left - edge, plot.top - edge, plot.width + edge * 2, plot.height + edge * 2);
+    }
     // Every series' bands first, so they lie under every line, area and bar.
     spec.series.forEach((_, series) => {
-      const bands = seriesPoints(spec, series, "area", x, y)
-        .filter((point) => isRange(point.mark))
-        .map((point) => ({ ...point, y0: y(Number(point.mark.y0)) }));
+      const bands = decimate(
+        seriesPoints(spec, series, "area", x, y).filter((point) => isRange(point.mark)),
+        plot.left,
+        plot.width,
+      ).map((point) => ({ ...point, y0: point.y0 ?? NaN }));
       if (bands.length > 0) {
         const group = svg(document, "g", { class: `spar-chart-series-${(series % 6) + 1}` });
         group.append(svg(document, "path", { class: "spar-chart-area spar-chart-band", d: bandPath(bands) }));
@@ -380,19 +429,40 @@ class Chart extends SparElement {
       const group = svg(document, "g", { class: `spar-chart-series-${(series % 6) + 1}` });
       for (const bar of seriesPoints(spec, series, "bar", x, y)) {
         const [start, end] = spans.get(bar.mark) ?? [0, 0];
-        group.append(svg(document, "rect", { class: "spar-chart-bar", ...barRect(bar.x, x.band, ...slot(series), y(end), y(start)) }));
+        // A bar on a log scale grows from the bottom of the domain; one at or below zero has no place.
+        const [top, bottom] = [y(end), Number.isFinite(y(start)) ? y(start) : baseline];
+        if (Number.isFinite(top)) {
+          group.append(svg(document, "rect", { class: "spar-chart-bar", ...barRect(bar.x, x.band, ...slot(series), top, bottom) }));
+        }
       }
-      const areas = seriesPoints(spec, series, "area", x, y).filter((point) => !isRange(point.mark));
+      const areas = decimate(
+        seriesPoints(spec, series, "area", x, y).filter((point) => !isRange(point.mark)),
+        plot.left,
+        plot.width,
+      );
       if (areas.length > 0) {
         group.append(svg(document, "path", { class: "spar-chart-area", d: areaPath(areas, baseline) }));
         group.append(svg(document, "path", { class: "spar-chart-line", d: linePath(areas), "stroke-dasharray": dash(series) }));
       }
-      const lines = seriesPoints(spec, series, "line", x, y);
+      // Many points are drawn from each pixel column's first, lowest, highest and last, as many as the pixels can show.
+      const lines = decimate(seriesPoints(spec, series, "line", x, y), plot.left, plot.width);
       if (lines.length > 0) {
-        group.append(svg(document, "path", { class: "spar-chart-line", d: linePath(lines), "stroke-dasharray": dash(series) }));
-        // A sparkline's points would crowd its line.
-        for (const point of isSparkline(spec) ? [] : lines) {
-          group.append(svg(document, "circle", { class: "spar-chart-point", cx: point.x, cy: point.y }));
+        const styled = lines.find((point) => point.mark.dash !== undefined || point.mark.width !== undefined)?.mark;
+        const path = svg(document, "path", { class: "spar-chart-line", d: linePath(lines), "stroke-dasharray": styled?.dash === undefined ? dash(series) : styled.dash.join(" ") });
+        if (styled?.width !== undefined) {
+          path.style.strokeWidth = `${styled.width}px`;
+        }
+        group.append(path);
+        // A line has points only where it's asked to.
+        for (const point of lines) {
+          if (point.mark.symbol === undefined || point.edge === true || !Number.isFinite(point.y)) {
+            continue;
+          }
+          group.append(
+            point.mark.symbol === "square"
+              ? svg(document, "rect", { class: "spar-chart-point spar-chart-point-square", x: point.x, y: point.y })
+              : svg(document, "circle", { class: "spar-chart-point", cx: point.x, cy: point.y }),
+          );
         }
       }
       marks.append(group);
@@ -401,7 +471,9 @@ class Chart extends SparElement {
     // Over the marks: a rule from its label down through the plot.
     for (const rule of rules.placed) {
       const at = Math.round(rule.x) + 0.5;
-      rules.group.append(svg(document, "line", { class: "spar-chart-rule", x1: at, x2: at, y1: rule.row * line, y2: plot.top + plot.height }));
+      const element = svg(document, "line", { class: ruleClass(rule.mark), x1: at, x2: at, y1: rule.row < 0 ? plot.top : rule.row * line, y2: plot.top + plot.height });
+      styleStroke(element, rule.mark);
+      rules.group.append(element);
     }
     this.svgElement.append(rules.group);
     if (showsX) {
@@ -409,6 +481,34 @@ class Chart extends SparElement {
     }
     if (this.reading >= 0) {
       this.showIndex(this.reading);
+    }
+  }
+
+  /** Cuts what's drawn in `group` to a rectangle. */
+  private clip(group: SVGElement, left: number, top: number, width: number, height: number): void {
+    const clip = svg(this.ownerDocument, "clipPath", { id: this.clipID });
+    clip.append(svg(this.ownerDocument, "rect", { x: left, y: top, width, height }));
+    this.svgElement.append(clip);
+    group.setAttribute("clip-path", `url(#${this.clipID})`);
+  }
+
+  /**
+   * Draws the titles of the axes that have one: the x axis's under its labels, centered on the
+   * plot, and the y axis's beside its labels, turned to read upward, centered on the plot.
+   */
+  private drawTitles(spec: ChartSpec, plot: Plot, line: number, below: boolean, beside: boolean): void {
+    const document = this.ownerDocument;
+    const margin = this.token("--spar-space-3");
+    if (below) {
+      const text = svg(document, "text", { class: "spar-chart-axis-title", x: plot.left + plot.width / 2, y: plot.top + plot.height + line + margin, "text-anchor": "middle", "dominant-baseline": "hanging" });
+      text.textContent = spec.orientation === "horizontal" ? spec.y.label : spec.x.label;
+      this.svgElement.append(text);
+    }
+    if (beside) {
+      const [cx, cy] = [line / 2, plot.top + plot.height / 2];
+      const text = svg(document, "text", { class: "spar-chart-axis-title", x: cx, y: cy, "text-anchor": "middle", "dominant-baseline": "middle", transform: `rotate(-90 ${cx} ${cy})` });
+      text.textContent = spec.orientation === "horizontal" ? spec.x.label : spec.y.label;
+      this.svgElement.append(text);
     }
   }
 
@@ -424,9 +524,14 @@ class Chart extends SparElement {
     const showsValues = spec.y.hidden !== true;
     const [gap, margin, line] = ["--spar-space-2", "--spar-space-3", "--spar-line-height-caption"].map((name) => this.token(name)) as [number, number, number];
     const edge = Math.ceil(this.token("--spar-chart-line-width") / 2 + this.token("--spar-chart-point-radius"));
-    const ticks = showsValues ? yTicks(spec) : [];
-    const [low, high] = showsValues ? [ticks[0] ?? 0, ticks[ticks.length - 1] ?? 1] : dataRange(spec);
+    // A value label is several lines wide, which sets how many a logarithmic axis can fit.
+    const axis = yAxis(spec, width, line * 4);
+    const ticks = showsValues ? axis.ticks : [];
+    const domain = showsValues ? axis.domain : dataDomain(spec);
     const categories = xValues(spec);
+    const titleSize = line + gap;
+    const titleCategories = showsCategories && spec.x.titled === true;
+    const titleValues = showsValues && spec.y.titled === true;
 
     const labels = svg(document, "g", { class: "spar-chart-ticks" });
     this.svgElement.append(labels);
@@ -448,15 +553,16 @@ class Chart extends SparElement {
     });
     // The last value's label is centered on the plot's end, so half of it needs room past it.
     const lastHalf = Math.ceil((valueLabels[valueLabels.length - 1]?.getComputedTextLength?.() ?? 0) / 2);
-    const plot: Plot = { left: showsCategories ? Math.ceil(labelWidth) + margin : edge, top: showsValues ? gap : edge, width: 0, height: 0 };
+    const plot: Plot = { left: (showsCategories ? Math.ceil(labelWidth) + margin : edge) + (titleCategories ? titleSize : 0), top: showsValues ? gap : edge, width: 0, height: 0 };
     plot.width = Math.max(1, width - plot.left - (showsValues ? Math.max(margin, lastHalf) : edge));
-    plot.height = Math.max(1, height - plot.top - (showsValues ? line + margin : edge));
+    plot.height = Math.max(1, height - plot.top - (showsValues ? line + margin : edge) - (titleValues ? titleSize : 0));
     // A proportion bar is its whole plot, edge to edge.
     const proportion = isProportion(spec);
     if (proportion) {
       Object.assign(plot, { left: 0, top: 0, width, height });
     }
-    const value = linear([low, high], [plot.left, plot.left + plot.width]);
+    const log = isLog(spec);
+    const value = valueScale(domain, [plot.left, plot.left + plot.width], log);
     const band = plot.height / Math.max(1, categories.length);
     const order = new Map(categories.map((category, index) => [String(category), index]));
     const across: XScale = { band, center: (category) => plot.top + band * ((order.get(String(category)) ?? 0) + 0.5) };
@@ -480,9 +586,15 @@ class Chart extends SparElement {
       text.setAttribute("x", String(plot.left - gap));
       text.setAttribute("y", String(across.center(categories[index] ?? "")));
     });
+    this.drawTitles(spec, plot, line, titleValues, titleCategories);
 
     const marks = svg(document, "g", { class: "spar-chart-marks" });
+    if (yDomain(spec) !== undefined) {
+      this.clip(marks, plot.left - edge, plot.top - edge, plot.width + edge * 2, plot.height + edge * 2);
+    }
     const spans = barSpans(spec);
+    // A bar on a log scale grows from the bottom of the domain, the plot's left.
+    const origin = log ? plot.left : NaN;
     spec.series.forEach((_, series) => {
       const group = svg(document, "g", { class: `spar-chart-series-${(series % 6) + 1}` });
       for (const mark of spec.marks) {
@@ -490,18 +602,22 @@ class Chart extends SparElement {
           continue;
         }
         const [start, end] = spans.get(mark) ?? [0, 0];
+        const [from, to] = [Number.isFinite(value(start)) ? value(start) : origin, value(end)];
+        if (!Number.isFinite(to) || !Number.isFinite(from)) {
+          continue;
+        }
         const [index, count] = spec.bars === "grouped" ? [series, spec.series.length] : [0, 1];
         // The vertical bar's rectangle, turned on its side.
         const upright = proportion
-          ? { x: plot.top, y: Math.min(value(start), value(end)), width: plot.height, height: Math.abs(value(end) - value(start)) }
-          : barRect(across.center(mark.x), band, index, count, value(end), value(start));
+          ? { x: plot.top, y: Math.min(from, to), width: plot.height, height: Math.abs(to - from) }
+          : barRect(across.center(mark.x), band, index, count, to, from);
         group.append(svg(document, "rect", { class: "spar-chart-bar", x: upright.y, y: upright.x, width: upright.height, height: upright.width }));
       }
       marks.append(group);
     });
     this.svgElement.append(marks);
     if (showsCategories) {
-      const zero = Math.round(value(Math.min(Math.max(0, low), high))) + 0.5;
+      const zero = Math.round(log ? plot.left : value(Math.min(Math.max(0, domain[0]), domain[1]))) + 0.5;
       this.svgElement.append(svg(document, "line", { class: "spar-chart-axis", x1: zero, x2: zero, y1: plot.top, y2: plot.top + plot.height }));
     }
     if (this.reading >= 0) {
@@ -517,57 +633,51 @@ class Chart extends SparElement {
    */
   private layOutRules(
     spec: ChartSpec,
-    plot: Plot,
     x: XScale,
     width: number,
     line: number,
-  ): { group: SVGGElement; placed: { x: number; row: number }[]; rows: number } {
+    maxRows: number,
+  ): { group: SVGGElement; placed: { x: number; row: number; mark: ChartMark }[]; rows: number } {
     const document = this.ownerDocument;
     const group = svg(document, "g", { class: "spar-chart-rules" });
     // In the page while the labels are measured; appended again over the marks.
     this.svgElement.append(group);
     const space = this.token("--spar-space-1");
-    const labels = spec.marks.filter(isRule).map((rule) => {
+    // Rules outside a fixed x domain are dropped. A rule with no text has no label to place.
+    const marks = visibleMarks(spec).filter(isRule);
+    const texts = marks.map((rule) => {
+      if ((rule.text ?? "") === "") {
+        return undefined;
+      }
       const text = svg(document, "text", { class: "spar-chart-rule-label", "dominant-baseline": "hanging" });
       text.textContent = rule.text ?? "";
       group.append(text);
-      return { text, center: x.center(rule.x), length: text.getComputedTextLength?.() ?? 0, row: 0, start: 0, end: 0 };
+      return text;
     });
-    type Label = (typeof labels)[number];
-    const spans = (label: Label, after: boolean): [number, number] =>
-      after ? [label.center + space, label.center + space + label.length] : [label.center - space - label.length, label.center - space];
-    const placed: Label[] = [];
-    const fits = (label: Label, row: number, [start, end]: [number, number]): boolean =>
-      placed.every((other) => {
-        if (other.row === row) {
-          return end + space * 2 <= other.start || start >= other.end + space * 2;
-        }
-        // The upper label's line runs down through the lower label's row, so it must miss the lower label.
-        const clear = (center: number, from: number, to: number) => center < from - space || center > to + space;
-        return other.row < row ? clear(other.center, start, end) : clear(label.center, other.start, other.end);
-      });
-    let rows = 0;
-    for (const label of [...labels].sort((a, b) => a.center - b.center)) {
-      // After the rule where the chart has room, else before it.
-      const sides = label.center + space + label.length <= width ? [true, false] : [false, true];
-      let choice: { row: number; after: boolean } | undefined;
-      for (let row = 0; row <= rows && choice === undefined; row += 1) {
-        const after = sides.find((side) => (side || spans(label, side)[0] >= 0) && fits(label, row, spans(label, side)));
-        if (after !== undefined) {
-          choice = { row, after };
-        }
+    const { placements, rows } = layOutRuleLabels(
+      marks.map((rule, index) => ({
+        center: x.center(rule.x),
+        length: texts[index]?.getComputedTextLength?.() ?? 0,
+        labelled: texts[index] !== undefined,
+        // A dim rule's line doesn't keep other labels out of the rows it runs through.
+        blocks: rule.style !== "secondary",
+      })),
+      space,
+      width,
+      maxRows,
+    );
+    texts.forEach((text, index) => {
+      const place = placements[index]!;
+      if (place.row < 0) {
+        // No row left: the label isn't drawn on the plot, and the table still has it.
+        text?.remove();
+        return;
       }
-      // Too crowded for any row to keep clear: a new row, on the side with room.
-      choice ??= { row: rows, after: sides[0]! };
-      [label.start, label.end] = spans(label, choice.after);
-      label.row = choice.row;
-      rows = Math.max(rows, choice.row + 1);
-      placed.push(label);
-      label.text.setAttribute("x", String(choice.after ? label.start : label.end));
-      label.text.setAttribute("y", String(choice.row * line));
-      label.text.setAttribute("text-anchor", choice.after ? "start" : "end");
-    }
-    return { group, placed: labels.map((label) => ({ x: label.center, row: label.row })), rows };
+      text?.setAttribute("x", String(place.after ? place.start : place.end));
+      text?.setAttribute("y", String(place.row * line));
+      text?.setAttribute("text-anchor", place.after ? "start" : "end");
+    });
+    return { group, placed: marks.map((rule, index) => ({ x: x.center(rule.x), row: placements[index]!.row, mark: rule })), rows };
   }
 
   /**
@@ -576,10 +686,10 @@ class Chart extends SparElement {
    */
   private xLabelOverhang(spec: ChartSpec, labels: SVGGElement): [number, number] {
     const { positions, unit } = xTicks(spec);
-    if (spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar") || positions.length === 0) {
+    if (isBanded(spec) || positions.length === 0) {
       return [0, 0];
     }
-    const label = xFormatter(spec, this.locale, unit);
+    const label = xTickFormatter(spec, this.locale, positions, unit);
     const [first, last] = [positions[0], positions[positions.length - 1]].map((position) => {
       const text = svg(this.ownerDocument, "text", { class: "spar-chart-tick" });
       text.textContent = label(position as string | number);
@@ -595,7 +705,7 @@ class Chart extends SparElement {
     const document = this.ownerDocument;
     const group = svg(document, "g", { class: "spar-chart-ticks" });
     const { positions, unit } = xTicks(spec);
-    const label = xFormatter(spec, this.locale, unit);
+    const label = xTickFormatter(spec, this.locale, positions, unit);
     // Labels that would overlap are thinned out, keeping every k-th.
     const texts = positions.map((position) => {
       const text = svg(document, "text", { class: "spar-chart-tick", x: x.center(position), y: plot.top + plot.height + gap, "text-anchor": "middle", "dominant-baseline": "hanging" });
@@ -620,22 +730,22 @@ class Chart extends SparElement {
     if (this.drawn === undefined) {
       return;
     }
-    const value = nearestX(this.parsed, this.drawn.x, pixel);
-    const index = xValues(this.parsed).findIndex((each) => String(each) === String(value));
+    const value = nearestX(this.parsed, this.drawn.x, pixel, this.xs);
+    const index = this.xs.findIndex((each) => String(each) === String(value));
     this.showIndex(index);
   }
 
   /** Shows the tooltip at an x position: its label and each series' value there. */
   private showIndex(index: number): string {
     const spec = this.parsed;
-    const values = xValues(spec);
+    const values = this.xs;
     const position = values[index];
     if (this.drawn === undefined || position === undefined) {
       this.hideTooltip();
       return "";
     }
     const document = this.ownerDocument;
-    const row = tableRows(spec)[index];
+    const row = this.rows[index];
     const format = valueFormatter(spec, this.locale);
     const unit = spec.x.kind === "date" ? dateTicks(Number(values[0]), Number(values[values.length - 1])).unit : "day";
     const heading = xFormatter(spec, this.locale, unit === "year" || unit === "month" ? unit : "day")(position);
@@ -690,7 +800,7 @@ class Chart extends SparElement {
   }
 
   private onKey(event: KeyboardEvent): void {
-    const count = xValues(this.parsed).length;
+    const count = this.xs.length;
     if (count === 0) {
       return;
     }
@@ -727,11 +837,14 @@ customElements.define("spar-charts-chart", Chart);
 
 /** Where the x axis has labels: each position of a category chart, or the round numbers or dates of the others. */
 function xTicks(spec: ChartSpec): { positions: (string | number)[]; unit: "day" | "month" | "year" } {
-  if (spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar")) {
+  if (isBanded(spec)) {
     return { positions: xValues(spec), unit: "day" };
   }
-  const values = xValues(spec).map(Number);
-  const [low, high] = [Math.min(...values), Math.max(...values)];
+  // A fixed domain's ends are the axis's, whatever the data.
+  const [low, high] = xDomain(spec) ?? extent(xValues(spec).map(Number));
+  if (!Number.isFinite(low)) {
+    return { positions: [], unit: "day" };
+  }
   if (spec.x.kind === "date") {
     const dates = dateTicks(low, high);
     return { positions: dates.ticks, unit: dates.unit };
@@ -744,16 +857,19 @@ function isSparkline(spec: ChartSpec): boolean {
   return spec.x.hidden === true && spec.y.hidden === true;
 }
 
-/** The lowest and highest values, ranges' and stacked bars' ends, and zero for bars and areas, whose size means what it shows. */
-function dataRange(spec: ChartSpec): [number, number] {
-  const values = extentValues(spec);
-  if (includesZero(spec)) {
-    values.push(0);
+/** The class of a rule's line: its color is the named text style's, if it has one. */
+function ruleClass(rule: ChartMark): string {
+  return rule.style === undefined || !/^[a-z]+$/.test(rule.style) ? "spar-chart-rule" : `spar-chart-rule spar-chart-rule-${rule.style}`;
+}
+
+/** Gives a line the dash and width a mark asks for, over its class's. */
+function styleStroke(element: SVGElement, mark: ChartMark): void {
+  if (mark.dash !== undefined && mark.dash.length > 0) {
+    element.setAttribute("stroke-dasharray", mark.dash.join(" "));
   }
-  const low = Math.min(...values);
-  const high = Math.max(...values);
-  // A flat line sits in the middle.
-  return low === high ? [low - 1, high + 1] : [low, high];
+  if (mark.width !== undefined) {
+    element.style.strokeWidth = `${mark.width}px`;
+  }
 }
 
 /** Whether a chart is a proportion bar: one category's bar on its side, split into series, with no axes. */

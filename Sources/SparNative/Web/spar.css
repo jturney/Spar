@@ -1962,7 +1962,7 @@ spar-charts-chart {
   inset: 0;
   width: 100%;
   height: 100%;
-  overflow: visible;
+  overflow: hidden;
 }
 .spar-chart-grid line {
   stroke: var(--spar-color-divider);
@@ -2012,6 +2012,28 @@ spar-charts-chart {
   stroke: var(--spar-color-border-field);
   stroke-width: var(--spar-border-width);
 }
+.spar-chart-rule-primary {
+  stroke: var(--spar-color-text);
+}
+.spar-chart-rule-secondary {
+  stroke: var(--spar-color-text-secondary);
+}
+.spar-chart-rule-positive {
+  stroke: var(--spar-color-text-positive);
+}
+.spar-chart-rule-negative {
+  stroke: var(--spar-color-text-negative);
+}
+.spar-chart-rule-accent {
+  stroke: var(--spar-color-text-accent);
+}
+.spar-chart-rule-destructive {
+  stroke: var(--spar-color-text-destructive);
+}
+.spar-chart-axis-title {
+  fill: var(--spar-color-text-secondary);
+  font-size: var(--spar-font-size-caption);
+}
 .spar-chart-rule-label {
   fill: var(--spar-color-text-secondary);
   font-size: var(--spar-font-size-caption);
@@ -2024,6 +2046,11 @@ spar-charts-chart {
   fill: var(--chart-color);
   stroke: var(--spar-color-bg);
   stroke-width: var(--spar-border-width);
+}
+.spar-chart-point-square {
+  width: calc(var(--spar-chart-point-radius) * 2);
+  height: calc(var(--spar-chart-point-radius) * 2);
+  transform: translate(calc(var(--spar-chart-point-radius) * -1), calc(var(--spar-chart-point-radius) * -1));
 }
 .spar-chart-guide {
   stroke: var(--spar-color-border-field);
@@ -2097,6 +2124,11 @@ spar-charts-chart.spar-chart-proportion {
 .spar-chart-table caption {
   text-align: start;
   font-weight: var(--spar-font-weight-semibold);
+}
+.spar-chart-table-note {
+  display: block;
+  font-weight: var(--spar-font-weight-regular);
+  color: var(--spar-color-text-secondary);
 }
 .spar-chart-table :is(th, td) {
   padding: var(--spar-space-1) var(--spar-space-2);

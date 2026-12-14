@@ -1,4 +1,29 @@
 // src/charts/format.ts
+function formatOf(spec, axis) {
+  return axis === "x" ? spec.xFormat : spec.format;
+}
+function needsScientific(value) {
+  const magnitude = Math.abs(value);
+  return Number.isFinite(value) && magnitude !== 0 && (magnitude < 1e-3 || magnitude >= 1e6);
+}
+var SUPERSCRIPT = { "-": "\u207B", "0": "\u2070", "1": "\xB9", "2": "\xB2", "3": "\xB3", "4": "\u2074", "5": "\u2075", "6": "\u2076", "7": "\u2077", "8": "\u2078", "9": "\u2079" };
+function scientificFormatter(locale) {
+  const mantissa = new Intl.NumberFormat(locale, { numberingSystem: "latn", maximumSignificantDigits: 6 });
+  const zero = new Intl.NumberFormat(locale, { numberingSystem: "latn" });
+  return (input) => {
+    const value = Number(input);
+    if (value === 0 || !Number.isFinite(value)) {
+      return zero.format(Number.isFinite(value) ? 0 : value);
+    }
+    const [digits, power] = value.toExponential().split("e");
+    let [lead, exponent] = [Number(digits), Number(power)];
+    if (Math.abs(Number(lead.toPrecision(6))) >= 10) {
+      lead = Math.sign(lead);
+      exponent += 1;
+    }
+    return `${mantissa.format(lead)}\xD710${[...String(exponent)].map((character) => SUPERSCRIPT[character] ?? character).join("")}`;
+  };
+}
 var MAX_FRACTION_DIGITS = 10;
 var warned = /* @__PURE__ */ new Set();
 function warnOnce(message) {
@@ -7,9 +32,10 @@ function warnOnce(message) {
     console.warn(`[Spar] warning: ${message}`);
   }
 }
-function currencyFractionDigits(spec) {
-  const digits = spec.format?.fractionDigits;
-  if (spec.format?.style !== "currency" || digits === void 0 || digits === null) {
+function currencyFractionDigits(spec, axis = "y") {
+  const format = formatOf(spec, axis);
+  const digits = format?.fractionDigits;
+  if (format?.style !== "currency" || digits === void 0 || digits === null) {
     return void 0;
   }
   if (!Number.isInteger(digits) || digits < 0 || digits > MAX_FRACTION_DIGITS) {
@@ -18,31 +44,40 @@ function currencyFractionDigits(spec) {
   }
   return digits;
 }
-function valueFormatter(spec, locale) {
-  const style = spec.format?.style ?? "number";
-  const digits = currencyFractionDigits(spec);
+function valueFormatter(spec, locale, axis = "y") {
+  const style = formatOf(spec, axis)?.style ?? "number";
+  const digits = currencyFractionDigits(spec, axis);
+  const scientific = scientificFormatter(locale);
   const format = new Intl.NumberFormat(locale, {
     numberingSystem: "latn",
     ...style === "currency" ? {
       style: "currency",
-      currency: spec.format?.currency ?? "USD",
+      currency: formatOf(spec, axis)?.currency ?? "USD",
       ...digits === void 0 ? {} : { minimumFractionDigits: digits, maximumFractionDigits: digits }
     } : style === "percent" ? { style: "percent", maximumFractionDigits: 2 } : { maximumFractionDigits: 6 }
   });
-  return (value) => format.format(value);
+  return (value) => style === "scientific" || style === "number" && needsScientific(Number(value)) ? scientific(value) : format.format(value);
 }
-function tickFormatter(spec, locale, ticks) {
-  const step = ticks.length > 1 ? Math.abs((ticks[1] ?? 0) - (ticks[0] ?? 0)) : 1;
-  const style = spec.format?.style ?? "number";
+function tickFormatter(spec, locale, ticks, axis = "y") {
+  const style = formatOf(spec, axis)?.style ?? "number";
+  if (style === "scientific" || style === "number" && ticks.some(needsScientific)) {
+    return scientificFormatter(locale);
+  }
+  let step = Infinity;
+  for (let index = 1; index < ticks.length; index += 1) {
+    const gap = Math.abs((ticks[index] ?? 0) - (ticks[index - 1] ?? 0));
+    if (gap > 0 && gap < step) step = gap;
+  }
+  if (!Number.isFinite(step)) step = 1;
   const scaled = style === "percent" ? step * 100 : step;
   const decimals = scaled >= 1 || scaled === 0 ? 0 : Math.min(6, Math.ceil(-Math.log10(scaled)));
-  const digits = currencyFractionDigits(spec);
+  const digits = currencyFractionDigits(spec, axis);
   const format = new Intl.NumberFormat(locale, {
     numberingSystem: "latn",
     minimumFractionDigits: 0,
     // A currency set to show some digits never shows more on its axis, however fine the ticks.
     maximumFractionDigits: digits ?? decimals,
-    ...style === "currency" ? { style: "currency", currency: spec.format?.currency ?? "USD" } : style === "percent" ? { style: "percent" } : {}
+    ...style === "currency" ? { style: "currency", currency: formatOf(spec, axis)?.currency ?? "USD" } : style === "percent" ? { style: "percent" } : {}
   });
   return (value) => format.format(value);
 }
@@ -85,6 +120,9 @@ function xFormatter(spec, locale, unit = "day") {
   if (spec.x.kind === "category") {
     return (value) => String(value);
   }
+  if (spec.x.kind === "number" && spec.xFormat !== void 0) {
+    return valueFormatter(spec, locale, "x");
+  }
   if (spec.x.kind === "number") {
     const format2 = new Intl.NumberFormat(locale, {
       numberingSystem: "latn",
@@ -98,6 +136,13 @@ function xFormatter(spec, locale, unit = "day") {
   const format = new Intl.DateTimeFormat(locale, options);
   return (value) => format.format(new Date(Number(value)));
 }
+function xTickFormatter(spec, locale, positions, unit = "day") {
+  if (spec.x.kind === "number" && spec.xFormat !== void 0) {
+    const ticks = tickFormatter(spec, locale, positions.map(Number), "x");
+    return (value) => ticks(Number(value));
+  }
+  return xFormatter(spec, locale, unit);
+}
 
 // src/charts/geometry.ts
 function isRule(mark) {
@@ -106,9 +151,32 @@ function isRule(mark) {
 function isRange(mark) {
   return mark.y0 !== void 0;
 }
+function isLog(spec) {
+  return spec.y.scale === "log";
+}
+function xDomain(spec) {
+  const domain = spec.x.domain;
+  if (spec.x.kind === "category" || domain === void 0 || !Number.isFinite(domain[0]) || !Number.isFinite(domain[1])) {
+    return void 0;
+  }
+  return domain[0] <= domain[1] ? [domain[0], domain[1]] : [domain[1], domain[0]];
+}
+function visibleMarks(spec) {
+  const domain = xDomain(spec);
+  return domain === void 0 ? spec.marks : spec.marks.filter((mark) => Number(mark.x) >= domain[0] && Number(mark.x) <= domain[1]);
+}
+function extent(values) {
+  let low = Infinity;
+  let high = -Infinity;
+  for (const value of values) {
+    if (value < low) low = value;
+    if (value > high) high = value;
+  }
+  return [low, high];
+}
 function xValues(spec) {
   const seen = /* @__PURE__ */ new Map();
-  for (const mark of spec.marks) {
+  for (const mark of visibleMarks(spec)) {
     seen.set(String(mark.x), mark.x);
   }
   const values = [...seen.values()];
@@ -145,25 +213,97 @@ function niceStep(rough) {
   const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
   return nice * power;
 }
+function isBanded(spec) {
+  return spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar");
+}
 function extentValues(spec) {
   const spans = barSpans(spec);
-  return spec.marks.filter((mark) => !isRule(mark)).flatMap((mark) => spans.get(mark) ?? (mark.y0 === void 0 ? [Number(mark.y)] : [Number(mark.y0), Number(mark.y)])).filter(Number.isFinite);
+  const domain = xDomain(spec);
+  const inside = new Set(visibleMarks(spec));
+  const values = spec.marks.filter((mark) => !isRule(mark) && inside.has(mark)).flatMap((mark) => spans.get(mark) ?? (mark.y0 === void 0 ? [Number(mark.y)] : [Number(mark.y0), Number(mark.y)]));
+  if (domain !== void 0 && !isBanded(spec)) {
+    for (const type of ["line", "area"]) {
+      spec.series.forEach((_, series) => {
+        for (const point of seriesData(spec, series, type)) {
+          if (point.edge === true) {
+            values.push(point.y);
+            if (point.y0 !== void 0) values.push(point.y0);
+          }
+        }
+      });
+    }
+  }
+  return values.filter(Number.isFinite);
 }
 function includesZero(spec) {
-  return spec.marks.some((mark) => (mark.type === "bar" || mark.type === "area") && !isRange(mark));
+  return !isLog(spec) && spec.marks.some((mark) => (mark.type === "bar" || mark.type === "area") && !isRange(mark));
 }
-function yTicks(spec) {
-  const values = extentValues(spec);
-  if (values.length === 0) {
-    return [0, 1];
+function yDomain(spec) {
+  const domain = spec.y.domain;
+  if (domain === void 0 || !Number.isFinite(domain[0]) || !Number.isFinite(domain[1])) {
+    return void 0;
   }
-  let low = Math.min(...values);
-  let high = Math.max(...values);
+  const [low, high] = domain[0] <= domain[1] ? domain : [domain[1], domain[0]];
+  return isLog(spec) && low <= 0 ? void 0 : [low, high];
+}
+function logAxis(low, high, height = 0, gap = 0, fixed = false) {
+  const first = Math.floor(Math.log10(low) + 1e-12);
+  let last = Math.ceil(Math.log10(high) - 1e-12);
+  if (last <= first) {
+    last = first + 1;
+  }
+  const domain = fixed ? low === high ? [low, low * 10] : [low, high] : [Number(`1e${first}`), Number(`1e${last}`)];
+  const room = height / Math.max(1e-9, Math.log10(domain[1] / domain[0]));
+  const mantissas = room * Math.log10(2) >= gap ? [1, 2, 5] : [1];
+  const every = mantissas.length === 1 && room > 0 ? Math.max(1, Math.ceil(gap / room)) : 1;
+  const ticks = [];
+  for (let power = first; power <= last; power += every) {
+    for (const mantissa of mantissas) {
+      const value = Number(`${mantissa}e${power}`);
+      if (value >= domain[0] * (1 - 1e-9) && value <= domain[1] * (1 + 1e-9)) {
+        ticks.push(value);
+      }
+    }
+  }
+  return { ticks, domain };
+}
+function yAxis(spec, height = 0, gap = 0) {
+  const values = extentValues(spec);
+  const fixed = yDomain(spec);
+  if (isLog(spec)) {
+    const [low2, high2] = fixed ?? extent(values.filter((value) => value > 0));
+    return Number.isFinite(low2) ? logAxis(low2, high2, height, gap, fixed !== void 0) : logAxis(1, 10, height, gap);
+  }
+  if (fixed !== void 0) {
+    return { ticks: niceTicks(fixed[0], fixed[1]).filter((tick) => tick >= fixed[0] && tick <= fixed[1]), domain: fixed };
+  }
+  if (values.length === 0) {
+    return { ticks: [0, 1], domain: [0, 1] };
+  }
+  let [low, high] = extent(values);
   if (includesZero(spec)) {
     low = Math.min(low, 0);
     high = Math.max(high, 0);
   }
-  return niceTicks(low, high);
+  const ticks = niceTicks(low, high);
+  return { ticks, domain: [ticks[0] ?? 0, ticks[ticks.length - 1] ?? 1] };
+}
+function dataDomain(spec) {
+  const fixed = yDomain(spec);
+  if (fixed !== void 0) {
+    return fixed;
+  }
+  const values = extentValues(spec);
+  if (isLog(spec)) {
+    const [low2, high2] = extent(values.filter((value) => value > 0));
+    if (!Number.isFinite(low2)) return [1, 10];
+    return low2 === high2 ? [low2 / 10, high2 * 10] : [low2, high2];
+  }
+  if (includesZero(spec)) {
+    values.push(0);
+  }
+  const [low, high] = extent(values);
+  return low === high ? [low - 1, high + 1] : [low, high];
 }
 function linear(domain, range) {
   const [d0, d1] = domain;
@@ -171,40 +311,158 @@ function linear(domain, range) {
   const span = d1 - d0 || 1;
   return (value) => r0 + (value - d0) / span * (r1 - r0);
 }
+function valueScale(domain, range, log) {
+  if (!log) {
+    return linear(domain, range);
+  }
+  const [d0, d1] = [Math.log10(domain[0]), Math.log10(domain[1])];
+  const [r0, r1] = range;
+  const span = d1 - d0 || 1;
+  return (value) => value > 0 ? r0 + (Math.log10(value) - d0) / span * (r1 - r0) : NaN;
+}
 function xScale(spec, plot) {
   const values = xValues(spec);
-  if (spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar")) {
+  if (isBanded(spec)) {
     const band = plot.width / Math.max(1, values.length);
     const index = new Map(values.map((value, position) => [String(value), position]));
     return { band, center: (value) => plot.left + band * ((index.get(String(value)) ?? 0) + 0.5) };
   }
-  const numbers = values.map(Number);
-  const low = Math.min(...numbers);
-  const high = Math.max(...numbers);
+  const [low, high] = xDomain(spec) ?? extent(values.map(Number));
   const map = linear([low, high === low ? low + 1 : high], [plot.left, plot.left + plot.width]);
   return { band: plot.width / Math.max(1, values.length), center: (value) => map(Number(value)) };
 }
+function seriesData(spec, series, type) {
+  const numeric = spec.x.kind !== "category";
+  const order = numeric ? void 0 : new Map(xValues(spec).map((value, index) => [String(value), index]));
+  const points = spec.marks.filter((mark) => mark.series === series && mark.type === type).map((mark) => ({
+    x: order === void 0 ? Number(mark.x) : order.get(String(mark.x)) ?? 0,
+    y: Number(mark.y),
+    ...mark.y0 === void 0 ? {} : { y0: Number(mark.y0) },
+    mark
+  })).sort((a, b) => a.x - b.x);
+  const domain = xDomain(spec);
+  if (domain === void 0) {
+    return points;
+  }
+  if (isBanded(spec)) {
+    return points.filter((point) => point.x >= domain[0] && point.x <= domain[1]);
+  }
+  const log = isLog(spec);
+  const clipped = [];
+  const meet = (from, to, at) => {
+    const t = (at - from.x) / (to.x - from.x);
+    const between = (a, b) => {
+      if (!(Number.isFinite(a) && Number.isFinite(b))) return void 0;
+      if (!log) return a + t * (b - a);
+      return a > 0 && b > 0 ? 10 ** (Math.log10(a) + t * (Math.log10(b) - Math.log10(a))) : void 0;
+    };
+    const y = between(from.y, to.y);
+    const y0 = from.y0 === void 0 || to.y0 === void 0 ? void 0 : between(from.y0, to.y0);
+    if (y === void 0 || from.y0 !== void 0 && y0 === void 0) {
+      return void 0;
+    }
+    return { x: at, y, ...y0 === void 0 ? {} : { y0 }, mark: { ...from.mark, x: at, y: String(y), ...y0 === void 0 ? {} : { y0: String(y0) } }, edge: true };
+  };
+  points.forEach((point, index) => {
+    const before = points[index - 1];
+    if (before !== void 0 && before.x < point.x) {
+      for (const at of domain) {
+        if (before.x < at && point.x > at) {
+          const edge = meet(before, point, at);
+          if (edge !== void 0) clipped.push(edge);
+        }
+      }
+    }
+    if (point.x >= domain[0] && point.x <= domain[1]) {
+      clipped.push(point);
+    }
+  });
+  return clipped;
+}
 function seriesPoints(spec, series, type, x, y) {
-  const order = new Map(xValues(spec).map((value, index) => [String(value), index]));
-  return spec.marks.filter((mark) => mark.series === series && mark.type === type).sort((a, b) => (order.get(String(a.x)) ?? 0) - (order.get(String(b.x)) ?? 0)).map((mark) => ({ x: x.center(mark.x), y: y(Number(mark.y)), mark }));
+  return seriesData(spec, series, type).map((point) => ({
+    x: x.center(point.mark.x),
+    y: y(point.y),
+    ...point.y0 === void 0 ? {} : { y0: y(point.y0) },
+    mark: point.mark,
+    ...point.edge === true ? { edge: true } : {}
+  }));
+}
+function decimate(points, left, width) {
+  const out = [];
+  let start = 0;
+  const flush = (end) => {
+    if (end - start <= width) {
+      for (let index = start; index < end; index += 1) out.push(points[index]);
+      return;
+    }
+    let column = NaN;
+    let kept = [];
+    const emit = () => {
+      for (const index of [...new Set(kept)].sort((a, b) => a - b)) out.push(points[index]);
+      kept = [];
+    };
+    let [lowest, highest, lowest0, highest0, first] = [0, 0, 0, 0, 0];
+    for (let index = start; index < end; index += 1) {
+      const point = points[index];
+      const here = Math.floor(point.x - left);
+      if (here !== column) {
+        if (index > start) {
+          kept.push(first, lowest, highest, lowest0, highest0, index - 1);
+          emit();
+        }
+        column = here;
+        [lowest, highest, lowest0, highest0, first] = [index, index, index, index, index];
+        continue;
+      }
+      if (point.y < points[lowest].y) lowest = index;
+      if (point.y > points[highest].y) highest = index;
+      if (point.y0 !== void 0) {
+        if (point.y0 < (points[lowest0].y0 ?? Infinity)) lowest0 = index;
+        if (point.y0 > (points[highest0].y0 ?? -Infinity)) highest0 = index;
+      }
+    }
+    kept.push(first, lowest, highest, lowest0, highest0, end - 1);
+    emit();
+  };
+  for (let index = 0; index < points.length; index += 1) {
+    if (!Number.isFinite(points[index].y) || points[index].y0 !== void 0 && !Number.isFinite(points[index].y0)) {
+      flush(index);
+      out.push(points[index]);
+      start = index + 1;
+    }
+  }
+  flush(points.length);
+  return out;
+}
+function runsOf(points) {
+  const runs = [];
+  let run = [];
+  for (const point of points) {
+    if (Number.isFinite(point.y) && Number.isFinite(point.x) && (point.y0 === void 0 || Number.isFinite(point.y0))) {
+      run.push(point);
+    } else if (run.length > 0) {
+      runs.push(run);
+      run = [];
+    }
+  }
+  if (run.length > 0) {
+    runs.push(run);
+  }
+  return runs;
 }
 function linePath(points) {
-  return points.map((point, index) => `${index === 0 ? "M" : "L"}${round(point.x)},${round(point.y)}`).join("");
+  return runsOf(points).map((run) => run.map((point, index) => `${index === 0 ? "M" : "L"}${round(point.x)},${round(point.y)}`).join("")).join("");
 }
 function bandPath(points) {
-  if (points.length === 0) {
-    return "";
-  }
-  const back = [...points].reverse().map((point) => `L${round(point.x)},${round(point.y0)}`);
-  return `${linePath(points)}${back.join("")}Z`;
+  return runsOf(points).map((run) => `${linePath(run)}${[...run].reverse().map((point) => `L${round(point.x)},${round(point.y0)}`).join("")}Z`).join("");
 }
 function areaPath(points, baseline) {
-  if (points.length === 0) {
-    return "";
-  }
-  const first = points[0];
-  const last = points[points.length - 1];
-  return `${linePath(points)}L${round(last.x)},${round(baseline)}L${round(first.x)},${round(baseline)}Z`;
+  return runsOf(points).map((run) => {
+    const first = run[0];
+    const last = run[run.length - 1];
+    return `${linePath(run)}L${round(last.x)},${round(baseline)}L${round(first.x)},${round(baseline)}Z`;
+  }).join("");
 }
 function barSpans(spec) {
   const spans = /* @__PURE__ */ new Map();
@@ -239,10 +497,10 @@ function barRect(center, band, series, seriesCount, value, baseline) {
     height: round(Math.abs(baseline - value))
   };
 }
-function nearestX(spec, x, pixel) {
+function nearestX(spec, x, pixel, values = xValues(spec)) {
   let best;
   let distance = Infinity;
-  for (const value of xValues(spec)) {
+  for (const value of values) {
     const gap = Math.abs(x.center(value) - pixel);
     if (gap < distance) {
       distance = gap;
@@ -259,11 +517,13 @@ function columnKey(spec, mark) {
 }
 function tableColumns(spec) {
   const found = [];
-  for (const mark of spec.marks) {
+  const keys = /* @__PURE__ */ new Set();
+  for (const mark of visibleMarks(spec)) {
     const key = columnKey(spec, mark);
-    if (found.some((each) => each.key === key)) {
+    if (keys.has(key)) {
       continue;
     }
+    keys.add(key);
     const label = mark.label ?? spec.y.label;
     const labels = isRule(mark) ? [[label, "text"]] : isRange(mark) ? [[mark.label0 ?? "", "y0"], [label, "y"]] : [[label, "y"]];
     found.push({ series: mark.series, key, labels });
@@ -290,10 +550,26 @@ function unmatchedTableColumns(spec) {
 }
 function tableRows(spec) {
   const columns = tableColumns(spec);
+  const marksAt = /* @__PURE__ */ new Map();
+  for (const mark of visibleMarks(spec)) {
+    const at = String(mark.x);
+    let byColumn = marksAt.get(at);
+    if (byColumn === void 0) {
+      byColumn = /* @__PURE__ */ new Map();
+      marksAt.set(at, byColumn);
+    }
+    const key = columnKey(spec, mark);
+    const list = byColumn.get(key);
+    if (list === void 0) {
+      byColumn.set(key, [mark]);
+    } else {
+      list.push(mark);
+    }
+  }
   return xValues(spec).map((value) => ({
     x: value,
     values: columns.map((column) => {
-      const marks = spec.marks.filter((each) => String(each.x) === String(value) && columnKey(spec, each) === column.key);
+      const marks = marksAt.get(String(value))?.get(column.key) ?? [];
       if (column.value === "text") {
         return marks.length === 0 ? null : marks.map((mark2) => mark2.text ?? "").join("; ");
       }
@@ -302,8 +578,84 @@ function tableRows(spec) {
     })
   }));
 }
+var TABLE_ROW_LIMIT = 500;
+function sampleRows(rows, columns, limit = TABLE_ROW_LIMIT) {
+  const count = rows.length;
+  if (count <= limit) {
+    return void 0;
+  }
+  const kept = /* @__PURE__ */ new Set([0, count - 1]);
+  columns.forEach((column, position) => {
+    if (column.value === "text") {
+      return;
+    }
+    let [lowest, highest] = [-1, -1];
+    rows.forEach((row, index) => {
+      const value = Number(row.values[position]);
+      if (row.values[position] === null || row.values[position] === void 0 || !Number.isFinite(value)) {
+        return;
+      }
+      if (lowest < 0 || value < Number(rows[lowest].values[position])) lowest = index;
+      if (highest < 0 || value > Number(rows[highest].values[position])) highest = index;
+    });
+    if (lowest >= 0) kept.add(lowest);
+    if (highest >= 0) kept.add(highest);
+  });
+  let picks = limit;
+  let chosen = kept;
+  for (; picks >= 2; picks -= 1) {
+    chosen = new Set(kept);
+    for (let pick = 0; pick < picks; pick += 1) {
+      chosen.add(Math.round(pick * (count - 1) / (picks - 1)));
+    }
+    if (chosen.size <= limit) {
+      break;
+    }
+  }
+  return [...chosen].sort((a, b) => a - b);
+}
 function round(value) {
   return Math.round(value * 100) / 100;
+}
+function layOutRuleLabels(rules, space, width, maxRows) {
+  const placements = rules.map(() => ({ row: -1, after: true, start: 0, end: 0 }));
+  const spans = (rule, after) => after ? [rule.center + space, rule.center + space + rule.length] : [rule.center - space - rule.length, rule.center - space];
+  const inside = (rule, after) => after ? spans(rule, after)[1] <= width : spans(rule, after)[0] >= 0;
+  const placed = [];
+  const fits = (index, row, [start, end]) => placed.every((other) => {
+    const [here, there] = [rules[index], rules[other]];
+    const at = placements[other];
+    if (at.row === row) {
+      return end + space * 2 <= at.start || start >= at.end + space * 2;
+    }
+    const clear = (center, from, to) => center < from - space || center > to + space;
+    return at.row < row ? !there.blocks || clear(there.center, start, end) : !here.blocks || clear(here.center, at.start, at.end);
+  });
+  let rows = 0;
+  const order = rules.map((_, index) => index).filter((index) => rules[index].labelled).sort((a, b) => rules[a].center - rules[b].center);
+  for (const index of order) {
+    const rule = rules[index];
+    const sides = rule.center + space + rule.length <= width ? [true, false] : [false, true];
+    let choice;
+    for (let row = 0; row <= rows && row < maxRows && choice === void 0; row += 1) {
+      const after = sides.find((side) => inside(rule, side) && fits(index, row, spans(rule, side)));
+      if (after !== void 0) {
+        choice = { row, after };
+      }
+    }
+    const room = sides.find((side) => inside(rule, side));
+    if (choice === void 0 && rows < maxRows && room !== void 0) {
+      choice = { row: rows, after: room };
+    }
+    if (choice === void 0) {
+      continue;
+    }
+    const [start, end] = spans(rule, choice.after);
+    placements[index] = { row: choice.row, after: choice.after, start, end };
+    rows = Math.max(rows, choice.row + 1);
+    placed.push(index);
+  }
+  return { placements, rows };
 }
 
 // src/locale.ts
@@ -349,14 +701,20 @@ var Chart = class extends SparElement {
   /** Holds the table, hidden on screen until "Show data": a table can't be narrower than its content. */
   tableHolder;
   drawn;
+  /** The x positions and every row of the data, worked out once for the pointer and the keyboard, which read them as they move. */
+  xs = [];
+  rows = [];
   /** The x position the keyboard is reading, by index. */
   reading = -1;
   frameRequested = false;
+  /** The id of the clip a fixed y domain cuts the marks with. */
+  clipID;
   resizeObserver;
   constructor() {
     super();
     const document = this.ownerDocument;
     const id = `spar-chart-${nextID++}`;
+    this.clipID = `${id}-clip`;
     this.legend = document.createElement("ul");
     this.legend.className = "spar-chart-legend";
     this.plotElement = document.createElement("div");
@@ -471,6 +829,8 @@ var Chart = class extends SparElement {
       "aria-label",
       `${title || "Chart"}: the arrow keys read its values`
     );
+    this.xs = xValues(spec);
+    this.rows = tableRows(spec);
     this.buildLegend(spec);
     this.buildTable(spec);
     this.toggle.hidden = isSparkline(spec);
@@ -508,6 +868,14 @@ var Chart = class extends SparElement {
     const head = document.createElement("thead");
     const headRow = document.createElement("tr");
     const columns = tableColumns(spec);
+    const sample = sampleRows(this.rows, columns);
+    if (sample !== void 0) {
+      const counts = new Intl.NumberFormat(this.locale, { numberingSystem: "latn" });
+      const note = document.createElement("span");
+      note.className = "spar-chart-table-note";
+      note.textContent = `Showing ${counts.format(sample.length)} of ${counts.format(this.rows.length)} values`;
+      caption.append(note);
+    }
     for (const name of unmatchedTableColumns(spec)) {
       warnOnce(`a chart's tableColumns names "${name}", which is no column's heading; ignoring it`);
     }
@@ -520,7 +888,7 @@ var Chart = class extends SparElement {
     }
     head.append(headRow);
     const body = document.createElement("tbody");
-    for (const row of tableRows(spec)) {
+    for (const row of sample === void 0 ? this.rows : sample.map((index) => this.rows[index])) {
       const tr = document.createElement("tr");
       const th = document.createElement("th");
       th.scope = "row";
@@ -563,35 +931,47 @@ var Chart = class extends SparElement {
       this.drawHorizontal(width, height);
       return;
     }
-    const ticks = yTicks(spec);
-    const tickText = tickFormatter(spec, this.locale, ticks);
+    const [gap, margin, line] = ["--spar-space-2", "--spar-space-3", "--spar-line-height-caption"].map((name) => this.token(name));
     const showsX = spec.x.hidden !== true;
     const showsY = spec.y.hidden !== true;
+    const axis = yAxis(spec, height - line * 2 - margin, line * 1.5);
+    const ticks = showsY ? axis.ticks : [];
+    const tickText = tickFormatter(spec, this.locale, axis.ticks);
     const labels = svg(document, "g", { class: "spar-chart-ticks" });
     this.svgElement.append(labels);
     let labelWidth = 0;
-    const yLabels = (showsY ? ticks : []).map((tick) => {
+    const yLabels = ticks.map((tick) => {
       const text = svg(document, "text", { class: "spar-chart-tick", "text-anchor": "end", "dominant-baseline": "middle" });
       text.textContent = tickText(tick);
       labels.append(text);
       labelWidth = Math.max(labelWidth, text.getComputedTextLength?.() ?? 0);
       return text;
     });
-    const [gap, margin, line] = ["--spar-space-2", "--spar-space-3", "--spar-line-height-caption"].map((name) => this.token(name));
     const edge = Math.ceil(this.token("--spar-chart-line-width") / 2 + this.token("--spar-chart-point-radius"));
+    const titleSize = line + gap;
+    const titleY = showsY && spec.y.titled === true;
+    const titleX = showsX && spec.x.titled === true;
     const [firstHalf, lastHalf] = showsX ? this.xLabelOverhang(spec, labels) : [0, 0];
-    const plot = { left: Math.max(showsY ? Math.ceil(labelWidth) + margin : edge, firstHalf), top: showsY ? gap : edge, width: 0, height: 0 };
+    const plot = {
+      left: Math.max(showsY ? Math.ceil(labelWidth) + margin : edge, firstHalf) + (titleY ? titleSize : 0),
+      top: showsY ? gap : edge,
+      width: 0,
+      height: 0
+    };
     plot.width = Math.max(1, width - plot.left - (showsX ? Math.max(margin, lastHalf) : edge));
     const x = xScale(spec, plot);
-    const rules = this.layOutRules(spec, plot, x, width, line);
+    const below = (showsX ? line + margin : edge) + (titleX ? titleSize : 0);
+    const maxRows = Math.max(0, Math.floor((height / 2 - plot.top - below) / line));
+    const rules = this.layOutRules(spec, x, width, line, maxRows);
     plot.top += rules.rows * line;
-    plot.height = Math.max(1, height - plot.top - (showsX ? line + margin : edge));
-    const [low, high] = showsY ? [ticks[0] ?? 0, ticks[ticks.length - 1] ?? 1] : dataRange(spec);
-    const y = linear([low, high], [plot.top + plot.height, plot.top]);
-    const baseline = y(Math.min(Math.max(0, low), high));
+    plot.height = Math.max(1, height - plot.top - (showsX ? line + margin : edge) - (titleX ? titleSize : 0));
+    const domain = showsY ? axis.domain : dataDomain(spec);
+    const log = isLog(spec);
+    const y = valueScale(domain, [plot.top + plot.height, plot.top], log);
+    const baseline = log ? y(domain[0]) : y(Math.min(Math.max(0, domain[0]), domain[1]));
     this.drawn = { plot, x, y, horizontal: false };
     const grid = svg(document, "g", { class: "spar-chart-grid" });
-    (showsY ? ticks : []).forEach((tick, index) => {
+    ticks.forEach((tick, index) => {
       const at = Math.round(y(tick)) + 0.5;
       grid.append(svg(document, "line", { x1: plot.left, x2: plot.left + plot.width, y1: at, y2: at }));
       yLabels[index]?.setAttribute("x", String(plot.left - gap));
@@ -601,9 +981,17 @@ var Chart = class extends SparElement {
     if (showsX) {
       this.drawXAxis(spec, plot, x, line, gap);
     }
+    this.drawTitles(spec, plot, line, titleX, titleY);
     const marks = svg(document, "g", { class: "spar-chart-marks" });
+    if (yDomain(spec) !== void 0) {
+      this.clip(marks, plot.left - edge, plot.top - edge, plot.width + edge * 2, plot.height + edge * 2);
+    }
     spec.series.forEach((_, series) => {
-      const bands = seriesPoints(spec, series, "area", x, y).filter((point) => isRange(point.mark)).map((point) => ({ ...point, y0: y(Number(point.mark.y0)) }));
+      const bands = decimate(
+        seriesPoints(spec, series, "area", x, y).filter((point) => isRange(point.mark)),
+        plot.left,
+        plot.width
+      ).map((point) => ({ ...point, y0: point.y0 ?? NaN }));
       if (bands.length > 0) {
         const group = svg(document, "g", { class: `spar-chart-series-${series % 6 + 1}` });
         group.append(svg(document, "path", { class: "spar-chart-area spar-chart-band", d: bandPath(bands) }));
@@ -616,18 +1004,35 @@ var Chart = class extends SparElement {
       const group = svg(document, "g", { class: `spar-chart-series-${series % 6 + 1}` });
       for (const bar of seriesPoints(spec, series, "bar", x, y)) {
         const [start, end] = spans.get(bar.mark) ?? [0, 0];
-        group.append(svg(document, "rect", { class: "spar-chart-bar", ...barRect(bar.x, x.band, ...slot(series), y(end), y(start)) }));
+        const [top, bottom] = [y(end), Number.isFinite(y(start)) ? y(start) : baseline];
+        if (Number.isFinite(top)) {
+          group.append(svg(document, "rect", { class: "spar-chart-bar", ...barRect(bar.x, x.band, ...slot(series), top, bottom) }));
+        }
       }
-      const areas = seriesPoints(spec, series, "area", x, y).filter((point) => !isRange(point.mark));
+      const areas = decimate(
+        seriesPoints(spec, series, "area", x, y).filter((point) => !isRange(point.mark)),
+        plot.left,
+        plot.width
+      );
       if (areas.length > 0) {
         group.append(svg(document, "path", { class: "spar-chart-area", d: areaPath(areas, baseline) }));
         group.append(svg(document, "path", { class: "spar-chart-line", d: linePath(areas), "stroke-dasharray": dash(series) }));
       }
-      const lines = seriesPoints(spec, series, "line", x, y);
+      const lines = decimate(seriesPoints(spec, series, "line", x, y), plot.left, plot.width);
       if (lines.length > 0) {
-        group.append(svg(document, "path", { class: "spar-chart-line", d: linePath(lines), "stroke-dasharray": dash(series) }));
-        for (const point of isSparkline(spec) ? [] : lines) {
-          group.append(svg(document, "circle", { class: "spar-chart-point", cx: point.x, cy: point.y }));
+        const styled = lines.find((point) => point.mark.dash !== void 0 || point.mark.width !== void 0)?.mark;
+        const path = svg(document, "path", { class: "spar-chart-line", d: linePath(lines), "stroke-dasharray": styled?.dash === void 0 ? dash(series) : styled.dash.join(" ") });
+        if (styled?.width !== void 0) {
+          path.style.strokeWidth = `${styled.width}px`;
+        }
+        group.append(path);
+        for (const point of lines) {
+          if (point.mark.symbol === void 0 || point.edge === true || !Number.isFinite(point.y)) {
+            continue;
+          }
+          group.append(
+            point.mark.symbol === "square" ? svg(document, "rect", { class: "spar-chart-point spar-chart-point-square", x: point.x, y: point.y }) : svg(document, "circle", { class: "spar-chart-point", cx: point.x, cy: point.y })
+          );
         }
       }
       marks.append(group);
@@ -635,7 +1040,9 @@ var Chart = class extends SparElement {
     this.svgElement.append(marks);
     for (const rule of rules.placed) {
       const at = Math.round(rule.x) + 0.5;
-      rules.group.append(svg(document, "line", { class: "spar-chart-rule", x1: at, x2: at, y1: rule.row * line, y2: plot.top + plot.height }));
+      const element = svg(document, "line", { class: ruleClass(rule.mark), x1: at, x2: at, y1: rule.row < 0 ? plot.top : rule.row * line, y2: plot.top + plot.height });
+      styleStroke(element, rule.mark);
+      rules.group.append(element);
     }
     this.svgElement.append(rules.group);
     if (showsX) {
@@ -643,6 +1050,32 @@ var Chart = class extends SparElement {
     }
     if (this.reading >= 0) {
       this.showIndex(this.reading);
+    }
+  }
+  /** Cuts what's drawn in `group` to a rectangle. */
+  clip(group, left, top, width, height) {
+    const clip = svg(this.ownerDocument, "clipPath", { id: this.clipID });
+    clip.append(svg(this.ownerDocument, "rect", { x: left, y: top, width, height }));
+    this.svgElement.append(clip);
+    group.setAttribute("clip-path", `url(#${this.clipID})`);
+  }
+  /**
+   * Draws the titles of the axes that have one: the x axis's under its labels, centered on the
+   * plot, and the y axis's beside its labels, turned to read upward, centered on the plot.
+   */
+  drawTitles(spec, plot, line, below, beside) {
+    const document = this.ownerDocument;
+    const margin = this.token("--spar-space-3");
+    if (below) {
+      const text = svg(document, "text", { class: "spar-chart-axis-title", x: plot.left + plot.width / 2, y: plot.top + plot.height + line + margin, "text-anchor": "middle", "dominant-baseline": "hanging" });
+      text.textContent = spec.orientation === "horizontal" ? spec.y.label : spec.x.label;
+      this.svgElement.append(text);
+    }
+    if (beside) {
+      const [cx, cy] = [line / 2, plot.top + plot.height / 2];
+      const text = svg(document, "text", { class: "spar-chart-axis-title", x: cx, y: cy, "text-anchor": "middle", "dominant-baseline": "middle", transform: `rotate(-90 ${cx} ${cy})` });
+      text.textContent = spec.orientation === "horizontal" ? spec.x.label : spec.y.label;
+      this.svgElement.append(text);
     }
   }
   /**
@@ -656,9 +1089,13 @@ var Chart = class extends SparElement {
     const showsValues = spec.y.hidden !== true;
     const [gap, margin, line] = ["--spar-space-2", "--spar-space-3", "--spar-line-height-caption"].map((name) => this.token(name));
     const edge = Math.ceil(this.token("--spar-chart-line-width") / 2 + this.token("--spar-chart-point-radius"));
-    const ticks = showsValues ? yTicks(spec) : [];
-    const [low, high] = showsValues ? [ticks[0] ?? 0, ticks[ticks.length - 1] ?? 1] : dataRange(spec);
+    const axis = yAxis(spec, width, line * 4);
+    const ticks = showsValues ? axis.ticks : [];
+    const domain = showsValues ? axis.domain : dataDomain(spec);
     const categories = xValues(spec);
+    const titleSize = line + gap;
+    const titleCategories = showsCategories && spec.x.titled === true;
+    const titleValues = showsValues && spec.y.titled === true;
     const labels = svg(document, "g", { class: "spar-chart-ticks" });
     this.svgElement.append(labels);
     let labelWidth = 0;
@@ -678,14 +1115,15 @@ var Chart = class extends SparElement {
       return text;
     });
     const lastHalf = Math.ceil((valueLabels[valueLabels.length - 1]?.getComputedTextLength?.() ?? 0) / 2);
-    const plot = { left: showsCategories ? Math.ceil(labelWidth) + margin : edge, top: showsValues ? gap : edge, width: 0, height: 0 };
+    const plot = { left: (showsCategories ? Math.ceil(labelWidth) + margin : edge) + (titleCategories ? titleSize : 0), top: showsValues ? gap : edge, width: 0, height: 0 };
     plot.width = Math.max(1, width - plot.left - (showsValues ? Math.max(margin, lastHalf) : edge));
-    plot.height = Math.max(1, height - plot.top - (showsValues ? line + margin : edge));
+    plot.height = Math.max(1, height - plot.top - (showsValues ? line + margin : edge) - (titleValues ? titleSize : 0));
     const proportion = isProportion(spec);
     if (proportion) {
       Object.assign(plot, { left: 0, top: 0, width, height });
     }
-    const value = linear([low, high], [plot.left, plot.left + plot.width]);
+    const log = isLog(spec);
+    const value = valueScale(domain, [plot.left, plot.left + plot.width], log);
     const band = plot.height / Math.max(1, categories.length);
     const order = new Map(categories.map((category, index) => [String(category), index]));
     const across = { band, center: (category) => plot.top + band * ((order.get(String(category)) ?? 0) + 0.5) };
@@ -707,8 +1145,13 @@ var Chart = class extends SparElement {
       text.setAttribute("x", String(plot.left - gap));
       text.setAttribute("y", String(across.center(categories[index] ?? "")));
     });
+    this.drawTitles(spec, plot, line, titleValues, titleCategories);
     const marks = svg(document, "g", { class: "spar-chart-marks" });
+    if (yDomain(spec) !== void 0) {
+      this.clip(marks, plot.left - edge, plot.top - edge, plot.width + edge * 2, plot.height + edge * 2);
+    }
     const spans = barSpans(spec);
+    const origin = log ? plot.left : NaN;
     spec.series.forEach((_, series) => {
       const group = svg(document, "g", { class: `spar-chart-series-${series % 6 + 1}` });
       for (const mark of spec.marks) {
@@ -716,15 +1159,19 @@ var Chart = class extends SparElement {
           continue;
         }
         const [start, end] = spans.get(mark) ?? [0, 0];
+        const [from, to] = [Number.isFinite(value(start)) ? value(start) : origin, value(end)];
+        if (!Number.isFinite(to) || !Number.isFinite(from)) {
+          continue;
+        }
         const [index, count] = spec.bars === "grouped" ? [series, spec.series.length] : [0, 1];
-        const upright = proportion ? { x: plot.top, y: Math.min(value(start), value(end)), width: plot.height, height: Math.abs(value(end) - value(start)) } : barRect(across.center(mark.x), band, index, count, value(end), value(start));
+        const upright = proportion ? { x: plot.top, y: Math.min(from, to), width: plot.height, height: Math.abs(to - from) } : barRect(across.center(mark.x), band, index, count, to, from);
         group.append(svg(document, "rect", { class: "spar-chart-bar", x: upright.y, y: upright.x, width: upright.height, height: upright.width }));
       }
       marks.append(group);
     });
     this.svgElement.append(marks);
     if (showsCategories) {
-      const zero = Math.round(value(Math.min(Math.max(0, low), high))) + 0.5;
+      const zero = Math.round(log ? plot.left : value(Math.min(Math.max(0, domain[0]), domain[1]))) + 0.5;
       this.svgElement.append(svg(document, "line", { class: "spar-chart-axis", x1: zero, x2: zero, y1: plot.top, y2: plot.top + plot.height }));
     }
     if (this.reading >= 0) {
@@ -737,46 +1184,44 @@ var Chart = class extends SparElement {
    * overlaps no other label, no line from a row above runs through it, and its own line runs
    * through no label below; on the side with room, else the other side.
    */
-  layOutRules(spec, plot, x, width, line) {
+  layOutRules(spec, x, width, line, maxRows) {
     const document = this.ownerDocument;
     const group = svg(document, "g", { class: "spar-chart-rules" });
     this.svgElement.append(group);
     const space = this.token("--spar-space-1");
-    const labels = spec.marks.filter(isRule).map((rule) => {
+    const marks = visibleMarks(spec).filter(isRule);
+    const texts = marks.map((rule) => {
+      if ((rule.text ?? "") === "") {
+        return void 0;
+      }
       const text = svg(document, "text", { class: "spar-chart-rule-label", "dominant-baseline": "hanging" });
       text.textContent = rule.text ?? "";
       group.append(text);
-      return { text, center: x.center(rule.x), length: text.getComputedTextLength?.() ?? 0, row: 0, start: 0, end: 0 };
+      return text;
     });
-    const spans = (label, after) => after ? [label.center + space, label.center + space + label.length] : [label.center - space - label.length, label.center - space];
-    const placed = [];
-    const fits = (label, row, [start, end]) => placed.every((other) => {
-      if (other.row === row) {
-        return end + space * 2 <= other.start || start >= other.end + space * 2;
+    const { placements, rows } = layOutRuleLabels(
+      marks.map((rule, index) => ({
+        center: x.center(rule.x),
+        length: texts[index]?.getComputedTextLength?.() ?? 0,
+        labelled: texts[index] !== void 0,
+        // A dim rule's line doesn't keep other labels out of the rows it runs through.
+        blocks: rule.style !== "secondary"
+      })),
+      space,
+      width,
+      maxRows
+    );
+    texts.forEach((text, index) => {
+      const place = placements[index];
+      if (place.row < 0) {
+        text?.remove();
+        return;
       }
-      const clear = (center, from, to) => center < from - space || center > to + space;
-      return other.row < row ? clear(other.center, start, end) : clear(label.center, other.start, other.end);
+      text?.setAttribute("x", String(place.after ? place.start : place.end));
+      text?.setAttribute("y", String(place.row * line));
+      text?.setAttribute("text-anchor", place.after ? "start" : "end");
     });
-    let rows = 0;
-    for (const label of [...labels].sort((a, b) => a.center - b.center)) {
-      const sides = label.center + space + label.length <= width ? [true, false] : [false, true];
-      let choice;
-      for (let row = 0; row <= rows && choice === void 0; row += 1) {
-        const after = sides.find((side) => (side || spans(label, side)[0] >= 0) && fits(label, row, spans(label, side)));
-        if (after !== void 0) {
-          choice = { row, after };
-        }
-      }
-      choice ??= { row: rows, after: sides[0] };
-      [label.start, label.end] = spans(label, choice.after);
-      label.row = choice.row;
-      rows = Math.max(rows, choice.row + 1);
-      placed.push(label);
-      label.text.setAttribute("x", String(choice.after ? label.start : label.end));
-      label.text.setAttribute("y", String(choice.row * line));
-      label.text.setAttribute("text-anchor", choice.after ? "start" : "end");
-    }
-    return { group, placed: labels.map((label) => ({ x: label.center, row: label.row })), rows };
+    return { group, placed: marks.map((rule, index) => ({ x: x.center(rule.x), row: placements[index].row, mark: rule })), rows };
   }
   /**
    * How far the first and last x labels reach past the ends of the plot, which are centered on
@@ -784,10 +1229,10 @@ var Chart = class extends SparElement {
    */
   xLabelOverhang(spec, labels) {
     const { positions, unit } = xTicks(spec);
-    if (spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar") || positions.length === 0) {
+    if (isBanded(spec) || positions.length === 0) {
       return [0, 0];
     }
-    const label = xFormatter(spec, this.locale, unit);
+    const label = xTickFormatter(spec, this.locale, positions, unit);
     const [first, last] = [positions[0], positions[positions.length - 1]].map((position) => {
       const text = svg(this.ownerDocument, "text", { class: "spar-chart-tick" });
       text.textContent = label(position);
@@ -802,7 +1247,7 @@ var Chart = class extends SparElement {
     const document = this.ownerDocument;
     const group = svg(document, "g", { class: "spar-chart-ticks" });
     const { positions, unit } = xTicks(spec);
-    const label = xFormatter(spec, this.locale, unit);
+    const label = xTickFormatter(spec, this.locale, positions, unit);
     const texts = positions.map((position) => {
       const text = svg(document, "text", { class: "spar-chart-tick", x: x.center(position), y: plot.top + plot.height + gap, "text-anchor": "middle", "dominant-baseline": "hanging" });
       text.textContent = label(position);
@@ -824,21 +1269,21 @@ var Chart = class extends SparElement {
     if (this.drawn === void 0) {
       return;
     }
-    const value = nearestX(this.parsed, this.drawn.x, pixel);
-    const index = xValues(this.parsed).findIndex((each) => String(each) === String(value));
+    const value = nearestX(this.parsed, this.drawn.x, pixel, this.xs);
+    const index = this.xs.findIndex((each) => String(each) === String(value));
     this.showIndex(index);
   }
   /** Shows the tooltip at an x position: its label and each series' value there. */
   showIndex(index) {
     const spec = this.parsed;
-    const values = xValues(spec);
+    const values = this.xs;
     const position = values[index];
     if (this.drawn === void 0 || position === void 0) {
       this.hideTooltip();
       return "";
     }
     const document = this.ownerDocument;
-    const row = tableRows(spec)[index];
+    const row = this.rows[index];
     const format = valueFormatter(spec, this.locale);
     const unit = spec.x.kind === "date" ? dateTicks(Number(values[0]), Number(values[values.length - 1])).unit : "day";
     const heading = xFormatter(spec, this.locale, unit === "year" || unit === "month" ? unit : "day")(position);
@@ -889,7 +1334,7 @@ var Chart = class extends SparElement {
     this.svgElement.querySelector(".spar-chart-guide")?.remove();
   }
   onKey(event) {
-    const count = xValues(this.parsed).length;
+    const count = this.xs.length;
     if (count === 0) {
       return;
     }
@@ -923,11 +1368,13 @@ var Chart = class extends SparElement {
 };
 customElements.define("spar-charts-chart", Chart);
 function xTicks(spec) {
-  if (spec.x.kind === "category" || spec.marks.some((mark) => mark.type === "bar")) {
+  if (isBanded(spec)) {
     return { positions: xValues(spec), unit: "day" };
   }
-  const values = xValues(spec).map(Number);
-  const [low, high] = [Math.min(...values), Math.max(...values)];
+  const [low, high] = xDomain(spec) ?? extent(xValues(spec).map(Number));
+  if (!Number.isFinite(low)) {
+    return { positions: [], unit: "day" };
+  }
   if (spec.x.kind === "date") {
     const dates = dateTicks(low, high);
     return { positions: dates.ticks, unit: dates.unit };
@@ -937,14 +1384,16 @@ function xTicks(spec) {
 function isSparkline(spec) {
   return spec.x.hidden === true && spec.y.hidden === true;
 }
-function dataRange(spec) {
-  const values = extentValues(spec);
-  if (includesZero(spec)) {
-    values.push(0);
+function ruleClass(rule) {
+  return rule.style === void 0 || !/^[a-z]+$/.test(rule.style) ? "spar-chart-rule" : `spar-chart-rule spar-chart-rule-${rule.style}`;
+}
+function styleStroke(element, mark) {
+  if (mark.dash !== void 0 && mark.dash.length > 0) {
+    element.setAttribute("stroke-dasharray", mark.dash.join(" "));
   }
-  const low = Math.min(...values);
-  const high = Math.max(...values);
-  return low === high ? [low - 1, high + 1] : [low, high];
+  if (mark.width !== void 0) {
+    element.style.strokeWidth = `${mark.width}px`;
+  }
 }
 function isProportion(spec) {
   return spec.orientation === "horizontal" && isSparkline(spec) && xValues(spec).length === 1;
