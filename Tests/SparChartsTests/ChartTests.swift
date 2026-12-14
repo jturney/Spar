@@ -304,4 +304,131 @@ private let months = [
             try classes(twoCategories.chartXAxis(.hidden).chartYAxis(.hidden)).contains(
                 "spar-fill-v"))
     }
+
+    // MARK: Dense and scientific charts
+
+    private func marks(_ fields: [String: JSONValue]) -> [[String: JSONValue]] {
+        guard case .array(let all)? = fields["marks"] else { return [] }
+        return all.compactMap { mark in
+            if case .object(let fields) = mark { fields } else { nil }
+        }
+    }
+
+    private func object(_ value: JSONValue?) -> [String: JSONValue] {
+        if case .object(let fields)? = value { fields } else { [:] }
+    }
+
+    @Test func aLineHasPointsOnlyWhenItAsksForThem() throws {
+        let fields = try spec(
+            of: Chart {
+                LineMark(x: .value("t", 1), y: .value("v", 2))
+                LineMark(x: .value("t", 2), y: .value("v", 3)).symbol(.circle)
+                LineMark(x: .value("t", 3), y: .value("v", 4)).symbol(.square)
+            })
+        let symbols = marks(fields).map { $0["symbol"] }
+        #expect(symbols == [nil, .string("circle"), .string("square")])
+    }
+
+    @Test func aLineStyleSetsALinesAndARulesWidthAndDashes() throws {
+        let fields = try spec(
+            of: Chart {
+                LineMark(x: .value("t", 1), y: .value("v", 2))
+                    .lineStyle(StrokeStyle(lineWidth: 3, dash: [4, 2]))
+                RuleMark(x: .value("Peak", 1.5))
+                    .lineStyle(StrokeStyle(dash: [6, 3]))
+                RuleMark(x: .value("Peak", 2.5))
+            })
+        let all = marks(fields)
+        #expect(all[0]["width"] == .number(3))
+        #expect(all[0]["dash"] == .array([.number(4), .number(2)]))
+        #expect(all[1]["width"] == .number(1))
+        #expect(all[1]["dash"] == .array([.number(6), .number(3)]))
+        #expect(all[2]["dash"] == nil && all[2]["width"] == nil)
+    }
+
+    @Test func aRulesForegroundStyleNamesATextStyle() throws {
+        let fields = try spec(
+            of: Chart {
+                LineMark(x: .value("t", 1), y: .value("v", 2))
+                RuleMark(x: .value("Peak", 1.5)).foregroundStyle(.secondary)
+                RuleMark(x: .value("Peak", 2.5))
+            })
+        let all = marks(fields)
+        #expect(all[1]["style"] == .string("secondary"))
+        #expect(all[2]["style"] == nil)
+    }
+
+    @Test func aLogYScaleAndADomainAreCarriedOnTheAxes() throws {
+        let line = Chart {
+            LineMark(x: .value("t", 1), y: .value("v", 1e-10))
+            LineMark(x: .value("t", 2), y: .value("v", 5e-5))
+        }
+        #expect(object(try spec(of: line)["y"])["scale"] == nil)
+        let log = try spec(of: line.chartYScale(type: .log))
+        #expect(object(log["y"])["scale"] == .string("log"))
+        let linear = try spec(of: line.chartYScale(type: .log).chartYScale(type: .linear))
+        #expect(object(linear["y"])["scale"] == nil)
+        let fixed = try spec(
+            of: line.chartXScale(domain: 0...600).chartYScale(domain: 1e-12...1, type: .log))
+        #expect(object(fixed["x"])["domain"] == .array([.number(0), .number(600)]))
+        #expect(object(fixed["y"])["domain"] == .array([.number(1e-12), .number(1)]))
+        #expect(object(fixed["y"])["scale"] == .string("log"))
+    }
+
+    @Test func aDateDomainIsInMilliseconds() throws {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let end = Date(timeIntervalSince1970: 2_000)
+        let fields = try spec(
+            of: Chart { LineMark(x: .value("t", start), y: .value("v", 1)) }
+                .chartXScale(domain: start...end))
+        #expect(object(fields["x"])["domain"] == .array([.number(1_000_000), .number(2_000_000)]))
+        // A category axis has no domain.
+        let categories = try spec(
+            of: Chart { BarMark(x: .value("m", "Jan"), y: .value("v", 1)) }
+                .chartXScale(domain: "A"..."Z"))
+        #expect(object(categories["x"])["domain"] == nil)
+    }
+
+    @Test func anAxisLabelNamesTheAxisAndTheColumnTheTableAndTooltipsUse() throws {
+        let plain = try spec(of: Chart { LineMark(x: .value("t", 1), y: .value("v", 2)) })
+        #expect(object(plain["x"])["titled"] == nil)
+        let fields = try spec(
+            of: Chart { LineMark(x: .value("t", 1), y: .value("v", 2)) }
+                .chartXAxisLabel("Time (s)").chartYAxisLabel("Signal (a.u.)"))
+        #expect(object(fields["x"])["label"] == .string("Time (s)"))
+        #expect(object(fields["x"])["titled"] == .bool(true))
+        #expect(object(fields["y"])["label"] == .string("Signal (a.u.)"))
+        #expect(object(fields["y"])["titled"] == .bool(true))
+    }
+
+    @Test func horizontalBarsRunTheirValuesAlongX() throws {
+        let fields = try spec(
+            of: Chart {
+                BarMark(x: .value("Spent", 5), y: .value("Kind", "Rent"))
+            }
+            .chartXAxisLabel("Dollars").chartYAxisLabel("Kind of spending")
+            .chartXScale(domain: 0...10)
+            .chartValueFormat(.currency("USD"), axis: .horizontal))
+        // The page's x axis is the categories', and its y axis the values'.
+        #expect(object(fields["x"])["label"] == .string("Kind of spending"))
+        #expect(object(fields["y"])["label"] == .string("Dollars"))
+        #expect(object(fields["y"])["domain"] == .array([.number(0), .number(10)]))
+        #expect(object(fields["x"])["domain"] == nil)
+        #expect(
+            fields["format"] == .object(["style": .string("currency"), "currency": .string("USD")]))
+        #expect(fields["xFormat"] == nil)
+    }
+
+    @Test func eachAxisHasItsOwnFormat() throws {
+        let line = Chart { LineMark(x: .value("t", 1), y: .value("v", 2)) }
+        let both = try spec(
+            of: line.chartValueFormat(.scientific, axis: .horizontal)
+                .chartValueFormat(.percent, axis: .vertical))
+        #expect(both["xFormat"] == .object(["style": .string("scientific")]))
+        #expect(both["format"] == .object(["style": .string("percent")]))
+        // The existing form sets the value format, and a chart sends no x format unless set.
+        let value = try spec(of: line.chartValueFormat(.scientific))
+        #expect(value["format"] == .object(["style": .string("scientific")]))
+        #expect(value["xFormat"] == nil)
+    }
 }

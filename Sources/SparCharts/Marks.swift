@@ -29,6 +29,12 @@ public struct ChartMark {
     var isGrouped = false
     /// A rule's label, drawn at its top and read in the table.
     var text: String?
+    /// The marker a line draws at its points: nothing unless it asks.
+    var symbol: BasicChartSymbolShape?
+    /// A line's or rule's stroke: its dashes and its width.
+    var stroke: StrokeStyle?
+    /// A rule's color, as the text style it names.
+    var ruleStyle: ForegroundStyle?
 
     init<X: ChartXValue, Y: ChartYValue>(
         _ type: Kind, x: PlottableValue<X>, y: PlottableValue<Y>
@@ -62,6 +68,101 @@ public struct LineMark {
         copy.mark.series = series.value
         return copy
     }
+
+    /// Draws a marker at the point. A line has none unless it asks, as in Swift Charts.
+    ///
+    /// ```swift
+    /// LineMark(x: .value("Year", year.number), y: .value("Balance", year.balance))
+    ///     .symbol(.circle)
+    /// ```
+    ///
+    /// A line with more points than its plot has pixels across is drawn from fewer, and only
+    /// those get markers.
+    public func symbol<Shape: ChartSymbolShape>(_ symbol: Shape) -> Self {
+        var copy = self
+        copy.mark.symbol = symbol.basicShape
+        return copy
+    }
+
+    /// Strokes the series' line with a width and a dash pattern in place of the series' own.
+    ///
+    /// The style of the series' first point that has one applies to its whole line.
+    public func lineStyle(_ style: StrokeStyle) -> Self {
+        var copy = self
+        copy.mark.stroke = style
+        return copy
+    }
+}
+
+/// A shape a chart draws at a point of a line, for ``LineMark/symbol(_:)``.
+public protocol ChartSymbolShape: Sendable {
+    /// The shape the chart draws.
+    var basicShape: BasicChartSymbolShape { get }
+}
+
+/// The shapes a line's points can take: a circle or a square.
+public struct BasicChartSymbolShape: ChartSymbolShape, Hashable {
+    enum Kind: String, Hashable, Sendable {
+        case circle, square
+    }
+
+    let kind: Kind
+
+    /// This shape.
+    public var basicShape: BasicChartSymbolShape { self }
+}
+
+extension ChartSymbolShape where Self == BasicChartSymbolShape {
+    /// A filled circle.
+    public static var circle: BasicChartSymbolShape { BasicChartSymbolShape(kind: .circle) }
+    /// A filled square.
+    public static var square: BasicChartSymbolShape { BasicChartSymbolShape(kind: .square) }
+}
+
+/// How a line is stroked: its width and its dashes, as in SwiftUI, which has more.
+///
+/// A chart's marks take a stroke style for ``LineMark/lineStyle(_:)`` and ``RuleMark/lineStyle(_:)``.
+/// It lives in `SparCharts`, since only charts stroke with it so far.
+public struct StrokeStyle: Hashable, Sendable {
+    /// The width of the line in points.
+    public var lineWidth: Double
+    /// The lengths of the dashes and the gaps between them, which repeat; empty for a solid line.
+    public var dash: [Double]
+
+    /// Creates a stroke style.
+    public init(lineWidth: Double = 1, dash: [Double] = []) {
+        self.lineWidth = lineWidth
+        self.dash = dash
+    }
+}
+
+/// How a chart's axis spaces its values, for `chartYScale(type:)`.
+public protocol ScaleType: Sendable {}
+
+/// Values spaced evenly along the axis.
+public struct LinearScaleType: ScaleType, Hashable {
+    /// Creates the linear scale type.
+    public init() {}
+}
+
+/// Values spaced by their logarithms: equal steps along the axis are equal ratios.
+///
+/// The axis has ticks at each power of 10, and at 2 and 5 times it where there is room. It does
+/// not include zero, and a value at or below zero has no place on it: a line or area breaks
+/// there, and a bar is not drawn.
+public struct LogScaleType: ScaleType, Hashable {
+    /// Creates the logarithmic scale type.
+    public init() {}
+}
+
+extension ScaleType where Self == LinearScaleType {
+    /// Values spaced evenly.
+    public static var linear: LinearScaleType { LinearScaleType() }
+}
+
+extension ScaleType where Self == LogScaleType {
+    /// Values spaced by their logarithms.
+    public static var log: LogScaleType { LogScaleType() }
 }
 
 /// A point of an area: a chart fills each series from its line to zero, or, for a range, from
@@ -149,9 +250,10 @@ public struct BarMark {
 ///     .annotation(position: .top) { Text("Office moved") }
 /// ```
 ///
-/// It's drawn over the chart's other marks in the secondary text color, with its label above
-/// it; labels that would overlap step down a line. The x axis reaches every rule, and the table
-/// and the pointer read the labels, in a column named by the rule's value label.
+/// It's drawn over the chart's other marks in the axis color, with its label above it; labels
+/// that would overlap step down a line. The x axis reaches every rule, and the table and the
+/// pointer read the labels, in a column named by the rule's value label. A rule outside a fixed
+/// x domain is dropped, and doesn't widen the axis.
 public struct RuleMark {
     var mark: ChartMark
 
@@ -167,6 +269,31 @@ public struct RuleMark {
     ) -> Self {
         var copy = self
         copy.mark.text = content().content
+        return copy
+    }
+
+    /// Draws the rule in a text style's color, from the design system's tokens, in place of the
+    /// axis color: `.secondary` makes a dim one.
+    ///
+    /// ```swift
+    /// RuleMark(x: .value("Line", 12.5))
+    ///     .foregroundStyle(.secondary)
+    /// ```
+    public func foregroundStyle(_ style: ForegroundStyle) -> Self {
+        var copy = self
+        copy.mark.ruleStyle = style
+        return copy
+    }
+
+    /// Strokes the rule with a width and a dash pattern.
+    ///
+    /// ```swift
+    /// RuleMark(x: .value("Line", 12.5))
+    ///     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+    /// ```
+    public func lineStyle(_ style: StrokeStyle) -> Self {
+        var copy = self
+        copy.mark.stroke = style
         return copy
     }
 }
@@ -185,6 +312,15 @@ enum XValue: Equatable {
     case number(String)
     /// Milliseconds since 1970.
     case date(Double)
+
+    /// A number's value, or a date's milliseconds; categories have none.
+    var number: Double? {
+        switch self {
+        case .category: nil
+        case .number(let text): Double(text)
+        case .date(let milliseconds): milliseconds
+        }
+    }
 
     var json: JSONValue {
         switch self {
