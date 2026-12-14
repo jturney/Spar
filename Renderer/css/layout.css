@@ -279,6 +279,16 @@
   overflow: hidden;
 }
 
+/* At the window's edge a ring has nowhere to go, and nothing contains the negative margin, so it
+   would widen the page. The root's own scroll view, directly or through an anchor that takes no
+   box, has no ring room; its place in the layout is the same, as padding and margin cancelled. */
+.spar-root > .spar-scroll,
+.spar-root > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-scroll {
+  padding: 0;
+  margin: 0;
+  scroll-padding: 0;
+}
+
 .spar-scroll-y {
   overflow-y: auto;
 }

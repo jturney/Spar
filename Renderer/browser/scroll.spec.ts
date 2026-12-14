@@ -307,3 +307,53 @@ test.describe("scrollTo", () => {
     expect(Math.abs(after.offsetFromTop - before.firstOffset)).toBeLessThanOrEqual(0.5);
   });
 });
+
+test.describe("a scroll view at the root", () => {
+  test.use({ colorScheme: "light", viewport: { width: 390, height: 600 } });
+
+  test("does not widen the page", async ({ page }) => {
+    await open(page, ["scroll-root"], { width: "auto", height: "auto" });
+    const geometry = await page.evaluate(() => {
+      const scroll = document.querySelector(".spar-scroll") as HTMLElement;
+      const box = scroll.getBoundingClientRect();
+      const element = document.scrollingElement as HTMLElement;
+      return {
+        scrollWidth: element.scrollWidth,
+        innerWidth: window.innerWidth,
+        left: box.left,
+        right: box.right,
+        parent: scroll.parentElement?.id,
+      };
+    });
+    expect(geometry.parent).toBe("root");
+    expect(geometry.scrollWidth).toBe(geometry.innerWidth);
+    expect(geometry.left).toBeGreaterThanOrEqual(0);
+    expect(geometry.right).toBeLessThanOrEqual(geometry.innerWidth);
+  });
+
+  test("a scroll view inside a column keeps room for the focus ring of a control at its edge", async ({ page }) => {
+    await open(page, ["scroll"], { width: 400, height: 700 });
+    await page.keyboard.press("Shift");
+    await page.getByRole("button", { name: "Row 1", exact: true }).focus();
+    const room = await page.evaluate(() => {
+      const scroll = document.querySelector(".spar-scroll-y") as HTMLElement;
+      const style = getComputedStyle(scroll);
+      const button = document.activeElement as HTMLElement;
+      const buttonStyle = getComputedStyle(button);
+      const ring = Number.parseFloat(buttonStyle.outlineWidth) + Number.parseFloat(buttonStyle.outlineOffset);
+      const box = scroll.getBoundingClientRect();
+      const target = button.getBoundingClientRect();
+      return {
+        ring,
+        padding: Number.parseFloat(style.paddingLeft),
+        margin: Number.parseFloat(style.marginLeft),
+        left: target.left - ring - box.left,
+        top: target.top - ring - box.top,
+      };
+    });
+    expect(room.padding).toBe(room.ring);
+    expect(room.margin).toBe(-room.ring);
+    expect(room.left).toBeGreaterThanOrEqual(0);
+    expect(room.top).toBeGreaterThanOrEqual(0);
+  });
+});

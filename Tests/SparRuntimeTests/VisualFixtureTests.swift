@@ -845,6 +845,22 @@ private struct FitsFixture: View {
     }
 }
 
+/// A scroll view that is the window's root view, around a padded column.
+private struct ScrollRootFixture: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Root scroll view").font(.headline)
+                ForEach(1...6, id: \.self) { row in
+                    Button("Row \(row)") {}
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+        }
+    }
+}
+
 private struct ScrollFixture: View {
     var rows = 30
 
@@ -1292,6 +1308,7 @@ private struct SplitPlainFixture: View {
         case "rows": RowsFixture()
         case "fixedsize": FixedSizeFixture()
         case "scroll", "scroll-grown": ScrollFixture()
+        case "scroll-root": ScrollRootFixture()
         case "scroll-unbounded": ScrollUnboundedFixture()
         case "scroll-navigation": ScrollNavigationFixture()
         case "sections": SectionsFixture()
@@ -1306,7 +1323,7 @@ private struct SplitPlainFixture: View {
     @Test(arguments: [
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "rows", "fixedsize", "scroll",
-        "scroll-grown", "scroll-navigation", "scroll-unbounded", "sections", "layers", "grid",
+        "scroll-grown", "scroll-navigation", "scroll-root", "scroll-unbounded", "sections", "layers", "grid",
         "fits", "fits-longer-city", "scroll-to", "scroll-to-call", "images", "pickers", "radios",
         "contextmenu", "lists",
         "lists-sidebar",

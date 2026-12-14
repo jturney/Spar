@@ -414,6 +414,12 @@
   scroll-padding: var(--spar-scroll-ring);
   overflow: hidden;
 }
+.spar-root > .spar-scroll,
+.spar-root > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-scroll {
+  padding: 0;
+  margin: 0;
+  scroll-padding: 0;
+}
 .spar-scroll-y {
   overflow-y: auto;
 }
