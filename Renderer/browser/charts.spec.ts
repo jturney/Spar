@@ -931,28 +931,50 @@ test("axis titles sit under the x labels and beside the y labels, turned to read
   expect(problems).toEqual([]);
 });
 
-test("a rule can be dim or dashed, in token colors", async ({ page: browserPage }) => {
-  const problems = await open(browserPage);
-  const rules = decay(60, {
-    marks: [
-      ...decay(60).marks,
-      { type: "rule", x: 10, label: "Line", text: "Plain" },
-      { type: "rule", x: 20, label: "Line", text: "Dim", style: "secondary" },
-      { type: "rule", x: 30, label: "Line", text: "Dashed", dash: [4, 3], width: 1 },
-    ],
+for (const scheme of ["light", "dark"] as const) {
+  test(`a rule can be dim or dashed, in token colors, ${scheme}`, async ({ page: browserPage }) => {
+    await browserPage.emulateMedia({ colorScheme: scheme });
+    const problems = await open(browserPage);
+    const rules = decay(60, {
+      marks: [
+        ...decay(60).marks,
+        { type: "rule", x: 10, label: "Line", text: "Plain" },
+        { type: "rule", x: 20, label: "Line", text: "Dim", style: "secondary" },
+        { type: "rule", x: 30, label: "Line", text: "Dashed", dash: [4, 3], width: 1 },
+      ],
+    });
+    await addSized(browserPage, "rules", rules);
+    const lines = await browserPage.locator("#rules .spar-chart-rule").evaluateAll((elements) =>
+      elements.map((element) => ({ stroke: getComputedStyle(element).stroke, dash: element.getAttribute("stroke-dasharray") })),
+    );
+    expect(lines).toHaveLength(3);
+    const background = await browserPage.evaluate(() => {
+      const probe = document.createElement("div");
+      probe.style.color = "var(--spar-color-bg)";
+      document.body.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+    const channels = (color: string) => (color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+    const luminance = (color: string) => {
+      const [red, green, blue] = channels(color).map((value) => {
+        const unit = value / 255;
+        return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!;
+    };
+    const contrast = (color: string) => {
+      const [high, low] = [luminance(color), luminance(background)].sort((a, b) => b - a);
+      return (high! + 0.05) / (low! + 0.05);
+    };
+    // A dim rule stands out less from the chart's background than a plain one.
+    expect(contrast(lines[1]!.stroke)).toBeLessThan(contrast(lines[0]!.stroke));
+    expect(lines[0]!.dash).toBeNull();
+    expect(lines[2]!.dash).toBe("4 3");
+    expect(problems).toEqual([]);
   });
-  await addSized(browserPage, "rules", rules);
-  const lines = await browserPage.locator("#rules .spar-chart-rule").evaluateAll((elements) =>
-    elements.map((element) => ({ stroke: getComputedStyle(element).stroke, dash: element.getAttribute("stroke-dasharray") })),
-  );
-  expect(lines).toHaveLength(3);
-  const secondary = await browserPage.locator("#rules .spar-chart-rule-label").first().evaluate((label) => getComputedStyle(label).fill);
-  expect(lines[1]!.stroke).toBe(secondary);
-  expect(lines[0]!.stroke).not.toBe(secondary);
-  expect(lines[0]!.dash).toBeNull();
-  expect(lines[2]!.dash).toBe("4 3");
-  expect(problems).toEqual([]);
-});
+}
 
 test("a fixed x domain clips a line at the plot's edges, and drops points and rules outside it", async ({ page: browserPage }) => {
   const problems = await open(browserPage);

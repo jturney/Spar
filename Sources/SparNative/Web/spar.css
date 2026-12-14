@@ -2016,7 +2016,7 @@ spar-charts-chart {
   stroke: var(--spar-color-text);
 }
 .spar-chart-rule-secondary {
-  stroke: var(--spar-color-text-secondary);
+  stroke: var(--spar-color-divider);
 }
 .spar-chart-rule-positive {
   stroke: var(--spar-color-text-positive);

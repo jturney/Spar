@@ -1807,7 +1807,7 @@ spar-charts-chart {
 }
 
 .spar-chart-rule-secondary {
-  stroke: var(--spar-color-text-secondary);
+  stroke: var(--spar-color-divider);
 }
 
 .spar-chart-rule-positive {

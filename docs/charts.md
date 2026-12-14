@@ -56,7 +56,8 @@ The API is a subset of Swift Charts'.
 - `.lineStyle(StrokeStyle(lineWidth:dash:))` on a `LineMark` or a `RuleMark` sets its width in points and its dash pattern, the lengths of dashes and gaps.
   The style of a series' first point that has one is the line's.
   `StrokeStyle` is in `SparCharts`, with SwiftUI's `lineWidth` and `dash` only, since charts are the only thing that strokes with it so far.
-- `.foregroundStyle(.secondary)` on a `RuleMark` draws it in that text style's color from the theme's tokens, in place of the axis color, so a chart with many rules can tell them apart; `.primary`, `.positive`, `.negative`, `.accent` and `.destructive` do the same.
+- `.foregroundStyle(.secondary)` on a `RuleMark` draws it dimmer than a default rule, in the divider color, so a chart with many rules can tell them apart.
+  `.primary`, `.positive`, `.negative`, `.accent` and `.destructive` draw it in that text style's color from the theme's tokens, in place of the axis color.
 - `.foregroundStyle(by:)` splits the marks into series: each has a color, a dash for its line, and an entry in the legend.
   Several series' bars in a category stack, as in Swift Charts: in the series' order, the positive ones up from zero and the negative ones down, and the y axis covers the stacks.
   `.position(by:)` stands them side by side instead.
@@ -162,7 +163,7 @@ A mark whose value has a label other than the y axis's carries it as `"label"`, 
 A rule is `{ "type": "rule", "x": 2042, "label": "Event", "text": "Office moved" }`, with no series and no value: `label` names its x value and heads its table column, and `text` is its annotation.
 `"format": { "style": "scientific" }` writes every value in scientific notation, and `"xFormat"`, a format of the same shape, is a numeric x axis's; without it the x axis writes plain numbers.
 `x` and `y` may also carry `"titled": true`, which draws their `label` as the axis's title, and `"domain": [low, high]`, which fixes the axis's ends, in numbers, or in milliseconds for a date x axis; `y` may carry `"scale": "log"`.
-A line mark may carry `"symbol": "circle"` or `"square"`, and a line or rule mark `"dash": [4, 3]` and `"width": 1`, in pixels; a rule may carry `"style": "secondary"`, the name of a text style, drawn in that style's token color.
+A line mark may carry `"symbol": "circle"` or `"square"`, and a line or rule mark `"dash": [4, 3]` and `"width": 1`, in pixels; a rule may carry `"style": "secondary"`, the name of a text style, drawn in that style's token color (`secondary` draws in the divider color, dimmer than a default rule).
 `"bars": "grouped"` stands a category's bars side by side rather than stacking them, and `"orientation": "horizontal"` draws the bars sideways, with `x` still the categories and `y` the values.
 
 The page draws it as SVG, and redraws it whenever its size changes or a font finishes loading, so resizing never waits on Swift:
