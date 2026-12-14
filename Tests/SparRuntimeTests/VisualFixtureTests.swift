@@ -1323,9 +1323,10 @@ private struct SplitPlainFixture: View {
     @Test(arguments: [
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "rows", "fixedsize", "scroll",
-        "scroll-grown", "scroll-navigation", "scroll-root", "scroll-unbounded", "sections", "layers", "grid",
-        "fits", "fits-longer-city", "scroll-to", "scroll-to-call", "images", "pickers", "radios",
-        "contextmenu", "lists",
+        "scroll-grown", "scroll-navigation", "scroll-root", "scroll-unbounded", "sections",
+        "layers", "grid", "fits", "fits-longer-city", "scroll-to", "scroll-to-call", "images",
+        "pickers",
+        "radios", "contextmenu", "lists",
         "lists-sidebar",
         "popover-bottom", "popover-top", "popover-leading", "popover-trailing", "popover-clamped",
         "toolbar", "toolbar-split", "split-plain",
