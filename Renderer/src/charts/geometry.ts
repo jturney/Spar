@@ -135,12 +135,13 @@ export function niceTicks(low: number, high: number, count = 5): number[] {
     [low, high] = low > 0 ? [0, low] : [low, 0];
   }
   const step = niceStep((high - low) / Math.max(1, count));
-  const first = Math.floor(low / step + 1e-9) * step;
-  const last = Math.ceil(high / step - 1e-9) * step;
+  const first = Math.floor(low / step + 1e-9);
+  const last = Math.ceil(high / step - 1e-9);
   const ticks: number[] = [];
-  for (let value = first; value <= last + step / 2; value += step) {
-    // Round away the float error that accumulates, at the step's precision.
-    ticks.push(Number(value.toPrecision(12)));
+  // Whole multiples of the step, so the tick at zero is exactly zero, not a residue of adding.
+  for (let multiple = first; multiple <= last; multiple += 1) {
+    // Round away the float error of the product, at the step's precision.
+    ticks.push(multiple === 0 ? 0 : Number((multiple * step).toPrecision(12)));
   }
   return ticks;
 }

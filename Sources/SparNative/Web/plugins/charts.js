@@ -1,149 +1,3 @@
-// src/charts/format.ts
-function formatOf(spec, axis) {
-  return axis === "x" ? spec.xFormat : spec.format;
-}
-function needsScientific(value) {
-  const magnitude = Math.abs(value);
-  return Number.isFinite(value) && magnitude !== 0 && (magnitude < 1e-3 || magnitude >= 1e6);
-}
-var SUPERSCRIPT = { "-": "\u207B", "0": "\u2070", "1": "\xB9", "2": "\xB2", "3": "\xB3", "4": "\u2074", "5": "\u2075", "6": "\u2076", "7": "\u2077", "8": "\u2078", "9": "\u2079" };
-function scientificFormatter(locale) {
-  const mantissa = new Intl.NumberFormat(locale, { numberingSystem: "latn", maximumSignificantDigits: 6 });
-  const zero = new Intl.NumberFormat(locale, { numberingSystem: "latn" });
-  return (input) => {
-    const value = Number(input);
-    if (value === 0 || !Number.isFinite(value)) {
-      return zero.format(Number.isFinite(value) ? 0 : value);
-    }
-    const [digits, power] = value.toExponential().split("e");
-    let [lead, exponent] = [Number(digits), Number(power)];
-    if (Math.abs(Number(lead.toPrecision(6))) >= 10) {
-      lead = Math.sign(lead);
-      exponent += 1;
-    }
-    return `${mantissa.format(lead)}\xD710${[...String(exponent)].map((character) => SUPERSCRIPT[character] ?? character).join("")}`;
-  };
-}
-var MAX_FRACTION_DIGITS = 10;
-var warned = /* @__PURE__ */ new Set();
-function warnOnce(message) {
-  if (!warned.has(message)) {
-    warned.add(message);
-    console.warn(`[Spar] warning: ${message}`);
-  }
-}
-function currencyFractionDigits(spec, axis = "y") {
-  const format = formatOf(spec, axis);
-  const digits = format?.fractionDigits;
-  if (format?.style !== "currency" || digits === void 0 || digits === null) {
-    return void 0;
-  }
-  if (!Number.isInteger(digits) || digits < 0 || digits > MAX_FRACTION_DIGITS) {
-    warnOnce(`a chart's currency fractionDigits is ${String(digits)}, not a whole number from 0 to ${MAX_FRACTION_DIGITS}; using the currency's own`);
-    return void 0;
-  }
-  return digits;
-}
-function valueFormatter(spec, locale, axis = "y") {
-  const style = formatOf(spec, axis)?.style ?? "number";
-  const digits = currencyFractionDigits(spec, axis);
-  const scientific = scientificFormatter(locale);
-  const format = new Intl.NumberFormat(locale, {
-    numberingSystem: "latn",
-    ...style === "currency" ? {
-      style: "currency",
-      currency: formatOf(spec, axis)?.currency ?? "USD",
-      ...digits === void 0 ? {} : { minimumFractionDigits: digits, maximumFractionDigits: digits }
-    } : style === "percent" ? { style: "percent", maximumFractionDigits: 2 } : { maximumFractionDigits: 6 }
-  });
-  return (value) => style === "scientific" || style === "number" && needsScientific(Number(value)) ? scientific(value) : format.format(value);
-}
-function tickFormatter(spec, locale, ticks, axis = "y") {
-  const style = formatOf(spec, axis)?.style ?? "number";
-  if (style === "scientific" || style === "number" && ticks.some(needsScientific)) {
-    return scientificFormatter(locale);
-  }
-  let step = Infinity;
-  for (let index = 1; index < ticks.length; index += 1) {
-    const gap = Math.abs((ticks[index] ?? 0) - (ticks[index - 1] ?? 0));
-    if (gap > 0 && gap < step) step = gap;
-  }
-  if (!Number.isFinite(step)) step = 1;
-  const scaled = style === "percent" ? step * 100 : step;
-  const decimals = scaled >= 1 || scaled === 0 ? 0 : Math.min(6, Math.ceil(-Math.log10(scaled)));
-  const digits = currencyFractionDigits(spec, axis);
-  const format = new Intl.NumberFormat(locale, {
-    numberingSystem: "latn",
-    minimumFractionDigits: 0,
-    // A currency set to show some digits never shows more on its axis, however fine the ticks.
-    maximumFractionDigits: digits ?? decimals,
-    ...style === "currency" ? { style: "currency", currency: formatOf(spec, axis)?.currency ?? "USD" } : style === "percent" ? { style: "percent" } : {}
-  });
-  return (value) => format.format(value);
-}
-function dateTicks(low, high, count = 5) {
-  const day = 864e5;
-  const span = Math.max(high - low, day);
-  if (span <= day * 62) {
-    const step2 = Math.max(1, Math.ceil(span / day / count));
-    const start = new Date(low);
-    const ticks2 = [];
-    for (let offset = 0; ; offset += step2) {
-      const time = new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset).getTime();
-      if (time > high) break;
-      if (time >= low) ticks2.push(time);
-    }
-    return { ticks: ticks2, unit: "day" };
-  }
-  const months = span / (day * 30.44);
-  const useYears = months > count * 12;
-  const step = useYears ? Math.max(1, Math.ceil(months / 12 / count)) : [1, 2, 3, 6, 12].find((each) => months / each <= count) ?? 12;
-  const first = new Date(low);
-  let year = first.getFullYear();
-  let month = useYears ? 0 : first.getMonth();
-  const ticks = [];
-  for (; ; ) {
-    const time = new Date(year, month, 1).getTime();
-    if (time > high) break;
-    if (time >= low) ticks.push(time);
-    if (useYears) {
-      year += step;
-    } else {
-      month += step;
-      year += Math.floor(month / 12);
-      month %= 12;
-    }
-  }
-  return { ticks, unit: useYears ? "year" : "month" };
-}
-function xFormatter(spec, locale, unit = "day") {
-  if (spec.x.kind === "category") {
-    return (value) => String(value);
-  }
-  if (spec.x.kind === "number" && spec.xFormat !== void 0) {
-    return valueFormatter(spec, locale, "x");
-  }
-  if (spec.x.kind === "number") {
-    const format2 = new Intl.NumberFormat(locale, {
-      numberingSystem: "latn",
-      maximumFractionDigits: 6,
-      useGrouping: "min2"
-      // TypeScript's library predates the string values of `useGrouping`.
-    });
-    return (value) => format2.format(Number(value));
-  }
-  const options = unit === "year" ? { year: "numeric" } : unit === "month" ? { year: "numeric", month: "short" } : { month: "short", day: "numeric" };
-  const format = new Intl.DateTimeFormat(locale, options);
-  return (value) => format.format(new Date(Number(value)));
-}
-function xTickFormatter(spec, locale, positions, unit = "day") {
-  if (spec.x.kind === "number" && spec.xFormat !== void 0) {
-    const ticks = tickFormatter(spec, locale, positions.map(Number), "x");
-    return (value) => ticks(Number(value));
-  }
-  return xFormatter(spec, locale, unit);
-}
-
 // src/charts/geometry.ts
 function isRule(mark) {
   return mark.type === "rule";
@@ -196,11 +50,11 @@ function niceTicks(low, high, count = 5) {
     [low, high] = low > 0 ? [0, low] : [low, 0];
   }
   const step = niceStep((high - low) / Math.max(1, count));
-  const first = Math.floor(low / step + 1e-9) * step;
-  const last = Math.ceil(high / step - 1e-9) * step;
+  const first = Math.floor(low / step + 1e-9);
+  const last = Math.ceil(high / step - 1e-9);
   const ticks = [];
-  for (let value = first; value <= last + step / 2; value += step) {
-    ticks.push(Number(value.toPrecision(12)));
+  for (let multiple = first; multiple <= last; multiple += 1) {
+    ticks.push(multiple === 0 ? 0 : Number((multiple * step).toPrecision(12)));
   }
   return ticks;
 }
@@ -656,6 +510,167 @@ function layOutRuleLabels(rules, space, width, maxRows) {
     placed.push(index);
   }
   return { placements, rows };
+}
+
+// src/charts/format.ts
+function formatOf(spec, axis) {
+  return axis === "x" ? spec.xFormat : spec.format;
+}
+function needsScientific(value) {
+  const magnitude = Math.abs(value);
+  return Number.isFinite(value) && magnitude !== 0 && (magnitude < 1e-3 || magnitude >= 1e6);
+}
+var SUPERSCRIPT = { "-": "\u207B", "0": "\u2070", "1": "\xB9", "2": "\xB2", "3": "\xB3", "4": "\u2074", "5": "\u2075", "6": "\u2076", "7": "\u2077", "8": "\u2078", "9": "\u2079" };
+function scientificFormatter(locale) {
+  const mantissa = new Intl.NumberFormat(locale, { numberingSystem: "latn", maximumSignificantDigits: 6 });
+  const zero = new Intl.NumberFormat(locale, { numberingSystem: "latn" });
+  return (input) => {
+    const value = Number(input);
+    if (value === 0 || !Number.isFinite(value)) {
+      return zero.format(Number.isFinite(value) ? 0 : value);
+    }
+    const [digits, power] = value.toExponential().split("e");
+    let [lead, exponent] = [Number(digits), Number(power)];
+    if (Math.abs(Number(lead.toPrecision(6))) >= 10) {
+      lead = Math.sign(lead);
+      exponent += 1;
+    }
+    return `${mantissa.format(lead)}\xD710${[...String(exponent)].map((character) => SUPERSCRIPT[character] ?? character).join("")}`;
+  };
+}
+function logTickFormatter(locale) {
+  const scientific = scientificFormatter(locale);
+  const plain = new Intl.NumberFormat(locale, { numberingSystem: "latn", maximumFractionDigits: 20 });
+  return (value) => {
+    if (!needsScientific(value)) {
+      return plain.format(value);
+    }
+    const text = scientific(value);
+    const [lead, power] = text.split("\xD710");
+    return lead === "1" ? `10${power}` : text;
+  };
+}
+var MAX_FRACTION_DIGITS = 10;
+var warned = /* @__PURE__ */ new Set();
+function warnOnce(message) {
+  if (!warned.has(message)) {
+    warned.add(message);
+    console.warn(`[Spar] warning: ${message}`);
+  }
+}
+function currencyFractionDigits(spec, axis = "y") {
+  const format = formatOf(spec, axis);
+  const digits = format?.fractionDigits;
+  if (format?.style !== "currency" || digits === void 0 || digits === null) {
+    return void 0;
+  }
+  if (!Number.isInteger(digits) || digits < 0 || digits > MAX_FRACTION_DIGITS) {
+    warnOnce(`a chart's currency fractionDigits is ${String(digits)}, not a whole number from 0 to ${MAX_FRACTION_DIGITS}; using the currency's own`);
+    return void 0;
+  }
+  return digits;
+}
+function valueFormatter(spec, locale, axis = "y") {
+  const style = formatOf(spec, axis)?.style ?? "number";
+  const digits = currencyFractionDigits(spec, axis);
+  const scientific = scientificFormatter(locale);
+  const format = new Intl.NumberFormat(locale, {
+    numberingSystem: "latn",
+    ...style === "currency" ? {
+      style: "currency",
+      currency: formatOf(spec, axis)?.currency ?? "USD",
+      ...digits === void 0 ? {} : { minimumFractionDigits: digits, maximumFractionDigits: digits }
+    } : style === "percent" ? { style: "percent", maximumFractionDigits: 2 } : { maximumFractionDigits: 6 }
+  });
+  return (value) => style === "scientific" || style === "number" && needsScientific(Number(value)) ? scientific(value) : format.format(value);
+}
+function tickFormatter(spec, locale, ticks, axis = "y") {
+  const style = formatOf(spec, axis)?.style ?? "number";
+  if (style === "number" && axis === "y" && isLog(spec)) {
+    return logTickFormatter(locale);
+  }
+  if (style === "scientific" || style === "number" && ticks.some(needsScientific)) {
+    return scientificFormatter(locale);
+  }
+  let step = Infinity;
+  for (let index = 1; index < ticks.length; index += 1) {
+    const gap = Math.abs((ticks[index] ?? 0) - (ticks[index - 1] ?? 0));
+    if (gap > 0 && gap < step) step = gap;
+  }
+  if (!Number.isFinite(step)) step = 1;
+  const scaled = style === "percent" ? step * 100 : step;
+  const decimals = scaled >= 1 || scaled === 0 ? 0 : Math.min(6, Math.ceil(-Math.log10(scaled)));
+  const digits = currencyFractionDigits(spec, axis);
+  const format = new Intl.NumberFormat(locale, {
+    numberingSystem: "latn",
+    minimumFractionDigits: 0,
+    // A currency set to show some digits never shows more on its axis, however fine the ticks.
+    maximumFractionDigits: digits ?? decimals,
+    ...style === "currency" ? { style: "currency", currency: formatOf(spec, axis)?.currency ?? "USD" } : style === "percent" ? { style: "percent" } : {}
+  });
+  return (value) => format.format(value);
+}
+function dateTicks(low, high, count = 5) {
+  const day = 864e5;
+  const span = Math.max(high - low, day);
+  if (span <= day * 62) {
+    const step2 = Math.max(1, Math.ceil(span / day / count));
+    const start = new Date(low);
+    const ticks2 = [];
+    for (let offset = 0; ; offset += step2) {
+      const time = new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset).getTime();
+      if (time > high) break;
+      if (time >= low) ticks2.push(time);
+    }
+    return { ticks: ticks2, unit: "day" };
+  }
+  const months = span / (day * 30.44);
+  const useYears = months > count * 12;
+  const step = useYears ? Math.max(1, Math.ceil(months / 12 / count)) : [1, 2, 3, 6, 12].find((each) => months / each <= count) ?? 12;
+  const first = new Date(low);
+  let year = first.getFullYear();
+  let month = useYears ? 0 : first.getMonth();
+  const ticks = [];
+  for (; ; ) {
+    const time = new Date(year, month, 1).getTime();
+    if (time > high) break;
+    if (time >= low) ticks.push(time);
+    if (useYears) {
+      year += step;
+    } else {
+      month += step;
+      year += Math.floor(month / 12);
+      month %= 12;
+    }
+  }
+  return { ticks, unit: useYears ? "year" : "month" };
+}
+function xFormatter(spec, locale, unit = "day") {
+  if (spec.x.kind === "category") {
+    return (value) => String(value);
+  }
+  if (spec.x.kind === "number" && spec.xFormat !== void 0) {
+    return valueFormatter(spec, locale, "x");
+  }
+  if (spec.x.kind === "number") {
+    const format2 = new Intl.NumberFormat(locale, {
+      numberingSystem: "latn",
+      maximumFractionDigits: 6,
+      useGrouping: "min2"
+      // TypeScript's library predates the string values of `useGrouping`.
+    });
+    return (value) => format2.format(Number(value));
+  }
+  const options = unit === "year" ? { year: "numeric" } : unit === "month" ? { year: "numeric", month: "short" } : { month: "short", day: "numeric" };
+  const format = new Intl.DateTimeFormat(locale, options);
+  return (value) => format.format(new Date(Number(value)));
+}
+function xTickFormatter(spec, locale, positions, unit = "day") {
+  if (spec.x.kind === "number" && spec.xFormat !== void 0) {
+    const ticks = tickFormatter(spec, locale, positions.map(Number), "x");
+    return (value) => ticks(Number(value));
+  }
+  return xFormatter(spec, locale, unit);
 }
 
 // src/locale.ts

@@ -72,6 +72,8 @@ The API is a subset of Swift Charts'.
   A count below 0 or above 10 is reported as a warning in the console, once, and ignored.
 - Under `.number`, a value that isn't zero and is below 0.001 in magnitude, or is at least 1,000,000, is written in scientific notation, as `2×10⁻⁵`, with the mantissa in the locale and up to six significant digits, in ticks, tooltips and the table.
   The ticks of one axis share a style: if any needs scientific notation, all of that axis's ticks use it, so a 1e-5 axis never reads `0, 0, 0`.
+  A log y axis under `.number` is the exception: each tick is written on its own, plainly if it can be (`0.1`, `0.002`, `1`, `1,000`), as a bare power of ten if it needs scientific notation and is one (`10⁻⁴`, `10⁷`), and otherwise with its mantissa (`2×10⁻⁵`).
+  An explicit scientific style writes `1×10⁰` on every axis.
   `.percent` and `.currency` never switch, and `ChartValueFormat.scientific` writes every value this way.
 - `.chartValueFormat(_:axis:)` sets one axis's format, with SwiftUI's `Axis`: `.vertical` is the y axis, which is what `.chartValueFormat(_:)` has always set, and `.horizontal` a numeric x axis's.
   Without a format of its own a numeric x axis writes its numbers plainly, as before, so a year still reads `2026`; with one, its ticks, tooltips and table write them as the format does.

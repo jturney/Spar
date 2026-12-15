@@ -1,7 +1,7 @@
 /**
  * How a chart writes its values and its x positions, in the user's locale.
  */
-import type { ChartSpec, ValueFormat } from "./geometry.ts";
+import { isLog, type ChartSpec, type ValueFormat } from "./geometry.ts";
 
 /** Which axis a format is for: the value axis, `y`, or the x axis. */
 export type AxisName = "x" | "y";
@@ -36,6 +36,20 @@ export function scientificFormatter(locale: string): (value: string | number) =>
       exponent += 1;
     }
     return `${mantissa.format(lead)}×10${[...String(exponent)].map((character) => SUPERSCRIPT[character] ?? character).join("")}`;
+  };
+}
+
+/** Formats a log axis's tick on its own: plainly, or as a bare power of ten, or as a mantissa and a power. */
+function logTickFormatter(locale: string): (value: number) => string {
+  const scientific = scientificFormatter(locale);
+  const plain = new Intl.NumberFormat(locale, { numberingSystem: "latn", maximumFractionDigits: 20 });
+  return (value) => {
+    if (!needsScientific(value)) {
+      return plain.format(value);
+    }
+    const text = scientific(value);
+    const [lead, power] = text.split("×10") as [string, string];
+    return lead === "1" ? `10${power}` : text;
   };
 }
 
@@ -94,9 +108,14 @@ export function valueFormatter(spec: ChartSpec, locale: string, axis: AxisName =
 /**
  * Formats axis ticks: as values are, without decimals the ticks don't need. The ticks of an axis
  * share a style: if a plain number's tick needs scientific notation, every tick of the axis uses it.
+ * A log y axis is the exception: its ticks are 1, 2 or 5 times a power of ten, so each is written on
+ * its own, plainly if it can be, else as a bare power of ten (`10⁻⁴`) or as a mantissa (`2×10⁻⁵`).
  */
 export function tickFormatter(spec: ChartSpec, locale: string, ticks: readonly number[], axis: AxisName = "y"): (value: number) => string {
   const style = formatOf(spec, axis)?.style ?? "number";
+  if (style === "number" && axis === "y" && isLog(spec)) {
+    return logTickFormatter(locale);
+  }
   if (style === "scientific" || (style === "number" && ticks.some(needsScientific))) {
     return scientificFormatter(locale);
   }

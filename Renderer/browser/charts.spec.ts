@@ -836,18 +836,18 @@ test("a log y axis labels powers of ten, breaks a line at zero and grows bars fr
   };
   await addSized(browserPage, "spectrum", spectrum, 600, 480);
   const ticks = await browserPage.locator("#spectrum .spar-chart-ticks text.spar-chart-tick").evaluateAll((texts) =>
-    texts.filter((text) => (text.textContent ?? "").includes("×10")).map((text) => [text.textContent ?? "", Number(text.getAttribute("y"))] as const),
+    texts.map((text) => [text.textContent ?? "", Number(text.getAttribute("y"))] as const),
   );
   const labels = ticks.map(([text]) => text);
   expect(labels.length).toBeGreaterThanOrEqual(4);
   expect(new Set(labels).size).toBe(labels.length);
   // Powers of ten, and where there is room, 2 and 5 inside a decade.
-  expect(labels).toContain("1×10⁻⁴");
-  expect(labels).toContain("1×10⁻¹");
+  expect(labels).toContain("10⁻⁴");
+  expect(labels).toContain("0.1");
   expect(labels.some((label) => label.startsWith("2×") || label.startsWith("5×"))).toBe(true);
   // The ticks sit at equal steps per decade, not per value.
   const at = (label: string) => ticks.find(([text]) => text === label)![1];
-  expect(Math.abs(at("1×10⁻⁴") - at("1×10⁻³") - (at("1×10⁻³") - at("1×10⁻²")))).toBeLessThan(1.5);
+  expect(Math.abs(at("10⁻⁴") - at("0.001") - (at("0.001") - at("0.01")))).toBeLessThan(1.5);
   // The zeros are a gap in the line, not a dive to the bottom.
   const path = (await browserPage.locator("#spectrum .spar-chart-marks path.spar-chart-line").first().getAttribute("d"))!;
   expect(path).not.toContain("NaN");

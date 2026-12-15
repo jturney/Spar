@@ -56,6 +56,17 @@ describe("chart geometry", () => {
     assert.deepEqual([niceStep(0.3), niceStep(1.5), niceStep(4), niceStep(7)], [0.5, 2, 5, 10]);
   });
 
+  test("a tick crossing zero is exactly zero, never a float residue", () => {
+    for (const [low, high] of [[-1.4e-8, 1.0e-8], [-0.3, 0.7], [-1.4e8, 1e8]] as const) {
+      const ticks = niceTicks(low, high);
+      const step = ticks[ticks.length - 1]! - ticks[ticks.length - 2]!;
+      assert.equal(ticks.filter((tick) => Object.is(tick, 0)).length, 1, `${low}..${high} has exactly one 0`);
+      assert.deepEqual(ticks.filter((tick) => tick !== 0 && Math.abs(tick) < step / 2), []);
+    }
+    assert.deepEqual(niceTicks(-1.4e-8, 1.0e-8), [-1.5e-8, -1e-8, -5e-9, 0, 5e-9, 1e-8]);
+    assert.deepEqual(niceTicks(-0.3, 0.7), [-0.4, -0.2, 0, 0.2, 0.4, 0.6, 0.8]);
+  });
+
   test("bars and areas start at zero; lines fit their data", () => {
     assert.equal(yTicks(spending)[0], 0);
     const line: ChartSpec = { ...spending, marks: spending.marks.map((mark) => ({ ...mark, type: "line" as const, y: String(Number(mark.y) + 1000) })) };
@@ -588,6 +599,19 @@ describe("scientific notation", () => {
     assert.deepEqual(big.map(tickFormatter(number, "en-US", big)), ["0", "5×10⁶", "1×10⁷"]);
     const forced = tickFormatter({ ...spending, format: { style: "scientific" } }, "en-US", [0, 5, 10]);
     assert.equal(forced(5), "5×10⁰");
+  });
+
+  test("a log y axis writes each tick on its own: plain, a bare power of ten, or a mantissa", () => {
+    const linear: ChartSpec = { ...spending, format: { style: "number" } };
+    const log: ChartSpec = { ...linear, y: { ...spending.y, scale: "log" } };
+    const ticks = [1e-4, 2e-5, 0.001, 0.002, 0.1, 1, 1000, 1e7, 2e7];
+    assert.deepEqual(ticks.map(tickFormatter(log, "en-US", ticks)), ["10⁻⁴", "2×10⁻⁵", "0.001", "0.002", "0.1", "1", "1,000", "10⁷", "2×10⁷"]);
+    const decades = [1e-4, 1e-3, 1e-2, 1e-1, 1];
+    assert.deepEqual(decades.map(tickFormatter(log, "en-US", decades)), ["10⁻⁴", "0.001", "0.01", "0.1", "1"]);
+    // An explicit scientific style, a linear axis and the x axis keep one style for every tick.
+    assert.equal(tickFormatter({ ...log, format: { style: "scientific" } }, "en-US", decades)(1), "1×10⁰");
+    assert.deepEqual(decades.map(tickFormatter(linear, "en-US", decades)), ["1×10⁻⁴", "1×10⁻³", "1×10⁻²", "1×10⁻¹", "1×10⁰"]);
+    assert.deepEqual(decades.map(tickFormatter(log, "en-US", decades, "x")), ["1×10⁻⁴", "1×10⁻³", "1×10⁻²", "1×10⁻¹", "1×10⁰"]);
   });
 
   test("a numeric x axis is written plainly unless its format is set", () => {
