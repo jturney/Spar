@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { destinationAt, destinationName, edgeStep, parseDragToken } from "../src/drag.ts";
+import { destinationAt, destinationName, edgeStep, parseDragToken, refusalText } from "../src/drag.ts";
 import { eventMessage } from "../src/events.ts";
+import { Renderer } from "../src/renderer.ts";
+import { FrameBuilder } from "./encode.ts";
+import { type FakeElement, setup } from "./fake-dom.ts";
 
 /**
  * The drag controller's rules that need no layout. The controller itself, with real pointers,
@@ -111,6 +114,46 @@ describe("naming a destination", () => {
     assert.equal(destinationName(named({}, "  To do\n  Card A ")), "To do Card A");
     assert.equal(destinationName(named({ "aria-label": " " }, "")), "");
   });
+
+  test("a refusing destination is named with its reason", () => {
+    assert.equal(refusalText(named({ "aria-label": "Bin 2" }, ""), "Bin 2 is full"), "Bin 2, refused: Bin 2 is full");
+    assert.equal(refusalText(named({}, ""), "Not here"), "refused: Not here");
+  });
+});
+
+describe("refuseDrops (protocol v8)", () => {
+  function mounted() {
+    const context = setup();
+    const renderer = new Renderer({ root: context.root as unknown as Element, send: context.send });
+    const builder = new FrameBuilder();
+    renderer.receive(
+      builder.create(2, "div").prop(2, "data-spar-drop", builder.str("App.Card")).insert(1, 2)
+        .create(3, "div").prop(3, "data-spar-drop", builder.str("App.Card")).insert(1, 3).frame(),
+    );
+    return { ...context, renderer, builder };
+  }
+
+  test("is applied with no error, and changes nothing when no drag runs", () => {
+    const { renderer, builder, root } = mounted();
+    const errors = renderer.receive(
+      builder.push({ op: "refuseDrops", refusals: [{ node: 2, reason: builder.sid("Bin 2 is full") }, { node: 3, reason: 0 }] }).frame(),
+    );
+    assert.deepEqual(errors, []);
+    const bin = root.childNodes[0] as FakeElement;
+    assert.equal(bin.getAttribute("aria-description"), null);
+    assert.equal(bin.getAttribute("class"), null);
+  });
+
+  const invalid: [string, (builder: FrameBuilder) => Parameters<FrameBuilder["push"]>[0]][] = [
+    ["a destination that doesn't exist", (builder) => ({ op: "refuseDrops", refusals: [{ node: 9, reason: builder.sid("Full") }] })],
+    ["a reason that isn't defined", () => ({ op: "refuseDrops", refusals: [{ node: 2, reason: 40 }] })],
+  ];
+  for (const [name, op] of invalid) {
+    test(`rejects ${name}`, () => {
+      const { renderer, builder } = mounted();
+      assert.equal(renderer.receive(builder.push(op(builder)).frame()).length, 1);
+    });
+  }
 });
 
 describe("drag event messages", () => {
@@ -132,10 +175,12 @@ describe("drag event messages", () => {
   });
 
   test("the end says how the drag ended, and the others carry nothing", () => {
-    const end = new CustomEvent("spar-dragend", { detail: "cancelled" });
-    assert.deepEqual(JSON.parse(eventMessage(8, "spar-dragend", end, element, state)), {
-      t: "event", h: 8, kind: "spar-dragend", value: "cancelled",
-    });
+    for (const how of ["dropped", "cancelled", "refused"]) {
+      const end = new CustomEvent("spar-dragend", { detail: how });
+      assert.deepEqual(JSON.parse(eventMessage(8, "spar-dragend", end, element, state)), {
+        t: "event", h: 8, kind: "spar-dragend", value: how,
+      });
+    }
     for (const kind of ["spar-dragstart", "spar-dragenter", "spar-dragleave"]) {
       assert.deepEqual(JSON.parse(eventMessage(9, kind, new CustomEvent(kind), element, state)), {
         t: "event", h: 9, kind,

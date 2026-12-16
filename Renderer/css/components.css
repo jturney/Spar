@@ -2581,6 +2581,27 @@ spar-devtools-inspector {
   transition: background-color var(--spar-duration-fast) var(--spar-easing-standard);
 }
 
+/* A destination that refuses what is dragged: faint from the start of the drag, and, when the
+   drag is over it, where releasing drops nothing, at full strength with the ring in the
+   destructive color and no fill. */
+.spar-drop-refused {
+  opacity: var(--spar-drop-refused-opacity);
+  transition: opacity var(--spar-duration-fast) var(--spar-easing-standard);
+}
+
+.spar-drop-refused.spar-drop-targeted {
+  opacity: 1;
+  background-color: transparent;
+  outline-color: var(--spar-color-destructive);
+}
+
+/* The pointer over a refusing destination says no. It is set on the page, since the dragged
+   view holds the pointer. */
+.spar-drag-active.spar-drag-refusing,
+.spar-drag-active.spar-drag-refusing * {
+  cursor: not-allowed;
+}
+
 /* The copy of the dragged view that follows the pointer, in the top layer. The page sets its
    size and place. */
 .spar-drag-preview {

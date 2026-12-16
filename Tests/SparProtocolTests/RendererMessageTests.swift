@@ -113,8 +113,8 @@ import Testing
 
     @Test func decodesThePagesTimeZone() throws {
         let hello = try RendererMessage(
-            json: #"{"t":"hello","protocol":[2,7],"timeZone":"Europe/Paris"}"#)
-        #expect(hello == .hello(.init(versions: 2...7, timeZone: "Europe/Paris")))
+            json: #"{"t":"hello","protocol":[2,8],"timeZone":"Europe/Paris"}"#)
+        #expect(hello == .hello(.init(versions: 2...8, timeZone: "Europe/Paris")))
         #expect(
             try RendererMessage(json: #"{"t":"timeZone","timeZone":"Asia/Tokyo"}"#)
                 == .timeZone("Asia/Tokyo"))
@@ -123,8 +123,8 @@ import Testing
     @Test func aTimeZoneThatIsMissingOrNotAStringIsNoneAndNotAnError() throws {
         for field in [#""#, #","timeZone":5"#, #","timeZone":null"#, #","timeZone":["UTC"]"#] {
             #expect(
-                try RendererMessage(json: #"{"t":"hello","protocol":[2,7]\#(field)}"#)
-                    == .hello(.init(versions: 2...7, timeZone: nil)), "hello \(field)")
+                try RendererMessage(json: #"{"t":"hello","protocol":[2,8]\#(field)}"#)
+                    == .hello(.init(versions: 2...8, timeZone: nil)), "hello \(field)")
         }
         for field in [#""#, #","timeZone":5"#, #","timeZone":{"id":"UTC"}"#] {
             #expect(

@@ -1,4 +1,4 @@
-# Patch protocol v7
+# Patch protocol v8
 
 This is the source of truth for the wire format between the Spar runtime and a renderer.
 Any new op or field means a protocol version bump and Jet's approval.
@@ -11,7 +11,7 @@ The same format is used in Wasm (shared memory), on desktop (IPC) and from a ser
 
 ```text
 bytes 0-1   magic 0x55 0x49 ("UI")
-byte  2     protocol version = 7 (a renderer also reads 2 to 6; see "Versioning")
+byte  2     protocol version = 8 (a renderer also reads 2 to 7; see "Versioning")
 byte  3     frame kind: 0x01 patch batch
 bytes 4-7   payload length, u32 little-endian
 payload     sequence of ops, applied in order
@@ -55,12 +55,13 @@ payload     sequence of ops, applied in order
 | `0x0D` | setInputValue | node, value (sid), seq | Set a text input's value only if `seq` is newer than the last user edit the renderer reported |
 | `0x0E` | animate | scope, duration, bounce | Animate the ops that follow, within `scope`'s subtree, with a spring; scope 0 ends animation |
 | `0x0F` | leave | node | Start an element leaving: it plays its exit and stays until Swift removes it |
+| `0x10` | refuseDrops | count, then count × (node, reason (sid)) | Mark drop destinations that refuse the drag in progress, each with its reason; a reason of 0 takes a refusal back (v8; see "Drag and drop") |
 
 ## Messages (renderer → Swift), UTF-8 JSON
 
 ```text
-{"t":"hello","protocol":[2,7],"plugins":["charts"],"platform":"apple","location":"#/[...]","timeZone":"Europe/Paris"}   sent once at start
-{"t":"hello","protocol":[2,7],"plugins":[],"timeZone":"Europe/Paris","instance":"x1","element":"reports/summary"}
+{"t":"hello","protocol":[2,8],"plugins":["charts"],"platform":"apple","location":"#/[...]","timeZone":"Europe/Paris"}   sent once at start
+{"t":"hello","protocol":[2,8],"plugins":[],"timeZone":"Europe/Paris","instance":"x1","element":"reports/summary"}
 {"t":"input","value":"{\"year\":2026}"}
 {"t":"end"}
 {"t":"event","h":42,"kind":"click"}
@@ -106,7 +107,7 @@ Some kinds carry more fields:
 | `keydown`, `keyup` | `key`: the DOM `key` value. `mods`: the held modifiers, a subset of `["alt","ctrl","meta","shift"]` in that order. |
 | `popstate` | `value`: the index Swift gave the history entry now shown, as a string, or empty for an entry Swift didn't make. |
 | `spar-drop` | `x`, `y`: where the drop landed, finite numbers in CSS pixels from the destination's top-left corner (v5; see "Drag and drop"). |
-| `spar-dragend` | `value`: `dropped` or `cancelled` (v5). |
+| `spar-dragend` | `value`: `dropped` or `cancelled` (v5), or `refused` (v8). |
 | `pointerenter`, `pointerleave` | none; sent for a mouse or pen only, and not while a drag runs (v5; see "Hover"). |
 | `sparopen` | On the root only: `value` is the JSON text `{"id":<n>,"opened":<bool>}`, the page's answer to an `openURL` call (v5; see "Opening a URL"). |
 | any other | `value` when the event is a `CustomEvent` whose `detail` is a string, such as an extension slot's events and a plugin element's own; otherwise none |
@@ -379,14 +380,24 @@ The payload never crosses the wire: the runtime reads it when the drag starts an
 - As the pointer moves, the destination under it gets the class `spar-drop-targeted` at once, with no round trip, and the renderer dispatches `spar-dragleave` on the destination it leaves and `spar-dragenter` on the one it enters, only on a change.
   A scroller under the pointer scrolls while the pointer is near its edge.
 - Releasing over a destination dispatches `spar-drop` on it, whose detail carries `x` and `y` from its top-left corner, then `spar-dragend` on the source with `dropped`.
+  Releasing over a destination that refuses the drag (below) dispatches no `spar-drop`: it ends the drag with `spar-dragleave` on the destination, then `spar-dragend` with `refused`.
   Releasing anywhere else, a cancelled pointer, Escape (which goes no further), and the window losing the focus end the drag with `spar-dragleave` on the destination it was over, if any, then `spar-dragend` with `cancelled`.
   The click a release would cause is swallowed (capture phase on the root), until the next press or for 500ms.
-- The classes are the renderer's; while a drag runs it puts them back if a frame replaces the element's class list.
+- Swift may answer `spar-dragstart` with `refuseDrops` (v8), which names destinations that refuse what is dragged, each with a reason: Swift asks every mounted destination of the token as the drag starts, and sends one op listing those that refuse.
+  While the drag runs it sends the op again for a destination of the token that appears, and when a destination's verdict changes, with sid 0 for one that takes the drag again.
+  The renderer ignores the op when no drag runs, and skips an element whose `data-spar-drop` is not the drag's token; a node that is not an element, or a reason that is not a defined string, is an error.
+- A refusing destination gets the class `spar-drop-refused` at once and the reason as its `aria-description`, in place of any it had.
+  It is still targeted, with the same events, and while a pointer drag is over it the document element has the class `spar-drag-refusing`, whose cursor is `not-allowed`.
+  When the drag ends the class comes off and the destination's own `aria-description` comes back.
+  Until the op arrives a destination takes the drag as before, so a release can still drop on one that Swift is about to refuse; Swift judges every drop again before the app sees it.
+- The classes are the renderer's; while a drag runs it puts them back if a frame replaces the element's class list, and a refusing destination's reason if a frame replaces its `aria-description`.
   The browser's own drag of an image or link inside a draggable element is prevented, so engines agree.
 - The keyboard does the same: the renderer gives every draggable element that is not a control `tabindex="0"`, and every one `aria-roledescription="draggable"` and `aria-describedby` naming a shared, hidden hint, unless it has them.
   Space or Enter on the focused element dispatches `spar-dragstart` and announces in a polite live region how many destinations take it.
   The arrow keys and Tab (Shift-Tab backward) step through the matching destinations that are rendered and not inert, in the order of the page, wrapping around; each step targets one as a pointer would, with the same events, scrolls it into view in its nearest scroller, and announces its `aria-label`, or else its text, and its place.
+  A refusing destination is still a step; it is announced as "*name*, refused: *reason*" before its place, and the targeted destination is announced that way when its refusal arrives.
   Enter drops on the targeted destination, at its center; Escape, or the focus leaving the element, cancels.
+  Enter on a refusing destination ends the drag as `refused` and announces "Not dropped. *name*, refused: *reason*."
   The focus stays on the dragged element throughout.
   When the frame that answers a keyboard drop or cancel takes the focus away (the element was removed or moved), the renderer puts it back: on the element, if it is still in the page; else on a draggable element of the same token and text that the frame added, one inside the destination first, which is the item in its new place; else on the destination, which has `tabindex="-1"` while it has the focus.
   It waits for that answer for up to 10 seconds, and stops once the focus is somewhere other than the page's body.
@@ -717,6 +728,10 @@ It only adds to v5, so a v6 renderer reads v2 to v5 frames too, and says `"proto
 Frames are written as v6 and the ops and values are unchanged; a renderer that speaks only v5 refuses them by their version byte.
 **v7** adds the view that fits (above): the `data-spar-fits` attribute, and the renderer behaviour that goes with it.
 A renderer that lacks it shows every child of the container at once, so a `ViewThatFits` shows all its views; a v7 renderer says it has it by speaking v7.
-It only adds to v6, so a v7 renderer reads v2 to v6 frames too, and says `"protocol":[2,7]` in its `hello`: an extension built for an earlier version still runs in a v7 app, and a v7 runtime accepts any `hello` whose range includes 7.
+It only adds to v6, so a v7 renderer reads v2 to v6 frames too, and says `"protocol":[2,8]` in its `hello`: an extension built for an earlier version still runs in a v7 app, and a v7 runtime accepts any `hello` whose range includes 7.
 Frames are written as v7 and the ops and values are unchanged; a renderer that speaks only v6 refuses them by their version byte.
-v7 stays open for further additions until it is frozen.
+**v8** adds refusing a drop (see "Drag and drop"): the `refuseDrops` op, the `refused` value of `spar-dragend`, and the renderer behavior that goes with them.
+A renderer that lacks it would treat every destination as taking the drag; a v8 renderer says it has it by speaking v8.
+It only adds to v7, so a v8 renderer reads v2 to v7 frames too, and says `"protocol":[2,8]` in its `hello`: an extension built for an earlier version still runs in a v8 app, and a v8 runtime accepts any `hello` whose range includes 8.
+Frames are written as v8; a renderer that speaks only v7 refuses them by their version byte.
+v8 stays open for further additions until it is frozen.

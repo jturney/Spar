@@ -202,6 +202,20 @@ extension FixtureCase {
                 "op-leave", "leave starts an element leaving; remove frees it later.",
                 [.leave(n(2)), .remove(n(2))]),
             .valid(
+                "op-refuse-drops",
+                "refuseDrops marks two destinations refusing, each with its reason, then takes one back.",
+                [
+                    .defineString(s(1), "div"), .create(n(2), kind: s(1)),
+                    .create(n(3), kind: s(1)),
+                    .defineString(s(2), "The bin is full"),
+                    .defineString(s(3), "Already here"),
+                    .refuseDrops([
+                        DropRefusal(node: n(2), reason: s(2)),
+                        DropRefusal(node: n(3), reason: s(3)),
+                    ]),
+                    .refuseDrops([DropRefusal(node: n(3), reason: nil)]),
+                ]),
+            .valid(
                 "value-bytes",
                 "A call's bytes values, carried in place: none, every byte that needs care, and one more.",
                 [

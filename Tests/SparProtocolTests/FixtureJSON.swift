@@ -142,6 +142,19 @@ extension FixtureJSON {
                 ("bounce", FixtureJSON(bounce)))
         case .leave(let node):
             self = object("leave", ("node", .id(node.rawValue)))
+        case .refuseDrops(let refusals):
+            self = object(
+                "refuseDrops",
+                (
+                    "refusals",
+                    .array(
+                        refusals.map { refusal in
+                            .object([
+                                ("node", .id(refusal.node.rawValue)),
+                                ("reason", .id(refusal.reason?.rawValue ?? 0)),
+                            ])
+                        })
+                ))
         }
     }
 }

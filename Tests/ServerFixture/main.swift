@@ -12,7 +12,7 @@
 //       [--routes] [--route-body-limit <bytes>] [--route-timeout <s>] [--route-requests <n>]
 //       [--static-folder <folder>] [--static-at <prefix>] [--static-policy <policy>]
 //       [--bad-route <path>]... [--bad-route-prefix <path>]... [--sign-in]
-//       [--lock-file <file>] [--lock-path <path>]
+//       [--lock-file <file>] [--lock-path <path>] [--split] [--menu-bar] [--bins]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
@@ -46,6 +46,10 @@
 //
 // Its files (Renderer/browser/server-files.spec.ts) open and save through the page: a file opened
 // is read 4 bytes at a time, so even a short one takes many reads.
+//
+// `--bins` shows a card above five bins for drag and drop on a server
+// (Renderer/browser/server-drag.spec.ts): only Bin 3 takes the card, and the others refuse it,
+// each with a reason of its own.
 
 import Foundation
 import SparApp
@@ -278,6 +282,66 @@ struct FixtureSplit: View {
     }
 }
 
+/// A card dragged between five bins, of which only Bin 3 takes it; the others refuse it, each with
+/// its own reason. Each bin shows the state its `onDropState` was last told.
+struct FixtureBins: View {
+    struct Card: Hashable {
+        let name: String
+    }
+
+    @State private var place: [String: String] = ["Card A": "Shelf"]
+    @State private var states: [String: DropState] = [:]
+
+    private let bins = (1...5).map { "Bin \($0)" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Shelf")
+                cards(in: "Shelf")
+            }
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(bins, id: \.self) { bin in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(bin)
+                        cards(in: bin)
+                        Text(caption(bin)).font(.caption)
+                    }
+                    .padding(8)
+                    .frame(width: 140, height: 140, alignment: .topLeading)
+                    .border()
+                    .dropDestination(for: Card.self) { dropped, _ in
+                        for card in dropped {
+                            place[card.name] = bin
+                        }
+                        return true
+                    } validate: { _ in
+                        bin == "Bin 3" ? .accept : .refuse(reason: "\(bin) is full")
+                    } onDropState: { state in
+                        states[bin] = state
+                    }
+                    .accessibilityLabel(bin)
+                }
+            }
+        }
+        .padding()
+    }
+
+    private func cards(in container: String) -> some View {
+        ForEach(place.keys.sorted().filter { place[$0] == container }, id: \.self) { name in
+            Text(name).padding(4).border().draggable(Card(name: name))
+        }
+    }
+
+    private func caption(_ bin: String) -> String {
+        switch states[bin] ?? .idle {
+        case .idle: "Idle"
+        case .accepting(let isTargeted): isTargeted ? "Drop here" : "Takes it"
+        case .refusing(let reason, let isTargeted): isTargeted ? "No: \(reason)" : reason
+        }
+    }
+}
+
 struct FixtureApp: App {
     #if DEBUG
         static let assetsSource: String? = #filePath
@@ -287,6 +351,8 @@ struct FixtureApp: App {
         WindowGroup("Fixture") {
             if CommandLine.arguments.contains("--split") {
                 FixtureSplit()
+            } else if CommandLine.arguments.contains("--bins") {
+                FixtureBins()
             } else {
                 FixtureView()
             }

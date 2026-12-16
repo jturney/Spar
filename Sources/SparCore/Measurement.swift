@@ -19,8 +19,9 @@ public struct Size: Hashable, Sendable {
 
 /// A position, in points (CSS pixels), measured from a view's top-leading corner.
 ///
-/// A drop's position in ``View/dropDestination(for:action:isTargeted:)`` is one: `x` grows to
-/// the right and `y` downward, from the top-left corner of the view that took the drop.
+/// A drop's position in ``View/dropDestination(for:action:validate:isTargeted:onDropState:)``
+/// is one: `x` grows to the right and `y` downward, from the top-left corner of the view that
+/// took the drop.
 public struct Point: Hashable, Sendable {
     /// The horizontal distance.
     public var x: Double

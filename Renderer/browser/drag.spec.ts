@@ -381,3 +381,200 @@ for (const scheme of ["light", "dark"] as const) {
     await browserPage.mouse.up();
   });
 }
+
+// MARK: Refusing a drop
+
+/** Five bins of cards under one card; the handlers Swift would have given their listeners. */
+const bins = [1, 2, 3, 4, 5].map((index) => ({
+  node: 20 + index,
+  name: `Bin ${index}`,
+  enter: 200 + index * 10,
+  leave: 201 + index * 10,
+  drop: 202 + index * 10,
+}));
+const binCard = { node: 30, start: 300, end: 301 };
+
+/**
+ * Card A above five bins in a row, all of which take cards. Bin 4 has a description of its own,
+ * which a refusal stands in for until the drag ends.
+ */
+async function mountBins(browserPage: Page): Promise<FrameBuilder> {
+  await open(browserPage);
+  const b = new FrameBuilder();
+  const style = (node: number, declarations: string) => {
+    for (const declaration of declarations.split(";").filter((each) => each.trim() !== "")) {
+      const [name, value] = declaration.split(":");
+      b.push({ op: "setStyle", node, key: b.sid(name!.trim()), value: b.str(value!.trim()) });
+    }
+  };
+  b.create(binCard.node, "div").text(binCard.node + 100, "Card A").insert(binCard.node, binCard.node + 100);
+  b.prop(binCard.node, "data-spar-drag", b.str(CARD));
+  style(binCard.node, "position:absolute;left:20px;top:20px;width:100px;padding:8px;border-radius:6px;background-color:var(--spar-color-elevated);border:1px solid var(--spar-color-divider)");
+  b.listen(binCard.node, "spar-dragstart", binCard.start).listen(binCard.node, "spar-dragend", binCard.end);
+  b.insert(1, binCard.node);
+  bins.forEach((bin, index) => {
+    b.create(bin.node, "div").text(bin.node + 100, bin.name).insert(bin.node, bin.node + 100);
+    b.prop(bin.node, "data-spar-drop", b.str(CARD));
+    b.prop(bin.node, "aria-label", b.str(bin.name));
+    if (bin.name === "Bin 4") {
+      b.prop(bin.node, "aria-description", b.str("Holds the cards set aside"));
+    }
+    style(bin.node, `position:absolute;left:${20 + index * 120}px;top:120px;width:110px;height:100px;padding:8px;box-sizing:border-box;border-radius:8px;border:1px solid var(--spar-color-divider)`);
+    b.listen(bin.node, "spar-dragenter", bin.enter).listen(bin.node, "spar-dragleave", bin.leave).listen(bin.node, "spar-drop", bin.drop);
+    b.insert(1, bin.node);
+  });
+  await receive(browserPage, b.frame());
+  await clearSent(browserPage);
+  return b;
+}
+
+/** Swift's answer to the drag's start: every bin but Bin 3 refuses, each with its own reason. */
+function refuseAllButBin3(b: FrameBuilder): Uint8Array {
+  const refusing = bins.filter((bin) => bin.name !== "Bin 3");
+  return b.push({ op: "refuseDrops", refusals: refusing.map((bin) => ({ node: bin.node, reason: b.sid(`${bin.name} is full`) })) }).frame();
+}
+
+const bin = (browserPage: Page, name: string) => destination(browserPage, name);
+const binCardA = (browserPage: Page) => browserPage.locator("[data-spar-drag]", { hasText: "Card A" });
+
+/** Presses Card A and moves the mouse past the threshold, over no bin; leaves the button down. */
+async function pickUpBinCard(browserPage: Page): Promise<void> {
+  const from = await center(binCardA(browserPage));
+  await browserPage.mouse.move(from.x, from.y);
+  await browserPage.mouse.down();
+  await browserPage.mouse.move(from.x + 40, from.y + 20, { steps: 4 });
+  await expect(binCardA(browserPage)).toHaveClass(/spar-dragging/);
+}
+
+test("Swift's verdicts mark each refusing bin at once with its reason, and leave the accepting one", async ({ page: browserPage }) => {
+  const b = await mountBins(browserPage);
+  await pickUpBinCard(browserPage);
+  expect(await sent(browserPage)).toEqual([event(binCard.start, "spar-dragstart")]);
+  await receive(browserPage, refuseAllButBin3(b));
+  // Before the pointer comes over any of them, all four refusing bins show it.
+  for (const each of bins) {
+    if (each.name === "Bin 3") {
+      await expect(bin(browserPage, each.name)).not.toHaveClass(/spar-drop-refused/);
+      await expect(bin(browserPage, each.name)).not.toHaveAttribute("aria-description");
+    } else {
+      await expect(bin(browserPage, each.name)).toHaveClass(/spar-drop-refused/);
+      await expect(bin(browserPage, each.name)).toHaveAttribute("aria-description", `${each.name} is full`);
+      await expect(bin(browserPage, each.name)).toHaveAccessibleDescription(`${each.name} is full`);
+    }
+  }
+  await expect(browserPage.locator(".spar-drop-refused")).toHaveCount(4);
+  const opacity = (name: string) => bin(browserPage, name).evaluate((element) => Number(getComputedStyle(element).opacity));
+  expect(await opacity("Bin 2")).toBeLessThan(1);
+  expect(await opacity("Bin 3")).toBe(1);
+  // Over a refusing bin it is targeted, and the pointer says no.
+  const cursorOver = (name: string) => bin(browserPage, name).evaluate((element) => getComputedStyle(element).cursor);
+  const second = await center(bin(browserPage, "Bin 2"));
+  await browserPage.mouse.move(second.x, second.y, { steps: 6 });
+  await expect(bin(browserPage, "Bin 2")).toHaveClass(/spar-drop-targeted/);
+  expect(await cursorOver("Bin 2")).toBe("not-allowed");
+  const third = await center(bin(browserPage, "Bin 3"));
+  await browserPage.mouse.move(third.x, third.y, { steps: 6 });
+  await expect(bin(browserPage, "Bin 3")).toHaveClass(/spar-drop-targeted/);
+  expect(await cursorOver("Bin 3")).toBe("grabbing");
+  await browserPage.mouse.move(second.x, second.y, { steps: 6 });
+  await clearSent(browserPage);
+  // Releasing on it drops nothing: the drag ends as refused.
+  await browserPage.mouse.up();
+  expect(await sent(browserPage)).toEqual([
+    event(bins[1]!.leave, "spar-dragleave"),
+    event(binCard.end, "spar-dragend", { value: "refused" }),
+  ]);
+  // Everything the refusals added is gone, and Bin 4's own description is back.
+  await expect(browserPage.locator(".spar-drop-refused, .spar-drop-targeted, .spar-dragging")).toHaveCount(0);
+  await expect(bin(browserPage, "Bin 2")).not.toHaveAttribute("aria-description");
+  await expect(bin(browserPage, "Bin 4")).toHaveAttribute("aria-description", "Holds the cards set aside");
+  expect(await browserPage.evaluate(() => document.documentElement.classList.contains("spar-drag-refusing"))).toBe(false);
+});
+
+test("until Swift's verdicts arrive, a bin takes the drop as any destination does", async ({ page: browserPage }) => {
+  await mountBins(browserPage);
+  await pickUpBinCard(browserPage);
+  const second = await center(bin(browserPage, "Bin 2"));
+  await browserPage.mouse.move(second.x, second.y, { steps: 6 });
+  await browserPage.mouse.up();
+  const messages = await sent(browserPage);
+  expect(messages.map((message) => message["kind"])).toEqual(["spar-dragstart", "spar-dragenter", "spar-drop", "spar-dragend"]);
+  expect(messages.at(-1)).toEqual(event(binCard.end, "spar-dragend", { value: "dropped" }));
+});
+
+test("a verdict that takes a refusal back makes the bin take the drop again", async ({ page: browserPage }) => {
+  const b = await mountBins(browserPage);
+  await pickUpBinCard(browserPage);
+  await receive(browserPage, refuseAllButBin3(b));
+  await receive(browserPage, b.push({ op: "refuseDrops", refusals: [{ node: bins[1]!.node, reason: 0 }] }).frame());
+  await expect(bin(browserPage, "Bin 2")).not.toHaveClass(/spar-drop-refused/);
+  await expect(bin(browserPage, "Bin 2")).not.toHaveAttribute("aria-description");
+  await expect(browserPage.locator(".spar-drop-refused")).toHaveCount(3);
+  const second = await center(bin(browserPage, "Bin 2"));
+  await browserPage.mouse.move(second.x, second.y, { steps: 6 });
+  await browserPage.mouse.up();
+  expect((await sent(browserPage)).at(-1)).toEqual(event(binCard.end, "spar-dragend", { value: "dropped" }));
+});
+
+test("a refusal stays while Swift renders the bin's classes again mid-drag", async ({ page: browserPage }) => {
+  const b = await mountBins(browserPage);
+  await pickUpBinCard(browserPage);
+  await receive(browserPage, refuseAllButBin3(b));
+  await receive(browserPage, b.push({ op: "setClass", node: bins[0]!.node, classes: b.sid("spar-bin") }).frame());
+  await expect(bin(browserPage, "Bin 1")).toHaveClass(/spar-drop-refused/);
+  await browserPage.mouse.up();
+});
+
+test("the keyboard hears a bin's refusal, and Enter on it drops nothing", async ({ page: browserPage }) => {
+  const b = await mountBins(browserPage);
+  const card = binCardA(browserPage);
+  await card.focus();
+  await browserPage.keyboard.press("Space");
+  const live = browserPage.locator("[aria-live=polite]");
+  await expect(live).toHaveText("Picked up, 5 places to drop. Arrow keys choose a place, Enter drops, Escape cancels.");
+  await receive(browserPage, refuseAllButBin3(b));
+  await expect(browserPage.locator(".spar-drop-refused")).toHaveCount(4);
+  await browserPage.keyboard.press("ArrowDown");
+  await expect(live).toHaveText("Bin 1, refused: Bin 1 is full, drop place 1 of 5");
+  await browserPage.keyboard.press("ArrowDown");
+  await browserPage.keyboard.press("ArrowDown");
+  await expect(live).toHaveText("Bin 3, drop place 3 of 5");
+  await browserPage.keyboard.press("ArrowUp");
+  await expect(live).toHaveText("Bin 2, refused: Bin 2 is full, drop place 2 of 5");
+  await expect(bin(browserPage, "Bin 2")).toHaveClass(/spar-drop-targeted/);
+  await browserPage.keyboard.press("Enter");
+  await expect(live).toHaveText("Not dropped. Bin 2, refused: Bin 2 is full.");
+  await expect(card).toBeFocused();
+  const messages = await sent(browserPage);
+  expect(messages.some((message) => message["kind"] === "spar-drop")).toBe(false);
+  expect(messages.at(-2)).toEqual(event(bins[1]!.leave, "spar-dragleave"));
+  expect(messages.at(-1)).toEqual(event(binCard.end, "spar-dragend", { value: "refused" }));
+  await expect(browserPage.locator(".spar-drop-refused, .spar-drop-targeted, .spar-dragging")).toHaveCount(0);
+});
+
+test("a verdict for the bin the keyboard is on is read out when it arrives", async ({ page: browserPage }) => {
+  const b = await mountBins(browserPage);
+  await binCardA(browserPage).focus();
+  await browserPage.keyboard.press("Space");
+  await browserPage.keyboard.press("ArrowDown");
+  const live = browserPage.locator("[aria-live=polite]");
+  await expect(live).toHaveText("Bin 1, drop place 1 of 5");
+  await receive(browserPage, refuseAllButBin3(b));
+  await expect(live).toHaveText("Bin 1, refused: Bin 1 is full");
+  await browserPage.keyboard.press("Escape");
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`refusing bins and a targeted refusing bin in ${scheme} mode`, async ({ page: browserPage }) => {
+    await browserPage.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    const b = await mountBins(browserPage);
+    await browserPage.evaluate(() => document.fonts.ready);
+    await pickUpBinCard(browserPage);
+    await receive(browserPage, refuseAllButBin3(b));
+    const second = await center(bin(browserPage, "Bin 2"));
+    await browserPage.mouse.move(second.x, second.y + 30, { steps: 6 });
+    await expect(bin(browserPage, "Bin 2")).toHaveClass(/spar-drop-targeted/);
+    await expect(browserPage).toHaveScreenshot(`drag-refused-${scheme}.png`, { clip: { x: 0, y: 0, width: 640, height: 240 } });
+    await browserPage.mouse.up();
+  });
+}

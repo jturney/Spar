@@ -147,6 +147,16 @@ public struct PatchBatchBuilder: Sendable {
         ops.append(.leave(node))
     }
 
+    /// Appends ``PatchOp/refuseDrops(_:)``: each destination with the reason it refuses the
+    /// drag in progress, or `nil` when it takes it again. Nothing is appended for none.
+    public mutating func refuseDrops(_ refusals: [(node: NodeID, reason: String?)]) {
+        guard !refusals.isEmpty else { return }
+        let interned = refusals.map { refusal in
+            DropRefusal(node: refusal.node, reason: refusal.reason.map { intern($0) })
+        }
+        ops.append(.refuseDrops(interned))
+    }
+
     private mutating func intern(_ string: String) -> StringID {
         let (id, inserted) = strings.intern(string)
         if inserted {

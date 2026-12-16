@@ -351,6 +351,10 @@ public final class HeadlessHost {
         if event.kind == "click" {
             tree.lastClicked = target?.id
         }
+        if event.kind == "spar-drop" || event.kind == "spar-dragend" {
+            // The page clears its refusals when the drag ends.
+            tree.dropRefusals = [:]
+        }
         switch delivery {
         case .immediate:
             dispatch(handler: handler, event: event)

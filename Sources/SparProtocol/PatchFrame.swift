@@ -108,6 +108,11 @@ extension PatchOp {
             return fits(scope.rawValue) && fits(duration) && fits(bounce)
         case .leave(let node):
             return fits(node.rawValue)
+        case .refuseDrops(let refusals):
+            return fits(UInt64(refusals.count))
+                && refusals.allSatisfy {
+                    fits($0.node.rawValue) && fits($0.reason?.rawValue ?? 0)
+                }
         }
     }
 }
@@ -183,6 +188,13 @@ extension ByteWriter {
         case .leave(let node):
             byte(Opcode.leave.rawValue)
             varint(node.rawValue)
+        case .refuseDrops(let refusals):
+            byte(Opcode.refuseDrops.rawValue)
+            varint(UInt64(refusals.count))
+            for refusal in refusals {
+                varint(refusal.node.rawValue)
+                varint(refusal.reason?.rawValue ?? 0)
+            }
         }
     }
 
@@ -262,6 +274,18 @@ extension ByteReader {
             return .animate(scope: NodeID(try varint()), duration: try value(), bounce: try value())
         case .leave:
             return .leave(NodeID(try varint()))
+        case .refuseDrops:
+            let count = try varint()
+            var refusals: [DropRefusal] = []
+            // Every refusal takes at least two bytes, so the payload bounds an honest count.
+            refusals.reserveCapacity(Int(min(count, UInt64(remaining))))
+            for _ in 0..<count {
+                let node = NodeID(try varint())
+                let reason = try varint()
+                refusals.append(
+                    DropRefusal(node: node, reason: reason == 0 ? nil : StringID(reason)))
+            }
+            return .refuseDrops(refusals)
         }
     }
 

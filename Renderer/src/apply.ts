@@ -822,6 +822,14 @@ export class Session {
       case "leave":
         this.motion.leave(this.element(op.node), op.node);
         return;
+      case "refuseDrops":
+        this.drags.refuse(
+          op.refusals.map(({ node, reason }) => ({
+            element: this.element(node),
+            reason: reason === 0 ? null : this.string(reason),
+          })),
+        );
+        return;
     }
   }
 
@@ -1150,6 +1158,14 @@ class Stage {
         this.element(op.node, offset);
         if (op.node === ROOT_NODE) {
           throw new ProtocolError("invalidInsert", offset, "the root cannot leave");
+        }
+        return;
+      case "refuseDrops":
+        for (const { node, reason } of op.refusals) {
+          this.element(node, offset);
+          if (reason !== 0) {
+            this.string(reason, offset);
+          }
         }
         return;
     }

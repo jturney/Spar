@@ -3,7 +3,8 @@ import { defineConfig, devices } from "@playwright/test";
 /**
  * Server tests: the examples' browser walks, run against Spar servers that run their Swift
  * (docs/server.md) instead of against their Wasm builds, what a dropped connection does, an
- * extension on a server, and a desktop app's windows and menus against the fixture server. Build the servers first, with `swift build --product WorkspaceServer`
+ * extension on a server, a desktop app's windows and menus against the fixture server, and drag
+ * and drop with refusing destinations against the fixture's bins. Build the servers first, with `swift build --product WorkspaceServer`
  * and `swift build --product AtlasServer`, the fixture with `swift build --product ServerFixture`,
  * and Atlas's signed Stamps extension with
  * `scripts/server-extensions.sh .build/server-extensions Stamps=stamps:card`.
@@ -16,11 +17,13 @@ const fixturePort = 8770;
 const signInPort = 8771;
 const splitPort = 8772;
 const splitBarPort = 8773;
+const binsPort = 8774;
 const bin = process.env["SPAR_SERVER_BIN"] ?? "../.build/debug";
 const extensions = process.env["SPAR_SERVER_EXTENSIONS"] ?? "../.build/server-extensions";
 process.env["SPAR_FIXTURE_SERVER"] = `http://127.0.0.1:${fixturePort}`;
 process.env["SPAR_SPLIT_SERVER"] = `http://127.0.0.1:${splitPort}`;
 process.env["SPAR_SPLIT_BAR_SERVER"] = `http://127.0.0.1:${splitBarPort}`;
+process.env["SPAR_BINS_SERVER"] = `http://127.0.0.1:${binsPort}`;
 process.env["SPAR_SIGNIN_SERVER"] = `http://127.0.0.1:${signInPort}`;
 process.env["SPAR_EXAMPLE_SERVERS"] = JSON.stringify({
   Workspace: `http://127.0.0.1:${port}`,
@@ -39,6 +42,7 @@ export default defineConfig({
     "server-assets.spec.ts",
     "server-openurl.spec.ts",
     "server-timezone.spec.ts",
+    "server-drag.spec.ts",
   ],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
@@ -103,6 +107,14 @@ export default defineConfig({
       // The same, with the page's menu bar shown.
       command: `${bin}/ServerFixture --port ${splitBarPort} --open --split --menu-bar`,
       url: `http://127.0.0.1:${splitBarPort}/`,
+      reuseExistingServer: !process.env["CI"],
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      // A card and five bins, four of which refuse it (browser/server-drag.spec.ts).
+      command: `${bin}/ServerFixture --port ${binsPort} --open --bins`,
+      url: `http://127.0.0.1:${binsPort}/`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",
       stderr: "pipe",

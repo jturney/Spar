@@ -823,7 +823,9 @@ final class ViewGraph: DependencyReader {
             if modifier is any BuiltinModifier {
                 guard
                     let added = SparRuntime.effect(for: modifier)
-                        ?? dragEffect(for: modifier, session: drags, node: ref(to: index))
+                        ?? dragEffect(
+                            for: modifier, session: drags, node: ref(to: index),
+                            isActive: isActive)
                         ?? hoverEffect(for: modifier, session: hovers, node: ref(to: index))
                 else {
                     warn("built-in modifier \(type(of: modifier)) has no rendering; ignoring it")
@@ -1676,6 +1678,19 @@ final class ViewGraph: DependencyReader {
         flushScrolls()
     }
 
+    /// Sends which drop destinations refuse the drag in progress, after the frame's inserts, so
+    /// a destination mounted in this frame is on the page by then.
+    func flushDropRefusals() {
+        let refusals = drags.reconcile(
+            host: { ref in
+                guard let index = resolve(ref) else { return nil }
+                let hosts = hosts(of: index)
+                return hosts.count == 1 ? hosts.first : nil
+            },
+            exists: { hostIndex[$0] != nil })
+        builder.refuseDrops(refusals)
+    }
+
     /// Sends the frame's `scrollTo` requests, after the focus calls so an explicit scroll has
     /// the last word.
     private func flushScrolls() {
@@ -2255,7 +2270,7 @@ final class ViewGraph: DependencyReader {
                 lifecycleWork.append(.disappear { leave(false) })
             }
             if let leave = drags.remove(ref) {
-                lifecycleWork.append(.disappear { leave(false) })
+                lifecycleWork.append(.disappear(leave))
             }
         }
         if case .focusedValue = node.kind, let ref = ref(to: index) {

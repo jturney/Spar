@@ -13,7 +13,13 @@
  *   leaves it, only on a change;
  * - `spar-drop` on the destination the drag is released over, with `x` and `y` from its
  *   top-left corner;
- * - `spar-dragend` on the source when the drag ends, `dropped` or `cancelled`.
+ * - `spar-dragend` on the source when the drag ends, `dropped`, `cancelled` or `refused`.
+ *
+ * Swift may answer a drag's start with `refuseDrops`, naming destinations that refuse what is
+ * dragged and why (v8). A refusing destination gets `spar-drop-refused` and the reason as its
+ * `aria-description` until the drag ends; it is still targeted, but releasing on it, or Enter,
+ * ends the drag as `refused` with no drop. Until Swift answers, every destination of the token
+ * takes the drag.
  *
  * Pointer events drive it, not HTML5 drag and drop, so every engine behaves the same and touch
  * works. A mouse or pen starts a drag once it moves `--spar-drag-threshold` with the button held;
@@ -35,9 +41,13 @@ const DESTINATION = "[data-spar-drop]";
 /** The classes the page sets; Swift's class lists never name them. */
 const DRAGGING = "spar-dragging";
 const TARGETED = "spar-drop-targeted";
+/** On a destination that refuses what is dragged. */
+const REFUSED = "spar-drop-refused";
 const PREVIEW = "spar-drag-preview";
 /** On the document element while a pointer drag runs: no text selection, a grabbing cursor. */
 const ACTIVE = "spar-drag-active";
+/** On the document element while a pointer drag is over a refusing destination: a cursor that says no. */
+const REFUSING = "spar-drag-refusing";
 
 const DEFAULT_THRESHOLD = 4;
 const DEFAULT_HOLD = 400;
@@ -142,6 +152,12 @@ export function destinationName(element: Element): string {
   return (element.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
+/** What the keyboard hears for a destination that refuses the drag: its name and the reason. */
+export function refusalText(element: Element, reason: string): string {
+  const name = destinationName(element);
+  return `${name ? `${name}, ` : ""}refused: ${reason}`;
+}
+
 /** Whether an element handles Space and Enter itself, so they can't pick it up. */
 function isControl(element: Element): boolean {
   if (CONTROLS.has(element.localName)) {
@@ -176,6 +192,8 @@ interface Drag {
   pointer: { id: number; x: number; y: number; dx: number; dy: number; preview: HTMLElement } | null;
   /** For the keyboard: the matching destinations, in the order of the page. */
   places: Element[];
+  /** The destinations that refuse it, with the reason and the `aria-description` to put back. */
+  refused: Map<Element, { reason: string; description: string | null }>;
 }
 
 export class Drags {
@@ -350,6 +368,10 @@ export class Drags {
       this.end("cancelled");
       return;
     }
+    if (drag.refused.has(target)) {
+      this.end("refused");
+      return;
+    }
     const box = target.getBoundingClientRect();
     this.end("dropped", { x: event.clientX - box.left, y: event.clientY - box.top });
   }
@@ -422,6 +444,7 @@ export class Drags {
       target: null,
       pointer: { id: press.pointerId, x, y, dx: press.x - box.left, dy: press.y - box.top, preview },
       places: [],
+      refused: new Map(),
     };
     this.document.documentElement?.classList.add(ACTIVE);
     this.document.getSelection?.()?.removeAllRanges();
@@ -438,7 +461,7 @@ export class Drags {
         element.removeAttribute(name);
       }
     }
-    preview.classList.remove(DRAGGING, TARGETED);
+    preview.classList.remove(DRAGGING, TARGETED, REFUSED);
     preview.classList.add(PREVIEW);
     preview.setAttribute("aria-hidden", "true");
     preview.setAttribute("popover", "manual");
@@ -503,7 +526,61 @@ export class Drags {
       this.mark(target, TARGETED);
       target.dispatchEvent(new CustomEvent("spar-dragenter"));
     }
+    this.showRefusing();
   }
+
+  /**
+   * Swift's verdicts on the drag in progress: each destination with the reason it refuses the
+   * drag, or `null` when it takes it again. Ignored when no drag runs, and for an element that
+   * is not a destination of the drag's token.
+   */
+  refuse(verdicts: readonly { element: Element; reason: string | null }[]): void {
+    const drag = this.drag;
+    if (drag === null) {
+      return;
+    }
+    for (const { element, reason } of verdicts) {
+      if (reason === null) {
+        this.unrefuse(drag, element);
+        continue;
+      }
+      if (element.getAttribute("data-spar-drop") !== drag.token) {
+        continue;
+      }
+      const description = drag.refused.get(element)?.description ?? element.getAttribute("aria-description");
+      drag.refused.set(element, { reason, description });
+      element.setAttribute("aria-description", reason);
+      this.mark(element, REFUSED);
+      if (element === drag.target && drag.pointer === null) {
+        this.announce(refusalText(element, reason));
+      }
+    }
+    this.showRefusing();
+  }
+
+  /** Takes a destination's refusal off, putting back the description it had. */
+  private unrefuse(drag: Drag, element: Element): void {
+    const refused = drag.refused.get(element);
+    if (refused === undefined) {
+      return;
+    }
+    drag.refused.delete(element);
+    this.unmark(element, REFUSED);
+    if (refused.description === null) {
+      element.removeAttribute("aria-description");
+    } else {
+      element.setAttribute("aria-description", refused.description);
+    }
+  }
+
+  /** Shows the cursor that says no while a pointer drag is over a refusing destination. */
+  private showRefusing(): void {
+    const drag = this.drag;
+    const refusing = drag !== null && drag.pointer !== null && drag.target !== null && drag.refused.has(drag.target);
+    this.document.documentElement?.classList.toggle(REFUSING, refusing);
+  }
+
+
 
   /** Scrolls a scroller under the pointer while the pointer is near its edge. */
   private startScrolling(): void {
@@ -561,9 +638,10 @@ export class Drags {
 
   /**
    * Ends the drag: a drop on the destination, with where it landed, or none; then
-   * `spar-dragend` on the source. A destination still highlighted after a cancel is left first.
+   * `spar-dragend` on the source. A destination still highlighted after a cancel or a refusal
+   * is left first. Every refusal comes off.
    */
-  private end(how: "dropped" | "cancelled", at?: { x: number; y: number }): void {
+  private end(how: "dropped" | "cancelled" | "refused", at?: { x: number; y: number }): void {
     const drag = this.drag;
     if (drag === null) {
       return;
@@ -586,6 +664,10 @@ export class Drags {
       this.swallowClickUntil = this.environment.now() + CLICK_WINDOW;
     }
     drag.source.classList.remove(DRAGGING);
+    for (const element of [...drag.refused.keys()]) {
+      this.unrefuse(drag, element);
+    }
+    this.document.documentElement?.classList.remove(REFUSING);
     const target = drag.target;
     if (target !== null) {
       target.classList.remove(TARGETED);
@@ -595,7 +677,8 @@ export class Drags {
         target.dispatchEvent(new CustomEvent("spar-dragleave"));
       }
     }
-    drag.source.dispatchEvent(new CustomEvent("spar-dragend", { detail: target !== null && at !== undefined ? how : "cancelled" }));
+    const outcome = how === "refused" ? (target !== null ? "refused" : "cancelled") : target !== null && at !== undefined ? how : "cancelled";
+    drag.source.dispatchEvent(new CustomEvent("spar-dragend", { detail: outcome }));
     if (this.onEnd !== null) {
       const last = drag.pointer === null ? null : { x: drag.pointer.x, y: drag.pointer.y };
       this.onEnd((element) =>
@@ -647,7 +730,7 @@ export class Drags {
     const places = [...this.root.querySelectorAll(DESTINATION)].filter(
       (element) => element.getAttribute("data-spar-drop") === token && this.isReachable(element),
     );
-    this.drag = { source, token, target: null, pointer: null, places };
+    this.drag = { source, token, target: null, pointer: null, places, refused: new Map() };
     this.mark(source, DRAGGING);
     source.dispatchEvent(new CustomEvent("spar-dragstart"));
     const count = places.length === 1 ? "1 place" : `${places.length} places`;
@@ -682,7 +765,13 @@ export class Drags {
       if (place !== null) {
         scrollWithinNearest(place as unknown as ScrollBox, "nearest");
         const name = destinationName(place);
-        this.announce(`${name ? `${name}, ` : ""}drop place ${next + 1} of ${drag.places.length}`);
+        const refused = drag.refused.get(place);
+        const where = `drop place ${next + 1} of ${drag.places.length}`;
+        this.announce(
+          refused !== undefined
+            ? `${refusalText(place, refused.reason)}, ${where}`
+            : `${name ? `${name}, ` : ""}${where}`,
+        );
       }
       return;
     }
@@ -697,6 +786,14 @@ export class Drags {
       event.stopPropagation();
       const target = drag.target;
       if (target === null) {
+        return;
+      }
+      const refused = drag.refused.get(target);
+      if (refused !== undefined) {
+        const message = `Not dropped. ${refusalText(target, refused.reason)}.`;
+        this.end("refused");
+        this.keepFocus(drag.source, null);
+        this.announce(message);
         return;
       }
       const box = target.getBoundingClientRect();
@@ -924,7 +1021,7 @@ export class Drags {
       return;
     }
     this.classWatch ??= new MutationObserver(() => this.restoreClasses());
-    this.classWatch.observe(element, { attributes: true, attributeFilter: ["class"] });
+    this.classWatch.observe(element, { attributes: true, attributeFilter: ["class", "aria-description"] });
   }
 
   private unmark(element: Element, name: string): void {
@@ -941,6 +1038,17 @@ export class Drags {
     }
     if (drag.target !== null && !drag.target.classList.contains(TARGETED)) {
       drag.target.classList.add(TARGETED);
+    }
+    for (const [element, refused] of drag.refused) {
+      if (!element.classList.contains(REFUSED)) {
+        element.classList.add(REFUSED);
+      }
+      // Swift set a description of its own mid-drag: it comes back when the drag ends.
+      const description = element.getAttribute("aria-description");
+      if (description !== refused.reason) {
+        refused.description = description;
+        element.setAttribute("aria-description", refused.reason);
+      }
     }
   }
 

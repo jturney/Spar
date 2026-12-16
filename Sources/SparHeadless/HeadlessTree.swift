@@ -125,6 +125,10 @@ public struct HeadlessTree: Sendable {
     /// The element last clicked. As in the renderer, a dialog returns the focus to it when
     /// nothing had the focus, since WebKit doesn't focus a button that is clicked.
     var lastClicked: NodeID?
+    /// The drop destinations that refuse the drag in progress, with each one's reason, as
+    /// `refuseDrops` leaves them. As on the page, they are cleared when a drag ends, which
+    /// ``HeadlessHost/send(_:to:)`` does for a `spar-drop` or `spar-dragend`.
+    public internal(set) var dropRefusals: [NodeID: String] = [:]
     /// The elements leaving, in the order `leave` started them, until the test reports them
     /// left with ``HeadlessHost/finishLeaving()``.
     public internal(set) var leaving: [NodeID] = []
@@ -213,6 +217,15 @@ public struct HeadlessTree: Sendable {
                 _ = try existing(scope, index)
             }
             animationScope = scope == .null ? nil : scope
+        case .refuseDrops(let refusals):
+            for refusal in refusals {
+                _ = try element(refusal.node, index)
+                if let reason = refusal.reason {
+                    dropRefusals[refusal.node] = try string(reason, index)
+                } else {
+                    dropRefusals[refusal.node] = nil
+                }
+            }
         case .leave(let node):
             var target = try element(node, index)
             guard node != .root else { throw .invalidInsert(node, op: index) }
@@ -415,6 +428,7 @@ public struct HeadlessTree: Sendable {
     private mutating func forget(_ id: NodeID) {
         guard let node = nodes.removeValue(forKey: id) else { return }
         leaving.removeAll { $0 == id }
+        dropRefusals[id] = nil
         if focused == id {
             focused = nil
         }
@@ -555,6 +569,11 @@ public struct HeadlessTree: Sendable {
                         ? "animate \(scope.rawValue)"
                         : "animate \(scope.rawValue) \(value(duration)) \(value(bounce))"
             case .leave(let node): "leave \(node.rawValue)"
+            case .refuseDrops(let refusals):
+                "refuseDrops "
+                    + refusals.map { refusal in
+                        "\(refusal.node.rawValue)=\(refusal.reason.map(text) ?? "accept")"
+                    }.joined(separator: " ")
             }
         }
     }

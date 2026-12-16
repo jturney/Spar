@@ -69,6 +69,58 @@ private struct Board: View {
     }
 }
 
+/// What each bin's `onDropState` was told, in order, kept outside the views.
+@MainActor
+private final class StateLog {
+    var states: [(bin: String, state: DropState)] = []
+    var drops: [(bin: String, cards: [String])] = []
+
+    /// The last state each bin was told.
+    var latest: [String: DropState] {
+        Dictionary(states.map { ($0.bin, $0.state) }, uniquingKeysWith: { _, last in last })
+    }
+}
+
+/// Five bins of cards; only those named in `open` take one, and the others refuse with a
+/// reason of their own. A sixth destination takes numbers, not cards.
+private struct Bins: View {
+    let log: StateLog
+    @State var open: Set<String> = ["Bin 3"]
+    @State var extra = false
+
+    var body: some View {
+        VStack {
+            Text("Card A").draggable(Card(id: "Card A"))
+            Text("Seven").draggable(7)
+            ForEach(names, id: \.self) { name in
+                Text(name)
+                    .dropDestination(for: Card.self) { cards, _ in
+                        log.drops.append((name, cards.map(\.id)))
+                        return true
+                    } validate: { card in
+                        open.contains(name) ? .accept : .refuse(reason: "\(name) is full")
+                    } onDropState: { state in
+                        log.states.append((name, state))
+                    }
+            }
+            Text("Numbers").dropDestination(for: Int.self) { _, _ in
+                true
+            } onDropState: { state in
+                log.states.append(("Numbers", state))
+            }
+            // The body reads which bins are open, so a change renders the bins again.
+            Text("\(open.count) open")
+            Button("Open Bin 1") { open.insert("Bin 1") }
+            Button("Close Bin 3") { open.remove("Bin 3") }
+            Button("Add a bin") { extra = true }
+        }
+    }
+
+    private var names: [String] {
+        (1...5).map { "Bin \($0)" } + (extra ? ["Bin 6"] : [])
+    }
+}
+
 @MainActor
 @Suite struct DragAndDropTests {
     private func list(_ host: HeadlessHost, _ name: String) throws -> HeadlessNode {
@@ -366,5 +418,182 @@ private struct Board: View {
             host.warnings == [
                 "dropDestination has no accessibility label and no text, so the keyboard can't name it; give it accessibilityLabel(_:)"
             ])
+    }
+
+    // MARK: Refusing a drop
+
+    private func refusals(_ host: HeadlessHost) -> [String: String] {
+        Dictionary(
+            uniqueKeysWithValues: host.tree.dropRefusals.compactMap { node, reason in
+                host.tree.nodes[node].map { (host.text(of: $0), reason) }
+            })
+    }
+
+    private func refuseDropsOps(_ host: HeadlessHost) -> [[DropRefusal]] {
+        (host.lastFrame?.ops ?? []).compactMap { op in
+            if case .refuseDrops(let refusals) = op { return refusals }
+            return nil
+        }
+    }
+
+    @Test func everyDestinationOfTheTypeHearsItsVerdictAsTheDragStarts() throws {
+        let log = StateLog()
+        let host = HeadlessHost()
+        try host.mount(Bins(log: log))
+        #expect(log.states.isEmpty, "nothing is reported before a drag")
+        try host.send(EventPayload(kind: "spar-dragstart"), to: host.find(text: "Card A"))
+        // Before the drag comes over any of them, each bin knows where it stands.
+        #expect(
+            log.latest == [
+                "Bin 1": .refusing(reason: "Bin 1 is full", isTargeted: false),
+                "Bin 2": .refusing(reason: "Bin 2 is full", isTargeted: false),
+                "Bin 3": .accepting(isTargeted: false),
+                "Bin 4": .refusing(reason: "Bin 4 is full", isTargeted: false),
+                "Bin 5": .refusing(reason: "Bin 5 is full", isTargeted: false),
+            ])
+        #expect(log.states.count == 5, "once each, and never the numbers' destination")
+        // One op tells the page all four refusals, each with its own reason.
+        let ops = refuseDropsOps(host)
+        #expect(ops.count == 1)
+        #expect(ops.first?.count == 4)
+        #expect(
+            refusals(host) == [
+                "Bin 1": "Bin 1 is full", "Bin 2": "Bin 2 is full", "Bin 4": "Bin 4 is full",
+                "Bin 5": "Bin 5 is full",
+            ])
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func theStateFollowsTheDragOverADestinationAndBackToIdle() throws {
+        let log = StateLog()
+        let host = HeadlessHost()
+        try host.mount(Bins(log: log))
+        let card = try #require(host.find(text: "Card A"))
+        try host.send(EventPayload(kind: "spar-dragstart"), to: card)
+        log.states = []
+        try host.send(EventPayload(kind: "spar-dragenter"), to: host.find(text: "Bin 2"))
+        try host.send(EventPayload(kind: "spar-dragleave"), to: host.find(text: "Bin 2"))
+        try host.send(EventPayload(kind: "spar-dragenter"), to: host.find(text: "Bin 3"))
+        #expect(log.states.map(\.bin) == ["Bin 2", "Bin 2", "Bin 3"])
+        #expect(
+            log.states.map(\.state) == [
+                .refusing(reason: "Bin 2 is full", isTargeted: true),
+                .refusing(reason: "Bin 2 is full", isTargeted: false),
+                .accepting(isTargeted: true),
+            ])
+        log.states = []
+        try host.send(EventPayload(kind: "spar-dragend", value: "cancelled"), to: card)
+        #expect(Set(log.states.map(\.bin)) == ["Bin 1", "Bin 2", "Bin 3", "Bin 4", "Bin 5"])
+        #expect(log.states.allSatisfy { $0.state == .idle })
+        #expect(host.tree.dropRefusals.isEmpty)
+    }
+
+    @Test func aDragOfAnotherTypeLeavesTheDestinationsIdle() throws {
+        let log = StateLog()
+        let host = HeadlessHost()
+        try host.mount(Bins(log: log))
+        let seven = try #require(host.find(text: "Seven"))
+        try host.send(EventPayload(kind: "spar-dragstart"), to: seven)
+        #expect(log.states.map(\.bin) == ["Numbers"])
+        #expect(log.states.map(\.state) == [.accepting(isTargeted: false)])
+        #expect(refuseDropsOps(host).isEmpty)
+        try host.send(EventPayload(kind: "spar-dragend", value: "cancelled"), to: seven)
+        #expect(log.states.map(\.state) == [.accepting(isTargeted: false), .idle])
+    }
+
+    @Test func aDropOnARefusingDestinationDoesNotReachItsAction() throws {
+        let log = StateLog()
+        let host = HeadlessHost()
+        try host.mount(Bins(log: log))
+        try host.send(EventPayload(kind: "spar-dragstart"), to: host.find(text: "Card A"))
+        try host.send(EventPayload(kind: "spar-dragenter"), to: host.find(text: "Bin 2"))
+        // A drop that reached Swift before the page heard the refusal.
+        try host.send(EventPayload(kind: "spar-drop", x: 1, y: 1), to: host.find(text: "Bin 2"))
+        #expect(log.drops.isEmpty)
+        #expect(log.latest["Bin 2"] == .idle, "the drop ends the drag")
+        #expect(host.warnings.isEmpty)
+        // The accepting bin still takes the next drag's drop.
+        try host.send(EventPayload(kind: "spar-dragstart"), to: host.find(text: "Card A"))
+        try host.send(EventPayload(kind: "spar-drop", x: 1, y: 1), to: host.find(text: "Bin 3"))
+        #expect(log.drops.map(\.bin) == ["Bin 3"])
+        #expect(log.drops.first?.cards == ["Card A"])
+    }
+
+    @Test func aDropIsJudgedAgainWhenItArrives() throws {
+        let log = StateLog()
+        let host = HeadlessHost()
+        try host.mount(Bins(log: log))
+        try host.send(EventPayload(kind: "spar-dragstart"), to: host.find(text: "Card A"))
+        // Bin 3 closes; the drop is judged by what it holds now.
+        try host.click(host.find(text: "Close Bin 3"))
+        try host.send(EventPayload(kind: "spar-drop", x: 1, y: 1), to: host.find(text: "Bin 3"))
+        #expect(log.drops.isEmpty)
+    }
+
+    @Test func aDestinationThatAppearsDuringTheDragIsJudged() throws {
+        let log = StateLog()
+        let host = HeadlessHost()
+        try host.mount(Bins(log: log))
+        try host.send(EventPayload(kind: "spar-dragstart"), to: host.find(text: "Card A"))
+        try host.click(host.find(text: "Add a bin"))
+        try host.flushUpdates()
+        #expect(log.latest["Bin 6"] == .refusing(reason: "Bin 6 is full", isTargeted: false))
+        let ops = refuseDropsOps(host)
+        #expect(ops.count == 1)
+        #expect(ops.first?.count == 1, "only the new bin; the page has the others")
+        #expect(refusals(host)["Bin 6"] == "Bin 6 is full")
+        #expect(refusals(host).count == 5)
+    }
+
+    @Test func aVerdictThatChangesOnARenderIsSentAgain() throws {
+        let log = StateLog()
+        let host = HeadlessHost()
+        try host.mount(Bins(log: log))
+        try host.send(EventPayload(kind: "spar-dragstart"), to: host.find(text: "Card A"))
+        try host.click(host.find(text: "Open Bin 1"))
+        try host.flushUpdates()
+        #expect(log.latest["Bin 1"] == .accepting(isTargeted: false))
+        #expect(refusals(host)["Bin 1"] == nil, "the page takes the refusal off")
+        try host.click(host.find(text: "Close Bin 3"))
+        try host.flushUpdates()
+        #expect(log.latest["Bin 3"] == .refusing(reason: "Bin 3 is full", isTargeted: false))
+        #expect(refusals(host)["Bin 3"] == "Bin 3 is full")
+        #expect(refusals(host).count == 4)
+    }
+
+    @Test func aRefusingDestinationRemovedMidDragGoesIdle() throws {
+        @MainActor final class States { var states: [DropState] = [] }
+        struct Removable: View {
+            let states: States
+            @State private var shown = true
+
+            var body: some View {
+                VStack {
+                    Text("Source").draggable(1)
+                    if shown {
+                        Text("Target").dropDestination(for: Int.self) { _, _ in
+                            true
+                        } validate: { _ in
+                            .refuse(reason: "Not here")
+                        } onDropState: {
+                            states.states.append($0)
+                        }
+                    }
+                    Button("Remove") { shown = false }
+                }
+            }
+        }
+        let states = States()
+        let host = HeadlessHost()
+        try host.mount(Removable(states: states))
+        try host.send(EventPayload(kind: "spar-dragstart"), to: host.find(text: "Source"))
+        #expect(states.states == [.refusing(reason: "Not here", isTargeted: false)])
+        try host.click(host.find(text: "Remove"))
+        try host.flushUpdates()
+        #expect(states.states == [.refusing(reason: "Not here", isTargeted: false), .idle])
+        try host.send(
+            EventPayload(kind: "spar-dragend", value: "refused"), to: host.find(text: "Source"))
+        #expect(states.states.count == 2)
+        #expect(host.warnings.isEmpty)
     }
 }

@@ -11,8 +11,8 @@ export const FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
   magic: [0x55, 0x49] as const,
   /** The patch protocol version this renderer speaks. */
-  protocolVersion: 7,
-  /** The oldest version it reads: v3 to v7 only add to v2, so a v2 build's frames read the same. */
+  protocolVersion: 8,
+  /** The oldest version it reads: v3 to v8 only add to v2, so a v2 build's frames read the same. */
   oldestVersion: 2,
   /** The frame kind of a patch batch, the only kind in version 1. */
   patchBatchKind: 0x01,
@@ -37,6 +37,7 @@ export const Opcode = {
   setInputValue: 0x0d,
   animate: 0x0e,
   leave: 0x0f,
+  refuseDrops: 0x10,
 } as const;
 
 /** The largest unsigned varint and the largest integer magnitude, `2^53 - 1`. */
@@ -69,7 +70,9 @@ export type Op =
   | { op: "call"; node: number; method: number; args: Value[] }
   | { op: "setInputValue"; node: number; value: number; seq: number }
   | { op: "animate"; scope: number; duration: Value; bounce: Value }
-  | { op: "leave"; node: number };
+  | { op: "leave"; node: number }
+  /** The drop destinations that refuse the drag in progress, each with its reason, or sid 0 when it takes the drag again; v8. */
+  | { op: "refuseDrops"; refusals: { node: number; reason: number }[] };
 
 /** Codes for frames that fail to decode. */
 export type DecodeErrorCode =

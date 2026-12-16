@@ -149,6 +149,60 @@ test("Workspace: a piece of the field kit moves between places by mouse and by k
   expect(problems).toEqual([]);
 });
 
+test("Workspace: a full van refuses another piece, says why at once, and a release on it moves nothing", async ({ page }) => {
+  const problems = await openExample(page, "Workspace", "Choose a station");
+  await page.getByRole("link", { name: "Field kit" }).or(page.getByRole("button", { name: "Field kit" })).click();
+  const van = page.getByRole("group", { name: "In the van" });
+  const depot = page.getByRole("group", { name: "At the depot" });
+  await expect(van.locator("[data-spar-drag]")).toHaveText(["Rain gauge", "Anemometer", "Spare battery"]);
+
+  // By mouse: as soon as the drag starts, the full van shows that it refuses the panel.
+  const panel = (await depot.getByText("Solar panel", { exact: true }).boundingBox())!;
+  await page.mouse.move(panel.x + panel.width / 2, panel.y + panel.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(panel.x + panel.width / 2 + 10, panel.y + panel.height / 2 + 10, { steps: 4 });
+  await expect(van).toHaveClass(/spar-drop-refused/);
+  await expect(van).toHaveAttribute("aria-description", "The van holds 3 pieces");
+  await expect(van.getByText("The van holds 3 pieces")).toBeVisible();
+  await expect(depot).not.toHaveClass(/spar-drop-refused/);
+  const target = (await van.boundingBox())!;
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
+  await expect(van).toHaveClass(/spar-drop-targeted/);
+  await page.mouse.up();
+  await expect(van.locator("[data-spar-drag]")).toHaveText(["Rain gauge", "Anemometer", "Spare battery"]);
+  await expect(depot.locator("[data-spar-drag]")).toHaveText(["Solar panel", "Data logger"]);
+  await expect(page.locator(".spar-drop-refused, .spar-drop-targeted, .spar-dragging, .spar-drag-preview")).toHaveCount(0);
+  await expect(van.getByText("The van holds 3 pieces")).toHaveCount(0);
+  await expect(van).not.toHaveAttribute("aria-description");
+
+  // By keyboard: the van is announced as refusing, and Enter on it drops nothing.
+  await depot.locator("[data-spar-drag]", { hasText: "Data logger" }).focus();
+  await page.keyboard.press("Space");
+  await expect(van).toHaveClass(/spar-drop-refused/);
+  await page.keyboard.press("ArrowDown");
+  const live = page.locator("[aria-live=polite]");
+  await expect(live).toHaveText("In the van, refused: The van holds 3 pieces, drop place 1 of 2");
+  await page.keyboard.press("Enter");
+  await expect(live).toHaveText("Not dropped. In the van, refused: The van holds 3 pieces.");
+  await expect(depot.locator("[data-spar-drag]")).toHaveText(["Solar panel", "Data logger"]);
+
+  // Once a piece leaves the van, it takes one again.
+  await van.locator("[data-spar-drag]", { hasText: "Spare battery" }).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(depot).toHaveClass(/spar-drop-targeted/);
+  await page.keyboard.press("Enter");
+  await expect(depot.locator("[data-spar-drag]")).toHaveText(["Solar panel", "Data logger", "Spare battery"]);
+  await depot.locator("[data-spar-drag]", { hasText: "Solar panel" }).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("ArrowDown");
+  await expect(van).not.toHaveClass(/spar-drop-refused/);
+  await page.keyboard.press("Enter");
+  await expect(van.locator("[data-spar-drag]")).toHaveText(["Rain gauge", "Anemometer", "Solar panel"]);
+  expect(problems).toEqual([]);
+});
+
 test("Workspace: rainfall is a screen of its own, with history and a deep link", async ({ page }) => {
   const problems = await openExample(page, "Workspace", "Choose a station");
   await openStation(page, "Elk Hollow");

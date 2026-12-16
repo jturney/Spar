@@ -228,6 +228,18 @@ final class Workspace {
         path = []
     }
 
+    /// How many pieces the van holds.
+    static let vanCapacity = 3
+
+    /// Why `place` can't take `item`, or `nil` when it can: a full van takes no more pieces.
+    func refusal(of item: KitItem, at place: KitPlace) -> String? {
+        let held = kit[place] ?? []
+        guard place == .van, !held.contains(item), held.count >= Self.vanCapacity else {
+            return nil
+        }
+        return "The van holds \(Self.vanCapacity) pieces"
+    }
+
     /// Moves pieces of the kit to the end of `place`.
     func move(_ items: [KitItem], to place: KitPlace) {
         for item in items {
@@ -407,10 +419,11 @@ struct RainfallView: View {
 }
 
 /// The field kit in two places; a piece dragged to the other place, or moved there from the
-/// keyboard, is kept there.
+/// keyboard, is kept there. The van holds three pieces, so a full van refuses another, and says
+/// why as soon as the drag starts.
 struct KitView: View {
     let workspace: Workspace
-    @State private var targeted: KitPlace?
+    @State private var states: [KitPlace: DropState] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -439,10 +452,15 @@ struct KitView: View {
                     .hoverEffect()
                     .draggable(item)
             }
-            if targeted == place {
+            switch states[place] ?? .idle {
+            case .refusing(let reason, _):
+                Text(reason).font(.caption)
+            case .accepting(isTargeted: true):
                 Text("Drop to keep it here").font(.caption)
-            } else if items.isEmpty {
-                Text("Nothing here").font(.caption)
+            default:
+                if items.isEmpty {
+                    Text("Nothing here").font(.caption)
+                }
             }
         }
         .padding(8)
@@ -452,12 +470,10 @@ struct KitView: View {
         .dropDestination(for: KitItem.self) { dropped, _ in
             workspace.move(dropped, to: place)
             return true
-        } isTargeted: { isTargeted in
-            if isTargeted {
-                targeted = place
-            } else if targeted == place {
-                targeted = nil
-            }
+        } validate: { item in
+            workspace.refusal(of: item, at: place).map { .refuse(reason: $0) } ?? .accept
+        } onDropState: { state in
+            states[place] = state
         }
         .accessibilityLabel(place.rawValue)
     }

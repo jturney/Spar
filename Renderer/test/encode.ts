@@ -82,6 +82,7 @@ export function encodeFrame(ops: readonly Op[]): Uint8Array {
       case "setInputValue": varint(op.node); varint(op.value); varint(op.seq); break;
       case "animate": varint(op.scope); value(op.duration); value(op.bounce); break;
       case "leave": varint(op.node); break;
+      case "refuseDrops": varint(op.refusals.length); op.refusals.forEach((refusal) => { varint(refusal.node); varint(refusal.reason); }); break;
     }
   }
   const header = [0x55, 0x49, FrameHeader.protocolVersion, 0x01, ...[0, 8, 16, 24].map((shift) => (payload.length >>> shift) & 0xff)];

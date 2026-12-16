@@ -1,0 +1,12 @@
+{
+  "description": "refuseDrops marks two destinations refusing, each with its reason, then takes one back.",
+  "ops": [
+    { "op": "defineString", "sid": 1, "value": "div" },
+    { "op": "create", "node": 2, "kind": 1 },
+    { "op": "create", "node": 3, "kind": 1 },
+    { "op": "defineString", "sid": 2, "value": "The bin is full" },
+    { "op": "defineString", "sid": 3, "value": "Already here" },
+    { "op": "refuseDrops", "refusals": [{ "node": 2, "reason": 2 }, { "node": 3, "reason": 3 }] },
+    { "op": "refuseDrops", "refusals": [{ "node": 3, "reason": 0 }] }
+  ]
+}

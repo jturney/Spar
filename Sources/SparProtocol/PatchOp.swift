@@ -43,6 +43,23 @@ public enum PatchOp: Hashable, Sendable {
     /// Starts an element leaving: it plays its exit transition and stays until Swift removes it,
     /// after the renderer reports it ``RendererMessage/left(_:)``. Code `0x0F`.
     case leave(NodeID)
+    /// Tells the page which drop destinations refuse the drag in progress, and why, or that one
+    /// takes it again. The page ignores it when no drag runs. Code `0x10`, v8.
+    case refuseDrops([DropRefusal])
+}
+
+/// One drop destination in ``PatchOp/refuseDrops(_:)``.
+public struct DropRefusal: Hashable, Sendable {
+    /// The destination's element.
+    public var node: NodeID
+    /// Why it refuses the drag, or `nil` when it takes it again (sid 0 on the wire).
+    public var reason: StringID?
+
+    /// Creates a refusal, or with a `nil` reason, its withdrawal.
+    public init(node: NodeID, reason: StringID?) {
+        self.node = node
+        self.reason = reason
+    }
 }
 
 /// The one-byte codes that open each op on the wire.
@@ -62,6 +79,7 @@ enum Opcode: UInt8 {
     case setInputValue = 0x0D
     case animate = 0x0E
     case leave = 0x0F
+    case refuseDrops = 0x10
 }
 
 /// The tag bytes that open each value on the wire.

@@ -389,6 +389,7 @@ public final class Runtime {
         graph.resolveShortcuts()
         graph.resolveLayout()
         graph.flushFocusCalls()
+        graph.flushDropRefusals()
         let frame = graph.builder.takeFrame()
         if !frame.ops.isEmpty {
             sink(frame)

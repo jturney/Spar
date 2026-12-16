@@ -60,7 +60,7 @@ import Testing
         }
 
         func hello(_ fields: String = "") {
-            connection.receive(#"{"t":"hello","protocol":[2,7]\#(fields)}"#)
+            connection.receive(#"{"t":"hello","protocol":[2,8]\#(fields)}"#)
         }
 
         var shown: String { tree.textContent(of: .root) }

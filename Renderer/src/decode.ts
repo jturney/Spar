@@ -104,6 +104,14 @@ class Reader {
         return { op: "animate", scope: this.varint(), duration: this.value(), bounce: this.value() };
       case Opcode.leave:
         return { op: "leave", node: this.varint() };
+      case Opcode.refuseDrops: {
+        const count = this.varint();
+        const refusals: { node: number; reason: number }[] = [];
+        for (let index = 0; index < count; index++) {
+          refusals.push({ node: this.varint(), reason: this.varint() });
+        }
+        return { op: "refuseDrops", refusals };
+      }
       default:
         throw new ProtocolError("unknownOp", start, `unknown op ${hexByte(code)}`);
     }

@@ -597,7 +597,7 @@ if ($extensions) {
         Copy-Item (Join-Path $bin "$($shipped.Helper).exe") $helper
         Copy-Imports $helper
         $manifest = [ordered]@{
-            id = $shipped.Id; protocol = @(7, 7); elements = $shipped.Elements
+            id = $shipped.Id; protocol = @(8, 8); elements = $shipped.Elements
             executable = "$($shipped.Helper).exe"
         }
         Set-Content -Path (Join-Path $bundle 'manifest.json') -Value ($manifest | ConvertTo-Json -Compress) -Encoding ascii

@@ -187,6 +187,8 @@
   --spar-drag-threshold: 4px;
   --spar-drag-hold: 400ms;
   --spar-drag-source-opacity: 0.4;
+  /* How faint a drop destination is while it refuses what is dragged. */
+  --spar-drop-refused-opacity: 0.5;
   --spar-easing-standard: cubic-bezier(0.2, 0, 0, 1);
   /* The spring of `Animation.default`: its duration and bounce. */
   --spar-motion-spring-duration: 0.4s;
