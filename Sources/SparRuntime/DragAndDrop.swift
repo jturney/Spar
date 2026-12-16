@@ -169,7 +169,7 @@ final class DragSession {
         for goodbye in said {
             goodbye()
         }
-        var changes = withdrawn.filter(exists).map { (node: $0, reason: String?.none) }
+        let changes = withdrawn.filter(exists).map { (node: $0, reason: String?.none) }
         withdrawn = []
         guard let active else { return changes }
         var verdicts: [(node: NodeID, reason: String?)] = []
