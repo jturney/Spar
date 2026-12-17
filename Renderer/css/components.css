@@ -210,6 +210,15 @@
   overflow-wrap: anywhere;
 }
 
+/* A Text whose string has a newline, a tab, a run of spaces, or a space at either end keeps them,
+   as SwiftUI's does, and still wraps at spaces. The runtime marks it; any other Text collapses
+   white space as before, which keeps the ellipsis of a limit of two or more where it was (with
+   pre-wrap the space before the cut stays in front of it). A space at a wrap hangs past the line's
+   end, so it does not shift a centered or trailing line. */
+.spar-text-pre {
+  white-space: pre-wrap;
+}
+
 /* A row squeezes a compressible child down to the narrowest width its content has, its longest
    word (see docs/layout.md), and gives up width elsewhere first, so a Text in such a child keeps
    its longest word whole and is broken only when it is wider than its box. The runtime marks the
@@ -233,10 +242,15 @@
 /* Line limits. A limit, or its removal, sets custom properties that every Text below inherits, so
    the nearest limit wins; the Text itself reads them. A Text with no limit above it matches none
    of these rules and is untouched. A limit of one stays on one line and is cut at a character;
-   a larger one wraps and is cut at the last line. */
+   a larger one wraps and is cut at the last line. A limit of one shows the first line of a text
+   that has newlines, as SwiftUI does: the lines are kept (pre) and the box is held to one line,
+   which clips the rest. The ellipsis marks only a first line too wide for the box, not the lines
+   cut after it, which CSS cannot mark. */
 .spar-line-limited {
   --spar-line-display: -webkit-box;
   --spar-line-wrap: normal;
+  --spar-line-wrap-pre: pre-wrap;
+  --spar-line-max-height: none;
   --spar-line-overflow: hidden;
   --spar-line-clamp: var(--spar-line-limit);
   --spar-line-min-width: 0;
@@ -247,6 +261,8 @@
 .spar-line-limit-one {
   --spar-line-display: block;
   --spar-line-wrap: nowrap;
+  --spar-line-wrap-pre: pre;
+  --spar-line-max-height: 1lh;
   --spar-line-clamp: none;
   --spar-line-pad: 0lh;
 }
@@ -254,6 +270,8 @@
 .spar-line-unlimited {
   --spar-line-display: inline;
   --spar-line-wrap: normal;
+  --spar-line-wrap-pre: pre-wrap;
+  --spar-line-max-height: none;
   --spar-line-overflow: visible;
   --spar-line-clamp: none;
   --spar-line-min-width: auto;
@@ -276,10 +294,18 @@
   margin-inline-end: calc(-1 * var(--spar-line-pad));
 }
 
+:is(.spar-line-limited, .spar-line-unlimited) .spar-text-pre,
+.spar-text-pre:is(.spar-line-limited, .spar-line-unlimited) {
+  white-space: var(--spar-line-wrap-pre);
+  max-height: var(--spar-line-max-height);
+}
+
 /* Measuring a Text as if it had no limit, to tell whether the limit cut it. */
 .spar-line-measuring {
   --spar-line-display: block;
   --spar-line-wrap: normal;
+  --spar-line-wrap-pre: pre-wrap;
+  --spar-line-max-height: none;
   --spar-line-overflow: visible;
   --spar-line-clamp: none;
 }

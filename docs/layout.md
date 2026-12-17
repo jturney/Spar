@@ -340,6 +340,12 @@ Under a row (`HStack`) a compressible child keeps its narrowest width, its longe
 A flexible child, and a view with a fixed width, are not compressible, so a `Text` in a column of its own width or in a flexible column breaks to the space it has.
 A `Text` that keeps its line is unaffected: `.fixedSize()` and a limit of 1 do not wrap.
 
+A `Text` keeps the newlines and spaces of its string, as in SwiftUI: `\n` ends a line, and a run of spaces (an indent, a column of an ASCII table) stays a run (`white-space: pre-wrap`).
+The runtime marks a `Text` whose string has a newline, a tab, two spaces in a row, or a space at either end with `spar-text-pre`; any other `Text` collapses white space as before, so its lines, and the ellipsis of a limit of two or more, are unchanged (under `pre-wrap` the space before a cut would stay in front of the ellipsis).
+It still wraps at spaces where a container offers it less, and a space at a wrap hangs past the line's end, so it does not shift a centered or trailing line.
+A space that ends a line of its own, before a `\n` or at the end of the string, takes part in the alignment of that line.
+A `Text` kept to its line by `.fixedSize()` is as wide as its longest line and as tall as its lines.
+
 A `Text` of several runs (`Text("a") + Text("b").bold()`, or an `AttributedString`) lays out as one: its runs are inline elements inside its span, so they wrap as one paragraph, a line breaks between runs or inside one, a long word in a run breaks under the rules above, and a line limit cuts the whole `Text`.
 Its narrowest width is its longest word across all its runs, wherever one run ends and the next begins.
 
@@ -351,6 +357,10 @@ Its narrowest width is its longest word across all its runs, wherever one run en
   A `Text` is never flexible: it does not take leftover space.
 - In a column, a limited `Text` is never wider than the column.
   It wraps to the width the column is offered and ends in an ellipsis at its limit; a limit of 1 keeps one line and cuts it at a character.
+- A limit of 1 on a `Text` with newlines shows its first line, as in SwiftUI (`white-space: pre`, with the box held to one line height, which clips the rest).
+  The ellipsis marks a first line too wide for the box; it does not mark the lines cut after a `\n`, which SwiftUI ends with one and CSS cannot.
+  Such a `Text` is as wide as its longest line, not its first.
+  The hover title still holds the whole string, so the cut lines can be read.
 - A limited `Text` is cut to the width its parent has, and a limit of 1 does not wrap, so its whole line counts as its narrowest width when a stack's size is worked out from its content.
   A stack that holds one and is sized by its content, even inside a flexible frame, is as wide as the line and nothing is cut.
   Give the stack its width from outside, as a flexible child of its parent (a column's child, or a row child with `.frame(maxWidth: .infinity)` as in the fixture), or put the `Text` directly in the frame or flexible stack that has it.

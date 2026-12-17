@@ -137,3 +137,147 @@ test("a fixed-size text keeps its line", async ({ page }) => {
   expect(m.width).toBeGreaterThan(150);
   expect(m.height).toBeCloseTo(m.lineHeight, 0);
 });
+
+// A Text keeps its newlines and its runs of spaces, as SwiftUI's does.
+const snippet = "alpha(x)\n  beta(y)\n    gamma(z)";
+
+/** Where each line of `#probe`'s text starts its first visible character, from the probe's left edge. */
+async function lines(page: Page, markup: string): Promise<{ count: number; left: number[]; width: number; height: number; lineHeight: number }> {
+  const m = await measure(page, markup);
+  const left = await page.evaluate(() => {
+    const probe = document.getElementById("probe") as HTMLElement;
+    const origin = probe.getBoundingClientRect().left;
+    const walker = document.createTreeWalker(probe, NodeFilter.SHOW_TEXT);
+    const starts: number[] = [];
+    let atLineStart = true;
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      const text = node.data;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text.charAt(i);
+        if (ch === "\n") {
+          atLineStart = true;
+        } else if (atLineStart && ch !== " ") {
+          const range = document.createRange();
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          starts.push(Math.round(range.getBoundingClientRect().left - origin));
+          atLineStart = false;
+        }
+      }
+    }
+    return starts;
+  });
+  return { count: left.length, left, width: m.width, height: m.height, lineHeight: m.lineHeight };
+}
+
+test("a text keeps its newlines and the indents after them", async ({ page }) => {
+  const m = await lines(
+    page,
+    `<div class="spar-vstack spar-align-leading"><div class="spar-fixed-size spar-fixed-h spar-fixed-v"><div id="probe" class="spar-text spar-text-pre spar-font-mono">${snippet}</div></div></div>`,
+  );
+  expect(m.count).toBe(3);
+  // The monospaced line is a little taller than the proportional one measured.
+  expect(m.height).toBeGreaterThan(m.lineHeight * 2.5);
+  expect(m.height).toBeLessThan(m.lineHeight * 3.5);
+  // Two spaces of the monospaced font are the step from one indent to the next.
+  const [l0 = -1, l1 = -1, l2 = -1] = m.left;
+  expect(l0).toBe(0);
+  expect(Math.abs(l2 - l1 - (l1 - l0))).toBeLessThanOrEqual(1.5);
+  expect(l1).toBeGreaterThan(5);
+});
+
+test("the runs of a text keep their newlines and spaces too", async ({ page }) => {
+  const m = await lines(
+    page,
+    `<div class="spar-vstack spar-align-leading"><div class="spar-fixed-size spar-fixed-h spar-fixed-v"><div id="probe" class="spar-text spar-text-pre"><span class="spar-run spar-run-mono">alpha(x)\n  beta(y)</span><span class="spar-run spar-run-mono spar-run-bold">\n    gamma(z)</span></div></div></div>`,
+  );
+  expect(m.count).toBe(3);
+  expect(m.height).toBeGreaterThan(m.lineHeight * 2.5);
+  const [, l1 = -1, l2 = -1] = m.left;
+  expect(l1).toBeGreaterThan(0);
+  expect(l2).toBeGreaterThan(l1);
+});
+
+test("a fixed-size text with newlines is as wide as its longest line", async ({ page }) => {
+  const long = "x".repeat(40);
+  const m = await measure(
+    page,
+    `<div class="spar-vstack spar-align-leading"><div class="spar-fixed-size spar-fixed-h spar-fixed-v"><div id="probe" class="spar-text spar-text-pre spar-font-mono">${long}\nab\nabc</div></div></div>`,
+  );
+  const single = await measure(
+    page,
+    `<div class="spar-vstack spar-align-leading"><div class="spar-fixed-size spar-fixed-h spar-fixed-v"><div id="probe" class="spar-text spar-text-pre spar-font-mono">${long}</div></div></div>`,
+  );
+  expect(m.width).toBeGreaterThan(150);
+  expect(m.width).toBeCloseTo(single.width, 0);
+  expect(m.height).toBeGreaterThan(m.lineHeight * 2.5);
+  expect(m.height).toBeLessThan(m.lineHeight * 3.5);
+});
+
+test("a text with a limit of two shows two of its three lines", async ({ page }) => {
+  const m = await measure(
+    page,
+    `<div class="spar-vstack spar-align-leading"><div id="probe" class="spar-text spar-text-pre spar-line-limited" style="--spar-line-limit: 2">a\nb\nc</div></div>`,
+  );
+  expect(m.height).toBeCloseTo(m.lineHeight * 2, 0);
+});
+
+test("a text with a limit of one shows only its first line", async ({ page }) => {
+  const m = await measure(
+    page,
+    `<div class="spar-vstack spar-align-leading"><div id="probe" class="spar-text spar-text-pre spar-line-limited spar-line-limit-one">first line\nsecond line\nthird</div></div>`,
+  );
+  expect(m.height).toBeCloseTo(m.lineHeight, 0);
+  const rects = await page.evaluate(() => {
+    const probe = document.getElementById("probe") as HTMLElement;
+    const range = document.createRange();
+    range.selectNodeContents(probe);
+    const box = probe.getBoundingClientRect();
+    // Text past the first line is clipped: no visible line box lies inside the element but the first.
+    return Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1).length;
+  });
+  expect(rects).toBe(1);
+});
+
+test("a text keeps its spaces and a long word still breaks in a row", async ({ page }) => {
+  const m = await measure(
+    page,
+    `<div class="spar-hstack spar-align-top"><div id="probe" class="spar-text spar-text-pre" style="width:100px">${word}</div></div>`,
+  );
+  expect(m.scrollWidth).toBeLessThanOrEqual(150);
+  expect(m.height).toBeGreaterThan(m.lineHeight * 1.5);
+});
+
+test("the spaces where a centered text wraps do not shift its lines", async ({ page }) => {
+  await measure(
+    page,
+    `<div class="spar-vstack spar-align-leading"><div id="probe" class="spar-text spar-text-pre spar-text-align-center" style="width:100px">aaaa bbbb cccc dddd eeee</div></div>`,
+  );
+  const offsets = await page.evaluate(() => {
+    const probe = document.getElementById("probe") as HTMLElement;
+    const box = probe.getBoundingClientRect();
+    const node = probe.firstChild as Text;
+    const out: number[] = [];
+    // The ink of each word: the left of its first letter and the right of its last.
+    for (const m of node.data.matchAll(/\S+/g)) {
+      const range = document.createRange();
+      range.setStart(node, m.index);
+      range.setEnd(node, m.index + m[0].length);
+      const r = range.getBoundingClientRect();
+      out.push(Math.round(r.top * 10) / 10, r.left - box.left, box.right - r.right);
+    }
+    return out;
+  });
+  // For each line, the first word's left margin and the last word's right margin are equal.
+  const byLine = new Map<number, { left: number; right: number }[]>();
+  for (let i = 0; i < offsets.length; i += 3) {
+    const top = offsets[i] ?? 0;
+    const row = byLine.get(top) ?? [];
+    row.push({ left: offsets[i + 1] ?? 0, right: offsets[i + 2] ?? 0 });
+    byLine.set(top, row);
+  }
+  expect(byLine.size).toBeGreaterThan(1);
+  for (const row of byLine.values()) {
+    expect(Math.abs((row[0]?.left ?? 0) - (row[row.length - 1]?.right ?? 0))).toBeLessThanOrEqual(1.5);
+  }
+});

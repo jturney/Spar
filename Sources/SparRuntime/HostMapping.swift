@@ -1206,6 +1206,8 @@ func foregroundClass(_ style: ForegroundStyle) -> String {
 private func textRendering(_ text: Text, extraClasses: [String]) -> ElementRendering {
     let runs = text.runs
     let first = runs.first ?? TextRun(content: "")
+    let keepsWhiteSpace = keepsWhiteSpace(text.content)
+    let extraClasses = keepsWhiteSpace ? extraClasses + ["spar-text-pre"] : extraClasses
     let sharedFont = runs.allSatisfy { $0.font == first.font } ? first.font : nil
     let sharedForeground =
         runs.allSatisfy { $0.foreground == first.foreground } ? first.foreground : nil
@@ -1236,6 +1238,13 @@ private func textRendering(_ text: Text, extraClasses: [String]) -> ElementRende
         content: TextRunList(
             runs: runs, sharesFont: sharedFont != nil, sharesForeground: sharedForeground != nil),
         layout: .fixed(.compressesHorizontally))
+}
+
+/// Whether a Text's string has white space that SwiftUI keeps and the page would collapse: a
+/// newline, a tab, a run of spaces, or a space at either end.
+func keepsWhiteSpace(_ content: String) -> Bool {
+    content.contains("\n") || content.contains("\t") || content.contains("  ")
+        || content.hasPrefix(" ") || content.hasSuffix(" ")
 }
 
 /// The classes of a run's own styles, leaving out what its Text carries for every run.

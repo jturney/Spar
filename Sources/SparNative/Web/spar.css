@@ -793,6 +793,9 @@
 .spar-text {
   overflow-wrap: anywhere;
 }
+.spar-text-pre {
+  white-space: pre-wrap;
+}
 .spar-hstack > .spar-text,
 .spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-text,
 .spar-hstack > .spar-compress-h:not(.spar-fill-h) .spar-text,
@@ -806,6 +809,8 @@
 .spar-line-limited {
   --spar-line-display: -webkit-box;
   --spar-line-wrap: normal;
+  --spar-line-wrap-pre: pre-wrap;
+  --spar-line-max-height: none;
   --spar-line-overflow: hidden;
   --spar-line-clamp: var(--spar-line-limit);
   --spar-line-min-width: 0;
@@ -815,12 +820,16 @@
 .spar-line-limit-one {
   --spar-line-display: block;
   --spar-line-wrap: nowrap;
+  --spar-line-wrap-pre: pre;
+  --spar-line-max-height: 1lh;
   --spar-line-clamp: none;
   --spar-line-pad: 0lh;
 }
 .spar-line-unlimited {
   --spar-line-display: inline;
   --spar-line-wrap: normal;
+  --spar-line-wrap-pre: pre-wrap;
+  --spar-line-max-height: none;
   --spar-line-overflow: visible;
   --spar-line-clamp: none;
   --spar-line-min-width: auto;
@@ -838,9 +847,16 @@
   padding-inline-end: var(--spar-line-pad);
   margin-inline-end: calc(-1 * var(--spar-line-pad));
 }
+:is(.spar-line-limited, .spar-line-unlimited) .spar-text-pre,
+.spar-text-pre:is(.spar-line-limited, .spar-line-unlimited) {
+  white-space: var(--spar-line-wrap-pre);
+  max-height: var(--spar-line-max-height);
+}
 .spar-line-measuring {
   --spar-line-display: block;
   --spar-line-wrap: normal;
+  --spar-line-wrap-pre: pre-wrap;
+  --spar-line-max-height: none;
   --spar-line-overflow: visible;
   --spar-line-clamp: none;
 }

@@ -8,7 +8,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 
 | View | Element | Classes | Attributes and styles | Events |
 | --- | --- | --- | --- | --- |
-| `Text` | `span` with one text node, or with a child element per run (see "Text runs") | `spar-text`, and the font and color classes every run shares | none | none |
+| `Text` | `span` with one text node, or with a child element per run (see "Text runs") | `spar-text`, the font and color classes every run shares, and `spar-text-pre` when the string has a newline, a tab, two spaces in a row, or a space at either end | none; with `spar-text-pre` the string's newlines and spaces are kept (`white-space: pre-wrap`, `pre` under a line limit of 1) | none |
 | a run of a `Text` | `span` with one text node, or `a` for a link | `spar-run`, then the run's own font and color classes, then `spar-run-bold`, `spar-run-italic`, `spar-run-mono` and `spar-run-strike` as it has them, and `spar-run-link` for a link | for a link, see "Text runs" | for a link the app opens, `click` runs the app's `openURL` action |
 | `VStack` | `div` | `spar-vstack spar-align-<leading, center or trailing>` | `gap` only when the app passes a spacing | none |
 | `HStack` | `div` | `spar-hstack spar-align-<top, center or bottom>` | `gap` only when the app passes a spacing | none |
@@ -153,6 +153,7 @@ A `nil` spacing sends no `gap`, so the stack's class supplies the design system'
 A `Text` holds runs: one for `Text("...")`, one for each part of `Text("a") + Text("b").bold()`, and one for each run of an `AttributedString` (`Text(_:)` reads `inlinePresentationIntent` and `link`; Spar declares the intent where Foundation lacks it).
 The modifiers that return `Text` (`bold`, `italic`, `monospaced`, `strikethrough`, `foregroundStyle`, `font`) style every run that has no value of its own for that style, so the one closest to a run wins.
 It is still one `span.spar-text`, so its runs wrap as one paragraph, are selected together, are cut together by a line limit, and break a long word under the Text's rules ("Stacks" in `docs/layout.md`).
+The runs share the span's `white-space`, so a `\n` or a run of spaces in any of them is kept ("Text" in `docs/layout.md`).
 
 - A font or a color that every run has is a class on the `span.spar-text`, as `.font` and `.foregroundStyle` on the view would give: `Text("a").font(.title)` renders exactly as `Text("a")` with the view modifier `.font(.title)` did.
 - A Text of one run with no other style, and no link, has its text as the span's one text node, as before.
