@@ -60,7 +60,10 @@ private func address(_ text: String) -> URL {
                 == ["spar-text", "spar-foreground-secondary", "spar-font-title"])
         #expect(
             own(host.find(text: "Two"))
-                == ["spar-text", "spar-font-caption", "spar-tabular-nums", "spar-foreground-secondary"])
+                == [
+                    "spar-text", "spar-font-caption", "spar-tabular-nums",
+                    "spar-foreground-secondary",
+                ])
         let three = try #require(host.find(text: "Three"))
         #expect(own(three)?.first == "spar-text")
         #expect(own(three)?.last == "spar-font-headline")
@@ -93,7 +96,8 @@ private func address(_ text: String) -> URL {
         let runs = runs(host)
         #expect(runs.map { host.text(of: $0) } == ["A note with a ", "bold", " word"])
         #expect(runs.map(\.kind) == ["span", "span", "span"])
-        #expect(runs.map(\.classes) == [["spar-run"], ["spar-run", "spar-run-bold"], ["spar-run"]])
+        #expect(
+            runs.map(\.classes) == [["spar-run"], ["spar-run", "spar-run-bold"], ["spar-run"]])
         #expect(runs.allSatisfy { $0.parent == text.id })
     }
 
@@ -109,12 +113,16 @@ private func address(_ text: String) -> URL {
         let host = HeadlessHost()
         try host.mount(
             Text("b").bold() + Text("i").italic() + Text("m").monospaced()
-                + Text("s").strikethrough() + Text("all").bold().italic().monospaced().strikethrough())
+                + Text("s").strikethrough()
+                + Text("all").bold().italic().monospaced().strikethrough())
         #expect(
             runs(host).map(\.classes) == [
                 ["spar-run", "spar-run-bold"], ["spar-run", "spar-run-italic"],
                 ["spar-run", "spar-run-mono"], ["spar-run", "spar-run-strike"],
-                ["spar-run", "spar-run-bold", "spar-run-italic", "spar-run-mono", "spar-run-strike"],
+                [
+                    "spar-run", "spar-run-bold", "spar-run-italic", "spar-run-mono",
+                    "spar-run-strike",
+                ],
             ])
     }
 
@@ -125,14 +133,16 @@ private func address(_ text: String) -> URL {
                 .monospaced(false))
         #expect(
             runs(host).map(\.classes) == [
-                ["spar-run", "spar-run-bold"], ["spar-run"], ["spar-run", "spar-run-bold", "spar-run-mono"],
+                ["spar-run", "spar-run-bold"], ["spar-run"],
+                ["spar-run", "spar-run-bold", "spar-run-mono"],
             ])
     }
 
     @Test func aFontOrColorEveryRunSharesIsOnTheTextAndOthersOnTheirRuns() throws {
         let host = HeadlessHost()
         try host.mount(
-            (Text("Total ") + Text("$12").foregroundStyle(.positive).font(.headline)).font(.caption))
+            (Text("Total ") + Text("$12").foregroundStyle(.positive).font(.headline)).font(.caption)
+        )
         let text = try #require(host.find(text: "Total $12"))
         #expect(own(text) == ["spar-text"])
         #expect(
@@ -176,7 +186,9 @@ private func address(_ text: String) -> URL {
                 Text("View").padding().font(.headline.weight(.ultraLight))
             })
         #expect(
-            own(host.find(text: "Heavy")) == ["spar-text", "spar-font-body", "spar-font-weight-heavy"])
+            own(host.find(text: "Heavy")) == [
+                "spar-text", "spar-font-body", "spar-font-weight-heavy",
+            ])
         #expect(
             own(host.find(text: "Bold italic")) == [
                 "spar-text", "spar-font-title", "spar-font-weight-bold", "spar-font-italic",
@@ -352,7 +364,8 @@ private func address(_ text: String) -> URL {
                 OpenURLAction {
                     $0.scheme == "app"
                         ? .systemAction(address("https://docs.example/app-help")) : .systemAction
-                })
+                }
+            )
             .environment(\.openURL, platformAction(log)))
         let links = host.findAll { $0.kind == "a" }
         try host.click(links.first)
