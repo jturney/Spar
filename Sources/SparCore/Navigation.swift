@@ -229,6 +229,11 @@ private final class StackToken {}
 /// The path is the app's own `Codable` data: saving it, restoring it and deep-linking to it are
 /// ordinary value operations. Every screen on the path stays mounted, hidden below the top one,
 /// so going back finds it as it was; a screen that leaves the path is gone.
+///
+/// A screen is shown only while it is on top, and its lifecycle follows, as in SwiftUI: `onAppear` and
+/// `task` run when it is first shown, `onDisappear` runs and `task` is cancelled when a push covers
+/// it, and uncovering it runs `onAppear` and starts `task` again. A screen built hidden, as the
+/// lower screens of a deep link are, runs none of them until it is first shown.
 public struct NavigationStack<Value: Hashable & Codable, Root: View, Destination: View>: View {
     private let path: Binding<[Value]>
     private let root: Root

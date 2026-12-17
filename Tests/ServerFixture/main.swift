@@ -383,13 +383,35 @@ struct FixtureRoutes: View {
     @State private var path: [Doc] = []
 
     var body: some View {
-        NavigationStack(path: $path) {
-            VStack(alignment: .leading) {
-                Text("Root screen")
-                NavigationLink("Open a", value: Doc(doc: "a"))
+        VStack(alignment: .leading) {
+            Button("Pop screen") { _ = path.popLast() }
+            NavigationStack(path: $path) {
+                VStack(alignment: .leading) {
+                    Text("Root screen")
+                    NavigationLink("Open a", value: Doc(doc: "a"))
+                }
+            } destination: { route in
+                FixtureDocScreen(name: route.doc)
             }
-        } destination: { route in
-            Text("Screen \(route.doc)")
+        }
+    }
+}
+
+/// A screen that scrolls to its end when it appears.
+struct FixtureDocScreen: View {
+    let name: String
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text("Screen \(name)")
+            ScrollViewReader { proxy in
+                ScrollView {
+                    ForEach(1...40, id: \.self) { Text("Line \($0) of \(name)") }
+                    Text("End of \(name)").id("end")
+                }
+                .frame(height: 200)
+                .onAppear { proxy.scrollTo("end", anchor: .bottom) }
+            }
         }
     }
 }

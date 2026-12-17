@@ -176,6 +176,11 @@ final class ViewGraph: DependencyReader {
         /// For a lifecycle node: the modifier as last rendered, and its running task.
         var lifecycle: LifecycleModifier?
         var runningTask: Task<Void, Never>?
+        /// For a lifecycle node: whether it is on a screen of a navigation stack that isn't the
+        /// top one, so it hasn't appeared, or has disappeared after a screen covered it.
+        var isSuspended = false
+        /// For a lifecycle node: whether it has appeared at least once.
+        var hasAppeared = false
         /// For a built-in modifier that sets attributes: whether its content renders more than
         /// one element, so the attributes are left off.
         var attributesRejected = false
@@ -961,8 +966,11 @@ final class ViewGraph: DependencyReader {
         case .lifecycle(let content, let modifier):
             set(index, kind: .lifecycle)
             nodes[index.raw]?.lifecycle = modifier
-            // Queued before the content mounts, so parents appear before children.
-            if let ref = ref(to: index) {
+            // Queued before the content mounts, so parents appear before children. A node on a
+            // screen that's built hidden waits until the screen is first shown.
+            if isOnHiddenScreen(index) {
+                nodes[index.raw]?.isSuspended = true
+            } else if let ref = ref(to: index) {
                 lifecycleWork.append(.appear(ref))
             }
             let child = mount(content, parent: index, in: context, before: before)
@@ -1392,7 +1400,9 @@ final class ViewGraph: DependencyReader {
             {
                 nodes[index.raw]?.runningTask?.cancel()
                 nodes[index.raw]?.runningTask = nil
-                lifecycleWork.append(.restart(ref))
+                if !node.isSuspended {
+                    lifecycleWork.append(.restart(ref))
+                }
             }
             if case .change(let oldValue, _, _)? = node.lifecycle?.kind,
                 case .change(let newValue, _, _) = modifier.kind, !valuesEqual(oldValue, newValue)
@@ -1807,16 +1817,35 @@ final class ViewGraph: DependencyReader {
         return false
     }
 
-    /// After a screen is hidden or shown, suspends or resumes the values published inside it.
+    /// After a screen is hidden or shown, suspends or resumes what's inside it: the values it
+    /// publishes, and its lifecycle. A screen that's covered disappears, as in SwiftUI, and
+    /// appears again when it's uncovered; one built hidden appears when first shown.
     private func screenVisibilityChanged(at index: NodeIndex) {
-        guard let focusedValues else { return }
-        var pending = nodes[index.raw]?.children ?? []
+        var pending = Array((nodes[index.raw]?.children ?? []).reversed())
         while let next = pending.popLast() {
             guard let node = nodes[next.raw] else { continue }
-            if case .focusedValue = node.kind, let ref = ref(to: next) {
+            if case .focusedValue = node.kind, let ref = ref(to: next), let focusedValues {
                 focusedValues.setSuspended(isOnHiddenScreen(next), for: ref)
             }
-            pending.append(contentsOf: node.children)
+            if let kind = node.lifecycle?.kind, let ref = ref(to: next) {
+                let hidden = isOnHiddenScreen(next)
+                if hidden && !node.isSuspended {
+                    nodes[next.raw]?.isSuspended = true
+                    switch kind {
+                    case .disappear(let action):
+                        lifecycleWork.append(.disappear(action))
+                    case .task:
+                        node.runningTask?.cancel()
+                        nodes[next.raw]?.runningTask = nil
+                    case .appear, .change:
+                        break
+                    }
+                } else if !hidden && node.isSuspended {
+                    nodes[next.raw]?.isSuspended = false
+                    lifecycleWork.append(.appear(ref))
+                }
+            }
+            pending.append(contentsOf: node.children.reversed())
         }
     }
 
@@ -1839,6 +1868,10 @@ final class ViewGraph: DependencyReader {
                 // A node mounted and removed in the same pass never appears.
                 guard let index = resolve(ref), let kind = nodes[index.raw]?.lifecycle?.kind
                 else { continue }
+                let appearedBefore = nodes[index.raw]?.hasAppeared ?? false
+                if case .appear = work {
+                    nodes[index.raw]?.hasAppeared = true
+                }
                 switch kind {
                 case .appear(let action):
                     if case .appear = work {
@@ -1850,7 +1883,8 @@ final class ViewGraph: DependencyReader {
                         await action()
                     }
                 case .change(_, let initial, let action):
-                    if case .appear = work, initial {
+                    // The initial action runs when the view first appears, not each time.
+                    if case .appear = work, initial, !appearedBefore {
                         action()
                     }
                 case .disappear:
@@ -2283,7 +2317,7 @@ final class ViewGraph: DependencyReader {
         if case .focusedValue = node.kind, let ref = ref(to: index) {
             focusedValues?.withdraw(ref)
         }
-        if case .disappear(let action)? = node.lifecycle?.kind {
+        if case .disappear(let action)? = node.lifecycle?.kind, !node.isSuspended {
             lifecycleWork.append(.disappear(action))
         }
         for box in node.stateBoxes {
