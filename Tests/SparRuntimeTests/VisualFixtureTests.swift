@@ -1181,6 +1181,49 @@ private struct ButtonsFixture: View {
     }
 }
 
+/// Buttons whose labels are flexible, which fill the button and lay out inside it, beside one
+/// whose label isn't, which stays centered.
+private struct ButtonLabelFillFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+            } label: {
+                HStack {
+                    Text("short").lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+            }
+            .buttonStyle(.borderless)
+            Button {
+            } label: {
+                HStack {
+                    Text("plain short")
+                    Spacer(minLength: 0)
+                }
+            }
+            .buttonStyle(.plain)
+            Button {
+            } label: {
+                Text("framed").frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.bordered)
+            HStack(alignment: .top) {
+                Button {
+                } label: {
+                    VStack {
+                        Spacer(minLength: 0)
+                        Text("bottom")
+                    }
+                }
+                .buttonStyle(.bordered)
+                Text("A taller neighbor of three lines").frame(width: 80)
+            }
+            Button("Centered") {}
+        }
+        .frame(width: 240)
+    }
+}
+
 /// Images: a captioned picture, fit against fill, aspect ratios and pixel sizes.
 private struct ImagesFixture: View {
     var body: some View {
@@ -1414,6 +1457,7 @@ private struct SplitPlainFixture: View {
         case "fits", "fits-longer-city": FitsFixture()
         case "images": ImagesFixture()
         case "buttons": ButtonsFixture()
+        case "button-label-fill": ButtonLabelFillFixture()
         default: Gallery()
         }
     }
@@ -1424,7 +1468,7 @@ private struct SplitPlainFixture: View {
         "scroll-grown", "scroll-navigation", "scroll-root", "scroll-unbounded",
         "scroll-unbounded-row", "scroll-unbounded-column", "sections",
         "layers", "grid", "fits", "fits-longer-city", "scroll-to", "scroll-to-call", "images",
-        "pickers", "buttons",
+        "pickers", "buttons", "button-label-fill",
         "radios", "contextmenu", "lists",
         "lists-sidebar",
         "popover-bottom", "popover-top", "popover-leading", "popover-trailing", "popover-clamped",

@@ -198,25 +198,30 @@
 }
 
 /* Flexible children: grow along a row or column, fill across it. The anchor of a context menu
-   or a popover takes no box, so its content is the stack's child and is reached through it. */
+   or a popover takes no box, so its content is the stack's child and is reached through it. A
+   button lays out its label as a row does, so a flexible label fills the button and lays out
+   inside it; one that isn't stays centered. */
 :is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-fits, .spar-scroll-content) > .spar-fill-v,
 :is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-fits, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-v,
 .spar-hstack > .spar-fill-h,
-.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h {
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h,
+.spar-button > .spar-fill-h {
   flex-grow: 1;
 }
 
 :is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-fits, .spar-scroll-content) > .spar-fill-h,
 :is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-fits, .spar-scroll-content) > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h,
 .spar-hstack > .spar-fill-v,
-.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-v {
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-v,
+.spar-button > .spar-fill-v {
   align-self: stretch;
 }
 
 /* A flexible child of a row starts from nothing rather than its one-line width, so text in it
    wraps to its share of the row; it's never narrower than its longest word or fixed content. */
 .spar-hstack > .spar-fill-h,
-.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h {
+.spar-hstack > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-fill-h,
+.spar-button > .spar-fill-h {
   flex-basis: 0;
   min-width: min-content;
 }

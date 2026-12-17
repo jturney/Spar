@@ -43,6 +43,10 @@ The runtime works flexibility out and sends it to the renderer as the classes `s
 The one exception is the anchor of a `.contextMenu` or a `.popover`, which takes no box (`display: contents`): the rules reach through it, so a flexible view under one grows and fills exactly as it does without the anchor.
 When a change makes an element gain or lose flexibility, the runtime updates that element and each container around it whose flexibility changes as a result, in the same frame.
 
+A `Button` lays out its label as an `HStack` does, in every button style: a label that is flexible fills the button along that axis and lays out inside it, so `HStack { Text(title); Spacer(minLength: 0) }` or `.frame(maxWidth: .infinity, alignment: .leading)` puts the title at the button's leading edge, and a label flexible vertically fills a button that its row makes taller.
+A label that isn't flexible stays centered in the button.
+The visual fixture `button-label-fill` covers it, checked by `Renderer/browser/buttons.spec.ts`.
+
 ### Unbounded axes
 
 A scroll view offers its content no bound along its scroll axes, as SwiftUI proposes no height (or width) there.

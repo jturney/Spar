@@ -122,3 +122,71 @@ test.describe("the plain style", () => {
     expect(await computed(filled, "padding-left")).not.toBe("0px");
   });
 });
+
+test.describe("a flexible label", () => {
+  test.use({ colorScheme: "light", viewport: { width: 480, height: 480 } });
+  test.beforeEach(async ({ page }) => {
+    await openRenderer(page);
+    expect(
+      await applyFrame(page, fixture("VisualFixtures/button-label-fill.bin"), { width: "auto", height: "auto" }),
+    ).toEqual([]);
+    await page.evaluate(() => document.fonts.ready);
+  });
+
+  /** The button's content box and its label's and text's boxes, in page coordinates. */
+  async function boxes(page: Page, name: string, label: string) {
+    return page.getByRole("button", { name, exact: true }).evaluate((button, label) => {
+      const style = getComputedStyle(button);
+      const outer = button.getBoundingClientRect();
+      const left = outer.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+      const right = outer.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+      const top = outer.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop);
+      const bottom = outer.bottom - parseFloat(style.borderBottomWidth) - parseFloat(style.paddingBottom);
+      const labelBox = (button.querySelector(`:scope > ${label}`) as Element).getBoundingClientRect();
+      const textBox = (button.querySelector(".spar-text") as Element).getBoundingClientRect();
+      return {
+        button: { left, right, top, bottom, width: outer.width },
+        label: { left: labelBox.left, right: labelBox.right, top: labelBox.top, bottom: labelBox.bottom },
+        text: { left: textBox.left, right: textBox.right, top: textBox.top, bottom: textBox.bottom },
+      };
+    }, label);
+  }
+
+  test("an HStack with a spacer fills a borderless button, its text at the leading edge", async ({ page }) => {
+    const { button, label, text } = await boxes(page, "short", ".spar-hstack");
+    expect(button.width).toBe(240);
+    expect(label.left).toBeCloseTo(button.left, 1);
+    expect(label.right).toBeCloseTo(button.right, 1);
+    expect(text.left).toBeCloseTo(button.left, 1);
+  });
+
+  test("an HStack with a spacer fills a plain button", async ({ page }) => {
+    const { button, label, text } = await boxes(page, "plain short", ".spar-hstack");
+    expect(button.width).toBe(240);
+    expect(label.left).toBeCloseTo(button.left, 1);
+    expect(label.right).toBeCloseTo(button.right, 1);
+    expect(text.left).toBeCloseTo(button.left, 1);
+  });
+
+  test("a label framed to the full width fills the button, aligned as the frame says", async ({ page }) => {
+    const { button, label, text } = await boxes(page, "framed", ".spar-frame");
+    expect(label.left).toBeCloseTo(button.left, 1);
+    expect(label.right).toBeCloseTo(button.right, 1);
+    expect(text.left).toBeCloseTo(button.left, 1);
+  });
+
+  test("a vertically flexible label fills a button its row makes taller", async ({ page }) => {
+    const { button, label, text } = await boxes(page, "bottom", ".spar-vstack");
+    // The row is three lines tall, so the button is taller than its one line of text.
+    expect(button.bottom - button.top).toBeGreaterThan(text.bottom - text.top + 10);
+    expect(label.top).toBeCloseTo(button.top, 1);
+    expect(label.bottom).toBeCloseTo(button.bottom, 1);
+    expect(text.bottom).toBeCloseTo(button.bottom, 1);
+  });
+
+  test("a label that isn't flexible stays centered", async ({ page }) => {
+    // Only the label's own width: nothing to center in, and nothing moves.
+    const { button, text } = await boxes(page, "Centered", ".spar-text");
+    expect(text.left - button.left).toBeCloseTo(button.right - text.right, 1);
+  });
+});
