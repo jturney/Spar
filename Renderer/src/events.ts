@@ -46,7 +46,9 @@ export function eventMessage(
     }
     case "popstate": {
       const state = (event as PopStateEvent).state as { spar?: unknown } | null;
-      const index = typeof state?.spar === "number" ? String(state.spar) : "";
+      // An entry Swift didn't make, such as one for an address typed into the bar, sends the
+      // location's fragment instead, so Swift can show the path it holds.
+      const index = typeof state?.spar === "number" ? String(state.spar) : element.ownerDocument.defaultView?.location.hash ?? "";
       return JSON.stringify({ t: "event", h: handler, kind, value: index });
     }
     default: {

@@ -353,6 +353,16 @@ export class FakeWindow {
     }
   }
 
+  /** Follows a link to a fragment of this page, or an edited address bar: a new entry with no state. */
+  navigateToHash(hash: string): void {
+    this.entries.splice(this.position + 1, Infinity, { state: null, url: hash });
+    this.position += 1;
+    this.location.hash = hash;
+    for (const listener of this.listeners.get("popstate") ?? []) {
+      listener(new FakeEvent("popstate", { state: null }));
+    }
+  }
+
   /** Moves through history as the back and forward buttons do, firing popstate. */
   go(delta: number): void {
     this.position += delta;

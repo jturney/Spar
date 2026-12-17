@@ -18,11 +18,13 @@ const signInPort = 8771;
 const splitPort = 8772;
 const splitBarPort = 8773;
 const binsPort = 8774;
+const routesPort = 8775;
 const bin = process.env["SPAR_SERVER_BIN"] ?? "../.build/debug";
 const extensions = process.env["SPAR_SERVER_EXTENSIONS"] ?? "../.build/server-extensions";
 process.env["SPAR_FIXTURE_SERVER"] = `http://127.0.0.1:${fixturePort}`;
 process.env["SPAR_SPLIT_SERVER"] = `http://127.0.0.1:${splitPort}`;
 process.env["SPAR_SPLIT_BAR_SERVER"] = `http://127.0.0.1:${splitBarPort}`;
+process.env["SPAR_ROUTES_SERVER"] = `http://127.0.0.1:${routesPort}`;
 process.env["SPAR_BINS_SERVER"] = `http://127.0.0.1:${binsPort}`;
 process.env["SPAR_SIGNIN_SERVER"] = `http://127.0.0.1:${signInPort}`;
 process.env["SPAR_EXAMPLE_SERVERS"] = JSON.stringify({
@@ -43,6 +45,7 @@ export default defineConfig({
     "server-openurl.spec.ts",
     "server-timezone.spec.ts",
     "server-drag.spec.ts",
+    "server-fragment.spec.ts",
   ],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
@@ -115,6 +118,14 @@ export default defineConfig({
       // A card and five bins, four of which refuse it (browser/server-drag.spec.ts).
       command: `${bin}/ServerFixture --port ${binsPort} --open --bins`,
       url: `http://127.0.0.1:${binsPort}/`,
+      reuseExistingServer: !process.env["CI"],
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      // A stack of routes in a path, which the address bar's fragment can change (browser/server-fragment.spec.ts).
+      command: `${bin}/ServerFixture --port ${routesPort} --open --routes`,
+      url: `http://127.0.0.1:${routesPort}/`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",
       stderr: "pipe",

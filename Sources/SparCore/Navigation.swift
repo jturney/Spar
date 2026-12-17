@@ -32,6 +32,8 @@ public final class NavigationHistory {
     /// index, for a host that mirrors history into the page.
     @ObservationIgnored package var onPush: ((_ fragment: String, _ index: Int) -> Void)?
     @ObservationIgnored package var onReplace: ((_ fragment: String, _ index: Int) -> Void)?
+    /// Receives a warning, for a link the app can't read.
+    @ObservationIgnored package var onWarning: ((String) -> Void)?
     /// The page's location fragment when the app started, for a deep link.
     @ObservationIgnored package var initialFragment = ""
 
@@ -94,6 +96,38 @@ public final class NavigationHistory {
     /// Shows the entry after the current one.
     public func forward() {
         go(to: index + 1)
+    }
+
+    /// Follows a fragment the browser moved to on its own, such as one typed into the address
+    /// bar: the path it holds is shown and becomes the entry after the current one, dropping any
+    /// entries ahead. The browser has already made its entry, so the page isn't asked for another;
+    /// the entry is told its index, so going back to it later restores this path. A fragment
+    /// that holds no path, or one this app can't read, is warned about once, the screen stays, and
+    /// the page's entry is given the current path's URL again.
+    package func navigate(toFragment fragment: String) {
+        guard let apply, !entries.isEmpty else { return }
+        guard let linked = Self.path(fromFragment: fragment) else {
+            // The page's own root, or no path at all: nothing to show.
+            onReplace?(Self.fragment(for: entries[index]), index)
+            return
+        }
+        if linked == entries[index] {
+            onReplace?(Self.fragment(for: linked), index)
+            return
+        }
+        restoring = true
+        guard apply(linked) else {
+            restoring = false
+            onWarning?("ignoring a link to a path this app can't read: \(linked)")
+            onReplace?(Self.fragment(for: entries[index]), index)
+            return
+        }
+        // The stack shows the path, though a path equal to what it had shows no change, which
+        // never calls `record`.
+        restoring = false
+        entries = Array(entries[...index]) + [linked]
+        index += 1
+        onReplace?(Self.fragment(for: linked), index)
     }
 
     /// Shows an entry by its index, as the browser's buttons ask.

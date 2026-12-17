@@ -118,6 +118,15 @@ public final class HeadlessHost {
         try moveInPageHistory(by: 1)
     }
 
+    /// Makes a new page history entry at a URL fragment, as typing in the address bar or
+    /// following a link to the same page does: the browser's entry carries no index of Swift's.
+    public func browserNavigate(toFragment fragment: String) throws(HeadlessError) {
+        guard let handler = tree.root.listeners["popstate"] else { return }
+        tree.addForeignPageEntry(fragment: fragment)
+        dispatch(handler: handler, event: EventPayload(kind: "popstate", value: fragment))
+        try check()
+    }
+
     private func moveInPageHistory(by delta: Int) throws(HeadlessError) {
         guard let index = tree.movePageHistory(by: delta),
             let handler = tree.root.listeners["popstate"]

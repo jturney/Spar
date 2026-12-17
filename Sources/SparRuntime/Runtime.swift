@@ -211,6 +211,7 @@ public final class Runtime {
     /// Mirrors history steps into the page and listens for its back and forward buttons.
     private func mirrorHistory() {
         let history = navigationHistory
+        history.onWarning = { [weak self] in self?.graph.warn($0) }
         history.onPush = { [weak self] fragment, index in
             self?.callRoot("pushHistory", fragment, index)
         }
@@ -218,8 +219,11 @@ public final class Runtime {
             self?.callRoot("replaceHistory", fragment, index)
         }
         graph.listenOnRoot("popstate") { event in
-            if let index = event.value.flatMap({ Int($0) }) {
+            guard let value = event.value else { return }
+            if let index = Int(value) {
                 history.go(to: index)
+            } else if value.hasPrefix("#/") {
+                history.navigate(toFragment: value)
             }
         }
     }

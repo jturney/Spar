@@ -215,6 +215,80 @@ private struct Navigator: View {
         #expect(visible(host) == ["history of 1"])
     }
 
+    @Test func aFragmentTypedIntoTheAddressBarOpensItsScreenAndBackReturns() throws {
+        let host = HeadlessHost(location: "#/[]")
+        try host.mount(Navigator())
+        try host.flushUpdates()
+        #expect(visible(host).first == "home")
+
+        let path = #"[{"record":{"_0":1}},{"history":{"_0":1}}]"#
+        try host.browserNavigate(toFragment: NavigationHistory.fragment(for: path))
+        try host.flushUpdates()
+        #expect(visible(host) == ["history of 1"])
+        #expect(host.tree.location == NavigationHistory.fragment(for: path))
+        #expect(host.tree.pageHistory.count == 2, "the browser's entry is kept, not doubled")
+        #expect(host.navigationHistory?.canGoBack == true)
+        #expect(host.warnings.isEmpty)
+
+        try host.browserBack()
+        try host.flushUpdates()
+        #expect(visible(host).first == "home")
+        #expect(host.navigationHistory?.canGoBack == false)
+        try host.browserForward()
+        try host.flushUpdates()
+        #expect(visible(host) == ["history of 1"])
+    }
+
+    @Test func aTypedFragmentDropsTheEntriesAheadOfTheCurrentOne() throws {
+        let host = HeadlessHost()
+        try host.mount(Navigator())
+        try host.flushUpdates()
+        try click(host, "Open 1")
+        try host.browserBack()
+        try host.flushUpdates()
+        #expect(host.navigationHistory?.canGoForward == true)
+
+        try host.browserNavigate(toFragment: NavigationHistory.fragment(for: #"[{"history":{"_0":4}}]"#))
+        try host.flushUpdates()
+        #expect(visible(host) == ["history of 4"])
+        #expect(host.navigationHistory?.canGoForward == false)
+        try host.browserBack()
+        try host.flushUpdates()
+        #expect(visible(host).first == "home")
+    }
+
+    @Test func aTypedFragmentThatIsTheCurrentPathAddsNoEntry() throws {
+        let host = HeadlessHost()
+        try host.mount(Navigator())
+        try host.flushUpdates()
+        try click(host, "Open 1")
+        let before = host.navigationHistory?.canGoBack
+        try host.browserNavigate(toFragment: host.tree.location)
+        try host.flushUpdates()
+        #expect(visible(host).first == "record 1, count 0")
+        #expect(host.navigationHistory?.canGoBack == before)
+        host.navigationHistory?.back()
+        try host.flushUpdates()
+        #expect(visible(host).first == "home")
+    }
+
+    @Test func aTypedFragmentThisAppCantReadWarnsAndRestoresTheUrl() throws {
+        let host = HeadlessHost(location: "#/[]")
+        try host.mount(Navigator())
+        try host.flushUpdates()
+        try click(host, "Open 1")
+        let shown = host.tree.location
+
+        try host.browserNavigate(toFragment: "#/%5Bnot%20json")
+        try host.flushUpdates()
+        #expect(visible(host).first == "record 1, count 0", "the screen stays")
+        #expect(host.tree.location == shown, "the URL is corrected back")
+        #expect(host.warnings.count == 1)
+        host.navigationHistory?.back()
+        try host.flushUpdates()
+        #expect(visible(host).first == "home", "history is as it was")
+    }
+
     @Test func aLinkToAValueOfAnotherTypeDoesNothing() throws {
         let host = HeadlessHost()
         try host.mount(Navigator())

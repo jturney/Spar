@@ -53,6 +53,15 @@ describe("history and the title (protocol v2)", () => {
     assert.deepEqual(messages.at(-1), { t: "event", h: 9, kind: "popstate", value: "1" });
   });
 
+  test("an entry Swift didn't make, such as an edited address bar, tells Swift the fragment", () => {
+    const { renderer, builder, window, messages } = withHistory();
+    const call = (method: string, url: string, index: number) =>
+      builder.push({ op: "call", node: 1, method: builder.sid(method), args: [builder.str(url), { type: "int", value: index }] });
+    renderer.receive(call("replaceHistory", "#/[]", 0).listen(1, "popstate", 9).frame());
+    window.navigateToHash('#/[{"doc":"x"}]');
+    assert.deepEqual(messages.at(-1), { t: "event", h: 9, kind: "popstate", value: '#/[{"doc":"x"}]' });
+  });
+
   test("history methods take a URL and an index, on the root only", () => {
     const { renderer, builder, messages } = withHistory();
     // A rejected frame defines no strings, so define them in one that's accepted.

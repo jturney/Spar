@@ -374,6 +374,26 @@ struct FixtureBins: View {
     }
 }
 
+/// A stack of routes held in a path, for the address bar's fragment (browser/server-fragment.spec.ts).
+struct FixtureRoutes: View {
+    struct Doc: Hashable, Codable {
+        let doc: String
+    }
+
+    @State private var path: [Doc] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            VStack(alignment: .leading) {
+                Text("Root screen")
+                NavigationLink("Open a", value: Doc(doc: "a"))
+            }
+        } destination: { route in
+            Text("Screen \(route.doc)")
+        }
+    }
+}
+
 struct FixtureApp: App {
     #if DEBUG
         static let assetsSource: String? = #filePath
@@ -383,6 +403,8 @@ struct FixtureApp: App {
         WindowGroup("Fixture") {
             if CommandLine.arguments.contains("--split") {
                 FixtureSplit()
+            } else if CommandLine.arguments.contains("--routes") {
+                FixtureRoutes()
             } else if CommandLine.arguments.contains("--bins") {
                 FixtureBins()
             } else {

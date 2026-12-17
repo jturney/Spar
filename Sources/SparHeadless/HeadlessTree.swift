@@ -316,6 +316,14 @@ public struct HeadlessTree: Sendable {
         }
     }
 
+    /// Adds a page history entry after the current one that Swift didn't make, as the browser
+    /// does when the address bar's fragment changes.
+    mutating func addForeignPageEntry(fragment: String) {
+        pageHistory = Array(pageHistory[...pageHistoryPosition]) + [(-1, fragment)]
+        pageHistoryPosition += 1
+        location = fragment
+    }
+
     /// Moves through the page's history as the browser's buttons do, and returns the index Swift
     /// gave the entry now shown, or `nil` when there's no entry that way.
     mutating func movePageHistory(by delta: Int) -> Int? {

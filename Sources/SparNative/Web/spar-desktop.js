@@ -69,7 +69,7 @@ function eventMessage(handler, kind, event, element, state) {
     }
     case "popstate": {
       const state2 = event.state;
-      const index = typeof state2?.spar === "number" ? String(state2.spar) : "";
+      const index = typeof state2?.spar === "number" ? String(state2.spar) : element.ownerDocument.defaultView?.location.hash ?? "";
       return JSON.stringify({ t: "event", h: handler, kind, value: index });
     }
     default: {

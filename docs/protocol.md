@@ -105,7 +105,7 @@ Some kinds carry more fields:
 | `input` | `value`: the element's value after the edit. `seq`: the count of `input` events reported for this node, starting at 1. |
 | `change` | `value`, and `seq`: the latest count reported, not incremented. |
 | `keydown`, `keyup` | `key`: the DOM `key` value. `mods`: the held modifiers, a subset of `["alt","ctrl","meta","shift"]` in that order. |
-| `popstate` | `value`: the index Swift gave the history entry now shown, as a string, or empty for an entry Swift didn't make. |
+| `popstate` | `value`: the index Swift gave the history entry now shown, as a string; for an entry Swift didn't make, such as one made by an address typed into the bar or a link to another fragment of the page, the page's location fragment (`#/...`, or whatever the fragment holds) as the browser shows it (v9). |
 | `spar-drop` | `x`, `y`: where the drop landed, finite numbers in CSS pixels from the destination's top-left corner (v5; see "Drag and drop"). |
 | `spar-dragend` | `value`: `dropped` or `cancelled` (v5), or `refused` (v8). |
 | `pointerenter`, `pointerleave` | none; sent for a mouse or pen only, and not while a drag runs (v5; see "Hover"). |
@@ -494,6 +494,9 @@ This is renderer behavior with no wire change: a renderer without it shows an ed
 **History.** `pushHistory(url, index)` and `replaceHistory(url, index)` take a string and an integer (`invalidValue` otherwise).
 They call `history.pushState` and `history.replaceState` with the URL and the state `{ spar: index }`.
 A `popstate` listener on the root is attached to the window, and forwards the state's index in `value`, so Swift restores its own record of that entry rather than reading the URL.
+An entry the renderer finds with no index of Swift's forwards the location's fragment in `value` instead.
+Swift reads a fragment that begins `#/` as a path: it shows the path, records it as the entry after the current one, and re-stamps the browser's entry with `replaceHistory` so Back and Forward find it.
+A path the app can't read is warned about, and `replaceHistory` gives the entry the current path's URL again, so the screen and the URL agree.
 
 **The title.** Setting `data-spar-title` on the root also sets `document.title` to its value.
 
@@ -761,7 +764,7 @@ Frames are written as v7 and the ops and values are unchanged; a renderer that s
 A renderer that lacks it would treat every destination as taking the drag; a v8 renderer says it has it by speaking v8.
 It only adds to v7, so a v8 renderer reads v2 to v7 frames too, and says `"protocol":[2,8]` in its `hello`: an extension built for an earlier version still runs in a v8 app, and a v8 runtime accepts any `hello` whose range includes 8.
 Frames are written as v8; a renderer that speaks only v7 refuses them by their version byte.
-**v9** adds taps (see "Taps"): the `data-spar-tap` attribute, the `spar-tap` event, and the renderer behavior that goes with them.
+**v9** adds taps (see "Taps"): the `data-spar-tap` attribute, the `spar-tap` event, and the renderer behavior that goes with them; and the fragment in a `popstate`'s `value` for an entry Swift didn't make (see "History").
 It adds links in text that the app opens itself (see "Links in text"): the `data-spar-link` attribute, and the renderer keeping the browser from following such a link.
 A renderer that lacks them dispatches no `spar-tap`, so `.onTapGesture` does nothing, and follows a link the app means to open; a v9 renderer says it has them by speaking v9.
 It only adds to v8, so a v9 renderer reads v2 to v8 frames too, and says `"protocol":[2,9]` in its `hello`: an extension built for an earlier version still runs in a v9 app, and a v9 runtime accepts any `hello` whose range includes 9.
