@@ -1122,3 +1122,52 @@ test("Ledger: its charts show each month's money and the balance, with tables of
   await expect(flows.locator("[aria-live]")).toHaveText(/^Jan: Earned \$[\d,]+\.\d\d, Spent \$[\d,]+\.\d\d$/);
   expect(problems).toEqual([]);
 });
+
+/** Presses Return in a field the way an input method's key ends a composition: it must not submit. */
+async function composingReturn(field: Locator, init: { isComposing?: boolean; keyCode?: number }): Promise<boolean> {
+  return field.evaluate((element, eventInit) => {
+    const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, isComposing: eventInit.isComposing ?? false });
+    // keyCode is not part of the constructor's dictionary in every engine, so it is defined on the event.
+    Object.defineProperty(event, "keyCode", { value: eventInit.keyCode ?? 13 });
+    element.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, init);
+}
+
+test("FormDemo: Return in a text field runs onSubmit with the text typed, and a text editor keeps Return", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const reply = page.getByRole("textbox", { name: "Reply", exact: true });
+  const sent = page.getByText(/^Sent: /);
+  await expect(sent).toHaveText("Sent: nothing");
+  // A key that belongs to an input method's composition is not a submit.
+  await reply.fill("draft");
+  expect(await composingReturn(reply, { isComposing: true })).toBe(false);
+  expect(await composingReturn(reply, { keyCode: 229 })).toBe(false);
+  await expect(sent).toHaveText("Sent: nothing");
+  // Typed and submitted at once: the action hears every character.
+  await reply.fill("");
+  await reply.pressSequentially("hello");
+  await page.keyboard.press("Enter");
+  await expect(sent).toHaveText("Sent: hello/0");
+  // A modifier makes it something else.
+  await page.keyboard.press("Shift+Enter");
+  await expect(sent).toHaveText("Sent: hello/0");
+  // A text editor takes Return as a newline and never submits.
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.click();
+  await page.keyboard.type("one");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("two");
+  await expect(message).toHaveValue("one\ntwo");
+  await expect(sent).toHaveText("Sent: hello/0");
+  expect(problems).toEqual([]);
+});
+
+test("FormDemo: Return in a secure field runs onSubmit without sending the text", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const phrase = page.getByLabel("Pass phrase", { exact: true });
+  await phrase.pressSequentially("abcd");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/^Sent: /)).toHaveText("Sent: /4");
+  expect(problems).toEqual([]);
+});

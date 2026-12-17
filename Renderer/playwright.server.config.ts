@@ -19,6 +19,7 @@ const splitPort = 8772;
 const splitBarPort = 8773;
 const binsPort = 8774;
 const routesPort = 8775;
+const submitPort = 8776;
 const bin = process.env["SPAR_SERVER_BIN"] ?? "../.build/debug";
 const extensions = process.env["SPAR_SERVER_EXTENSIONS"] ?? "../.build/server-extensions";
 process.env["SPAR_FIXTURE_SERVER"] = `http://127.0.0.1:${fixturePort}`;
@@ -26,6 +27,7 @@ process.env["SPAR_SPLIT_SERVER"] = `http://127.0.0.1:${splitPort}`;
 process.env["SPAR_SPLIT_BAR_SERVER"] = `http://127.0.0.1:${splitBarPort}`;
 process.env["SPAR_ROUTES_SERVER"] = `http://127.0.0.1:${routesPort}`;
 process.env["SPAR_BINS_SERVER"] = `http://127.0.0.1:${binsPort}`;
+process.env["SPAR_SUBMIT_SERVER"] = `http://127.0.0.1:${submitPort}`;
 process.env["SPAR_SIGNIN_SERVER"] = `http://127.0.0.1:${signInPort}`;
 process.env["SPAR_EXAMPLE_SERVERS"] = JSON.stringify({
   Workspace: `http://127.0.0.1:${port}`,
@@ -46,6 +48,7 @@ export default defineConfig({
     "server-timezone.spec.ts",
     "server-drag.spec.ts",
     "server-fragment.spec.ts",
+    "server-submit.spec.ts",
   ],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
@@ -126,6 +129,14 @@ export default defineConfig({
       // A stack of routes in a path, which the address bar's fragment can change (browser/server-fragment.spec.ts).
       command: `${bin}/ServerFixture --port ${routesPort} --open --routes`,
       url: `http://127.0.0.1:${routesPort}/`,
+      reuseExistingServer: !process.env["CI"],
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      // Text fields that submit with Return (browser/server-submit.spec.ts).
+      command: `${bin}/ServerFixture --port ${submitPort} --open --submit`,
+      url: `http://127.0.0.1:${submitPort}/`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",
       stderr: "pipe",

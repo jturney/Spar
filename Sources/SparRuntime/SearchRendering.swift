@@ -24,7 +24,8 @@ func isSearchInput(_ view: any View) -> Bool {
 
 @MainActor
 func searchFieldPartRendering(
-    _ part: SearchFieldPart, disabledAttribute: [String: PatchBatchBuilder.Value]
+    _ part: SearchFieldPart, disabledAttribute: [String: PatchBatchBuilder.Value],
+    submit: [SubmitAction] = []
 ) -> ElementRendering {
     let field = part.field
     switch part.kind {
@@ -46,9 +47,15 @@ func searchFieldPartRendering(
                 }
             }
         ]
-        if let onSubmit = field.onSubmit {
-            // The renderer sends any held text first, so the binding already has it.
-            actions["spar-submit"] = { event in onSubmit(event.value ?? text.wrappedValue) }
+        // The renderer sends any held text first, so the binding already has it. The field's own
+        // action is the nearest, so it runs first.
+        let environment = submitHandler(submit, for: .search)
+        if field.onSubmit != nil || environment != nil {
+            let own = field.onSubmit
+            actions["spar-submit"] = { event in
+                own?(event.value ?? text.wrappedValue)
+                environment?(event)
+            }
         }
         return ElementRendering(
             description: ElementDescription(

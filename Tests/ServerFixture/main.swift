@@ -12,7 +12,7 @@
 //       [--routes] [--route-body-limit <bytes>] [--route-timeout <s>] [--route-requests <n>]
 //       [--static-folder <folder>] [--static-at <prefix>] [--static-policy <policy>]
 //       [--bad-route <path>]... [--bad-route-prefix <path>]... [--sign-in]
-//       [--lock-file <file>] [--lock-path <path>] [--split] [--menu-bar] [--bins]
+//       [--lock-file <file>] [--lock-path <path>] [--split] [--menu-bar] [--bins] [--submit]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
@@ -50,6 +50,9 @@
 // `--bins` shows a card above five bins for drag and drop on a server
 // (Renderer/browser/server-drag.spec.ts): only Bin 3 takes the card, and the others refuse it,
 // each with a reason of its own.
+//
+// `--submit` shows text fields that submit with Return (Renderer/browser/server-submit.spec.ts):
+// what a submit sends is listed under the fields, so the test sees what Swift heard and when.
 
 import Foundation
 import SparApp
@@ -416,6 +419,28 @@ struct FixtureDocScreen: View {
     }
 }
 
+/// Text fields that submit with Return: each submit lists the text the fields held when Swift
+/// heard it.
+struct FixtureSubmit: View {
+    @State private var reply = ""
+    @State private var phrase = ""
+    @State private var message = ""
+    @State private var sent: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("Reply", text: $reply)
+            SecureField("Pass phrase", text: $phrase)
+            TextEditor("Message", text: $message)
+            Text("Sent: \(sent.isEmpty ? "nothing" : sent.joined(separator: ", "))")
+        }
+        .padding()
+        .onSubmit {
+            sent.append("\(reply)/\(phrase.count)")
+        }
+    }
+}
+
 struct FixtureApp: App {
     #if DEBUG
         static let assetsSource: String? = #filePath
@@ -429,6 +454,8 @@ struct FixtureApp: App {
                 FixtureRoutes()
             } else if CommandLine.arguments.contains("--bins") {
                 FixtureBins()
+            } else if CommandLine.arguments.contains("--submit") {
+                FixtureSubmit()
             } else {
                 FixtureView()
             }

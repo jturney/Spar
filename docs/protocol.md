@@ -110,6 +110,7 @@ Some kinds carry more fields:
 | `spar-dragend` | `value`: `dropped` or `cancelled` (v5), or `refused` (v8). |
 | `pointerenter`, `pointerleave` | none; sent for a mouse or pen only, and not while a drag runs (v5; see "Hover"). |
 | `spar-tap` | `value`: the click count of the tap, which is one of the counts in the element's `data-spar-tap` (v9; see "Taps"). |
+| `spar-submit` | On a single-line text field (v9; see "Text fields"): none. On a search field: `value`, its text (see "Search fields"). |
 | `sparopen` | On the root only: `value` is the JSON text `{"id":<n>,"opened":<bool>}`, the page's answer to an `openURL` call (v5; see "Opening a URL"). |
 | any other | `value` when the event is a `CustomEvent` whose `detail` is a string, such as an extension slot's events and a plugin element's own; otherwise none |
 
@@ -486,6 +487,16 @@ Rows may sit in groups, `div.spar-list-section[role="group"]` with an `aria-labe
 - The held-report rules are shared with sliders: a held report is sent before any other message the renderer sends (a click, a shortcut, a `change`, a slider's report, a `spar-submit`), and also when the field loses focus and when the page becomes hidden; and `setInputValue` for a node with a held report is dropped, whatever its `seq`, since applying it would overwrite typing Swift has not heard of.
 - A field that leaves the page with a report held sends nothing.
 
+**Text fields (v9).** Swift listens for `spar-submit` on an `input` that is not a search field only when an `onSubmit` applies to it; the renderer puts the listener on the element's own `keydown`.
+
+- Submit: a `keydown` of `Enter` with no modifier held, outside text composition, sends one `spar-submit` message with no `value`, and its default is prevented.
+  Composition is an `isComposing` event, or `keyCode` 229, which Safari uses for the Enter that ends a composition after it has already cleared `isComposing`.
+  A field Swift does not listen on for `spar-submit` keeps Enter as it was.
+- Every edit is reported as it is made, so the `input` reports of what was typed are always sent, and received, before the `spar-submit`; Swift therefore has the text in the binding when the action runs.
+  No text travels with the submit, so a secure field's text is never sent by it.
+- A `textarea` never listens: Enter is a newline in a text editor.
+- The element is an `input` of any `type` but `search`, which has its own submit (above).
+
 **Text editors.** A `textarea` with the class `spar-texteditor` grows with its text between a minimum and a maximum height that its CSS takes from `--spar-editor-min-lines` and `--spar-editor-max-lines`, then scrolls.
 Where `CSS.supports("field-sizing", "content")` is true, the stylesheet does it and the renderer does nothing.
 Otherwise the renderer sets the element's height from its `scrollHeight` after each `input`, after each `setInputValue` for it, and when its width changes, and the minimum and maximum clamp the result.
@@ -766,7 +777,8 @@ It only adds to v7, so a v8 renderer reads v2 to v7 frames too, and says `"proto
 Frames are written as v8; a renderer that speaks only v7 refuses them by their version byte.
 **v9** adds taps (see "Taps"): the `data-spar-tap` attribute, the `spar-tap` event, and the renderer behavior that goes with them; and the fragment in a `popstate`'s `value` for an entry Swift didn't make (see "History").
 It adds links in text that the app opens itself (see "Links in text"): the `data-spar-link` attribute, and the renderer keeping the browser from following such a link.
-A renderer that lacks them dispatches no `spar-tap`, so `.onTapGesture` does nothing, and follows a link the app means to open; a v9 renderer says it has them by speaking v9.
+It adds submitting a text field (see "Text fields"): `spar-submit` on a single-line `input` that is not a search field.
+A renderer that lacks them dispatches no `spar-tap`, so `.onTapGesture` does nothing, follows a link the app means to open, and never sends `spar-submit` for a text field, so `.onSubmit` does nothing; a v9 renderer says it has them by speaking v9.
 It only adds to v8, so a v9 renderer reads v2 to v8 frames too, and says `"protocol":[2,9]` in its `hello`: an extension built for an earlier version still runs in a v9 app, and a v9 runtime accepts any `hello` whose range includes 9.
 Frames are written as v9 and the ops and values are unchanged; a renderer that speaks only v8 refuses them by their version byte.
 v9 stays open for further additions until it is frozen.

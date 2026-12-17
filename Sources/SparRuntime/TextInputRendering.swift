@@ -9,7 +9,7 @@ import SparProtocol
 @MainActor
 func secureFieldRendering(
     _ field: SecureField, extraClasses: [String],
-    disabledAttribute: [String: PatchBatchBuilder.Value]
+    disabledAttribute: [String: PatchBatchBuilder.Value], submit: [SubmitAction]
 ) -> ElementRendering {
     let text = field.text
     let current = text.wrappedValue
@@ -20,6 +20,15 @@ func secureFieldRendering(
         "spellcheck": .string("false"), "autocapitalize": .string("off"),
         "autocorrect": .string("off"),
     ]
+    var actions: [String: EventAction] = [
+        "input": { event in
+            if let value = event.value {
+                text.wrappedValue = value
+            }
+        }
+    ]
+    // Nothing is sent with a submit, so the secret travels only in the page's input reports.
+    actions["spar-submit"] = submitHandler(submit, for: .text)
     return ElementRendering(
         description: ElementDescription(
             kind: "input", classes: ["spar-textfield", "spar-securefield"] + extraClasses,
@@ -28,13 +37,7 @@ func secureFieldRendering(
             // A binding that clears after an edit has to clear the page's field too.
             correctsEdits: true, isSecret: true,
             secretDigest: current.isEmpty ? nil : current.hashValue),
-        actions: [
-            "input": { event in
-                if let value = event.value {
-                    text.wrappedValue = value
-                }
-            }
-        ],
+        actions: actions,
         layout: .fixed(.horizontal))
 }
 

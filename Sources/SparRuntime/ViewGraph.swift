@@ -111,6 +111,9 @@ final class ViewGraph: DependencyReader {
         var isDisabled = false
         /// The toggle and progress styles that change an element's structure.
         var controlStyles = ControlStyles()
+        /// The submit actions of the modifiers above, the nearest first, for every text field
+        /// below.
+        var submit: [SubmitAction] = []
         /// The focus binding for the first focusable control down.
         var focus: Binding<Bool>?
         /// The keyboard shortcut for the first button down.
@@ -196,7 +199,8 @@ final class ViewGraph: DependencyReader {
         case forEach([(id: AnyHashable, view: any View)])
         case builtinModifier(
             content: any View, effect: ModifierEffect, disables: Bool = false,
-            focus: Binding<Bool>? = nil, shortcut: KeyboardShortcut? = nil)
+            focus: Binding<Bool>? = nil, shortcut: KeyboardShortcut? = nil,
+            submit: SubmitAction? = nil)
         case environmentModifier(content: any View, writer: (any EnvironmentWriting)?)
         case lifecycle(content: any View, modifier: LifecycleModifier)
         case focusedValue(content: any View, modifier: FocusedSceneValueModifier)
@@ -744,8 +748,8 @@ final class ViewGraph: DependencyReader {
         }
         if let rendering = elementRendering(
             for: view, extraClasses: classes, isDisabled: context.isDisabled,
-            focus: context.focus, shortcut: context.shortcut, platform: platform,
-            controlStyles: context.controlStyles,
+            focus: context.focus, shortcut: context.shortcut, submit: context.submit,
+            platform: platform, controlStyles: context.controlStyles,
             warn: { [weak self] message in
                 guard let self, warnedRenderings.insert(message).inserted else { return }
                 warn(message)
@@ -826,6 +830,12 @@ final class ViewGraph: DependencyReader {
                 return .builtinModifier(
                     content: content, effect: ModifierEffect(),
                     shortcut: isActive ? keyboard.shortcut : nil)
+            }
+            if let submit = modifier as? SubmitModifier {
+                return .builtinModifier(
+                    content: content, effect: ModifierEffect(),
+                    submit: isActive
+                        ? SubmitAction(triggers: submit.triggers, action: submit.action) : nil)
             }
             if let disabled = modifier as? DisabledModifier {
                 return .builtinModifier(
@@ -921,13 +931,18 @@ final class ViewGraph: DependencyReader {
             set(index, kind: .forEach(ids: items.map(\.id)))
             let children = items.map { mount($0.view, parent: index, in: context, before: before) }
             nodes[index.raw]?.children = children
-        case .builtinModifier(let content, let effect, let disables, let focus, let shortcut):
+        case .builtinModifier(
+            let content, let effect, let disables, let focus, let shortcut, let submit):
             set(index, kind: .modifier)
             var inner = context
             inner.add(effect)
             inner.isDisabled = inner.isDisabled || disables
             inner.focus = focus ?? inner.focus
             inner.shortcut = shortcut ?? inner.shortcut
+            if let submit {
+                // The nearest to the field goes first.
+                inner.submit.insert(submit, at: 0)
+            }
             let child = mount(content, parent: index, in: inner, before: before)
             nodes[index.raw]?.children = [child]
             if effect.needsOneElement, hosts(of: index).count > 1 {
@@ -1268,6 +1283,7 @@ final class ViewGraph: DependencyReader {
             // Handlers can't be compared, so a composite under a modifier that adds them is
             // always rendered again, to pass the new ones down.
             node.context.actions.isEmpty, context.actions.isEmpty,
+            node.context.submit.isEmpty, context.submit.isEmpty,
             node.context.isDisabled == context.isDisabled,
             node.context.controlStyles == context.controlStyles, context.focus == nil,
             node.context.shortcut == context.shortcut,
@@ -1328,13 +1344,18 @@ final class ViewGraph: DependencyReader {
             updateSingleChild(of: index, with: wrapped, in: context)
         case .forEach(let items):
             updateForEach(index, with: items, in: context)
-        case .builtinModifier(let content, let effect, let disables, let focus, let shortcut):
+        case .builtinModifier(
+            let content, let effect, let disables, let focus, let shortcut, let submit):
             var inner = context
             let rejected = node.attributesRejected
             inner.add(effect, includingAttributes: !rejected)
             inner.isDisabled = inner.isDisabled || disables
             inner.focus = focus ?? inner.focus
             inner.shortcut = shortcut ?? inner.shortcut
+            if let submit {
+                // The nearest to the field goes first.
+                inner.submit.insert(submit, at: 0)
+            }
             updateSingleChild(of: index, with: content, in: inner)
             if effect.needsOneElement {
                 let shared = hosts(of: index).count > 1

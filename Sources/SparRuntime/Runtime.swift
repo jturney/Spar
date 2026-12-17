@@ -329,7 +329,7 @@ public final class Runtime {
     }
 
     /// The events whose handling reads what the last pass rendered, rather than state alone.
-    private static let decidedByWhatWasRendered: Set<String> = ["cancel", "keydown"]
+    private static let decidedByWhatWasRendered: Set<String> = ["cancel", "keydown", "spar-submit"]
 
     /// Frees the elements the page reports have finished their exit transitions.
     package func finishLeaving(_ elements: [NodeID]) {

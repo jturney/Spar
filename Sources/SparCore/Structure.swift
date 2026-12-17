@@ -136,6 +136,7 @@ extension DraggableModifier: BuiltinModifier {}
 extension DropDestinationModifier: BuiltinModifier {}
 extension HoverModifier: BuiltinModifier {}
 extension TapGestureModifier: BuiltinModifier {}
+extension SubmitModifier: BuiltinModifier {}
 extension HoverEffectModifier: BuiltinModifier {}
 extension ToolbarFrameModifier: BuiltinModifier {}
 

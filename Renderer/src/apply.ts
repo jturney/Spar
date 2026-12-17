@@ -660,6 +660,28 @@ export class Session {
           node.listeners.set(kind, { handler, listener, target: node.dom });
           return;
         }
+        if (kind === "spar-submit" && element.localName === "input" && !this.searchFields.isSearch(element)) {
+          // Return in a single-line text field. A key that belongs to an input method's
+          // composition is not a submit: Chromium and Firefox set `isComposing`, and Safari ends
+          // the composition first and marks the key with `keyCode` 229. Any text typed has been
+          // reported already, in order, since each edit is sent as it is made.
+          const listener = (event: Event) => {
+            const keyboard = event as KeyboardEvent;
+            if (
+              keyboard.key !== "Enter" || keyboard.isComposing || keyboard.keyCode === 229 ||
+              keyboard.defaultPrevented || keyboard.shiftKey || keyboard.ctrlKey || keyboard.altKey || keyboard.metaKey
+            ) {
+              return;
+            }
+            keyboard.preventDefault();
+            this.send(eventMessage(handler, kind, new Event(kind), element, node));
+          };
+          element.addEventListener("keydown", listener);
+          // The listener is on `keydown`, so unlistening for `spar-submit` must remove that one.
+          const target = { removeEventListener: () => element.removeEventListener("keydown", listener) };
+          node.listeners.set(kind, { handler, listener, target });
+          return;
+        }
         if (op.node === ROOT_NODE && kind === "popstate" && !this.isEmbedded) {
           // The browser's back and forward buttons: heard from the window, forwarding the
           // index Swift gave the history entry.

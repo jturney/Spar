@@ -8,7 +8,8 @@ import SparProtocol
 func elementRendering(
     for view: any View, extraClasses: [String], isDisabled: Bool = false,
     focus: Binding<Bool>? = nil, shortcut: KeyboardShortcut? = nil,
-    platform: RendererPlatform = .apple, controlStyles: ControlStyles = ControlStyles(),
+    submit: [SubmitAction] = [], platform: RendererPlatform = .apple,
+    controlStyles: ControlStyles = ControlStyles(),
     warn: @escaping @MainActor (String) -> Void = { _ in }
 ) -> ElementRendering? {
     if let toolbar = toolbarRendering(for: view, extraClasses: extraClasses) {
@@ -31,7 +32,7 @@ func elementRendering(
     guard
         var rendering = baseRendering(
             for: view, extraClasses: extraClasses, isDisabled: isDisabled,
-            controlStyles: controlStyles, warn: warn)
+            submit: submit, controlStyles: controlStyles, warn: warn)
     else { return nil }
     let focusable =
         view is any ButtonProtocol || view is Toggle || view is TextField
@@ -53,7 +54,7 @@ func elementRendering(
 @MainActor
 private func baseRendering(
     for view: any View, extraClasses: [String], isDisabled: Bool,
-    controlStyles: ControlStyles = ControlStyles(),
+    submit: [SubmitAction] = [], controlStyles: ControlStyles = ControlStyles(),
     warn: @escaping @MainActor (String) -> Void = { _ in }
 ) -> ElementRendering? {
     let disabledAttribute: [String: PatchBatchBuilder.Value] =
@@ -402,6 +403,14 @@ private func baseRendering(
     }
     if let field = view as? TextField {
         let text = field.text
+        var actions: [String: EventAction] = [
+            "input": { event in
+                if let value = event.value {
+                    text.wrappedValue = value
+                }
+            }
+        ]
+        actions["spar-submit"] = submitHandler(submit, for: .text)
         return ElementRendering(
             description: ElementDescription(
                 kind: "input", classes: ["spar-textfield"] + extraClasses,
@@ -413,24 +422,19 @@ private func baseRendering(
                     "autocomplete": .string(field.contentType.autocomplete),
                 ].merging(disabledAttribute) { $1 },
                 inputValue: text.wrappedValue),
-            actions: [
-                "input": { event in
-                    if let value = event.value {
-                        text.wrappedValue = value
-                    }
-                }
-            ],
+            actions: actions,
             layout: .fixed(.horizontal))
     }
     if let field = view as? SearchField {
         return searchFieldRendering(field, extraClasses: extraClasses)
     }
     if let part = view as? SearchFieldPart {
-        return searchFieldPartRendering(part, disabledAttribute: disabledAttribute)
+        return searchFieldPartRendering(
+            part, disabledAttribute: disabledAttribute, submit: submit)
     }
     if let field = view as? SecureField {
         return secureFieldRendering(
-            field, extraClasses: extraClasses, disabledAttribute: disabledAttribute)
+            field, extraClasses: extraClasses, disabledAttribute: disabledAttribute, submit: submit)
     }
     if let editor = view as? TextEditor {
         return textEditorRendering(

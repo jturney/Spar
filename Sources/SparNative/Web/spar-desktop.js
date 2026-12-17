@@ -5395,6 +5395,20 @@ var Session = class {
           node.listeners.set(kind, { handler, listener: listener2, target: node.dom });
           return;
         }
+        if (kind === "spar-submit" && element.localName === "input" && !this.searchFields.isSearch(element)) {
+          const listener2 = (event) => {
+            const keyboard = event;
+            if (keyboard.key !== "Enter" || keyboard.isComposing || keyboard.keyCode === 229 || keyboard.defaultPrevented || keyboard.shiftKey || keyboard.ctrlKey || keyboard.altKey || keyboard.metaKey) {
+              return;
+            }
+            keyboard.preventDefault();
+            this.send(eventMessage(handler, kind, new Event(kind), element, node));
+          };
+          element.addEventListener("keydown", listener2);
+          const target = { removeEventListener: () => element.removeEventListener("keydown", listener2) };
+          node.listeners.set(kind, { handler, listener: listener2, target });
+          return;
+        }
         if (op.node === ROOT_NODE && kind === "popstate" && !this.isEmbedded) {
           const target = this.document.defaultView;
           if (target === null) {

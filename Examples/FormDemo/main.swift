@@ -68,6 +68,7 @@ struct FormDemo: View {
             }
             PlanForm()
             FilesSection()
+            ReplySection()
         }
         .animation(.default, value: subscribed)
         .padding()
@@ -120,6 +121,28 @@ struct PlanForm: View {
             if let saved {
                 Text(saved)
             }
+        }
+    }
+}
+
+/// Fields that submit with Return: a text field and a secure field send what they hold, and a
+/// text editor keeps Return for new lines.
+struct ReplySection: View {
+    @State private var reply = ""
+    @State private var phrase = ""
+    @State private var message = ""
+    @State private var sent: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Reply").font(.headline)
+            TextField("Reply", text: $reply)
+            SecureField("Pass phrase", text: $phrase)
+            TextEditor("Message", text: $message)
+            Text("Sent: \(sent.isEmpty ? "nothing" : sent.joined(separator: ", "))")
+        }
+        .onSubmit {
+            sent.append("\(reply)/\(phrase.count)")
         }
     }
 }
