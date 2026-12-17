@@ -439,6 +439,16 @@
   margin: 0;
   scroll-padding: 0;
 }
+.spar-scroll[data-spar-page-end~=block] {
+  padding-block-end: 0;
+  margin-block-end: 0;
+  scroll-padding-block-end: 0;
+}
+.spar-scroll[data-spar-page-end~=inline] {
+  padding-inline-end: 0;
+  margin-inline-end: 0;
+  scroll-padding-inline-end: 0;
+}
 .spar-scroll-y {
   overflow-y: auto;
 }

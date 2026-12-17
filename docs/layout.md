@@ -125,6 +125,11 @@ Its content is laid out like the root: a column with the default spacing, at the
   The box also has `scroll-padding` of the same extent, and `scrollTo` honors it, so a row scrolled to the top (or bottom) sits where the first (or last) row sits unscrolled instead of flush with the padding edge.
   A scroll view that is the root's own child, directly or through a context menu or popover anchor, has none of this: at the window's edge a ring has nowhere to go, and the negative margin would widen the page by the ring's extent.
   Its place in the layout is the same.
+  Deeper in the layout, a scroll view whose place reaches the root's bottom or inline end (a pane that fills the window under a toolbar, say) has no ring room on that side, for the same reason.
+  The renderer measures each scroll view as frames arrive, as the window is resized and as fonts load, and names the ends it reaches in `data-spar-page-end` (`block`, `inline`, or both); Swift never sets it.
+  Only the ends count, since nothing past the top or the start of the page scrolls it, and a scroll view in a sheet or a popover is never marked.
+  The cost is that a control flush with that side, such as the last row of a pane scrolled to the end, shows its ring on its other sides only: the window's edge cuts it there, as it always did.
+  `Renderer/browser/scroll.spec.ts` checks with the `scroll-panes` fixture that such a layout leaves the page as large as the window, that the wheel scrolls the pane and not the page, and that the ring room stays on the other sides.
 - `ScrollViewReader` adds no element and does not affect layout.
   `ScrollViewProxy.scrollTo` moves only the nearest scrolling ancestor of its target, never the page (`docs/protocol.md`, "call").
 - A scroll offset is kept while the content changes, because the element stays.

@@ -894,6 +894,46 @@ private struct ScrollFixture: View {
     }
 }
 
+/// Two panes that fill the window under a row of controls: a fixed-width column of buttons and a
+/// column of text, each a scroll view whose box reaches the window's bottom edge, and the text's
+/// its right edge too.
+private struct ScrollPanesFixture: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Title").font(.headline)
+                Spacer()
+                Button("Action") {}
+            }
+            .padding(8)
+            Divider()
+            HStack(alignment: .top, spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(1...30, id: \.self) { item in
+                            Button("Item \(item)") {}
+                        }
+                    }
+                }
+                .frame(width: 240)
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(1...12, id: \.self) { paragraph in
+                            Text(
+                                "Paragraph \(paragraph). The quick brown fox jumps over the lazy dog, "
+                                    + "and the dog sleeps on in the afternoon sun."
+                            )
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+}
+
 /// A scroll view in a column that is as large as its content, where nothing scrolls.
 private struct ScrollUnboundedFixture: View {
     var body: some View {
@@ -1531,6 +1571,7 @@ private struct SplitPlainFixture: View {
         case "fixedsize": FixedSizeFixture()
         case "scroll", "scroll-grown": ScrollFixture()
         case "scroll-root": ScrollRootFixture()
+        case "scroll-panes": ScrollPanesFixture()
         case "scroll-unbounded": ScrollUnboundedFixture()
         case "scroll-unbounded-row": ScrollUnboundedRowFixture()
         case "scroll-unbounded-column": ScrollUnboundedColumnFixture()
@@ -1551,7 +1592,7 @@ private struct SplitPlainFixture: View {
     @Test(arguments: [
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "rows", "fixedsize", "scroll",
-        "scroll-grown", "scroll-navigation", "scroll-root", "scroll-unbounded",
+        "scroll-grown", "scroll-navigation", "scroll-root", "scroll-panes", "scroll-unbounded",
         "scroll-unbounded-row", "scroll-unbounded-column", "sections",
         "layers", "grid", "fits", "fits-longer-city", "scroll-to", "scroll-to-call", "images",
         "pickers", "buttons", "button-label-fill", "taps", "text-runs",

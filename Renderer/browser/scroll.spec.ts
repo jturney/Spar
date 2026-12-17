@@ -418,3 +418,109 @@ test.describe("a scroll view at the root", () => {
     expect(room.top).toBeGreaterThanOrEqual(0);
   });
 });
+
+test.describe("scroll views that reach the window's edge", () => {
+  test.use({ colorScheme: "light", viewport: { width: 640, height: 480 } });
+
+  /** Opens the two panes in a root as large as the window, as a desktop page sizes it. */
+  async function openPanes(page: Page): Promise<void> {
+    await open(page, ["scroll-panes"], { width: 640, height: 480 });
+    await page.evaluate(frames);
+  }
+
+  test("do not make the page scroll", async ({ page }) => {
+    await openPanes(page);
+    const geometry = await page.evaluate(() => {
+      const element = document.scrollingElement as HTMLElement;
+      const root = document.getElementById("root") as HTMLElement;
+      const boxes = [...document.querySelectorAll(".spar-scroll")].map((scroll) => scroll.getBoundingClientRect());
+      return {
+        scrollWidth: element.scrollWidth,
+        scrollHeight: element.scrollHeight,
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        rootScrollWidth: root.scrollWidth,
+        rootScrollHeight: root.scrollHeight,
+        rootWidth: root.clientWidth,
+        rootHeight: root.clientHeight,
+        right: Math.max(...boxes.map((box) => box.right)),
+        bottom: Math.max(...boxes.map((box) => box.bottom)),
+      };
+    });
+    expect(geometry).toEqual({
+      ...geometry,
+      scrollWidth: geometry.innerWidth,
+      scrollHeight: geometry.innerHeight,
+      rootScrollWidth: geometry.rootWidth,
+      rootScrollHeight: geometry.rootHeight,
+    });
+    expect(geometry.right).toBeLessThanOrEqual(geometry.innerWidth);
+    expect(geometry.bottom).toBeLessThanOrEqual(geometry.innerHeight);
+  });
+
+  test("a wheel over a pane scrolls the pane and not the page", async ({ page }) => {
+    await openPanes(page);
+    await page.mouse.move(120, 300);
+    for (let turn = 0; turn < 20; turn += 1) {
+      await page.mouse.wheel(0, 400);
+    }
+    await expect.poll(() => page.evaluate(() => (document.querySelector(".spar-scroll") as HTMLElement).scrollTop)).toBeGreaterThan(0);
+    await page.evaluate(frames);
+    expect(await page.evaluate(() => [window.scrollX, window.scrollY])).toEqual([0, 0]);
+  });
+
+  test("keep ring room on the sides that are not at the end of the page", async ({ page }) => {
+    await openPanes(page);
+    const scroll = await page.evaluate(() => {
+      const style = getComputedStyle(document.querySelector(".spar-scroll") as HTMLElement);
+      return {
+        padding: [style.paddingTop, style.paddingInlineStart, style.paddingInlineEnd].map(Number.parseFloat),
+        margin: [style.marginTop, style.marginInlineStart, style.marginInlineEnd].map(Number.parseFloat),
+      };
+    });
+    expect(scroll.padding.every((each) => each > 0)).toBe(true);
+    expect(scroll.margin).toEqual(scroll.padding.map((each) => -each));
+  });
+
+  test("the last control, scrolled to the window's bottom edge, shows its whole box and its ring on the other sides", async ({ page }) => {
+    await openPanes(page);
+    await page.keyboard.press("Shift");
+    const last = page.getByRole("button", { name: "Item 30", exact: true });
+    await last.focus();
+    await expect(last).toBeFocused();
+    await page.evaluate(frames);
+    const ring = await page.evaluate(() => {
+      const scroll = document.querySelector(".spar-scroll") as HTMLElement;
+      const button = document.activeElement as HTMLElement;
+      const style = getComputedStyle(button);
+      const extent = Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset);
+      const box = scroll.getBoundingClientRect();
+      const clip = {
+        top: box.top + scroll.clientTop,
+        left: box.left + scroll.clientLeft,
+        right: box.left + scroll.clientLeft + scroll.clientWidth,
+        bottom: box.top + scroll.clientTop + scroll.clientHeight,
+      };
+      const target = button.getBoundingClientRect();
+      return {
+        extent,
+        scrolled: scroll.scrollTop,
+        clipBottom: clip.bottom,
+        innerHeight: window.innerHeight,
+        top: target.top - extent - clip.top,
+        left: target.left - extent - clip.left,
+        right: clip.right - (target.right + extent),
+        bottom: clip.bottom - target.bottom,
+      };
+    });
+    expect(ring.extent).toBeGreaterThan(0);
+    expect(ring.scrolled).toBeGreaterThan(0);
+    // The box clips at the window's edge, not past it, and the control is whole inside it.
+    expect(ring.clipBottom).toBe(ring.innerHeight);
+    expect(Math.abs(ring.bottom)).toBeLessThanOrEqual(0.5);
+    // The ring shows on the sides away from the window's edge; at the edge it has nowhere to go.
+    expect(ring.top).toBeGreaterThanOrEqual(0);
+    expect(ring.left).toBeGreaterThanOrEqual(0);
+    expect(ring.right).toBeGreaterThanOrEqual(0);
+  });
+});
