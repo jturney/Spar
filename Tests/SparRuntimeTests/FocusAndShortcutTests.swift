@@ -145,7 +145,10 @@ import Testing
         let host = HeadlessHost()
         try host.mount(Editor())
         try host.click(host.find(text: "Lock"))
-        #expect(listed(host) == "enter meta+a meta+s", "the other Save takes Command-S")
+        #expect(
+            listed(host) == "meta+s enter meta+a",
+            "a disabled button's shortcut stays listed, so the page forwards the key and Swift decides"
+        )
         try host.press("s", modifiers: ["meta"])
         #expect(host.find(text: "saves 100, sends 0, selects 0") != nil)
         try host.click(host.find(text: "Hide"))
@@ -164,6 +167,48 @@ import Testing
             _ = try host.press("s", modifiers: ["meta"])
         }
         #expect(host.find(text: "saves 100, sends 0, selects 0") != nil)
+    }
+
+    struct Adder: View {
+        @State private var text = ""
+        @State private var added: [String] = []
+
+        var body: some View {
+            VStack {
+                HStack {
+                    TextField("Item", text: $text)
+                    Button("Add") { added.append(text) }
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(text.isEmpty)
+                }
+                Text("added \(added.joined(separator: ","))")
+            }
+        }
+    }
+
+    @Test func aShortcutRightAfterTypingSeesTheTextThatEnablesIt() throws {
+        // The text and Command-Return arrive together: the button is enabled by the text, which
+        // the last pass has not yet rendered.
+        let host = HeadlessHost()
+        try host.mount(Adder())
+        try host.focus(host.find(kind: "input"))
+        try host.deliverTogether {
+            try host.type("milk", into: host.find(kind: "input"))
+            _ = try host.press("Enter", modifiers: ["meta"])
+        }
+        #expect(host.find(text: "added milk") != nil)
+    }
+
+    @Test func aShortcutOfAButtonThatStaysDisabledDoesNothing() throws {
+        let host = HeadlessHost()
+        try host.mount(Adder())
+        try host.focus(host.find(kind: "input"))
+        try host.press("Enter", modifiers: ["meta"])
+        #expect(host.find(text: "added ") != nil, "an empty field leaves the button off")
+        try host.type("milk", into: host.find(kind: "input"))
+        try host.type("", into: host.find(kind: "input"))
+        try host.press("Enter", modifiers: ["meta"])
+        #expect(host.find(text: "added ") != nil)
     }
 
     @Test func aFocusedTextFieldKeepsTheKeysItNeeds() throws {

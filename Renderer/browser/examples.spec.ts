@@ -1171,3 +1171,29 @@ test("FormDemo: Return in a secure field runs onSubmit without sending the text"
   await expect(page.getByText(/^Sent: /)).toHaveText("Sent: /4");
   expect(problems).toEqual([]);
 });
+
+test("FormDemo: a shortcut pressed right after the typing that enables its button runs, once, with the text", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const reply = page.getByRole("textbox", { name: "Reply", exact: true });
+  const kept = page.getByText(/^Kept: /);
+  await expect(page.getByRole("button", { name: "Keep" })).toBeDisabled();
+  // The field is empty, so the button is off and its key does nothing.
+  await reply.focus();
+  await page.keyboard.press("Meta+k");
+  await expect(kept).toHaveText("Kept: nothing");
+  // The key follows the last character within the same task, before any frame has told the page
+  // the button is on.
+  await reply.evaluate((field) => {
+    const input = field as HTMLInputElement;
+    input.value = "quick";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }));
+  });
+  await expect(kept).toHaveText("Kept: quick");
+  await expect(page.getByRole("button", { name: "Keep" })).toBeEnabled();
+  // Emptying the field turns it off again.
+  await reply.fill("");
+  await page.keyboard.press("Meta+k");
+  await expect(kept).toHaveText("Kept: quick");
+  expect(problems).toEqual([]);
+});

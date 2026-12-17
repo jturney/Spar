@@ -211,7 +211,8 @@ Events are forwarded as described in "Event messages".
 **Keyboard shortcuts.** A `keydown` or `keyup` listener on node 1, the root, is attached to the document rather than the container, so the app hears keys when nothing has focus.
 For those listeners only:
 
-- Swift lists the active shortcuts in the root's `data-spar-shortcuts` attribute, separated by spaces.
+- Swift lists the shortcuts of the buttons that are mounted, disabled ones too, in the root's `data-spar-shortcuts` attribute, separated by spaces.
+  A disabled button's shortcut is listed so that the key reaches Swift, which decides whether to run it from what the app has rendered once every earlier message is applied: a button enabled by text typed an instant before the key still runs, and one that stays disabled does nothing.
   What a shortcut's `.command` modifier means comes from `hello`'s `platform`: `meta` (⌘) where it's `apple`, and `ctrl` where it's `other`, where a shortcut with both `.command` and `.control` takes `ctrl+shift` instead, so it stays apart from the one with Control alone.
   The renderer names the platform from `navigator.userAgentData.platform`, or else `navigator.platform`: macOS and iOS are `apple`, everything else `other`; a page that can't tell, and a `hello` without the field, are `apple`.
   A combination is named by its held modifiers in the order `alt`, `ctrl`, `meta`, `shift`, then the key, joined with `+`: a single character lowercased, Space as `space`, and other keys by their DOM `key` value lowercased (`meta+s`, `meta+shift+n`, `enter`).

@@ -1656,16 +1656,20 @@ final class ViewGraph: DependencyReader {
         return inner
     }
 
-    /// The enabled buttons' shortcuts, by name, in mount order; the first button with a
-    /// shortcut wins it. While a dialog is open, only the buttons in the topmost one count,
-    /// since everything behind it is out of reach.
-    private func activeShortcuts() -> [(name: String, button: NodeIndex)] {
+    /// The buttons' shortcuts, by name, in mount order; the first button with a shortcut wins
+    /// it. While a dialog is open, only the buttons in the topmost one count, since everything
+    /// behind it is out of reach.
+    ///
+    /// A disabled button gives up its shortcut only when `enabledOnly` is set: the page is told
+    /// about every shortcut, so it forwards the key whatever the last pass rendered, and the
+    /// decision to run it is made in Swift, from what has been rendered by then.
+    private func activeShortcuts(enabledOnly: Bool = true) -> [(name: String, button: NodeIndex)] {
         var seen = Set<String>()
         var shortcuts: [(name: String, button: NodeIndex)] = []
         let topmost = openDialogs.last
         for (raw, node) in nodes.enumerated() {
             guard case .element(let element)? = node?.kind, let shortcut = element.shortcut,
-                element.description.attributes["disabled"] != .bool(true)
+                !enabledOnly || element.description.attributes["disabled"] != .bool(true)
             else { continue }
             if let topmost, !isInside(NodeIndex(raw: raw), topmost) {
                 continue
@@ -1780,7 +1784,7 @@ final class ViewGraph: DependencyReader {
     func resolveShortcuts() {
         guard shortcutsChanged else { return }
         shortcutsChanged = false
-        let names = activeShortcuts().map(\.name)
+        let names = activeShortcuts(enabledOnly: false).map(\.name)
         let listed = (names + builtinShortcuts.keys.sorted().filter { !names.contains($0) })
             .joined(separator: " ")
         guard listed != publishedShortcuts else { return }

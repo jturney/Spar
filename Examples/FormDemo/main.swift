@@ -132,6 +132,7 @@ struct ReplySection: View {
     @State private var phrase = ""
     @State private var message = ""
     @State private var sent: [String] = []
+    @State private var kept: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -140,6 +141,10 @@ struct ReplySection: View {
             SecureField("Pass phrase", text: $phrase)
             TextEditor("Message", text: $message)
             Text("Sent: \(sent.isEmpty ? "nothing" : sent.joined(separator: ", "))")
+            Button("Keep") { kept.append(reply) }
+                .keyboardShortcut("k")
+                .disabled(reply.isEmpty)
+            Text("Kept: \(kept.isEmpty ? "nothing" : kept.joined(separator: ", "))")
         }
         .onSubmit {
             sent.append("\(reply)/\(phrase.count)")
