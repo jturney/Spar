@@ -282,6 +282,7 @@ A `ViewThatFits` shows the first of its children that fits the space it is offer
   The other children are `hidden`: they take no space, are not read by assistive technology and do not take the focus.
   They stay mounted, so their state is kept; see `Lifecycle` below.
 - The page chooses, with no message to the app, and chooses again whenever the container's size changes or a child's content does, before the next paint, so the choice is never a frame late and, over a server, costs no round trip (`docs/protocol.md`, "The view that fits").
+  Choosing never shortens the page, even for the moment it measures, so a scroll view around the container keeps its offset, and the child shown keeps the focus.
 - The container is a flex column; a row can hold it as a flexible child like any other.
   A `ViewThatFits` inside a candidate of another is measured at its ideal width, where it shows its first child that fits there.
 

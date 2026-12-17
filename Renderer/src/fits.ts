@@ -13,6 +13,11 @@
  * choice is made in a mutation observer's callback (a microtask, before the frame is rendered)
  * or a resize observer's (after layout, before paint), and measuring takes the candidates out
  * of the flow only for the duration of the synchronous measurement.
+ *
+ * Measuring never makes the page shorter or narrower, even for that moment: a scroll view
+ * around it would clamp its offset to the shorter page and keep it. The container holds its
+ * size while its candidates are out of the flow, and the candidate that holds the focus stays
+ * visible, so it keeps it.
  */
 
 /** A size, or `null` on an axis with no bound. */
@@ -221,8 +226,9 @@ export class ViewsThatFit {
   }
 
   private decide(container: HTMLElement): void {
+    const view = container.ownerDocument.defaultView;
     // Not rendered (on a hidden screen, say): keep the choice made, since there's nothing to measure.
-    if (container.getClientRects().length === 0) {
+    if (view === null || container.getClientRects().length === 0) {
       return;
     }
     const axes = parseFitAxes(container.getAttribute("data-spar-fits"));
@@ -230,42 +236,115 @@ export class ViewsThatFit {
     if (candidates.length === 0) {
       return;
     }
-    // The space offered is the container's own size with nothing in it: it takes the space it is
-    // offered on a measured axis. Where it has none, because nothing around it gives it any (a
-    // vertical scroll view's height, an unbounded parent), it is empty and has no size: unbounded.
-    for (const candidate of candidates) {
-      candidate.hidden = true;
-    }
+    // The candidate that holds the focus is never hidden while it is measured, so it keeps it.
+    const active = container.ownerDocument.activeElement;
+    const focused = active === null ? undefined : candidates.find((candidate) => candidate.contains(active));
     const box = container.getBoundingClientRect();
-    const offered: Extent = {
-      width: axes.horizontal && box.width > TOLERANCE ? box.width : null,
-      height: axes.vertical && box.height > TOLERANCE ? box.height : null,
-    };
-    // The probe is as tall as the container only where its height is offered.
-    this.probes.get(container)?.classList.toggle(`${PROBE}-tall`, offered.height !== null);
-    const ideals = candidates.map((candidate) => this.ideal(candidate));
-    const chosen = chooseFit(ideals, offered, axes);
-    candidates.forEach((candidate, index) => {
-      candidate.hidden = index !== chosen;
-    });
+    const computed = view.getComputedStyle(container);
+    const size = { width: Number.parseFloat(computed.width), height: Number.parseFloat(computed.height) };
+    const chain = axes.vertical ? ancestorHeights(container) : [];
+    // While it measures, the container holds its size, so nothing around it moves and no scroll
+    // view around it has its offset clamped by a page that is briefly shorter.
+    const releaseWidth = setStyles(container, [["min-width", `${size.width}px`]]);
+    let releaseHeight = setStyles(container, [["min-height", `${size.height}px`]]);
+    try {
+      // The space offered across is the container's own width: it is flexible on an axis it
+      // measures, so it takes the width it is offered.
+      const width = axes.horizontal && box.width > TOLERANCE ? box.width : null;
+      let height: number | null = null;
+      if (axes.vertical) {
+        releaseHeight();
+        height = this.offeredHeight(container, view, size, chain, focused);
+        releaseHeight = setStyles(container, [["min-height", `${size.height}px`]]);
+      }
+      // The probe is as tall as the container only where its height is offered.
+      this.probes.get(container)?.classList.toggle(`${PROBE}-tall`, height !== null);
+      const ideals = candidates.map((candidate) => this.ideal(candidate, view, candidate === focused));
+      const chosen = chooseFit(ideals, { width, height }, axes);
+      candidates.forEach((candidate, index) => {
+        if (candidate.hidden !== (index !== chosen)) {
+          candidate.hidden = index !== chosen;
+        }
+      });
+    } finally {
+      releaseHeight();
+      releaseWidth();
+    }
+    // A browser that let the focus go while the candidate was measured gets it back, as long as
+    // the candidate is still the one shown.
+    if (focused !== undefined && !focused.hidden && active !== null && active.isConnected && container.ownerDocument.activeElement !== active) {
+      (active as HTMLElement).focus?.({ preventScroll: true });
+    }
   }
 
-  /** A candidate's max-content size, measured out of the flow and unseen. */
-  private ideal(candidate: HTMLElement): { width: number; height: number } {
-    const view = candidate.ownerDocument.defaultView;
-    const style = candidate.style;
-    const hadStyle = candidate.hasAttribute("style");
-    candidate.hidden = false;
-    // A context menu's or popover's anchor has no box of its own; its content is measured as a column.
-    const contents = view?.getComputedStyle(candidate).display === "contents";
-    const properties = [...MEASURING, ...(contents ? ([["display", "flex"], ["flex-direction", "column"]] as const) : [])];
-    const saved = properties.map(([name]) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)] as const);
-    for (const [name, value] of properties) {
-      if (!KEPT.has(name) || style.getPropertyValue(name) === "") {
-        style.setProperty(name, value);
+  /**
+   * The height a vertically measured container is offered: its height with nothing in it, or
+   * `null` where nothing gives it room. The container's own height is free here; `chain` is the
+   * height of each element around it, read before anything changed.
+   */
+  private offeredHeight(container: HTMLElement, view: Window, size: { width: number; height: number }, chain: readonly (readonly [HTMLElement, number])[], focused: HTMLElement | undefined): number | null {
+    // Grow the container by a pixel and see how far out that goes. Where a vertical scroll view's
+    // content, or the page, grows with it, nothing gives it room: the content of a scroll view is
+    // as tall as what it holds. The first element around it that keeps its height gives it room.
+    // Growing never shortens the page, so no scroll offset is clamped.
+    const releaseGrowth = setStyles(container, [["min-height", `${size.height + 1}px`]]);
+    let bound: HTMLElement | null = null;
+    for (const [element, before] of chain) {
+      if (element.getBoundingClientRect().height <= before + TOLERANCE) {
+        bound = element;
+        break;
+      }
+      if (element.classList.contains("spar-scroll-content") && element.parentElement?.classList.contains("spar-scroll-y") === true) {
+        break;
       }
     }
+    releaseGrowth();
+    if (bound === null) {
+      return null;
+    }
+    // It has room: the space offered is its height with nothing in it, with its width held. The
+    // bound keeps its height, so nothing outside it moves. The candidates are out of the flow but
+    // not hidden, so what they overflow stays as far as it reached.
+    const restores = Array.from(container.children)
+      .filter((child): child is HTMLElement => isElement(child) && !child.classList.contains(PROBE) && !child.hidden)
+      .map((candidate) => measuring(candidate, view, candidate === focused));
+    const height = container.getBoundingClientRect().height;
+    for (const restore of restores) {
+      restore();
+    }
+    return height > TOLERANCE ? height : null;
+  }
+
+  /** A candidate's max-content size, measured out of the flow, and unseen unless it holds the focus. */
+  private ideal(candidate: HTMLElement, view: Window, focused: boolean): { width: number; height: number } {
+    const wasHidden = candidate.hidden;
+    if (wasHidden) {
+      candidate.hidden = false;
+    }
+    const restore = measuring(candidate, view, focused);
     const rect = candidate.getBoundingClientRect();
+    restore();
+    if (wasHidden) {
+      candidate.hidden = true;
+    }
+    return { width: rect.width, height: rect.height };
+  }
+}
+
+/**
+ * Sets inline styles for a measurement and returns what puts the element's own back. A property
+ * in `kept` that the element sets itself keeps its value.
+ */
+function setStyles(element: HTMLElement, properties: readonly (readonly [string, string])[], kept: ReadonlySet<string> = new Set()): () => void {
+  const style = element.style;
+  const hadStyle = element.hasAttribute("style");
+  const saved = properties.map(([name]) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)] as const);
+  for (const [name, value] of properties) {
+    if (!kept.has(name) || style.getPropertyValue(name) === "") {
+      style.setProperty(name, value);
+    }
+  }
+  return () => {
     for (const [name, value, priority] of saved) {
       if (value === "") {
         style.removeProperty(name);
@@ -273,10 +352,33 @@ export class ViewsThatFit {
         style.setProperty(name, value, priority);
       }
     }
-    if (!hadStyle && candidate.getAttribute("style") === "") {
-      candidate.removeAttribute("style");
+    if (!hadStyle && element.getAttribute("style") === "") {
+      element.removeAttribute("style");
     }
-    candidate.hidden = true;
-    return { width: rect.width, height: rect.height };
+  };
+}
+
+/**
+ * Takes a shown candidate out of the flow at its max-content size, and returns what puts it
+ * back. One that holds the focus stays visible, since a hidden element loses it.
+ */
+function measuring(candidate: HTMLElement, view: Window, focused: boolean): () => void {
+  // A context menu's or popover's anchor has no box of its own; its content is measured as a column.
+  const contents = view.getComputedStyle(candidate).display === "contents";
+  const properties = [
+    ...MEASURING.filter(([name]) => !focused || name !== "visibility"),
+    ...(contents ? ([["display", "flex"], ["flex-direction", "column"]] as const) : []),
+  ];
+  return setStyles(candidate, properties, KEPT);
+}
+
+/** Each element around `element` that has a box, with its height, innermost first. */
+function ancestorHeights(element: HTMLElement): (readonly [HTMLElement, number])[] {
+  const result: (readonly [HTMLElement, number])[] = [];
+  for (let ancestor = element.parentElement; ancestor !== null; ancestor = ancestor.parentElement) {
+    if (ancestor.getClientRects().length > 0) {
+      result.push([ancestor, ancestor.getBoundingClientRect().height]);
+    }
   }
+  return result;
 }

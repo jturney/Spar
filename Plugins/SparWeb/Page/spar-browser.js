@@ -2285,7 +2285,8 @@ var ViewsThatFit = class {
     this.mutations?.takeRecords();
   }
   decide(container) {
-    if (container.getClientRects().length === 0) {
+    const view = container.ownerDocument.defaultView;
+    if (view === null || container.getClientRects().length === 0) {
       return;
     }
     const axes = parseFitAxes(container.getAttribute("data-spar-fits"));
@@ -2293,36 +2294,91 @@ var ViewsThatFit = class {
     if (candidates.length === 0) {
       return;
     }
-    for (const candidate of candidates) {
-      candidate.hidden = true;
-    }
+    const active = container.ownerDocument.activeElement;
+    const focused = active === null ? void 0 : candidates.find((candidate) => candidate.contains(active));
     const box = container.getBoundingClientRect();
-    const offered = {
-      width: axes.horizontal && box.width > TOLERANCE ? box.width : null,
-      height: axes.vertical && box.height > TOLERANCE ? box.height : null
-    };
-    this.probes.get(container)?.classList.toggle(`${PROBE}-tall`, offered.height !== null);
-    const ideals = candidates.map((candidate) => this.ideal(candidate));
-    const chosen = chooseFit(ideals, offered, axes);
-    candidates.forEach((candidate, index) => {
-      candidate.hidden = index !== chosen;
-    });
+    const computed = view.getComputedStyle(container);
+    const size = { width: Number.parseFloat(computed.width), height: Number.parseFloat(computed.height) };
+    const chain = axes.vertical ? ancestorHeights(container) : [];
+    const releaseWidth = setStyles(container, [["min-width", `${size.width}px`]]);
+    let releaseHeight = setStyles(container, [["min-height", `${size.height}px`]]);
+    try {
+      const width = axes.horizontal && box.width > TOLERANCE ? box.width : null;
+      let height = null;
+      if (axes.vertical) {
+        releaseHeight();
+        height = this.offeredHeight(container, view, size, chain, focused);
+        releaseHeight = setStyles(container, [["min-height", `${size.height}px`]]);
+      }
+      this.probes.get(container)?.classList.toggle(`${PROBE}-tall`, height !== null);
+      const ideals = candidates.map((candidate) => this.ideal(candidate, view, candidate === focused));
+      const chosen = chooseFit(ideals, { width, height }, axes);
+      candidates.forEach((candidate, index) => {
+        if (candidate.hidden !== (index !== chosen)) {
+          candidate.hidden = index !== chosen;
+        }
+      });
+    } finally {
+      releaseHeight();
+      releaseWidth();
+    }
+    if (focused !== void 0 && !focused.hidden && active !== null && active.isConnected && container.ownerDocument.activeElement !== active) {
+      active.focus?.({ preventScroll: true });
+    }
   }
-  /** A candidate's max-content size, measured out of the flow and unseen. */
-  ideal(candidate) {
-    const view = candidate.ownerDocument.defaultView;
-    const style = candidate.style;
-    const hadStyle = candidate.hasAttribute("style");
-    candidate.hidden = false;
-    const contents = view?.getComputedStyle(candidate).display === "contents";
-    const properties = [...MEASURING2, ...contents ? [["display", "flex"], ["flex-direction", "column"]] : []];
-    const saved = properties.map(([name]) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
-    for (const [name, value] of properties) {
-      if (!KEPT.has(name) || style.getPropertyValue(name) === "") {
-        style.setProperty(name, value);
+  /**
+   * The height a vertically measured container is offered: its height with nothing in it, or
+   * `null` where nothing gives it room. The container's own height is free here; `chain` is the
+   * height of each element around it, read before anything changed.
+   */
+  offeredHeight(container, view, size, chain, focused) {
+    const releaseGrowth = setStyles(container, [["min-height", `${size.height + 1}px`]]);
+    let bound = null;
+    for (const [element, before] of chain) {
+      if (element.getBoundingClientRect().height <= before + TOLERANCE) {
+        bound = element;
+        break;
+      }
+      if (element.classList.contains("spar-scroll-content") && element.parentElement?.classList.contains("spar-scroll-y") === true) {
+        break;
       }
     }
+    releaseGrowth();
+    if (bound === null) {
+      return null;
+    }
+    const restores = Array.from(container.children).filter((child) => isElement(child) && !child.classList.contains(PROBE) && !child.hidden).map((candidate) => measuring(candidate, view, candidate === focused));
+    const height = container.getBoundingClientRect().height;
+    for (const restore of restores) {
+      restore();
+    }
+    return height > TOLERANCE ? height : null;
+  }
+  /** A candidate's max-content size, measured out of the flow, and unseen unless it holds the focus. */
+  ideal(candidate, view, focused) {
+    const wasHidden = candidate.hidden;
+    if (wasHidden) {
+      candidate.hidden = false;
+    }
+    const restore = measuring(candidate, view, focused);
     const rect = candidate.getBoundingClientRect();
+    restore();
+    if (wasHidden) {
+      candidate.hidden = true;
+    }
+    return { width: rect.width, height: rect.height };
+  }
+};
+function setStyles(element, properties, kept = /* @__PURE__ */ new Set()) {
+  const style = element.style;
+  const hadStyle = element.hasAttribute("style");
+  const saved = properties.map(([name]) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
+  for (const [name, value] of properties) {
+    if (!kept.has(name) || style.getPropertyValue(name) === "") {
+      style.setProperty(name, value);
+    }
+  }
+  return () => {
     for (const [name, value, priority] of saved) {
       if (value === "") {
         style.removeProperty(name);
@@ -2330,13 +2386,28 @@ var ViewsThatFit = class {
         style.setProperty(name, value, priority);
       }
     }
-    if (!hadStyle && candidate.getAttribute("style") === "") {
-      candidate.removeAttribute("style");
+    if (!hadStyle && element.getAttribute("style") === "") {
+      element.removeAttribute("style");
     }
-    candidate.hidden = true;
-    return { width: rect.width, height: rect.height };
+  };
+}
+function measuring(candidate, view, focused) {
+  const contents = view.getComputedStyle(candidate).display === "contents";
+  const properties = [
+    ...MEASURING2.filter(([name]) => !focused || name !== "visibility"),
+    ...contents ? [["display", "flex"], ["flex-direction", "column"]] : []
+  ];
+  return setStyles(candidate, properties, KEPT);
+}
+function ancestorHeights(element) {
+  const result = [];
+  for (let ancestor = element.parentElement; ancestor !== null; ancestor = ancestor.parentElement) {
+    if (ancestor.getClientRects().length > 0) {
+      result.push([ancestor, ancestor.getBoundingClientRect().height]);
+    }
   }
-};
+  return result;
+}
 
 // src/placement.ts
 function pointRect(x, y) {

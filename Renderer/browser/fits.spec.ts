@@ -285,3 +285,76 @@ test("an axis that is not measured never counts", async ({ page }) => {
   await openMarkup(page, html, { width: 200, height: 150 });
   expect(await shown(page)).toEqual([[0]]);
 });
+
+/**
+ * A vertical scroll view with filler above and below a view that fits, scrolled to its end, and
+ * the focus on the button in the layout shown; `fits` is the view that fits.
+ */
+const scrolled = (fits: string): string =>
+  `<div class="spar-scroll spar-scroll-y spar-fill-v spar-fill-h spar-shrink-v"><div class="spar-scroll-content"><div class="spar-vstack spar-align-leading spar-fill-h">${block(1000, "above")}${fits}${block(30, "below")}</div></div></div>`;
+
+const button = (label: string): string => `<button class="spar-button" type="button">${label}</button>`;
+
+/** Scrolls the scroll view to its end, focuses the shown layout's button, and returns the offset. */
+async function scrollAndFocus(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const scroll = document.querySelector(".spar-scroll") as HTMLElement;
+    scroll.scrollTop = scroll.scrollHeight;
+    const fits = document.querySelector(".spar-fits") as HTMLElement;
+    const shownLayout = [...fits.children].find((child) => !child.hasAttribute("hidden") && !child.classList.contains("spar-fits-probe")) as HTMLElement;
+    (shownLayout.querySelector("button") as HTMLElement).focus();
+    return scroll.scrollTop;
+  });
+}
+
+/** Changes the text of the shown layout's label, as a click on its button would, and reports what followed. */
+async function changeShownContent(page: Page): Promise<{ scrollTop: number; focused: string | null }> {
+  return page.evaluate(async () => {
+    const fits = document.querySelector(".spar-fits") as HTMLElement;
+    const shownLayout = [...fits.children].find((child) => !child.hasAttribute("hidden") && !child.classList.contains("spar-fits-probe")) as HTMLElement;
+    const label = shownLayout.querySelector(".spar-text") as HTMLElement;
+    label.textContent = `${label.textContent ?? ""}!`;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const active = document.activeElement;
+    return { scrollTop: (document.querySelector(".spar-scroll") as HTMLElement).scrollTop, focused: active?.tagName === "BUTTON" ? (active.textContent ?? "") : (active?.tagName ?? null) };
+  });
+}
+
+test("a change in a row that fits keeps a scroll view's offset and the focus", async ({ page }) => {
+  const layout = (width: number, label: string) =>
+    `<div class="spar-hstack spar-align-center"><div class="spar-frame" style="width:${width}px;height:30px"><span class="spar-text">Paris</span></div>${button(label)}</div>`;
+  const fits = `<div class="spar-fits spar-fill-h" data-spar-fits="horizontal">${layout(150, "Open wide")}${layout(40, "Open narrow")}</div>`;
+  await openMarkup(page, scrolled(fits), { width: 300, height: 400 });
+  expect(await shown(page)).toEqual([[0]]);
+  const offset = await scrollAndFocus(page);
+  expect(offset).toBeGreaterThan(600);
+  expect(await changeShownContent(page)).toEqual({ scrollTop: offset, focused: "Open wide" });
+  expect(await shown(page)).toEqual([[0]]);
+});
+
+test("a change in a view measured vertically keeps a scroll view's offset and the focus", async ({ page }) => {
+  const layout = (height: number, label: string) =>
+    `<div class="spar-vstack spar-align-leading" style="height:${height}px"><span class="spar-text">Paris</span>${button(label)}</div>`;
+  const fits = `<div class="spar-fits spar-fill-v" data-spar-fits="vertical">${layout(120, "Open tall")}${layout(60, "Open short")}</div>`;
+  await openMarkup(page, scrolled(fits), { width: 300, height: 400 });
+  // The height of a vertical scroll view is no bound, so the first layout is shown.
+  expect(await shown(page)).toEqual([[0]]);
+  const offset = await scrollAndFocus(page);
+  expect(offset).toBeGreaterThan(600);
+  expect(await changeShownContent(page)).toEqual({ scrollTop: offset, focused: "Open tall" });
+  expect(await shown(page)).toEqual([[0]]);
+});
+
+test("a change in a view measured vertically that overflows its frame keeps a scroll view's offset and the focus", async ({ page }) => {
+  const layout = (height: number, label: string) =>
+    `<div class="spar-vstack spar-align-leading" style="height:${height}px"><span class="spar-text">Paris</span>${button(label)}</div>`;
+  // Neither layout fits the room the frame leaves it, so the last is shown, and it and the box
+  // under it overflow the frame to the end of the scroll view.
+  const fits = `<div class="spar-frame" style="width:200px;height:100px"><div class="spar-fits spar-fill-v" data-spar-fits="vertical">${layout(300, "Open tall")}${layout(200, "Open short")}</div>${block(50, "under")}</div>`;
+  await openMarkup(page, scrolled(fits), { width: 300, height: 400 });
+  expect(await shown(page)).toEqual([[1]]);
+  const offset = await scrollAndFocus(page);
+  expect(offset).toBeGreaterThan(600);
+  expect(await changeShownContent(page)).toEqual({ scrollTop: offset, focused: "Open short" });
+  expect(await shown(page)).toEqual([[1]]);
+});
