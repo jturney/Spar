@@ -95,6 +95,94 @@ import Testing
         #expect(!content.classes.contains("spar-fill-v"))
     }
 
+    /// A row in a vertical scroll view whose second column holds a scroll view on both axes, in a
+    /// frame that may give it a height.
+    private struct UnboundedRow: View {
+        var height: Double?
+
+        var body: some View {
+            ScrollView {
+                HStack(alignment: .top) {
+                    Text("Sidebar")
+                    VStack {
+                        ScrollView([.horizontal, .vertical]) { Text("Cell") }
+                        Text("Card")
+                    }
+                    .padding()
+                    .frame(height: height)
+                }
+            }
+        }
+    }
+
+    @Test func nothingInAScrollViewsContentIsFlexibleAlongItsAxis() throws {
+        let host = HeadlessHost()
+        try host.mount(UnboundedRow())
+        let flexible = host.findAll { $0.classes.contains("spar-fill-v") }
+        // Only the outer scroll view, which its parent bounds, fills vertically.
+        #expect(flexible.count == 1)
+        #expect(flexible.first?.classes.contains("spar-scroll-y") == true)
+        #expect(host.findAll { $0.classes.contains("spar-shrink-v") }.count == 1)
+        // Across the axis nothing changes: the inner scroll view still fills its column's width.
+        let inner = try #require(host.findAll { $0.classes.contains("spar-scroll-x") }.first)
+        #expect(inner.classes.contains("spar-fill-h"))
+    }
+
+    @Test func aFrameWithAHeightBoundsTheAxisAgain() throws {
+        let host = HeadlessHost()
+        try host.mount(UnboundedRow(height: 300))
+        let inner = try #require(host.findAll { $0.classes.contains("spar-scroll-x") }.first)
+        #expect(inner.classes.contains("spar-fill-v"))
+        #expect(inner.classes.contains("spar-shrink-v"))
+        let column = try #require(host.findAll { $0.classes.contains("spar-vstack") }.first)
+        #expect(column.classes.contains("spar-fill-v"))
+        // The frame itself sits on the unbounded axis, and fixes its height anyway.
+        let frame = try #require(host.findAll { $0.classes.contains("spar-frame") }.first)
+        #expect(!frame.classes.contains("spar-fill-v"))
+    }
+
+    @Test func aFrameThatStartsOrStopsBoundingUpdatesTheClassesInside() throws {
+        let host = HeadlessHost()
+        try host.mount(UnboundedRow())
+        let inner = { host.findAll { $0.classes.contains("spar-scroll-x") }.first?.classes ?? [] }
+        #expect(!inner().contains("spar-fill-v"))
+        try host.update(UnboundedRow(height: 300))
+        #expect(inner().contains("spar-fill-v"))
+        try host.update(UnboundedRow())
+        #expect(!inner().contains("spar-fill-v"))
+    }
+
+    @Test func aFiniteMaximumBoundsTheAxisAndAMinimumDoesNot() throws {
+        let capped = HeadlessHost()
+        try capped.mount(
+            ScrollView {
+                ScrollView([.horizontal, .vertical]) { Text("Cell") }.frame(maxHeight: 300)
+            })
+        let cappedInner = capped.findAll { $0.classes.contains("spar-scroll-x") }.first
+        #expect(cappedInner?.classes.contains("spar-fill-v") == true)
+        let tall = HeadlessHost()
+        try tall.mount(
+            ScrollView {
+                ScrollView([.horizontal, .vertical]) { Text("Cell") }.frame(minHeight: 300)
+            })
+        let tallInner = tall.findAll { $0.classes.contains("spar-scroll-x") }.first
+        #expect(tallInner?.classes.contains("spar-fill-v") == false)
+    }
+
+    @Test func aHorizontalScrollViewsContentIsNotFlexibleAcross() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            ScrollView(.horizontal) {
+                VStack {
+                    Text("Wide").frame(maxWidth: .infinity)
+                    Text("Wider still")
+                }
+            })
+        let flexible = host.findAll { $0.classes.contains("spar-fill-h") }
+        #expect(flexible.count == 1)
+        #expect(flexible.first?.classes.contains("spar-scroll-x") == true)
+    }
+
     @Test func aScrollViewMakesItsStackFlexibleAlongTheStack() throws {
         let host = HeadlessHost()
         try host.mount(

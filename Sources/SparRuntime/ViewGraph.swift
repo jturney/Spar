@@ -119,6 +119,9 @@ final class ViewGraph: DependencyReader {
         var modifierContents: [ModifierContent] = []
         /// The `data-spar-transition` for the next element down, from `.transition`.
         var transition: String?
+        /// The axes along which the subtree is offered no bound, inside a scroll view's content,
+        /// so a view there is not flexible along them.
+        var unbounded: Fill = []
 
         /// Passes a built-in modifier's effect down. Where two modifiers set the same style or
         /// attribute, the one further out wins; for a tint, the one closer to the content.
@@ -1250,7 +1253,8 @@ final class ViewGraph: DependencyReader {
             node.context.actions.isEmpty, context.actions.isEmpty,
             node.context.isDisabled == context.isDisabled,
             node.context.controlStyles == context.controlStyles, context.focus == nil,
-            node.context.shortcut == context.shortcut, valuesEqual(node.view, view)
+            node.context.shortcut == context.shortcut,
+            node.context.unbounded == context.unbounded, valuesEqual(node.view, view)
         {
             return
         }
@@ -1277,7 +1281,7 @@ final class ViewGraph: DependencyReader {
             }
             element.shortcut = rendering.shortcut
             element.description = rendering.description
-            if element.layout != rendering.layout {
+            if element.layout != rendering.layout || node.context.unbounded != context.unbounded {
                 element.layout = rendering.layout
                 layoutDirty.insert(element.host)
             }
@@ -1601,6 +1605,8 @@ final class ViewGraph: DependencyReader {
         inner.attributes = rendering.attributeTarget == .content ? context.attributes : [:]
         inner.actions = rendering.attributeTarget == .content ? context.actions : [:]
         inner.transition = nil
+        inner.unbounded = context.unbounded.union(rendering.unboundsContent)
+            .subtracting(rendering.boundsContent)
         if rendering.takesFocus {
             inner.focus = nil
         }
@@ -1975,8 +1981,15 @@ final class ViewGraph: DependencyReader {
         hostIndex[host].flatMap { nodes[$0.raw]?.depth } ?? -1
     }
 
-    /// The axes along which an element is flexible, from its rule and its child elements.
+    /// The axes along which an element is flexible, from its rule and its child elements, less
+    /// the axes along which it is offered no bound: there it is as large as its content.
     private func fill(of index: NodeIndex, rule: LayoutRule) -> Fill {
+        let unbounded = nodes[index.raw]?.context.unbounded ?? []
+        return flexibility(of: index, rule: rule).subtracting(unbounded.union(unbounded.shrinking))
+    }
+
+    /// The axes along which an element would be flexible offered a bound on each.
+    private func flexibility(of index: NodeIndex, rule: LayoutRule) -> Fill {
         var fromChildren: Fill = []
         var hasSpacer = false
         var hasDivider = false

@@ -113,6 +113,12 @@ struct ElementRendering {
     var warnings: [String] = []
     /// Where the attributes of built-in modifiers above this element go.
     var attributeTarget = AttributeTarget.element
+    /// The axes along which the element offers its content no bound: a scroll view's content
+    /// along its scroll axes. See "Unbounded axes" in `docs/layout.md`.
+    var unboundsContent: Fill = []
+    /// The axes along which the element offers its content a bound again, whatever is around
+    /// it: a frame with a finite size or maximum, or a box that has its own size.
+    var boundsContent: Fill = []
 }
 
 /// Where the attributes a built-in modifier sets, such as a label or a spoken value, land when

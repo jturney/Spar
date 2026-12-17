@@ -907,6 +907,70 @@ private struct ScrollUnboundedFixture: View {
     }
 }
 
+/// A page that scrolls: a tall sidebar of rows beside a detail column, which holds a grid of cells
+/// that scrolls on both axes and a card under it. The scroll view offers no height, so the detail
+/// column and its grid are as tall as their content, not as tall as the sidebar, and the card sits
+/// right under the grid.
+private struct ScrollUnboundedRowFixture: View {
+    var body: some View {
+        ScrollView {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(1...60, id: \.self) { row in
+                        Text("Row \(row)").frame(height: 32)
+                    }
+                }
+                .frame(width: 160)
+                VStack(alignment: .leading) {
+                    ScrollView([.horizontal, .vertical]) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(1...8, id: \.self) { row in
+                                HStack(spacing: 4) {
+                                    ForEach(1...6, id: \.self) { column in
+                                        Text("\(row).\(column)").frame(width: 72, height: 40)
+                                            .border(.field)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text("Card").padding().border(.field)
+                }
+                .padding(8)
+                .frame(minWidth: 200)
+            }
+        }
+    }
+}
+
+/// The same along the other axis: a page that scrolls sideways, with a wide band over a row that
+/// holds a grid of cells scrolling on both axes and a card beside it. The scroll view offers no
+/// width, so the grid's scroll view is as wide as its cells, and the card sits right beside it.
+private struct ScrollUnboundedColumnFixture: View {
+    var body: some View {
+        ScrollView(.horizontal) {
+            VStack(alignment: .leading) {
+                Text("Band").frame(width: 900, height: 40).border(.field)
+                HStack(alignment: .top) {
+                    ScrollView([.horizontal, .vertical]) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(1...3, id: \.self) { row in
+                                HStack(spacing: 4) {
+                                    ForEach(1...3, id: \.self) { column in
+                                        Text("\(row).\(column)").frame(width: 72, height: 40)
+                                            .border(.field)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text("Card").padding().border(.field)
+                }
+            }
+        }
+    }
+}
+
 private enum ScrollRoute: Hashable, Codable {
     case detail
 }
@@ -1310,6 +1374,8 @@ private struct SplitPlainFixture: View {
         case "scroll", "scroll-grown": ScrollFixture()
         case "scroll-root": ScrollRootFixture()
         case "scroll-unbounded": ScrollUnboundedFixture()
+        case "scroll-unbounded-row": ScrollUnboundedRowFixture()
+        case "scroll-unbounded-column": ScrollUnboundedColumnFixture()
         case "scroll-navigation": ScrollNavigationFixture()
         case "sections": SectionsFixture()
         case "layers": LayersFixture()
@@ -1323,7 +1389,8 @@ private struct SplitPlainFixture: View {
     @Test(arguments: [
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "rows", "fixedsize", "scroll",
-        "scroll-grown", "scroll-navigation", "scroll-root", "scroll-unbounded", "sections",
+        "scroll-grown", "scroll-navigation", "scroll-root", "scroll-unbounded",
+        "scroll-unbounded-row", "scroll-unbounded-column", "sections",
         "layers", "grid", "fits", "fits-longer-city", "scroll-to", "scroll-to-call", "images",
         "pickers",
         "radios", "contextmenu", "lists",

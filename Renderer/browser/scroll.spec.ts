@@ -123,6 +123,67 @@ test.describe("layout", () => {
     expect(box!.y + box!.height).toBeLessThan(footer!.y);
   });
 
+  test("in a scroll view's content a flexible view is as tall as its content, beside a taller one", async ({ page }) => {
+    await open(page, ["scroll-unbounded-row"], { width: 700, height: 700 });
+    const metrics = await page.evaluate(() => {
+      const rect = (element: Element) => element.getBoundingClientRect();
+      const outer = document.querySelector(".spar-scroll-y:not(.spar-scroll-x)") as HTMLElement;
+      const inner = document.querySelector(".spar-scroll-x.spar-scroll-y") as HTMLElement;
+      // The grid itself: the content element is at least as large as the box across a scroll axis.
+      const content = (inner.querySelector(".spar-scroll-content") as HTMLElement).firstElementChild as HTMLElement;
+      const card = [...document.querySelectorAll(".spar-padding")].find((element) => element.textContent === "Card")!;
+      const lastRow = [...document.querySelectorAll(".spar-text")].find((element) => element.textContent === "Row 60")!;
+      // The scroll view's box has padding of the focus ring's extent around its content.
+      const ring = parseFloat(getComputedStyle(inner).paddingTop) + parseFloat(getComputedStyle(inner).paddingBottom);
+      return {
+        outerScrolls: outer.scrollHeight > outer.clientHeight,
+        innerHeight: rect(inner).height,
+        contentHeight: rect(content).height + ring,
+        innerScrolls: inner.scrollHeight - inner.clientHeight,
+        gap: rect(card).top - rect(inner).bottom,
+        sidebarBottom: rect(lastRow).bottom,
+        cardBottom: rect(card).bottom,
+      };
+    });
+    // The page is taller than the window, so the outer view scrolls; the sidebar sets its height.
+    expect(metrics.outerScrolls).toBe(true);
+    // The grid's scroll view is as tall as its content, so it does not scroll, and the card sits
+    // right under it, the box's negative margin and the column's 8 px gap apart.
+    expect(Math.abs(metrics.innerHeight - metrics.contentHeight)).toBeLessThanOrEqual(1);
+    expect(metrics.innerScrolls).toBe(0);
+    expect(metrics.gap).toBeGreaterThanOrEqual(0);
+    expect(metrics.gap).toBeLessThanOrEqual(8);
+    expect(metrics.cardBottom).toBeLessThan(metrics.sidebarBottom / 2);
+  });
+
+  test("in a sideways scroll view's content a flexible view is as wide as its content, under a wider one", async ({ page }) => {
+    await open(page, ["scroll-unbounded-column"], { width: 400, height: 400 });
+    const metrics = await page.evaluate(() => {
+      const rect = (element: Element) => element.getBoundingClientRect();
+      const outer = document.querySelector(".spar-scroll-x:not(.spar-scroll-y)") as HTMLElement;
+      const inner = document.querySelector(".spar-scroll-x.spar-scroll-y") as HTMLElement;
+      // The grid itself: the content element is at least as large as the box across a scroll axis.
+      const content = (inner.querySelector(".spar-scroll-content") as HTMLElement).firstElementChild as HTMLElement;
+      const card = [...document.querySelectorAll(".spar-padding")].find((element) => element.textContent === "Card")!;
+      const ring = parseFloat(getComputedStyle(inner).paddingLeft) + parseFloat(getComputedStyle(inner).paddingRight);
+      return {
+        outerScrolls: outer.scrollWidth > outer.clientWidth,
+        innerWidth: rect(inner).width,
+        contentWidth: rect(content).width + ring,
+        innerScrolls: inner.scrollWidth - inner.clientWidth,
+        gap: rect(card).left - rect(inner).right,
+      };
+    });
+    // The band makes the page wider than the window, so the outer view scrolls sideways.
+    expect(metrics.outerScrolls).toBe(true);
+    // The grid's scroll view is as wide as its cells, so it does not scroll, and the card sits
+    // right beside it, the box's negative margin and the row's 8 px gap apart.
+    expect(Math.abs(metrics.innerWidth - metrics.contentWidth)).toBeLessThanOrEqual(1);
+    expect(metrics.innerScrolls).toBe(0);
+    expect(metrics.gap).toBeGreaterThanOrEqual(0);
+    expect(metrics.gap).toBeLessThanOrEqual(8);
+  });
+
   test("a row scrolls sideways within its width and not up or down", async ({ page }) => {
     await open(page, ["scroll"]);
     const metrics = await page.evaluate(() => {

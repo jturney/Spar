@@ -149,7 +149,8 @@ private func baseRendering(
             description: ElementDescription(
                 kind: "div", classes: ["spar-split-\(role)"] + extraClasses),
             content: column.columnContent,
-            layout: .fixed(column.columnRole == .sidebar ? .vertical : [.horizontal, .vertical]))
+            layout: .fixed(column.columnRole == .sidebar ? .vertical : [.horizontal, .vertical]),
+            boundsContent: [.horizontal, .vertical])
     }
     if let icon = view as? Icon {
         var attributes: [String: PatchBatchBuilder.Value] = [
@@ -231,7 +232,8 @@ private func baseRendering(
             description: ElementDescription(
                 kind: "div", classes: ["spar-scroll-content"] + extraClasses),
             content: content.contentView,
-            layout: .wrapper(forces: [], blocks: fill(of: content.contentAxes)))
+            layout: .wrapper(forces: [], blocks: fill(of: content.contentAxes)),
+            unboundsContent: fill(of: content.contentAxes))
     }
     if view is Divider {
         return ElementRendering(
@@ -252,7 +254,8 @@ private func baseRendering(
                 }
             ],
             content: box.measuredContent,
-            layout: .fixed([.horizontal, .vertical]))
+            layout: .fixed([.horizontal, .vertical]),
+            boundsContent: [.horizontal, .vertical])
     }
     if let slot = view as? ExtensionSlot {
         let onStatus = slot.onStatus
@@ -291,7 +294,8 @@ private func baseRendering(
                 ]),
             actions: ["spar-dismiss": { _ in dismiss() }],
             content: popover.popoverContent,
-            layout: .fixed([]))
+            layout: .fixed([]),
+            boundsContent: [.horizontal, .vertical])
     }
     if view is PopoverArrow {
         return ElementRendering(
@@ -317,7 +321,8 @@ private func baseRendering(
                 attributes: attributes),
             actions: ["cancel": { _ in cancel() }],
             content: dialog.dialogContent,
-            layout: .fixed([]))
+            layout: .fixed([]),
+            boundsContent: [.horizontal, .vertical])
     }
     if let disclosure = view as? any DisclosureButtonProtocol {
         let action = disclosure.buttonAction
@@ -467,6 +472,7 @@ func layoutRendering(
             classes: ["spar-frame", "spar-frame-\(alignmentName(alignment))"] + extraClasses)
         var forces: Fill = []
         var blocks: Fill = []
+        var bounds: Fill = []
         if isActive {
             for axis in [FrameAxis.horizontal, .vertical] {
                 let constraint = axis.constraint(of: frame)
@@ -474,6 +480,7 @@ func layoutRendering(
                 if let size = valid.size {
                     description.styles[axis.property("")] = .string(cssLength(size))
                     blocks.insert(axis.fill)
+                    bounds.insert(axis.fill)
                     if axis == .horizontal { blocks.insert(.compressesHorizontally) }
                     if axis == .horizontal { description.classes.append("spar-sized-h") }
                 }
@@ -483,6 +490,7 @@ func layoutRendering(
                 if let maximum = valid.maximum {
                     forces.insert(axis.fill)
                     if maximum.isFinite {
+                        bounds.insert(axis.fill)
                         description.styles[axis.property("max-")] = .string(cssLength(maximum))
                         description.classes.append(
                             axis == .horizontal ? "spar-capped-h" : "spar-capped-v")
@@ -492,7 +500,7 @@ func layoutRendering(
         }
         var rendering = ElementRendering(
             description: description, content: content,
-            layout: .wrapper(forces: forces, blocks: blocks))
+            layout: .wrapper(forces: forces, blocks: blocks), boundsContent: bounds)
         if isActive, let image = content as? Image {
             rendering.warnings += imageOverflowWarnings(of: image, in: frame)
         }

@@ -43,6 +43,21 @@ The runtime works flexibility out and sends it to the renderer as the classes `s
 The one exception is the anchor of a `.contextMenu` or a `.popover`, which takes no box (`display: contents`): the rules reach through it, so a flexible view under one grows and fills exactly as it does without the anchor.
 When a change makes an element gain or lose flexibility, the runtime updates that element and each container around it whose flexibility changes as a result, in the same frame.
 
+### Unbounded axes
+
+A scroll view offers its content no bound along its scroll axes, as SwiftUI proposes no height (or width) there.
+On such an axis a view is never flexible: it is as large as its content, however deep it sits in stacks, paddings, frames and anchors, and whatever its siblings are.
+So in a vertical `ScrollView`, an `HStack(alignment: .top)` beside a tall sidebar does not stretch a column that holds a scroll view or a `.frame(maxHeight: .infinity)` to the sidebar's height; the column is as tall as its content, and a scroll view in it is as tall as its own content.
+The axis is bounded again inside:
+
+- a frame that gives a size, or a finite maximum, on that axis;
+- a `SizeReader`, a split view's column, a popover and a sheet or alert, which have their own size.
+
+A frame with only a minimum, or with an infinite maximum, does not bound the axis.
+A scroll view along the other axis leaves the axis unbounded, and one along the same axis keeps it so.
+The runtime leaves `spar-fill-h`, `spar-fill-v`, `spar-shrink-h` and `spar-shrink-v` off every element on an unbounded axis, so the CSS needs no rule of its own, and a frame that starts or stops bounding updates the classes of the elements inside it in the same frame.
+The visual fixtures `scroll-unbounded-row` and `scroll-unbounded-column` cover the rule on each axis, checked by `Renderer/browser/scroll.spec.ts`, and `Tests/SparRuntimeTests/ScrollViewTests.swift` the classes the runtime sends.
+
 ## Stacks
 
 - A stack places its children in a line, with its spacing between each pair: the `spacing` argument, or 8 px (`--spar-space-2`) when it's `nil`.
@@ -97,7 +112,8 @@ Its content is laid out like the root: a column with the default spacing, at the
   Every container between the view and the first frame that fixes that size gives way the same way: they are marked `spar-shrink-h` or `spar-shrink-v`, and their other children that are not compressible keep their size.
   Along a row, a scroll view and its containers share a deficit with their compressible siblings (see "Stacks").
 - Across a scroll axis the content is laid out at the view's width (vertical) or height (horizontal); what is wider is clipped, not scrolled.
-- Along a scroll axis the content is unbounded: a `Spacer` or `.frame(maxHeight: .infinity)` in a vertical scroll view is as large as its minimum, not the view's size, and the content's element is not flexible along that axis.
+- Along a scroll axis the content is unbounded (see "Unbounded axes"): a `Spacer` or `.frame(maxHeight: .infinity)` in a vertical scroll view is as large as its minimum, not the view's size, and no view inside is flexible along that axis until a frame bounds it again.
+- A scroll view on an unbounded axis, inside another scroll view's content, is as large as its content along it, so nothing scrolls on that axis.
 - The region takes keyboard focus (`tabindex="0"`), because WebKit and Gecko do not focus a scroller on their own, and the arrow, page and space keys then scroll it.
 - The box clips, which would cut the focus ring of a control that sits at its edge.
   It has padding of the ring's extent (`--spar-focus-ring-width` plus `--spar-focus-ring-offset`, 4 px) and an equal negative margin, so its place in the layout is unchanged and the ring stays inside.
