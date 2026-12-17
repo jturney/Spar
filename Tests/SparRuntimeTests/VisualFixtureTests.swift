@@ -1150,6 +1150,37 @@ private struct GridFixture: View {
     }
 }
 
+/// Buttons in the plain style: the label alone, in the color and font of the text around it.
+private struct ButtonsFixture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Plain").font(.headline)
+            VStack(alignment: .leading, spacing: 8) {
+                Button("Plain button") {}
+                Button("Plain destructive", role: .destructive) {}
+                Button("Plain disabled") {}.disabled(true)
+                Button {
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("A note").font(.headline)
+                        Text("With a secondary line").foregroundStyle(.secondary)
+                    }
+                }
+                VStack(alignment: .leading) { Button("Plain in secondary") {} }
+                    .foregroundStyle(.secondary)
+                Menu("Plain menu") { Button("Copy") {} }
+            }
+            .buttonStyle(.plain)
+            HStack(spacing: 8) {
+                Button("Default") {}
+                Button("Bordered") {}.buttonStyle(.bordered)
+            }
+        }
+        .padding()
+        .frame(width: 420)
+    }
+}
+
 /// Images: a captioned picture, fit against fill, aspect ratios and pixel sizes.
 private struct ImagesFixture: View {
     var body: some View {
@@ -1382,6 +1413,7 @@ private struct SplitPlainFixture: View {
         case "grid": GridFixture()
         case "fits", "fits-longer-city": FitsFixture()
         case "images": ImagesFixture()
+        case "buttons": ButtonsFixture()
         default: Gallery()
         }
     }
@@ -1392,7 +1424,7 @@ private struct SplitPlainFixture: View {
         "scroll-grown", "scroll-navigation", "scroll-root", "scroll-unbounded",
         "scroll-unbounded-row", "scroll-unbounded-column", "sections",
         "layers", "grid", "fits", "fits-longer-city", "scroll-to", "scroll-to-call", "images",
-        "pickers",
+        "pickers", "buttons",
         "radios", "contextmenu", "lists",
         "lists-sidebar",
         "popover-bottom", "popover-top", "popover-leading", "popover-trailing", "popover-clamped",

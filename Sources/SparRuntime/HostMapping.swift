@@ -15,7 +15,8 @@ func elementRendering(
         return toolbar
     }
     if let menu = menuRendering(
-        for: view, extraClasses: extraClasses, isDisabled: isDisabled, platform: platform)
+        for: view, extraClasses: extraClasses, isDisabled: isDisabled, platform: platform,
+        buttonStyle: controlStyles.button)
     {
         return menu
     }
@@ -352,9 +353,11 @@ private func baseRendering(
             case .destructive: ["spar-button-destructive"]
             case nil: [String]()
             }
+        let styleClasses = controlStyles.button == .plain ? ["spar-button-plain"] : []
         return ElementRendering(
             description: ElementDescription(
-                kind: "button", classes: ["spar-button"] + roleClasses + extraClasses,
+                kind: "button",
+                classes: ["spar-button"] + roleClasses + styleClasses + extraClasses,
                 attributes: attributes.merging(disabledAttribute) { $1 }),
             actions: ["click": { _ in action() }],
             content: button.labelView,
@@ -643,8 +646,10 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     }
     if let style = modifier as? ButtonStyleModifier {
         // Sets custom properties the buttons inside inherit, so the nearest style wins.
+        // The plain style also goes through the graph's context, so the button names it itself.
         return ModifierEffect(
-            classes: style.style.name.isEmpty ? [] : ["spar-button-style-\(style.style.name)"])
+            classes: style.style.name.isEmpty ? [] : ["spar-button-style-\(style.style.name)"],
+            controlStyles: ControlStyleChange(button: style.style))
     }
     if let style = modifier as? ToggleStyleModifier {
         // The element's structure changes, so the style goes through the graph's context.

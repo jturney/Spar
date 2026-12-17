@@ -15,7 +15,7 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 | `ScrollView` | `div`, holding the content element | `spar-scroll spar-scroll-<x, y or both>` | `tabindex="0"`, so the keyboard can scroll it in every engine | none |
 | a `ScrollView`'s content | `div`, holding the content | `spar-scroll-content` | none | none |
 | `ScrollViewReader` | none: its content, built from a `ScrollViewProxy` | none | none | none |
-| `Button` | `button`, holding its label | `spar-button` | `type="button"` | `click` runs the action |
+| `Button` | `button`, holding its label | `spar-button`; `spar-button-plain` too under `.buttonStyle(.plain)` | `type="button"` | `click` runs the action |
 | `Link` | `a`, holding its label | `spar-link` | `href`, `target="_blank"` and `rel="noopener noreferrer"` for an `http`, `https` or `mailto` address; with `.disabled(true)`, no `href` and `aria-disabled="true"`; with any other scheme, no `href` and a warning, once for each message | none: the browser, or the desktop shell, follows the anchor itself |
 | `Toggle` | `button` with one text node | `spar-toggle`; `spar-toggle-checkbox` too under `.toggleStyle(.checkbox)` | `type="button"`, `role="switch"`, or `role="checkbox"` under `.toggleStyle(.checkbox)`, `aria-checked` | `click` flips the binding |
 | `Slider`, without labels | `input` | `spar-slider` | `type="range"`, `min`, `max`, `step` (`any` for a continuous slider; an integer slider steps by 1), `aria-label` the title; its value is set with `setInputValue` | `input` writes the binding, at most once a frame; `spar-editing` (`begin` or `end`) calls `onEditingChanged` |
@@ -293,6 +293,9 @@ Primitives' own reads count too; a `Toggle` bound to a parent's state depends on
   In `.bordered` and `.borderless` it keeps the style's background, hover and pressed colors, and its label takes the destructive text color.
   `.foregroundStyle(_:)` colors the label of a bordered or borderless button, set on the button or on a view around it; a button with a fill never takes it.
   The label color is built on the button from two inherited flags that the style classes set and a `--spar-button-foreground` that the `spar-foreground-*` classes set, because a custom property set by a style resolves where the style is and would miss a foreground style between the style and the button.
+- **The plain button style.** `.buttonStyle(.plain)` draws the label alone: no padding, border, fill or shadow, at rest, under the pointer or pressed, and no minimum height, in the color and font of the text around it rather than the accent.
+  A plain button is still a button: it takes the focus and shows the focus ring, answers Space and Return, and is named as a button; disabled, its label is secondary text, and a destructive one's label is destructive text.
+  Its label inherits its color, which the inherited custom properties of the other styles can't carry, so the runtime resolves the nearest button style through the graph's context and gives each button and `Menu` button under the plain style the class `spar-button-plain`; the style's own class, `spar-button-style-plain`, still goes on the element it modifies.
 - **Changes.** `.onChange(of:initial:_:)` runs its action after the frame in which the value changed to an unequal one, and as the view appears when `initial` is true.
 - **Unmounted views.** References to views carry a generation, so a change that arrives after a view was unmounted, or after its slot was reused, is ignored.
 

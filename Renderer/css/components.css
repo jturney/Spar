@@ -447,6 +447,39 @@
   background-color: var(--spar-button-background-pressed, var(--spar-color-destructive-pressed));
 }
 
+/* A plain button is its label alone: no padding, border, fill or shadow, at rest, under the pointer
+   or pressed, and the color and font of the text around it. Swift names the style on the button
+   itself, because a label that inherits its color can't be built from the custom properties above.
+   It keeps the focus ring, and a destructive or disabled one says so in its label color. */
+.spar-button.spar-button-plain {
+  min-height: 0;
+  padding: 0;
+  border-width: 0;
+  background-color: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-weight: inherit;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spar-button.spar-button-plain:hover {
+    background-color: transparent;
+  }
+}
+
+.spar-button.spar-button-plain:active {
+  background-color: transparent;
+}
+
+.spar-button.spar-button-plain.spar-button-destructive {
+  color: var(--spar-color-text-destructive);
+}
+
+.spar-button.spar-button-plain:disabled {
+  background-color: transparent;
+  color: var(--spar-color-text-secondary);
+}
+
 /* Link: an anchor in the accent text color, underlined so color is not the only cue. It takes the
    text color under a fine pointer, which keeps its underline. A link with no href, a disabled one
    or one to an address that does not open, is secondary text with no underline and no pointer. */

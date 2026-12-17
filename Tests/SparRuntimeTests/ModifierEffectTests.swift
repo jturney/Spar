@@ -187,6 +187,41 @@ private struct Fragment<Content: View>: View {
             ]))
     }
 
+    @Test func thePlainStyleMarksEachButtonAndMenuButtonItReaches() throws {
+        // A plain button inherits the text color around it, which a custom property can't
+        // carry, so the nearest style is resolved in Swift and named on the button itself.
+        let host = HeadlessHost()
+        try host.mount(
+            VStack {
+                Button("Plain") {}
+                Menu("Options") { Button("Copy") {} }
+                VStack { Button("Nested bordered") {} }.buttonStyle(.bordered)
+                VStack { Button("Nested automatic") {} }.buttonStyle(.automatic)
+            }
+            .buttonStyle(.plain))
+        let named = { (title: String) in
+            host.findAll { $0.kind == "button" && host.text(of: $0) == title }.first
+        }
+        #expect(named("Plain")?.classes.contains("spar-button-plain") == true)
+        #expect(
+            host.findAll { $0.classes.contains("spar-menu-button") }.first?.classes
+                .contains("spar-button-plain") == true)
+        #expect(named("Nested bordered")?.classes.contains("spar-button-plain") == false)
+        #expect(named("Nested automatic")?.classes.contains("spar-button-plain") == false)
+        #expect(host.warnings.isEmpty)
+    }
+
+    @Test func aToolbarInsideThePlainStyleKeepsItsBorderlessButtons() throws {
+        let host = HeadlessHost()
+        try host.mount(
+            VStack { Text("Body") }
+                .toolbar { Button("Share") {} }
+                .buttonStyle(.plain))
+        let share = try #require(
+            host.findAll { $0.kind == "button" && host.text(of: $0) == "Share" }.first)
+        #expect(!share.classes.contains("spar-button-plain"))
+    }
+
     @Test func aBorderLeavesAnElementTheSameSize() throws {
         // The border is an outline, so nothing in what is sent is a padding, border or size.
         let host = HeadlessHost()

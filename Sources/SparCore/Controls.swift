@@ -113,8 +113,8 @@ extension View {
     }
 }
 
-/// How buttons look: filled with the accent color, on the control color, or with no background
-/// until the pointer is over them. Apply it with ``View/buttonStyle(_:)``.
+/// How buttons look: filled with the accent color, on the control color, with no background until
+/// the pointer is over them, or as their label alone. Apply it with ``View/buttonStyle(_:)``.
 public struct ButtonStyle: Hashable, Sendable {
     /// The style's class suffix; empty for the default.
     package let name: String
@@ -131,6 +131,23 @@ public struct ButtonStyle: Hashable, Sendable {
     public static let bordered = ButtonStyle("bordered")
     /// No background until the pointer is over it, for rows of a list and toolbars.
     public static let borderless = ButtonStyle("borderless")
+    /// The label alone, drawn as it is: no padding, no background at rest, under the pointer or
+    /// when pressed, and the text color and font of the text around it rather than the accent.
+    ///
+    /// ```swift
+    /// Button { open(note) } label: {
+    ///     VStack(alignment: .leading) {
+    ///         Text(note.title).font(.headline)
+    ///         Text(note.summary).foregroundStyle(.secondary)
+    ///     }
+    /// }
+    /// .buttonStyle(.plain)
+    /// ```
+    ///
+    /// It is still a button: it takes the focus, shows the focus ring, answers Space and Return,
+    /// and assistive technology names it as one. Disabled, its label takes the secondary text
+    /// color. A destructive plain button's label takes the destructive text color.
+    public static let plain = ButtonStyle("plain")
 }
 
 /// Sets how the buttons in the modified view look. Apply it with ``View/buttonStyle(_:)``.

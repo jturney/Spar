@@ -163,7 +163,8 @@ package struct MenuBarStrip: View {
 /// The elements for a menu's parts, or `nil` for any other view.
 @MainActor
 func menuRendering(
-    for view: any View, extraClasses: [String], isDisabled: Bool, platform: RendererPlatform
+    for view: any View, extraClasses: [String], isDisabled: Bool, platform: RendererPlatform,
+    buttonStyle: ButtonStyle = .automatic
 ) -> ElementRendering? {
     if let strip = view as? MenuBarStrip {
         var attributes: [String: PatchBatchBuilder.Value] = ["role": .string("menubar")]
@@ -223,7 +224,9 @@ func menuRendering(
         var classes = ["spar-button", "spar-menu-button"]
         switch trigger.style {
         case .button:
-            break
+            if buttonStyle == .plain {
+                classes.append("spar-button-plain")
+            }
         case .menuBar:
             classes = ["spar-menubar-item"]
         case .picker(let name, let isWide):

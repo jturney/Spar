@@ -8,6 +8,10 @@ struct ControlStyles: Equatable {
     var progress = ProgressViewStyle.automatic
     var picker = PickerStyle.automatic
     var list = ListStyle.automatic
+    /// The nearest button style, which only the plain style needs on the button itself: it
+    /// inherits the text color around it, which the inherited custom properties of the other
+    /// styles can't carry.
+    var button = ButtonStyle.automatic
 }
 
 /// What one modifier changes in the structural styles; a style it leaves `nil` stays.
@@ -16,8 +20,11 @@ struct ControlStyleChange: Equatable {
     var progress: ProgressViewStyle?
     var picker: PickerStyle?
     var list: ListStyle?
+    var button: ButtonStyle?
 
-    var isEmpty: Bool { toggle == nil && progress == nil && picker == nil && list == nil }
+    var isEmpty: Bool {
+        toggle == nil && progress == nil && picker == nil && list == nil && button == nil
+    }
 }
 
 extension ControlStyles {
@@ -27,6 +34,7 @@ extension ControlStyles {
         if let progress = change.progress { self.progress = progress }
         if let picker = change.picker { self.picker = picker }
         if let list = change.list { self.list = list }
+        if let button = change.button { self.button = button }
     }
 }
 

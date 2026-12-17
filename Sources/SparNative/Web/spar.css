@@ -935,6 +935,30 @@
 .spar-button-destructive:active {
   background-color: var(--spar-button-background-pressed, var(--spar-color-destructive-pressed));
 }
+.spar-button.spar-button-plain {
+  min-height: 0;
+  padding: 0;
+  border-width: 0;
+  background-color: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-weight: inherit;
+}
+@media (hover: hover) and (pointer: fine) {
+  .spar-button.spar-button-plain:hover {
+    background-color: transparent;
+  }
+}
+.spar-button.spar-button-plain:active {
+  background-color: transparent;
+}
+.spar-button.spar-button-plain.spar-button-destructive {
+  color: var(--spar-color-text-destructive);
+}
+.spar-button.spar-button-plain:disabled {
+  background-color: transparent;
+  color: var(--spar-color-text-secondary);
+}
 .spar-link {
   display: inline-flex;
   align-items: center;
