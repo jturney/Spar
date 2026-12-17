@@ -29,6 +29,7 @@ import { LayoutOverlay } from "./overlay.ts";
 import { type PluginRegistry, pluginTag } from "./registry.ts";
 import { SCROLL_ALIGNMENTS, type ScrollAlignment, type ScrollBox, scrollWithinNearest } from "./scroll.ts";
 import { Taps } from "./taps.ts";
+import { TextLinks } from "./textlinks.ts";
 
 /** The id of the root mount point, the container element the renderer is given. */
 export const ROOT_NODE = 1;
@@ -236,6 +237,7 @@ export class Session {
   /** Shows the first child of each ViewThatFits that fits the space it is offered. */
   private readonly fits: ViewsThatFit;
   private readonly taps: Taps;
+  private readonly textLinks: TextLinks;
   /** The elements Swift listens on for clicks, which a tap around them leaves alone. */
   private readonly clickHeard = new WeakSet<Element>();
   /** The files the app opens and saves through the page, made when it first asks. */
@@ -290,6 +292,7 @@ export class Session {
     this.clippedText = new ClippedText(this.document);
     this.fits = new ViewsThatFit(root);
     this.taps = new Taps(root, (element) => this.clickHeard.has(element));
+    this.textLinks = new TextLinks(root);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
     // return the focus; the clicked element stands in.
     this.clickListener = (event) => {
@@ -351,6 +354,7 @@ export class Session {
     this.clippedText.close();
     this.fits.close();
     this.taps.close();
+    this.textLinks.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();

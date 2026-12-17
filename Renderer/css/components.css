@@ -56,6 +56,98 @@
   color: var(--spar-foreground, var(--spar-color-text-secondary));
 }
 
+/* A font's weight, italics and family, after the styles so they win over a style's own weight. */
+.spar-font-weight-ultra-light {
+  font-weight: var(--spar-font-weight-ultra-light);
+}
+
+.spar-font-weight-thin {
+  font-weight: var(--spar-font-weight-thin);
+}
+
+.spar-font-weight-light {
+  font-weight: var(--spar-font-weight-light);
+}
+
+.spar-font-weight-regular {
+  font-weight: var(--spar-font-weight-regular);
+}
+
+.spar-font-weight-medium {
+  font-weight: var(--spar-font-weight-medium);
+}
+
+.spar-font-weight-semibold {
+  font-weight: var(--spar-font-weight-semibold);
+}
+
+.spar-font-weight-bold {
+  font-weight: var(--spar-font-weight-bold);
+}
+
+.spar-font-weight-heavy {
+  font-weight: var(--spar-font-weight-heavy);
+}
+
+.spar-font-weight-black {
+  font-weight: var(--spar-font-weight-black);
+}
+
+.spar-font-italic {
+  font-style: italic;
+}
+
+.spar-font-mono {
+  font-family: var(--spar-font-family-mono);
+  font-feature-settings: normal;
+}
+
+/* The runs of a Text: inline spans, or anchors for links, inside its span. A run's own styles come
+   after the font classes, so a bold run of a title is bold. A run wraps, is cut by a line limit and
+   breaks a long word with the rest of its Text, since those are the Text's and inherited. */
+.spar-run-bold {
+  font-weight: var(--spar-font-weight-bold);
+}
+
+.spar-run-italic {
+  font-style: italic;
+}
+
+.spar-run-mono {
+  font-family: var(--spar-font-family-mono);
+  font-feature-settings: normal;
+}
+
+.spar-run-strike {
+  text-decoration-line: line-through;
+}
+
+/* A link in a Text: the accent text color, underlined so color is not the only cue, as a Link. It
+   takes the text color under a fine pointer. A disabled one is secondary text with no underline. */
+.spar-run-link {
+  border-radius: var(--spar-radius-sm);
+  color: var(--spar-color-text-accent);
+  text-decoration-line: underline;
+  cursor: pointer;
+  transition: color var(--spar-duration-fast) var(--spar-easing-standard);
+}
+
+.spar-run-link.spar-run-strike {
+  text-decoration-line: underline line-through;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .spar-run-link:hover {
+    color: var(--spar-color-text);
+  }
+}
+
+.spar-run-link[aria-disabled="true"] {
+  color: var(--spar-color-text-secondary);
+  text-decoration-line: none;
+  cursor: default;
+}
+
 /* Icons: a drawing from the sprite, as large as the text style it sits in and tinted by the text
    color. The stroke is set here and read by the symbols' shapes. */
 .spar-icon {
@@ -322,7 +414,7 @@
 }
 
 /* Keyboard focus: one ring for every control. */
-:is(.spar-button, .spar-textfield, .spar-disclosure-button, .spar-link):focus-visible,
+:is(.spar-button, .spar-textfield, .spar-disclosure-button, .spar-link, .spar-run-link):focus-visible,
 .spar-toggle:focus-visible::after {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
   outline-offset: var(--spar-focus-ring-offset);

@@ -26,9 +26,9 @@ package final class PageURLs {
 
     /// The action a view's environment gets.
     package var action: OpenURLAction {
-        OpenURLAction { [weak self] url in
+        OpenURLAction(platform: { [weak self] url in
             await self?.open(url.absoluteString) ?? false
-        }
+        })
     }
 
     private func open(_ address: String) async -> Bool {

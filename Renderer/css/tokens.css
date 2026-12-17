@@ -77,10 +77,16 @@
   /* Typography. Sizes and line heights sit on the 4 px grid. */
   --spar-font-family: "Inter Variable", system-ui, sans-serif;
   --spar-font-feature-settings: "cv11", "ss01";
+  --spar-font-family-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace;
+  --spar-font-weight-ultra-light: 100;
+  --spar-font-weight-thin: 200;
+  --spar-font-weight-light: 300;
   --spar-font-weight-regular: 400;
   --spar-font-weight-medium: 500;
   --spar-font-weight-semibold: 600;
   --spar-font-weight-bold: 700;
+  --spar-font-weight-heavy: 800;
+  --spar-font-weight-black: 900;
   --spar-font-size-large-title: 28px;
   --spar-line-height-large-title: 36px;
   --spar-letter-spacing-large-title: -0.02em;

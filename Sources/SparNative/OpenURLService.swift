@@ -51,7 +51,7 @@
 
         /// The action a desktop app's views see in their environment.
         package var action: OpenURLAction {
-            OpenURLAction { [self] url in await open(url) }
+            OpenURLAction(platform: { [self] url in await open(url) })
         }
     }
 #endif

@@ -436,6 +436,16 @@ Swift marks the modified view's element with `data-spar-tap`, the click counts i
 
 A renderer that lacks it dispatches no `spar-tap`, so `.onTapGesture` does nothing.
 
+**Links in text (v9).** A link in a `Text` that the app opens itself is an `a` element marked `data-spar-link` (empty), on which Swift listens for `click`.
+
+- The renderer calls `preventDefault` on every `click` and `auxclick` inside a marked link, in the capture phase on its root, so the browser never follows it, in a new tab or at all; the `click` still reaches Swift's listener.
+- A marked link with no `href` (its address is one the page refuses) has `role="link"` and `tabindex="0"`; Enter on it, outside an input method's composition, clicks it.
+  One with an `href` clicks itself on Enter, as any link does.
+- Swift runs the app's action for the link's address; an answer of `.systemAction` opens the address, or the one the app gives, through "Opening a URL", in the same turn as the click.
+- A link that the platform opens has no mark, and the browser follows it as it follows a `Link`.
+
+A renderer that lacks it lets the browser follow a marked link with an `href`, as well as telling Swift.
+
 **Lists.** The renderer looks after the keyboard, the focus and the clicks of a selectable list, so an arrow key never waits on Swift.
 A selectable list is `div.spar-list[role="listbox"]` of rows `div.spar-list-row[role="option"]`, each with `aria-selected`; `aria-multiselectable="true"` lets it select several.
 A list that selects nothing is `role="list"` of `role="listitem"` rows, and the renderer does nothing for it.
@@ -752,7 +762,8 @@ A renderer that lacks it would treat every destination as taking the drag; a v8 
 It only adds to v7, so a v8 renderer reads v2 to v7 frames too, and says `"protocol":[2,8]` in its `hello`: an extension built for an earlier version still runs in a v8 app, and a v8 runtime accepts any `hello` whose range includes 8.
 Frames are written as v8; a renderer that speaks only v7 refuses them by their version byte.
 **v9** adds taps (see "Taps"): the `data-spar-tap` attribute, the `spar-tap` event, and the renderer behavior that goes with them.
-A renderer that lacks it dispatches no `spar-tap`, so `.onTapGesture` does nothing; a v9 renderer says it has it by speaking v9.
+It adds links in text that the app opens itself (see "Links in text"): the `data-spar-link` attribute, and the renderer keeping the browser from following such a link.
+A renderer that lacks them dispatches no `spar-tap`, so `.onTapGesture` does nothing, and follows a link the app means to open; a v9 renderer says it has them by speaking v9.
 It only adds to v8, so a v9 renderer reads v2 to v8 frames too, and says `"protocol":[2,9]` in its `hello`: an extension built for an earlier version still runs in a v9 app, and a v9 runtime accepts any `hello` whose range includes 9.
 Frames are written as v9 and the ops and values are unchanged; a renderer that speaks only v8 refuses them by their version byte.
 v9 stays open for further additions until it is frozen.

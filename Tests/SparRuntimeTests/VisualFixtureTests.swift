@@ -1249,6 +1249,65 @@ private struct TapsFixture: View {
     }
 }
 
+/// Text in runs: styles, fonts, wrapping, a line limit and long words across runs, and links that
+/// open natively and that the app opens itself.
+private struct TextRunsFixture: View {
+    static func link(_ title: String, _ address: String) -> Text {
+        var string = AttributedString(title)
+        string.link = URL(string: address)
+        return Text(string)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("A note with a ") + Text("bold").bold() + Text(" word, an ")
+                + Text("italic").italic() + Text(" one, some ") + Text("code").monospaced()
+                + Text(", a ") + Text("struck").strikethrough() + Text(" word and a ")
+                + Text("colored").foregroundStyle(.accent) + Text(" one.")
+            (Text("Heading ") + Text("in two runs").foregroundStyle(.secondary)).font(.title)
+            HStack(spacing: 12) {
+                Text("Thin").font(.body.weight(.thin))
+                Text("Light").font(.body.weight(.light))
+                Text("Medium").font(.body.weight(.medium))
+                Text("Heavy").font(.body.weight(.heavy))
+                Text("Black").font(.body.weight(.black))
+                Text("Italic").font(.body.italic())
+                Text("Mono").font(.body.monospaced())
+            }
+            (Text("Runs that wrap: the first part, then ")
+                + Text("a bold part that runs on to the next line").bold()
+                + Text(" and a last plain part."))
+                .frame(width: 200, alignment: .leading)
+            (Text("Two lines at most: ") + Text("a bold run that goes on").bold()
+                + Text(" and a plain run that goes on past the second line."))
+                .lineLimit(2)
+                .frame(width: 200, alignment: .leading)
+            (Text("Long: ") + Text("Pneumonoultramicroscopicsilicovolcanoconiosis").bold())
+                .frame(width: 160, alignment: .leading)
+            HStack {
+                Text("Row: a ") + Text("Extraordinarily").bold() + Text(" long one")
+                Text("beside")
+            }
+            .frame(width: 200, alignment: .leading)
+            Grid {
+                GridRow {
+                    Text("Cell")
+                    Text("Grid: an ") + Text("Extraordinarily").bold() + Text(" long one")
+                }
+            }
+            .frame(width: 200, alignment: .leading)
+            Text("Read the ") + Self.link("guide", "https://docs.example/guide")
+                + Text(" or write to ") + Self.link("help", "mailto:help@docs.example")
+                + Text(".")
+            (Text("Open ") + Self.link("the note", "app://note/7") + Text(" or ")
+                + Self.link("run it", "javascript:void(0)") + Text("."))
+                .environment(\.openURL, OpenURLAction { _ in .handled })
+        }
+        .padding()
+        .frame(width: 440)
+    }
+}
+
 /// Images: a captioned picture, fit against fill, aspect ratios and pixel sizes.
 private struct ImagesFixture: View {
     var body: some View {
@@ -1484,6 +1543,7 @@ private struct SplitPlainFixture: View {
         case "buttons": ButtonsFixture()
         case "button-label-fill": ButtonLabelFillFixture()
         case "taps": TapsFixture()
+        case "text-runs": TextRunsFixture()
         default: Gallery()
         }
     }
@@ -1494,7 +1554,7 @@ private struct SplitPlainFixture: View {
         "scroll-grown", "scroll-navigation", "scroll-root", "scroll-unbounded",
         "scroll-unbounded-row", "scroll-unbounded-column", "sections",
         "layers", "grid", "fits", "fits-longer-city", "scroll-to", "scroll-to-call", "images",
-        "pickers", "buttons", "button-label-fill", "taps",
+        "pickers", "buttons", "button-label-fill", "taps", "text-runs",
         "radios", "contextmenu", "lists",
         "lists-sidebar",
         "popover-bottom", "popover-top", "popover-leading", "popover-trailing", "popover-clamped",

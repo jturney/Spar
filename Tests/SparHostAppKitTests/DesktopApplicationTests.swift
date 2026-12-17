@@ -139,7 +139,26 @@
                 }
                 Link("Help link", destination: URL(string: "https://docs.example/help")!)
                 Link("Custom link", destination: URL(string: "slack://open")!)
+                Text(Self.link("Guide text link", "https://docs.example/guide"))
+                (Text(Self.link("Note text link", "app://note/7")) + Text(" or ")
+                    + Text(Self.link("Help text link", "app://help")))
+                    .environment(
+                        \.openURL,
+                        OpenURLAction { url in
+                            guard url.host == "help" else {
+                                result = "handled \(url.absoluteString)"
+                                return .handled
+                            }
+                            result = "passed on \(url.absoluteString)"
+                            return .systemAction(URL(string: "https://docs.example/help")!)
+                        })
             }
+        }
+
+        private static func link(_ title: String, _ address: String) -> AttributedString {
+            var string = AttributedString(title)
+            string.link = URL(string: address)
+            return string
         }
 
         private func open(_ address: String) {
@@ -340,6 +359,37 @@
             #expect(main.host.blockedNavigations.isEmpty)
             #expect(main.host.webView.url?.scheme == "app")
             try await waitFor(main.host, shows("links none"))
+        }
+
+        @Test func linksInTextOpenNativelyOrGoToTheAppsActionAndTheWindowStays() async throws {
+            let app = DesktopApplication(name: "Test", showsWindows: false, scene: LinksScene())
+            var opened: [URL] = []
+            app.openURL.launch = {
+                opened.append($0)
+                return true
+            }
+            let main = try #require(app.openInitialWindow())
+            try await waitFor(main.host, shows("links none"))
+            let anchor = "[...document.querySelectorAll('a')].find((a) => a.textContent.trim() === "
+            // Under the platform's action, a web link opens as a Link does.
+            _ = try await run(main.host, "\(anchor)'Guide text link').click();")
+            for _ in 0..<400 where opened.isEmpty {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            // Under the app's own, the app decides: it opens one itself and passes one on.
+            _ = try await run(main.host, "\(anchor)'Note text link').click();")
+            try await waitFor(main.host, shows("links handled app://note/7"))
+            _ = try await run(main.host, "\(anchor)'Help text link').click();")
+            try await waitFor(main.host, shows("links passed on app://help"))
+            for _ in 0..<400 where opened.count < 2 {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(
+                opened.map(\.absoluteString) == [
+                    "https://docs.example/guide", "https://docs.example/help",
+                ])
+            #expect(main.host.blockedNavigations.isEmpty)
+            #expect(main.host.webView.url?.scheme == "app")
         }
 
         @Test func aGroupsWindowReopensWhereItWas() throws {

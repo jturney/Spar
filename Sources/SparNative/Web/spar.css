@@ -65,10 +65,25 @@
     system-ui,
     sans-serif;
   --spar-font-feature-settings: "cv11", "ss01";
+  --spar-font-family-mono:
+    ui-monospace,
+    "SF Mono",
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
+    "Liberation Mono",
+    "DejaVu Sans Mono",
+    monospace;
+  --spar-font-weight-ultra-light: 100;
+  --spar-font-weight-thin: 200;
+  --spar-font-weight-light: 300;
   --spar-font-weight-regular: 400;
   --spar-font-weight-medium: 500;
   --spar-font-weight-semibold: 600;
   --spar-font-weight-bold: 700;
+  --spar-font-weight-heavy: 800;
+  --spar-font-weight-black: 900;
   --spar-font-size-large-title: 28px;
   --spar-line-height-large-title: 36px;
   --spar-letter-spacing-large-title: -0.02em;
@@ -660,6 +675,73 @@
   font-weight: var(--spar-font-weight-regular);
   color: var(--spar-foreground, var(--spar-color-text-secondary));
 }
+.spar-font-weight-ultra-light {
+  font-weight: var(--spar-font-weight-ultra-light);
+}
+.spar-font-weight-thin {
+  font-weight: var(--spar-font-weight-thin);
+}
+.spar-font-weight-light {
+  font-weight: var(--spar-font-weight-light);
+}
+.spar-font-weight-regular {
+  font-weight: var(--spar-font-weight-regular);
+}
+.spar-font-weight-medium {
+  font-weight: var(--spar-font-weight-medium);
+}
+.spar-font-weight-semibold {
+  font-weight: var(--spar-font-weight-semibold);
+}
+.spar-font-weight-bold {
+  font-weight: var(--spar-font-weight-bold);
+}
+.spar-font-weight-heavy {
+  font-weight: var(--spar-font-weight-heavy);
+}
+.spar-font-weight-black {
+  font-weight: var(--spar-font-weight-black);
+}
+.spar-font-italic {
+  font-style: italic;
+}
+.spar-font-mono {
+  font-family: var(--spar-font-family-mono);
+  font-feature-settings: normal;
+}
+.spar-run-bold {
+  font-weight: var(--spar-font-weight-bold);
+}
+.spar-run-italic {
+  font-style: italic;
+}
+.spar-run-mono {
+  font-family: var(--spar-font-family-mono);
+  font-feature-settings: normal;
+}
+.spar-run-strike {
+  text-decoration-line: line-through;
+}
+.spar-run-link {
+  border-radius: var(--spar-radius-sm);
+  color: var(--spar-color-text-accent);
+  text-decoration-line: underline;
+  cursor: pointer;
+  transition: color var(--spar-duration-fast) var(--spar-easing-standard);
+}
+.spar-run-link.spar-run-strike {
+  text-decoration-line: underline line-through;
+}
+@media (hover: hover) and (pointer: fine) {
+  .spar-run-link:hover {
+    color: var(--spar-color-text);
+  }
+}
+.spar-run-link[aria-disabled=true] {
+  color: var(--spar-color-text-secondary);
+  text-decoration-line: none;
+  cursor: default;
+}
 .spar-icon {
   flex: none;
   width: var(--spar-icon-size);
@@ -846,7 +928,7 @@
 .spar-tabular-nums {
   font-variant-numeric: tabular-nums;
 }
-:is(.spar-button, .spar-textfield, .spar-disclosure-button, .spar-link):focus-visible,
+:is(.spar-button, .spar-textfield, .spar-disclosure-button, .spar-link, .spar-run-link):focus-visible,
 .spar-toggle:focus-visible::after {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
   outline-offset: var(--spar-focus-ring-offset);

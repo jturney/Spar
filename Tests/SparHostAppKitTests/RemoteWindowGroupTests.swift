@@ -277,7 +277,7 @@
             let anchors =
                 try await remote.webView.callAsyncJavaScriptBounded(
                     """
-                    return [...document.querySelectorAll('a')].map((each) => [
+                    return [...document.querySelectorAll('a.spar-link')].map((each) => [
                       each.innerText, each.getAttribute('href'), each.getAttribute('target'),
                       each.getAttribute('rel')]);
                     """, arguments: [:], in: nil, contentWorld: .page) as? [[Any]]

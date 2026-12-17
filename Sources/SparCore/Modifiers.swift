@@ -79,7 +79,9 @@ extension View {
     }
 
     /// Sets the font of text in this view.
-    public func font(_ font: Font) -> ModifiedContent<Self, FontModifier> {
+    ///
+    /// - Parameter font: The font, or `nil` to leave the text in the font around this view.
+    public func font(_ font: Font?) -> ModifiedContent<Self, FontModifier> {
         modifier(FontModifier(font: font))
     }
 
@@ -150,10 +152,10 @@ public struct ForegroundStyleModifier: ViewModifier, Equatable {
 
 /// Sets the font of text in the modified view. Apply it with ``View/font(_:)``.
 public struct FontModifier: ViewModifier, Equatable {
-    /// The font to apply.
-    package let font: Font
+    /// The font to apply, or `nil` for none.
+    package let font: Font?
 
-    package init(font: Font) {
+    package init(font: Font?) {
         self.font = font
     }
 
@@ -187,9 +189,42 @@ public struct Font: Hashable, Sendable {
 
     package var style: Style
     package var monospacedDigits = false
+    /// The weight, or `nil` for the style's own.
+    package var weight: Weight?
+    package var isItalic = false
+    package var isMonospaced = false
 
     package init(style: Style) {
         self.style = style
+    }
+
+    /// How heavy a font's strokes are, from the design system's weights.
+    public struct Weight: Hashable, Sendable {
+        /// The name of the weight's design token, `--spar-font-weight-<name>`.
+        package let name: String
+
+        private init(_ name: String) {
+            self.name = name
+        }
+
+        /// The lightest weight, 100.
+        public static let ultraLight = Weight("ultra-light")
+        /// A weight of 200.
+        public static let thin = Weight("thin")
+        /// A weight of 300.
+        public static let light = Weight("light")
+        /// The weight of running text, 400.
+        public static let regular = Weight("regular")
+        /// A weight of 500.
+        public static let medium = Weight("medium")
+        /// A weight of 600, as titles and headlines have.
+        public static let semibold = Weight("semibold")
+        /// A weight of 700.
+        public static let bold = Weight("bold")
+        /// A weight of 800.
+        public static let heavy = Weight("heavy")
+        /// The heaviest weight, 900.
+        public static let black = Weight("black")
     }
 
     /// The largest style, for the main title of a screen.
@@ -207,6 +242,39 @@ public struct Font: Hashable, Sendable {
     public func monospacedDigit() -> Font {
         var font = self
         font.monospacedDigits = true
+        return font
+    }
+
+    /// This font with another weight.
+    ///
+    /// ```swift
+    /// Text("Total").font(.body.weight(.semibold))
+    /// ```
+    ///
+    /// - Parameter weight: The weight, which names one of the design system's weight tokens.
+    public func weight(_ weight: Weight) -> Font {
+        var font = self
+        font.weight = weight
+        return font
+    }
+
+    /// This font in the bold weight.
+    public func bold() -> Font {
+        weight(.bold)
+    }
+
+    /// This font in italics.
+    public func italic() -> Font {
+        var font = self
+        font.isItalic = true
+        return font
+    }
+
+    /// This font in the design system's monospaced family, for code and other text whose
+    /// characters line up in columns. It keeps its size and weight.
+    public func monospaced() -> Font {
+        var font = self
+        font.isMonospaced = true
         return font
     }
 }

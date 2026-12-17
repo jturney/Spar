@@ -59,10 +59,10 @@ private func baseRendering(
     let disabledAttribute: [String: PatchBatchBuilder.Value] =
         isDisabled ? ["disabled": .bool(true)] : [:]
     if let text = view as? Text {
-        return ElementRendering(
-            description: ElementDescription(
-                kind: "span", classes: ["spar-text"] + extraClasses, text: text.content),
-            layout: .fixed(.compressesHorizontally))
+        return textRendering(text, extraClasses: extraClasses)
+    }
+    if let run = view as? TextRunElement {
+        return textRunRendering(run, isDisabled: isDisabled, extraClasses: extraClasses)
     }
     if let stack = view as? any StackProtocol {
         var description = ElementDescription(
@@ -671,10 +671,7 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
         return ModifierEffect(classes: ["spar-labels-hidden"])
     }
     if let font = modifier as? FontModifier {
-        let style = kebabCase(font.font.style.rawValue)
-        return ModifierEffect(
-            classes: ["spar-font-\(style)"]
-                + (font.font.monospacedDigits ? ["spar-tabular-nums"] : []))
+        return ModifierEffect(classes: font.font.map(fontClasses) ?? [])
     }
     if modifier is GroupBoxSurfaceModifier {
         return ModifierEffect(classes: ["spar-groupbox"])
@@ -701,7 +698,7 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
         return tapEffect(tap)
     }
     if let foreground = modifier as? ForegroundStyleModifier {
-        return ModifierEffect(classes: ["spar-foreground-\(foreground.style.name.rawValue)"])
+        return ModifierEffect(classes: [foregroundClass(foreground.style)])
     }
     if let opacity = modifier as? OpacityModifier {
         return opacityEffect(opacity.value)
@@ -1186,6 +1183,143 @@ private func patchValue(_ value: PluginValue) -> PatchBatchBuilder.Value {
 
 /// The attribute that marks a tappable element with the click counts it listens for.
 let tapAttribute = "data-spar-tap"
+
+/// The classes that set a font: its style, then its figures, weight, italics and family.
+func fontClasses(_ font: Font) -> [String] {
+    ["spar-font-\(kebabCase(font.style.rawValue))"]
+        + (font.monospacedDigits ? ["spar-tabular-nums"] : [])
+        + (font.weight.map { ["spar-font-weight-\($0.name)"] } ?? [])
+        + (font.isItalic ? ["spar-font-italic"] : [])
+        + (font.isMonospaced ? ["spar-font-mono"] : [])
+}
+
+/// The class that sets a text color.
+func foregroundClass(_ style: ForegroundStyle) -> String {
+    "spar-foreground-\(style.name.rawValue)"
+}
+
+/// A Text: one `span.spar-text`. A font or color every run shares is on it, named in the order
+/// the view modifiers they stand for would name them, so a Text of one plain run renders as it
+/// always has. With more than one run, or a run with a style or a link of its own, the span holds
+/// an element per run instead of its text.
+@MainActor
+private func textRendering(_ text: Text, extraClasses: [String]) -> ElementRendering {
+    let runs = text.runs
+    let first = runs.first ?? TextRun(content: "")
+    let sharedFont = runs.allSatisfy { $0.font == first.font } ? first.font : nil
+    let sharedForeground =
+        runs.allSatisfy { $0.foreground == first.foreground } ? first.foreground : nil
+    var shared: [String] = []
+    for style in first.sharedOrder {
+        switch style {
+        case .font: shared += sharedFont.map(fontClasses) ?? []
+        case .foreground: shared += sharedForeground.map { [foregroundClass($0)] } ?? []
+        }
+    }
+    let needsRuns =
+        runs.count > 1
+        || runs.contains {
+            $0.link != nil
+                || !runClasses(
+                    $0, sharesFont: sharedFont != nil, sharesForeground: sharedForeground != nil
+                ).isEmpty
+        }
+    guard needsRuns else {
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "span", classes: ["spar-text"] + extraClasses + shared, text: text.content),
+            layout: .fixed(.compressesHorizontally))
+    }
+    return ElementRendering(
+        description: ElementDescription(
+            kind: "span", classes: ["spar-text"] + extraClasses + shared),
+        content: TextRunList(
+            runs: runs, sharesFont: sharedFont != nil, sharesForeground: sharedForeground != nil),
+        layout: .fixed(.compressesHorizontally))
+}
+
+/// The classes of a run's own styles, leaving out what its Text carries for every run.
+private func runClasses(_ run: TextRun, sharesFont: Bool, sharesForeground: Bool) -> [String] {
+    var classes: [String] = []
+    if !sharesFont, let font = run.font {
+        classes += fontClasses(font)
+    }
+    if !sharesForeground, let foreground = run.foreground {
+        classes.append(foregroundClass(foreground))
+    }
+    if run.isBold == true { classes.append("spar-run-bold") }
+    if run.isItalic == true { classes.append("spar-run-italic") }
+    if run.isMonospaced == true { classes.append("spar-run-mono") }
+    if run.isStrikethrough == true { classes.append("spar-run-strike") }
+    return classes
+}
+
+/// One run of a Text: a `span`, or an `a` for a link.
+///
+/// Under the platform's open-URL action, a link to an `http`, `https` or `mailto` address is an
+/// anchor the browser opens itself, as a ``Link`` is, and a link of any other scheme is a plain
+/// run, reported once. Under an app's own action, every link is an anchor marked
+/// `data-spar-link`, which the page keeps from navigating, and its click goes to the app's
+/// action ("Links in text" in `docs/protocol.md`).
+@MainActor
+private func textRunRendering(
+    _ element: TextRunElement, isDisabled: Bool, extraClasses: [String]
+) -> ElementRendering {
+    let run = element.run
+    var classes =
+        ["spar-run"]
+        + runClasses(
+            run, sharesFont: element.sharesFont, sharesForeground: element.sharesForeground)
+    var warnings: [String] = []
+    guard let link = run.link else {
+        return ElementRendering(
+            description: ElementDescription(
+                kind: "span", classes: classes + extraClasses, text: run.content))
+    }
+    let scheme = link.scheme?.lowercased() ?? ""
+    var attributes: [String: PatchBatchBuilder.Value] = [:]
+    var actions: [String: EventAction] = [:]
+    if element.openURL.isPlatform {
+        guard linkSchemes.contains(scheme) else {
+            let name = scheme.isEmpty ? "no scheme" : "the scheme \(scheme)"
+            warnings.append(
+                "a link in a Text to an address with \(name) is plain text: only http, https and mailto open unless the app sets its own openURL action"
+            )
+            return ElementRendering(
+                description: ElementDescription(
+                    kind: "span", classes: classes + extraClasses, text: run.content),
+                warnings: warnings)
+        }
+        if isDisabled {
+            attributes["aria-disabled"] = .string("true")
+        } else {
+            attributes["href"] = .string(link.absoluteString)
+            attributes["target"] = .string("_blank")
+            attributes["rel"] = .string("noopener noreferrer")
+        }
+    } else if isDisabled {
+        attributes["aria-disabled"] = .string("true")
+    } else {
+        attributes[linkRunAttribute] = .string("")
+        if scheme == "javascript" {
+            // The page refuses such an href, so the anchor is a link by its role instead.
+            attributes["tabindex"] = .string("0")
+            attributes["role"] = .string("link")
+        } else {
+            attributes["href"] = .string(link.absoluteString)
+        }
+        let openURL = element.openURL
+        actions["click"] = { _ in openURL.activateLink(link) }
+    }
+    classes.append("spar-run-link")
+    return ElementRendering(
+        description: ElementDescription(
+            kind: "a", classes: classes + extraClasses, attributes: attributes, text: run.content),
+        actions: actions, warnings: warnings)
+}
+
+/// The attribute that marks a link in a Text whose clicks go to the app's open-URL action.
+let linkRunAttribute = "data-spar-link"
 
 /// The schemes a link opens: the ones `openURL` opens in a browser.
 private let linkSchemes: Set<String> = ["http", "https", "mailto"]

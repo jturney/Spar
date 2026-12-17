@@ -3,7 +3,8 @@ import { expect, type Page, test } from "@playwright/test";
 /**
  * URLs a session's app opens (docs/protocol.md, "Opening a URL"), in a browser and in the
  * desktop app a page is in. Run against the fixture server (`Tests/ServerFixture`), whose Links
- * section opens an address per button and shows what it was told.
+ * section opens an address per button and shows what it was told, and has a Text whose links go
+ * to the app's own open-URL action (docs/protocol.md, "Links in text").
  */
 
 const fixture = process.env["SPAR_FIXTURE_SERVER"] ?? "http://127.0.0.1:8770";
@@ -95,5 +96,72 @@ test("a page in a desktop app hands the address to the app, with no tab opened, 
   await page.getByRole("button", { name: "File address" }).click();
   await expect(page.getByText("file:///etc/hosts opened: false")).toBeVisible();
   expect(await requests()).toHaveLength(2);
+  expect(problems).toEqual([]);
+});
+
+test("a link in text goes to the app's action, which opens it itself or hands it to the page", async ({ page }) => {
+  await serveDocs(page);
+  const problems = await openFixture(page);
+  // The app opens the note itself: no tab, no navigation.
+  const url = page.url();
+  await page.getByRole("link", { name: "the note" }).click();
+  await expect(page.getByText("Handled app://note/7")).toBeVisible();
+  expect(page.url()).toBe(url);
+  expect(page.context().pages()).toHaveLength(1);
+
+  // The app hands another address to the page, which opens it as it opens any URL.
+  let popup = page.waitForEvent("popup");
+  await page.getByRole("link", { name: "the help" }).click();
+  let tab = await popup;
+  await tab.waitForLoadState();
+  expect(tab.url()).toBe("https://docs.example/help");
+  await expect(page.getByText("Passed on app://help")).toBeVisible();
+  await tab.close();
+
+  // The app passes the link on as it is, from the keyboard this time.
+  popup = page.waitForEvent("popup");
+  await page.getByRole("link", { name: "the guide" }).focus();
+  await page.keyboard.press("Enter");
+  tab = await popup;
+  await tab.waitForLoadState();
+  expect(tab.url()).toBe("https://docs.example/guide");
+  await expect(page.getByText("Passed https://docs.example/guide")).toBeVisible();
+  await tab.close();
+  expect(page.url()).toBe(url);
+  expect(problems).toEqual([]);
+});
+
+test("a link in text the app passes on goes to the desktop app a page is in", async ({ page }) => {
+  await serveDocs(page);
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
+  await page.addInitScript(() => {
+    const posted: unknown[] = [];
+    (globalThis as { posted?: unknown[] }).posted = posted;
+    (globalThis as { sparDesktop?: unknown }).sparDesktop = {
+      version: 1,
+      platform: "linux",
+      menus: false,
+      windows: true,
+      openURL: true,
+      post: (message: string) => posted.push(JSON.parse(message)),
+    };
+  });
+  await page.goto(`${fixture}/`);
+  await expect(page.getByText("No link opened")).toBeVisible();
+  const requests = async () =>
+    (await page.evaluate(() => (globalThis as unknown as { posted: Record<string, unknown>[] }).posted))
+      .filter((message) => "openURL" in message)
+      .map((message) => (message["openURL"] as { url: string }).url);
+
+  await page.getByRole("link", { name: "the note" }).click();
+  await expect(page.getByText("Handled app://note/7")).toBeVisible();
+  await page.getByRole("link", { name: "the help" }).click();
+  await expect(page.getByText("Passed on app://help")).toBeVisible();
+  await expect.poll(requests).toEqual(["https://docs.example/help"]);
+  await page.getByRole("link", { name: "the guide" }).click();
+  await expect.poll(requests).toEqual(["https://docs.example/help", "https://docs.example/guide"]);
+  // The desktop app opens them, not the page.
+  expect(page.context().pages()).toHaveLength(1);
   expect(problems).toEqual([]);
 });

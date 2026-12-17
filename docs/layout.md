@@ -335,6 +335,9 @@ Under a row (`HStack`) a compressible child keeps its narrowest width, its longe
 A flexible child, and a view with a fixed width, are not compressible, so a `Text` in a column of its own width or in a flexible column breaks to the space it has.
 A `Text` that keeps its line is unaffected: `.fixedSize()` and a limit of 1 do not wrap.
 
+A `Text` of several runs (`Text("a") + Text("b").bold()`, or an `AttributedString`) lays out as one: its runs are inline elements inside its span, so they wrap as one paragraph, a line breaks between runs or inside one, a long word in a run breaks under the rules above, and a line limit cuts the whole `Text`.
+Its narrowest width is its longest word across all its runs, wherever one run ends and the next begins.
+
 `.lineLimit(_:)` changes this for the `Text` it reaches, which is every `Text` below the view it is applied to (the nearest limit wins, and `lineLimit(nil)` lifts one):
 
 - A limited `Text` compresses along a row down to zero rather than to its longest word.

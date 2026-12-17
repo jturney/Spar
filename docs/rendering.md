@@ -8,7 +8,8 @@ The renderer's CSS styles these classes, so a change here is a change to the ren
 
 | View | Element | Classes | Attributes and styles | Events |
 | --- | --- | --- | --- | --- |
-| `Text` | `span` with one text node | `spar-text` | none | none |
+| `Text` | `span` with one text node, or with a child element per run (see "Text runs") | `spar-text`, and the font and color classes every run shares | none | none |
+| a run of a `Text` | `span` with one text node, or `a` for a link | `spar-run`, then the run's own font and color classes, then `spar-run-bold`, `spar-run-italic`, `spar-run-mono` and `spar-run-strike` as it has them, and `spar-run-link` for a link | for a link, see "Text runs" | for a link the app opens, `click` runs the app's `openURL` action |
 | `VStack` | `div` | `spar-vstack spar-align-<leading, center or trailing>` | `gap` only when the app passes a spacing | none |
 | `HStack` | `div` | `spar-hstack spar-align-<top, center or bottom>` | `gap` only when the app passes a spacing | none |
 | `Spacer` | `div` | `spar-spacer` | `--spar-min-length` when a minimum is given; the CSS applies it along the parent stack's axis | none |
@@ -147,6 +148,20 @@ An element's first `setClass` comes after its children are created, so it alread
 Lengths are CSS pixels, written without a trailing `.0`.
 A `nil` spacing sends no `gap`, so the stack's class supplies the design system's default.
 
+### Text runs
+
+A `Text` holds runs: one for `Text("...")`, one for each part of `Text("a") + Text("b").bold()`, and one for each run of an `AttributedString` (`Text(_:)` reads `inlinePresentationIntent` and `link`; Spar declares the intent where Foundation lacks it).
+The modifiers that return `Text` (`bold`, `italic`, `monospaced`, `strikethrough`, `foregroundStyle`, `font`) style every run that has no value of its own for that style, so the one closest to a run wins.
+It is still one `span.spar-text`, so its runs wrap as one paragraph, are selected together, are cut together by a line limit, and break a long word under the Text's rules ("Stacks" in `docs/layout.md`).
+
+- A font or a color that every run has is a class on the `span.spar-text`, as `.font` and `.foregroundStyle` on the view would give: `Text("a").font(.title)` renders exactly as `Text("a")` with the view modifier `.font(.title)` did.
+- A Text of one run with no other style, and no link, has its text as the span's one text node, as before.
+- Otherwise the span holds an element per run, in order: a `span.spar-run` with the run's own classes, or an `a.spar-run-link` for a link.
+- A link opens through the `openURL` action in the environment.
+  Under the platform's own, a link to an `http`, `https` or `mailto` address is an `a` with `href`, `target="_blank"` and `rel="noopener noreferrer"` that the browser, or the desktop shell, follows itself, like a `Link`; any other scheme renders as a plain `span.spar-run` and warns once.
+  Under an app's own action (`OpenURLAction(handler:)`), every link is an `a` with `data-spar-link`, its `href` (or, for a `javascript:` address the page would refuse, `role="link"` and `tabindex="0"` instead), and a `click` listener; the page keeps the browser from following it ("Links in text" in `docs/protocol.md`), and the click calls the app's action, whose `.systemAction` hands the URL to the platform's action.
+  With `.disabled(true)`, a link has no `href` and `aria-disabled="true"`.
+
 ## Fragments
 
 Tuples, conditionals, optionals, `ForEach`, `EmptyView`, composite views and modifiers other than `.padding`, `.frame` and `.fixedSize` own no element.
@@ -162,6 +177,10 @@ No op is new: this is runtime-internal.
 | --- | --- |
 | `.font(.largeTitle)` and the other styles | `spar-font-large-title`, `spar-font-title`, `spar-font-headline`, `spar-font-body`, `spar-font-caption` |
 | `.monospacedDigit()` on a font | adds `spar-tabular-nums` |
+| `.weight(_:)` or `.bold()` on a font | adds `spar-font-weight-<ultra-light, thin, light, regular, medium, semibold, bold, heavy, black>` |
+| `.italic()` on a font | adds `spar-font-italic` |
+| `.monospaced()` on a font | adds `spar-font-mono` |
+| `.font(nil)` | nothing: the text keeps the font around it |
 | `.cornerRadius(_:)` | `spar-radius-<none, sm, md, lg>`; rounds the box and clips what is inside |
 | `.clipShape(_:)` | `spar-radius-<sm, md, lg>` for a rounded `rect`, `spar-clip` for a square one, `spar-radius-full` for a capsule, `spar-clip-circle` for a circle |
 | `.border(_:)` | `spar-border-<divider, field, accent, destructive>`: an inset outline of `--spar-border-width`, so the size never changes; a control's focus ring replaces it while focused |

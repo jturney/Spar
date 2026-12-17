@@ -5,14 +5,31 @@
     import Foundation
 #endif
 
-/// A run of text.
+/// Text: one string, or runs of styled text joined with `+`.
+///
+/// ```swift
+/// Text("A note with a ") + Text("bold").bold() + Text(" word")
+/// ```
+///
+/// The modifiers that return `Text`, such as ``bold()``, ``font(_:)`` and
+/// ``foregroundStyle(_:)``, style every run of the text they are called on, except where a run
+/// already has its own value for that style: the modifier closest to a run wins. Text can also
+/// come from an `AttributedString`, with its emphasis, code, strikethrough and links; see
+/// ``init(_:)-(AttributedString)``.
 public struct Text: View, Equatable {
-    /// The text to show.
-    package let content: String
+    /// The runs, in order; always at least one.
+    package var runs: [TextRun]
+
+    /// The text to show, every run's text joined.
+    package var content: String { runs.map(\.content).joined() }
 
     /// Creates a text view.
     public init(_ content: String) {
-        self.content = content
+        self.runs = [TextRun(content: content)]
+    }
+
+    package init(runs: [TextRun]) {
+        self.runs = runs.isEmpty ? [TextRun(content: "")] : runs
     }
 
     /// Primitive views have no body.

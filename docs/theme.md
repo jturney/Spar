@@ -11,7 +11,7 @@ Zero, unitless numbers and percentages are allowed.
 | Group | Tokens |
 | --- | --- |
 | Color | `--spar-color-*`: backgrounds (`bg`, `surface`, `elevated`, `field`, `control`, `control-hover`), text (`text`, `text-secondary`, `text-placeholder`, `text-on-accent`, `text-on-destructive`, `text-destructive` for error messages, `text-accent` for accent-colored text, and `text-positive` and `text-negative` for signed changes), accent and destructive and their states, `selection` for selected rows, `category-1` to `category-6` for tags and pills that show one color per category, each with a `text-on-category-1` to `text-on-category-6` for the text on it, `chart-1` to `chart-6` for charts' series, `border-field`, `focus-ring`, the switch, `shadow`, `backdrop`, and the layout overlay's `overlay-outline`, `overlay-highlight`, `overlay-label` and `overlay-label-text` |
-| Type | `--spar-font-family` (Inter), weights, and a size, line height and letter spacing for each style |
+| Type | `--spar-font-family` (Inter), `--spar-font-family-mono` (the system's monospaced face), the weights `--spar-font-weight-ultra-light` (100), `-thin`, `-light`, `-regular`, `-medium`, `-semibold`, `-bold`, `-heavy` and `-black` (900), and a size, line height and letter spacing for each style |
 | Spacing | `--spar-space-1` to `--spar-space-8`, on a 4 px grid |
 | Shape | radii and the border width |
 | Elevation | `--spar-shadow-1`, `--spar-shadow-2`, and `--spar-shadow-3` for dialogs |
@@ -46,6 +46,12 @@ Inter is the decided face, as the Handoff's visual defaults record.
 | `caption` | 12 / 16 | regular, secondary color |
 
 `.monospacedDigit()` turns on tabular figures, so digits line up in columns and numbers don't shift as they change.
+
+A font's `.weight(_:)` (or `.bold()`) sets one of the weight tokens over the style's own, `.italic()` slants it, and `.monospaced()` sets `--spar-font-family-mono`, keeping the size and weight.
+Inter is variable, so every weight from 100 to 900 is drawn as designed; the monospaced face is the platform's (`ui-monospace`, then SF Mono, Menlo, Consolas and the like), since bundling one would add a second font to every app.
+
+In a `Text` of runs, a bold run takes `--spar-font-weight-bold`, an italic one is slanted, a monospaced one takes `--spar-font-family-mono`, and a struck one is struck through.
+A link run is `text-accent`, underlined so color isn't its only cue, and turns `text` under a fine pointer, as `Link` does; it shows the focus ring when focused from the keyboard.
 
 `.foregroundStyle(_:)` colors text from the tokens:
 

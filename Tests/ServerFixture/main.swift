@@ -185,7 +185,39 @@ struct FixtureLinks: View {
             Link("Sign-in link", destination: Self.address("https://login.example/start"))
             Link("File link", destination: Self.address("file:///etc/hosts"))
             Text(result)
+            // Links in text that the app's own action opens: the note itself, any other app
+            // address as a help page, and the rest as the platform would.
+            Text(Self.linkedText)
+                .environment(
+                    \.openURL,
+                    OpenURLAction { url in
+                        if url.scheme == "app", url.host == "note" {
+                            result = "Handled \(url.absoluteString)"
+                            return .handled
+                        }
+                        if url.scheme == "app" {
+                            result = "Passed on \(url.absoluteString)"
+                            return .systemAction(Self.address("https://docs.example/help"))
+                        }
+                        result = "Passed \(url.absoluteString)"
+                        return .systemAction
+                    })
         }
+    }
+
+    /// "Open the note, the help or the guide", each a link.
+    private static var linkedText: AttributedString {
+        var text = AttributedString("Open ")
+        for (title, address, after) in [
+            ("the note", "app://note/7", ", "), ("the help", "app://help", " or "),
+            ("the guide", "https://docs.example/guide", ""),
+        ] {
+            var link = AttributedString(title)
+            link.link = Self.address(address)
+            text += link
+            text += AttributedString(after)
+        }
+        return text
     }
 }
 

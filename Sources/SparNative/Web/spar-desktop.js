@@ -4835,6 +4835,54 @@ var Taps = class {
   }
 };
 
+// src/textlinks.ts
+var MARKED = "[data-spar-link]";
+function isElement13(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+var TextLinks = class {
+  root;
+  click;
+  keydown;
+  constructor(root2) {
+    this.root = root2;
+    this.click = (event) => {
+      if (this.marked(event.target) !== null) {
+        event.preventDefault();
+      }
+    };
+    this.keydown = (event) => {
+      const keyboard = event;
+      if (keyboard.key !== "Enter" || keyboard.isComposing || keyboard.defaultPrevented) {
+        return;
+      }
+      const link = this.marked(keyboard.target);
+      if (link === null || link.hasAttribute("href")) {
+        return;
+      }
+      keyboard.preventDefault();
+      link.click();
+    };
+    root2.addEventListener("click", this.click, true);
+    root2.addEventListener("auxclick", this.click, true);
+    root2.addEventListener("keydown", this.keydown, true);
+  }
+  /** Removes the listeners, as the session closes. */
+  close() {
+    this.root.removeEventListener("click", this.click, true);
+    this.root.removeEventListener("auxclick", this.click, true);
+    this.root.removeEventListener("keydown", this.keydown, true);
+  }
+  /** The marked link a target is in, inside the root. */
+  marked(target) {
+    if (!isElement13(target)) {
+      return null;
+    }
+    const link = target.closest(MARKED);
+    return link !== null && this.root.contains(link) ? link : null;
+  }
+};
+
 // src/apply.ts
 var ROOT_NODE = 1;
 var SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -4966,6 +5014,7 @@ var Session = class {
   /** Shows the first child of each ViewThatFits that fits the space it is offered. */
   fits;
   taps;
+  textLinks;
   /** The elements Swift listens on for clicks, which a tap around them leaves alone. */
   clickHeard = /* @__PURE__ */ new WeakSet();
   /** The files the app opens and saves through the page, made when it first asks. */
@@ -5009,6 +5058,7 @@ var Session = class {
     this.clippedText = new ClippedText(this.document);
     this.fits = new ViewsThatFit(root2);
     this.taps = new Taps(root2, (element) => this.clickHeard.has(element));
+    this.textLinks = new TextLinks(root2);
     this.clickListener = (event) => {
       const target = event.target;
       this.lastClicked = target?.closest?.(FOCUSABLE3) ?? target;
@@ -5064,6 +5114,7 @@ var Session = class {
     this.clippedText.close();
     this.fits.close();
     this.taps.close();
+    this.textLinks.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();

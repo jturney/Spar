@@ -158,10 +158,19 @@ import Testing
     }
 
     @Test func modifiersWrapInModifiedContent() {
-        expectType(Text("a").font(.title), is: ModifiedContent<Text, FontModifier>.self)
+        expectType(Spacer().font(.title), is: ModifiedContent<Spacer, FontModifier>.self)
         expectType(
-            Text("a").font(.title).font(.caption),
-            is: ModifiedContent<ModifiedContent<Text, FontModifier>, FontModifier>.self)
+            Spacer().font(.title).font(.caption),
+            is: ModifiedContent<ModifiedContent<Spacer, FontModifier>, FontModifier>.self)
+    }
+
+    @Test func textModifiersOnTextReturnText() {
+        // The Text overloads win over the view modifiers of the same name, as in SwiftUI.
+        expectType(Text("a").font(.title), is: Text.self)
+        expectType(Text("a").foregroundStyle(.secondary).font(.caption).bold(), is: Text.self)
+        expectType(
+            Text("a").font(.title).padding(),
+            is: ModifiedContent<Text, PaddingModifier>.self)
     }
 
     @Test func forEachKeepsItsElementAndIDTypes() {

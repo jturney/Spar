@@ -67,7 +67,7 @@ private struct LibrarySummary: View {
 
     private typealias Body = VStack<
         TupleView<
-            ModifiedContent<Text, FontModifier>,
+            Text,
             Toggle,
             ForEach<[Book], Int, BookRow>,
             OverdueBanner?
@@ -82,8 +82,7 @@ private struct LibrarySummary: View {
         let stack = try #require(LibrarySummary(library: library).body as? Body)
         #expect(stack.spacing == 12)
         let (title, toggle, books, banner) = stack.content.content
-        #expect(title.content == Text("Branch Library"))
-        #expect(title.modifier.font == .title)
+        #expect(title == Text("Branch Library").font(.title))
         #expect(toggle.title == "Show checked-out books")
         #expect(toggle.isOn.wrappedValue)
         #expect(books.data.map(\.id) == [1, 2])

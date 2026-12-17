@@ -36,7 +36,7 @@ const forbidden: [RegExp, string][] = [
   [/\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i, "a color function"],
   [/(?<![\w-])-?\d*\.?\d+(?:px|r?em|ex|ch|vh|vw|vmin|vmax|pt|pc|cm|mm|in|q|ms|s)\b/i, "a length or duration"],
   [
-    /\b(?:black|white|red|green|blue|gray|grey|silver|orange|yellow|purple|navy|teal|maroon)\b/i,
+    /(?<![\w-])(?:black|white|red|green|blue|gray|grey|silver|orange|yellow|purple|navy|teal|maroon)(?![\w-])/i,
     "a named color",
   ],
 ];
