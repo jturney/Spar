@@ -697,6 +697,9 @@ func effect(for modifier: any ViewModifier) -> ModifierEffect? {
     if modifier is ToolbarFrameModifier {
         return ModifierEffect(classes: ["spar-toolbar-frame"])
     }
+    if let tap = modifier as? TapGestureModifier {
+        return tapEffect(tap)
+    }
     if let foreground = modifier as? ForegroundStyleModifier {
         return ModifierEffect(classes: ["spar-foreground-\(foreground.style.name.rawValue)"])
     }
@@ -1158,6 +1161,31 @@ private func patchValue(_ value: PluginValue) -> PatchBatchBuilder.Value {
             kind: "img", classes: classes + extraClasses, attributes: attributes, styles: styles),
         layout: .fixed(fill), warnings: warnings)
 }
+
+/// A tap: the element names the counts it listens for in `data-spar-tap`, and the page sends
+/// `spar-tap` with the click count of a tap that is one of them ("Taps" in `docs/protocol.md`).
+/// Two taps on one element share the attribute and each hears its own count.
+@MainActor private func tapEffect(_ tap: TapGestureModifier) -> ModifierEffect {
+    guard tap.count >= 1 else {
+        return ModifierEffect(warnings: [
+            "onTapGesture count \(tap.count) is less than 1; ignoring it"
+        ])
+    }
+    let count = String(tap.count)
+    let action = tap.action
+    return ModifierEffect(
+        attributes: [tapAttribute: .string(count)],
+        actions: [
+            "spar-tap": { payload in
+                if payload.value == count {
+                    action()
+                }
+            }
+        ])
+}
+
+/// The attribute that marks a tappable element with the click counts it listens for.
+let tapAttribute = "data-spar-tap"
 
 /// The schemes a link opens: the ones `openURL` opens in a browser.
 private let linkSchemes: Set<String> = ["http", "https", "mailto"]

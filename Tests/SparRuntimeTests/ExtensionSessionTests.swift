@@ -61,7 +61,7 @@ private final class Harness {
 
     func hello(_ instance: String, element: String = "greeter/card") {
         sessions.receive(
-            #"{"t":"hello","protocol":[2,8],"instance":"\#(instance)","element":"\#(element)"}"#,
+            #"{"t":"hello","protocol":[2,9],"instance":"\#(instance)","element":"\#(element)"}"#,
             instance: instance)
     }
 
@@ -99,10 +99,10 @@ private final class Harness {
         let harness = Harness()
         #expect(
             harness.sessions.info
-                == .init(id: "greeter", protocolVersions: 8...8, elements: ["card"]))
+                == .init(id: "greeter", protocolVersions: 9...9, elements: ["card"]))
         #expect(
             harness.sessions.info.json
-                == #"{"elements":["card"],"id":"greeter","protocol":[8,8]}"#)
+                == #"{"elements":["card"],"id":"greeter","protocol":[9,9]}"#)
     }
 
     @Test func anInstanceShowsNothingUntilItsFirstInput() async {
@@ -187,13 +187,13 @@ private final class Harness {
 
     @Test func aHelloMustBeAnInstancesAndTheChannelsIDNamesIt() async {
         let harness = Harness()
-        harness.sessions.receive(#"{"t":"hello","protocol":[2,8]}"#, instance: "x1")
+        harness.sessions.receive(#"{"t":"hello","protocol":[2,9]}"#, instance: "x1")
         #expect(
             harness.reports.map(\.1) == ["the hello for instance x1 isn't an extension instance's"])
         // A desktop host renames each page's instances; the channel's id is the one that counts.
         harness.hello("1-x1")
         harness.sessions.receive(
-            #"{"t":"hello","protocol":[2,8],"instance":"x1","element":"greeter/card"}"#,
+            #"{"t":"hello","protocol":[2,9],"instance":"x1","element":"greeter/card"}"#,
             instance: "2-x1")
         await harness.input("2-x1", name: "Ada")
         #expect(harness.sessions.instanceIDs == ["1-x1", "2-x1"])

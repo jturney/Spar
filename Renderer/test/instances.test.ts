@@ -34,7 +34,7 @@ describe("extension instance sessions", () => {
     document.defaultView.location.hash = "#/[1]";
     instance.start();
     assert.deepEqual(messages, [
-      { t: "hello", protocol: [2, 8], plugins: [], platform: "apple", instance: "x1", element: "reports/summary", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+      { t: "hello", protocol: [2, 9], plugins: [], platform: "apple", instance: "x1", element: "reports/summary", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
     ]);
   });
 

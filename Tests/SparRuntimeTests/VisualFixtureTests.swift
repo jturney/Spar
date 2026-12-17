@@ -1224,6 +1224,31 @@ private struct ButtonLabelFillFixture: View {
     }
 }
 
+/// A card that is tapped as a whole, with controls of its own inside that keep their clicks, a
+/// view that is dragged, and a view inside with a double tap of its own.
+private struct TapsFixture: View {
+    static let docs = URL(string: "https://example.com/docs")!
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("A note with a bold idea")
+            HStack(spacing: 8) {
+                Menu("More") { Button("Copy") {} }
+                Button("Pin") {}
+                Toggle("Starred", isOn: .constant(false))
+                Link("Docs", destination: Self.docs)
+            }
+            HStack(spacing: 8) {
+                Text("Drag me").padding(4).draggable(7)
+                Text("Double").padding(4).onTapGesture(count: 2) {}
+            }
+        }
+        .padding()
+        .onTapGesture {}
+        .frame(width: 360)
+    }
+}
+
 /// Images: a captioned picture, fit against fill, aspect ratios and pixel sizes.
 private struct ImagesFixture: View {
     var body: some View {
@@ -1458,6 +1483,7 @@ private struct SplitPlainFixture: View {
         case "images": ImagesFixture()
         case "buttons": ButtonsFixture()
         case "button-label-fill": ButtonLabelFillFixture()
+        case "taps": TapsFixture()
         default: Gallery()
         }
     }
@@ -1468,7 +1494,7 @@ private struct SplitPlainFixture: View {
         "scroll-grown", "scroll-navigation", "scroll-root", "scroll-unbounded",
         "scroll-unbounded-row", "scroll-unbounded-column", "sections",
         "layers", "grid", "fits", "fits-longer-city", "scroll-to", "scroll-to-call", "images",
-        "pickers", "buttons", "button-label-fill",
+        "pickers", "buttons", "button-label-fill", "taps",
         "radios", "contextmenu", "lists",
         "lists-sidebar",
         "popover-bottom", "popover-top", "popover-leading", "popover-trailing", "popover-clamped",

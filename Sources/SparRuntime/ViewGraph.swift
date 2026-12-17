@@ -139,6 +139,13 @@ final class ViewGraph: DependencyReader {
             controlStyles.apply(effect.controlStyles)
             styles.merge(effect.styles) { outer, _ in outer }
             if includingAttributes {
+                // Every tap's count is listed, so each hears its own.
+                if case .string(let inner)? = effect.attributes[tapAttribute],
+                    case .string(let outer)? = attributes[tapAttribute],
+                    !outer.split(separator: " ").contains(Substring(inner))
+                {
+                    attributes[tapAttribute] = .string("\(outer) \(inner)")
+                }
                 attributes.merge(effect.attributes) { outer, _ in outer }
                 // Every modifier's handler runs, so none replaces another; a modifier further
                 // in is added later and goes first.

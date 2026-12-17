@@ -231,7 +231,7 @@ class Client {
     await this.opened;
     this.send({
       t: "hello",
-      protocol: [2, 8],
+      protocol: [2, 9],
       plugins: [],
       platform: "other",
       location: "",
@@ -998,7 +998,7 @@ describe("extensions on a server", () => {
     const loaded = await ada.sessionText("loaded");
     assert.equal(loaded["id"], "stamps");
     assert.deepEqual(JSON.parse(loaded["info"] as string).elements, ["card"]);
-    const hello = { t: "hello", protocol: [2, 8], plugins: [], platform: "other", instance: "x1", element: "stamps/card" };
+    const hello = { t: "hello", protocol: [2, 9], plugins: [], platform: "other", instance: "x1", element: "stamps/card" };
     ada.send({ instance: "x1", message: JSON.stringify(hello) });
     ada.send({ instance: "x1", message: JSON.stringify({ t: "input", value: JSON.stringify({ city: "Kyoto" }) }) });
     await ada.until(() => ada.instanceFrames > 0, "the instance's frames");
@@ -1071,7 +1071,7 @@ describe("extensions on a server", () => {
     const ada = await signIn(port, "ada");
     ada.send({ load: "stamps" });
     await ada.sessionText("loaded");
-    const hello = { t: "hello", protocol: [2, 8], plugins: [], platform: "other", instance: "x1", element: "stamps/card" };
+    const hello = { t: "hello", protocol: [2, 9], plugins: [], platform: "other", instance: "x1", element: "stamps/card" };
     ada.send({ instance: "x1", message: JSON.stringify(hello) });
     ada.send({ instance: "x1", message: JSON.stringify({ t: "input", value: JSON.stringify({ city: "Lisbon" }) }) });
     await ada.until(() => ada.instanceFrames > 0, "the instance's frames");

@@ -1998,8 +1998,8 @@ var FrameHeader = {
   /** The two magic bytes that open every frame, `0x55 0x49` ("UI"). */
   magic: [85, 73],
   /** The patch protocol version this renderer speaks. */
-  protocolVersion: 8,
-  /** The oldest version it reads: v3 to v8 only add to v2, so a v2 build's frames read the same. */
+  protocolVersion: 9,
+  /** The oldest version it reads: v3 to v9 only add to v2, so a v2 build's frames read the same. */
   oldestVersion: 2,
   /** The frame kind of a patch batch, the only kind in version 1. */
   patchBatchKind: 1,
@@ -6732,6 +6732,104 @@ function pluginTag(kind) {
   return `spar-${kind.replace("/", "-")}`;
 }
 
+// src/taps.ts
+var TAP = "data-spar-tap";
+var CONTROLS2 = /* @__PURE__ */ new Set(["button", "a", "input", "select", "textarea", "summary", "dialog", "option"]);
+var CONTROL_ROLES2 = /* @__PURE__ */ new Set([
+  "button",
+  "link",
+  "checkbox",
+  "radio",
+  "switch",
+  "tab",
+  "option",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "slider",
+  "spinbutton",
+  "textbox",
+  "searchbox",
+  "combobox",
+  "menu",
+  "menubar",
+  "listbox",
+  "dialog",
+  "alertdialog"
+]);
+function isControl2(element) {
+  if (CONTROLS2.has(element.localName)) {
+    return true;
+  }
+  if (element.localName === "label") {
+    return (element.control ?? null) !== null;
+  }
+  if (element.hasAttribute("popover")) {
+    return true;
+  }
+  const editable = element.getAttribute("contenteditable");
+  if (editable !== null && editable !== "false") {
+    return true;
+  }
+  const role = element.getAttribute("role");
+  return role !== null && CONTROL_ROLES2.has(role);
+}
+function tapTarget(target, root, count, heard) {
+  if (count < 1) {
+    return null;
+  }
+  const wanted = String(count);
+  for (let element = target; element !== null && element !== root; element = element.parentElement) {
+    const counts = element.getAttribute(TAP);
+    if (counts !== null) {
+      if (counts.split(" ").includes(wanted)) {
+        return element;
+      }
+      continue;
+    }
+    if (isControl2(element) || heard(element)) {
+      return null;
+    }
+  }
+  return null;
+}
+function isElement12(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+var Taps = class {
+  root;
+  heard;
+  listener;
+  /** `heard` says whether Swift listens for clicks on an element. */
+  constructor(root, heard) {
+    this.root = root;
+    this.heard = heard;
+    this.listener = (event) => this.click(event);
+    root.addEventListener("click", this.listener);
+  }
+  /** Removes the listener, as the session closes. */
+  close() {
+    this.root.removeEventListener("click", this.listener);
+  }
+  click(event) {
+    if (event.button !== 0 || !isElement12(event.target)) {
+      return;
+    }
+    const tapped = tapTarget(
+      event.target,
+      this.root,
+      event.detail,
+      (element) => this.heard(element)
+    );
+    if (tapped === null) {
+      return;
+    }
+    const view = this.root.ownerDocument.defaultView;
+    const Custom = view?.CustomEvent ?? CustomEvent;
+    tapped.dispatchEvent(new Custom("spar-tap", { detail: String(event.detail) }));
+  }
+};
+
 // src/apply.ts
 var ROOT_NODE = 1;
 var SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -6862,6 +6960,9 @@ var Session = class {
   clippedText;
   /** Shows the first child of each ViewThatFits that fits the space it is offered. */
   fits;
+  taps;
+  /** The elements Swift listens on for clicks, which a tap around them leaves alone. */
+  clickHeard = /* @__PURE__ */ new WeakSet();
   /** The files the app opens and saves through the page, made when it first asks. */
   files;
   fileOptions;
@@ -6902,6 +7003,7 @@ var Session = class {
     this.lists = new Lists(root);
     this.clippedText = new ClippedText(this.document);
     this.fits = new ViewsThatFit(root);
+    this.taps = new Taps(root, (element) => this.clickHeard.has(element));
     this.clickListener = (event) => {
       const target = event.target;
       this.lastClicked = target?.closest?.(FOCUSABLE3) ?? target;
@@ -6956,6 +7058,7 @@ var Session = class {
     this.lists.close();
     this.clippedText.close();
     this.fits.close();
+    this.taps.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();
@@ -7272,6 +7375,9 @@ var Session = class {
         };
         node.dom.addEventListener(kind, listener);
         node.listeners.set(kind, { handler, listener, target: node.dom });
+        if (kind === "click") {
+          this.clickHeard.add(element);
+        }
         return;
       }
       case "unlisten": {
@@ -7281,6 +7387,9 @@ var Session = class {
         if (existing) {
           existing.target.removeEventListener(kind, existing.listener);
           node.listeners.delete(kind);
+        }
+        if (kind === "click") {
+          this.clickHeard.delete(node.dom);
         }
         if (HOVER_EVENTS.has(kind)) {
           this.hovers.unlisten(node.dom, kind);

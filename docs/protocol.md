@@ -1,4 +1,4 @@
-# Patch protocol v8
+# Patch protocol v9
 
 This is the source of truth for the wire format between the Spar runtime and a renderer.
 Any new op or field means a protocol version bump and Jet's approval.
@@ -11,7 +11,7 @@ The same format is used in Wasm (shared memory), on desktop (IPC) and from a ser
 
 ```text
 bytes 0-1   magic 0x55 0x49 ("UI")
-byte  2     protocol version = 8 (a renderer also reads 2 to 7; see "Versioning")
+byte  2     protocol version = 9 (a renderer also reads 2 to 8; see "Versioning")
 byte  3     frame kind: 0x01 patch batch
 bytes 4-7   payload length, u32 little-endian
 payload     sequence of ops, applied in order
@@ -60,8 +60,8 @@ payload     sequence of ops, applied in order
 ## Messages (renderer → Swift), UTF-8 JSON
 
 ```text
-{"t":"hello","protocol":[2,8],"plugins":["charts"],"platform":"apple","location":"#/[...]","timeZone":"Europe/Paris"}   sent once at start
-{"t":"hello","protocol":[2,8],"plugins":[],"timeZone":"Europe/Paris","instance":"x1","element":"reports/summary"}
+{"t":"hello","protocol":[2,9],"plugins":["charts"],"platform":"apple","location":"#/[...]","timeZone":"Europe/Paris"}   sent once at start
+{"t":"hello","protocol":[2,9],"plugins":[],"timeZone":"Europe/Paris","instance":"x1","element":"reports/summary"}
 {"t":"input","value":"{\"year\":2026}"}
 {"t":"end"}
 {"t":"event","h":42,"kind":"click"}
@@ -109,6 +109,7 @@ Some kinds carry more fields:
 | `spar-drop` | `x`, `y`: where the drop landed, finite numbers in CSS pixels from the destination's top-left corner (v5; see "Drag and drop"). |
 | `spar-dragend` | `value`: `dropped` or `cancelled` (v5), or `refused` (v8). |
 | `pointerenter`, `pointerleave` | none; sent for a mouse or pen only, and not while a drag runs (v5; see "Hover"). |
+| `spar-tap` | `value`: the click count of the tap, which is one of the counts in the element's `data-spar-tap` (v9; see "Taps"). |
 | `sparopen` | On the root only: `value` is the JSON text `{"id":<n>,"opened":<bool>}`, the page's answer to an `openURL` call (v5; see "Opening a URL"). |
 | any other | `value` when the event is a `CustomEvent` whose `detail` is a string, such as an extension slot's events and a plugin element's own; otherwise none |
 
@@ -419,6 +420,22 @@ The message is `{"t":"event","h":<handler>,"kind":"pointerenter"}`, with no extr
 - Swift remembers which views are hovered; one removed while hovered is told `false` as it goes, since its `pointerleave` can never arrive.
 - The hover look of `.hoverEffect` is CSS and sends nothing ("Hover" in `docs/theme.md`).
 
+**Taps (v9).** The renderer decides what a click or a finger's tap taps, with no round trip, so `.onTapGesture` on a view holding controls leaves their clicks to them.
+Swift marks the modified view's element with `data-spar-tap`, the click counts it listens for separated by spaces (`"1"`, or `"2 1"` for a double and a single tap on one view), and listens on it for `spar-tap`.
+
+- The renderer hears every `click` on its root after the target's own handlers, with the primary button (`button` 0) and a click count (`detail`) of 1 or more; a click from the keyboard or from a script has a count of 0 and taps nothing.
+  A finger's tap is a click with a count of 1.
+- It walks from the click's target up to the root and dispatches a `spar-tap` custom event, whose detail is the click count as a string, on the first element with `data-spar-tap` that lists that count.
+  A marked element that doesn't list it is passed over, so a single tap around a view with only a double tap still hears that view's first click.
+- The walk stops, and nothing is tapped, at a control before it reaches a marked element: a `button`, `a`, `input`, `select`, `textarea`, `summary`, `option` or `dialog` element, an element with a `popover` attribute or editable content, a `label` that labels a control, an element whose `role` is a control's or holds controls (`button`, `link`, `checkbox`, `radio`, `switch`, `tab`, `option`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `slider`, `spinbutton`, `textbox`, `searchbox`, `combobox`, `menu`, `menubar`, `listbox`, `dialog`, `alertdialog`), or an element Swift listens on for `click`.
+  So a card keeps its own buttons', menus' and links' clicks to them, and a click on an open menu's padding taps nothing.
+- The click that follows a drag never reaches the root: the drag swallows it ("Drag and drop").
+- A double click is two clicks, with counts 1 and 2, so an element listening for both hears both, in that order.
+- A tap has no keyboard path, no cursor and no ARIA of its own, as in SwiftUI.
+- Swift reads `value` and runs only the action for that count.
+
+A renderer that lacks it dispatches no `spar-tap`, so `.onTapGesture` does nothing.
+
 **Lists.** The renderer looks after the keyboard, the focus and the clicks of a selectable list, so an arrow key never waits on Swift.
 A selectable list is `div.spar-list[role="listbox"]` of rows `div.spar-list-row[role="option"]`, each with `aria-selected`; `aria-multiselectable="true"` lets it select several.
 A list that selects nothing is `role="list"` of `role="listitem"` rows, and the renderer does nothing for it.
@@ -728,10 +745,14 @@ It only adds to v5, so a v6 renderer reads v2 to v5 frames too, and says `"proto
 Frames are written as v6 and the ops and values are unchanged; a renderer that speaks only v5 refuses them by their version byte.
 **v7** adds the view that fits (above): the `data-spar-fits` attribute, and the renderer behaviour that goes with it.
 A renderer that lacks it shows every child of the container at once, so a `ViewThatFits` shows all its views; a v7 renderer says it has it by speaking v7.
-It only adds to v6, so a v7 renderer reads v2 to v6 frames too, and says `"protocol":[2,8]` in its `hello`: an extension built for an earlier version still runs in a v7 app, and a v7 runtime accepts any `hello` whose range includes 7.
+It only adds to v6, so a v7 renderer reads v2 to v6 frames too, and says `"protocol":[2,7]` in its `hello`: an extension built for an earlier version still runs in a v7 app, and a v7 runtime accepts any `hello` whose range includes 7.
 Frames are written as v7 and the ops and values are unchanged; a renderer that speaks only v6 refuses them by their version byte.
 **v8** adds refusing a drop (see "Drag and drop"): the `refuseDrops` op, the `refused` value of `spar-dragend`, and the renderer behavior that goes with them.
 A renderer that lacks it would treat every destination as taking the drag; a v8 renderer says it has it by speaking v8.
 It only adds to v7, so a v8 renderer reads v2 to v7 frames too, and says `"protocol":[2,8]` in its `hello`: an extension built for an earlier version still runs in a v8 app, and a v8 runtime accepts any `hello` whose range includes 8.
 Frames are written as v8; a renderer that speaks only v7 refuses them by their version byte.
-v8 stays open for further additions until it is frozen.
+**v9** adds taps (see "Taps"): the `data-spar-tap` attribute, the `spar-tap` event, and the renderer behavior that goes with them.
+A renderer that lacks it dispatches no `spar-tap`, so `.onTapGesture` does nothing; a v9 renderer says it has it by speaking v9.
+It only adds to v8, so a v9 renderer reads v2 to v8 frames too, and says `"protocol":[2,9]` in its `hello`: an extension built for an earlier version still runs in a v9 app, and a v9 runtime accepts any `hello` whose range includes 9.
+Frames are written as v9 and the ops and values are unchanged; a renderer that speaks only v8 refuses them by their version byte.
+v9 stays open for further additions until it is frozen.

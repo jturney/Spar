@@ -236,7 +236,7 @@
             case .success(let read): manifest = read
             case .failure(let failure): return .failure(failure)
             }
-            // A version in common: v3 to v8 only add to v2, so an extension built for v2 still runs.
+            // A version in common: v3 to v9 only add to v2, so an extension built for v2 still runs.
             let supported =
                 Int(
                     FrameHeader.supportedVersions.lowerBound)...Int(

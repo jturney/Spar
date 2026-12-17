@@ -28,6 +28,7 @@ import { Motion } from "./motion.ts";
 import { LayoutOverlay } from "./overlay.ts";
 import { type PluginRegistry, pluginTag } from "./registry.ts";
 import { SCROLL_ALIGNMENTS, type ScrollAlignment, type ScrollBox, scrollWithinNearest } from "./scroll.ts";
+import { Taps } from "./taps.ts";
 
 /** The id of the root mount point, the container element the renderer is given. */
 export const ROOT_NODE = 1;
@@ -234,6 +235,9 @@ export class Session {
   private readonly clippedText: ClippedText;
   /** Shows the first child of each ViewThatFits that fits the space it is offered. */
   private readonly fits: ViewsThatFit;
+  private readonly taps: Taps;
+  /** The elements Swift listens on for clicks, which a tap around them leaves alone. */
+  private readonly clickHeard = new WeakSet<Element>();
   /** The files the app opens and saves through the page, made when it first asks. */
   private files: PageFiles | undefined;
   private readonly fileOptions: FileOptions | undefined;
@@ -285,6 +289,7 @@ export class Session {
     this.lists = new Lists(root);
     this.clippedText = new ClippedText(this.document);
     this.fits = new ViewsThatFit(root);
+    this.taps = new Taps(root, (element) => this.clickHeard.has(element));
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
     // return the focus; the clicked element stands in.
     this.clickListener = (event) => {
@@ -345,6 +350,7 @@ export class Session {
     this.lists.close();
     this.clippedText.close();
     this.fits.close();
+    this.taps.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();
@@ -695,6 +701,10 @@ export class Session {
         };
         node.dom.addEventListener(kind, listener);
         node.listeners.set(kind, { handler, listener, target: node.dom });
+        if (kind === "click") {
+          // A tap around this element leaves its clicks to it.
+          this.clickHeard.add(element);
+        }
         return;
       }
       case "unlisten": {
@@ -704,6 +714,9 @@ export class Session {
         if (existing) {
           existing.target.removeEventListener(kind, existing.listener);
           node.listeners.delete(kind);
+        }
+        if (kind === "click") {
+          this.clickHeard.delete(node.dom as Element);
         }
         if (HOVER_EVENTS.has(kind)) {
           this.hovers.unlisten(node.dom as Element, kind);
