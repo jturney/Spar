@@ -301,14 +301,13 @@ var ViewsThatFit = class {
     }
     const active = container.ownerDocument.activeElement;
     const focused = active === null ? void 0 : candidates.find((candidate) => candidate.contains(active));
-    const box = container.getBoundingClientRect();
     const computed = view.getComputedStyle(container);
     const size = { width: Number.parseFloat(computed.width), height: Number.parseFloat(computed.height) };
     const chain = axes.vertical ? ancestorHeights(container) : [];
-    const releaseWidth = setStyles(container, [["min-width", `${size.width}px`]]);
     let releaseHeight = setStyles(container, [["min-height", `${size.height}px`]]);
+    const width = axes.horizontal ? emptyWidth(container, view, candidates, focused) : null;
+    const releaseWidth = setStyles(container, [["min-width", `${size.width}px`]]);
     try {
-      const width = axes.horizontal && box.width > TOLERANCE ? box.width : null;
       let height = null;
       if (axes.vertical) {
         releaseHeight();
@@ -412,6 +411,14 @@ function ancestorHeights(element) {
     }
   }
   return result;
+}
+function emptyWidth(container, view, candidates, focused) {
+  const restores = candidates.filter((candidate) => !candidate.hidden).map((candidate) => measuring(candidate, view, candidate === focused));
+  const width = container.getBoundingClientRect().width;
+  for (const restore of restores) {
+    restore();
+  }
+  return width > TOLERANCE ? width : null;
 }
 
 // src/placement.ts

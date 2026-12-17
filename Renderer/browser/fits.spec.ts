@@ -358,3 +358,14 @@ test("a change in a view measured vertically that overflows its frame keeps a sc
   expect(await changeShownContent(page)).toEqual({ scrollTop: offset, focused: "Open short" });
   expect(await shown(page)).toEqual([[1]]);
 });
+
+test("a row that fits beside a sibling in a row changes its layout as the row narrows and widens", async ({ page }) => {
+  const layout = (width: number, label: string) => `<div class="spar-frame" style="width:${width}px;height:30px">${label}</div>`;
+  const html = `<div class="spar-hstack spar-align-center spar-fill-h"><div class="spar-fits spar-fill-h" data-spar-fits="horizontal">${layout(300, "wide")}${layout(100, "narrow")}</div><div class="spar-frame" style="width:80px;height:30px">beside</div></div>`;
+  await openMarkup(page, html, { width: 500, height: 200 });
+  expect(await shown(page)).toEqual([[0]]);
+  await resize(page, 250);
+  expect(await shown(page)).toEqual([[1]]);
+  await resize(page, 500);
+  expect(await shown(page)).toEqual([[0]]);
+});

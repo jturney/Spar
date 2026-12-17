@@ -16,7 +16,7 @@
  *
  * Measuring never makes the page shorter or narrower, even for that moment: a scroll view
  * around it would clamp its offset to the shorter page and keep it. The container holds its
- * size while its candidates are out of the flow, and the candidate that holds the focus stays
+ * height while its candidates are out of the flow, and the candidate that holds the focus stays
  * visible, so it keeps it.
  */
 
@@ -239,18 +239,19 @@ export class ViewsThatFit {
     // The candidate that holds the focus is never hidden while it is measured, so it keeps it.
     const active = container.ownerDocument.activeElement;
     const focused = active === null ? undefined : candidates.find((candidate) => candidate.contains(active));
-    const box = container.getBoundingClientRect();
     const computed = view.getComputedStyle(container);
     const size = { width: Number.parseFloat(computed.width), height: Number.parseFloat(computed.height) };
     const chain = axes.vertical ? ancestorHeights(container) : [];
-    // While it measures, the container holds its size, so nothing around it moves and no scroll
-    // view around it has its offset clamped by a page that is briefly shorter.
-    const releaseWidth = setStyles(container, [["min-width", `${size.width}px`]]);
+    // While it measures, the container holds its height, so no scroll view around it has its
+    // offset clamped by a page that is briefly shorter.
     let releaseHeight = setStyles(container, [["min-height", `${size.height}px`]]);
+    // The space offered across is the container's width with no candidate in the flow: with one,
+    // a candidate wider than its share of a row would hold the container at its own width and
+    // keep fitting. Its width is free for this read only.
+    const width = axes.horizontal ? emptyWidth(container, view, candidates, focused) : null;
+    // Then it holds its width too, so nothing around it moves while the rest is measured.
+    const releaseWidth = setStyles(container, [["min-width", `${size.width}px`]]);
     try {
-      // The space offered across is the container's own width: it is flexible on an axis it
-      // measures, so it takes the width it is offered.
-      const width = axes.horizontal && box.width > TOLERANCE ? box.width : null;
       let height: number | null = null;
       if (axes.vertical) {
         releaseHeight();
@@ -381,4 +382,14 @@ function ancestorHeights(element: HTMLElement): (readonly [HTMLElement, number])
     }
   }
   return result;
+}
+
+/** A container's width with its shown candidates out of the flow, or `null` if it has none. */
+function emptyWidth(container: HTMLElement, view: Window, candidates: readonly HTMLElement[], focused: HTMLElement | undefined): number | null {
+  const restores = candidates.filter((candidate) => !candidate.hidden).map((candidate) => measuring(candidate, view, candidate === focused));
+  const width = container.getBoundingClientRect().width;
+  for (const restore of restores) {
+    restore();
+  }
+  return width > TOLERANCE ? width : null;
 }
