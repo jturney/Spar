@@ -248,7 +248,8 @@ private struct Navigator: View {
         try host.flushUpdates()
         #expect(host.navigationHistory?.canGoForward == true)
 
-        try host.browserNavigate(toFragment: NavigationHistory.fragment(for: #"[{"history":{"_0":4}}]"#))
+        try host.browserNavigate(
+            toFragment: NavigationHistory.fragment(for: #"[{"history":{"_0":4}}]"#))
         try host.flushUpdates()
         #expect(visible(host) == ["history of 4"])
         #expect(host.navigationHistory?.canGoForward == false)

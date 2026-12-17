@@ -116,7 +116,9 @@ private struct Stack: View {
         #expect(journal.entries.contains("root task cancelled"))
         #expect(journal.entries.contains("A appears"))
         #expect(journal.entries.contains("A task starts"))
-        #expect((journal.entries.firstIndex(of: "root disappears") ?? .max) < (journal.entries.firstIndex(of: "A appears") ?? .min))
+        #expect(
+            (journal.entries.firstIndex(of: "root disappears") ?? .max)
+                < (journal.entries.firstIndex(of: "A appears") ?? .min))
 
         journal.entries = []
         try host.browserBack()
