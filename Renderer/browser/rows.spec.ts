@@ -148,11 +148,10 @@ test.describe("a row whose children don't fit", () => {
     expect(textBox.x).toBeCloseTo(rowBox.x, 1);
     expect(textBox.height).toBeGreaterThan(1.5 * (await lineHeight(text)));
     // The scroll view is flexible: it starts from nothing, so in a row whose children don't fit
-    // it is left nothing but its own padding, at the row's end, and its content scrolls. Its box
-    // is padded by the focus ring's extent and pulled back by the same margin.
+    // it is left nothing, at the row's end, and its content scrolls.
     const scrollBox = await box(scroll);
-    expect(scrollBox.right - 4).toBeCloseTo(rowBox.right, 1);
-    expect(scrollBox.width).toBeCloseTo(8, 1);
+    expect(scrollBox.right).toBeCloseTo(rowBox.right, 1);
+    expect(scrollBox.width).toBeCloseTo(0, 1);
     expect(await scroll.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
   });
 

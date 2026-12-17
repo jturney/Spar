@@ -439,9 +439,42 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Keyboard focus: one ring for every control. */
-:is(.spar-button, .spar-textfield, .spar-disclosure-button, .spar-link, .spar-run-link):focus-visible,
+/* Keyboard focus: one ring for every control, outside its box by the ring's offset, so it reads
+   ring, gap, control. A scroll view clips at its place in the layout, where a ring outside a
+   control at its edge would be cut, so inside one every ring is drawn at the control's own edge
+   instead, with a band of the background just inside it as the gap: it still reads ring, gap,
+   fill, and stays visible on a fill of the ring's own color. Each ring is placed by
+   --spar-focus-ring-outset and its band is --spar-focus-ring-band, an inset shadow, which a
+   control's focus rule puts before its own shadow. A scroll view sets both for what it holds,
+   and a sheet, an alert or a popover, which its clip never reaches, sets them back. */
+:root,
+:is(.spar-sheet, .spar-alert, .spar-popover) {
+  --spar-focus-ring-outset: var(--spar-focus-ring-offset);
+  --spar-focus-ring-band: inset 0 0 0 0 transparent;
+}
+
+.spar-scroll {
+  --spar-focus-ring-outset: calc(-1 * var(--spar-focus-ring-width));
+  --spar-focus-ring-band: inset 0 0 0 calc(var(--spar-focus-ring-width) + var(--spar-focus-ring-offset)) var(--spar-color-bg);
+}
+
+/* A scroll view takes the keyboard focus itself, and its ring is inside its own box too. */
+.spar-scroll:focus-visible {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: calc(-1 * var(--spar-focus-ring-width));
+}
+
+:is(.spar-button, .spar-textfield, .spar-disclosure-button):focus-visible,
 .spar-toggle:focus-visible::after {
+  outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
+  outline-offset: var(--spar-focus-ring-outset);
+  box-shadow: var(--spar-focus-ring-band);
+}
+
+/* A link's box is only as tall as its text, so a ring inside it would cross the letters; a link
+   keeps the outer ring everywhere, and only a link flush with a scroll view's edge has it cut
+   there. */
+:is(.spar-link, .spar-run-link):focus-visible {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
   outline-offset: var(--spar-focus-ring-offset);
 }
@@ -577,6 +610,15 @@
   box-shadow: none;
   color: inherit;
   font-weight: inherit;
+}
+
+/* A focused button keeps its own shadow behind the focus ring's band. */
+.spar-button:focus-visible {
+  box-shadow: var(--spar-focus-ring-band), var(--spar-button-shadow, var(--spar-shadow-1));
+}
+
+.spar-button.spar-button-plain:focus-visible {
+  box-shadow: var(--spar-focus-ring-band);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -961,7 +1003,8 @@
 .spar-stepper-button:focus-visible {
   z-index: 1;
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
-  outline-offset: var(--spar-focus-ring-offset);
+  outline-offset: var(--spar-focus-ring-outset);
+  box-shadow: var(--spar-focus-ring-band);
 }
 
 .spar-stepper-button:is([aria-disabled="true"], :disabled) {
@@ -1059,12 +1102,14 @@
 
 .spar-slider:focus-visible::-webkit-slider-thumb {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
-  outline-offset: var(--spar-focus-ring-offset);
+  outline-offset: var(--spar-focus-ring-outset);
+  box-shadow: var(--spar-focus-ring-band), var(--spar-shadow-1);
 }
 
 .spar-slider:focus-visible::-moz-range-thumb {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
-  outline-offset: var(--spar-focus-ring-offset);
+  outline-offset: var(--spar-focus-ring-outset);
+  box-shadow: var(--spar-focus-ring-band), var(--spar-shadow-1);
 }
 
 .spar-slider:disabled {
@@ -1264,7 +1309,8 @@
 
 .spar-picker-button:focus-visible {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
-  outline-offset: var(--spar-focus-ring-offset);
+  outline-offset: var(--spar-focus-ring-outset);
+  box-shadow: var(--spar-focus-ring-band);
 }
 
 .spar-picker-button:disabled {
@@ -1358,7 +1404,8 @@
 .spar-segment:focus-visible {
   z-index: 1;
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
-  outline-offset: var(--spar-focus-ring-offset);
+  outline-offset: var(--spar-focus-ring-outset);
+  box-shadow: var(--spar-focus-ring-band);
 }
 
 .spar-segment:is([aria-disabled="true"], :disabled) {
@@ -1423,7 +1470,8 @@
 
 .spar-radio:focus-visible::before {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
-  outline-offset: var(--spar-focus-ring-offset);
+  outline-offset: var(--spar-focus-ring-outset);
+  box-shadow: var(--spar-focus-ring-band);
 }
 
 .spar-radio:is([aria-disabled="true"], :disabled) {
@@ -1459,10 +1507,11 @@
   opacity: 1;
 }
 
-/* A field's ring covers its border, so it reads as one ring rather than two. */
+/* A field's ring covers its border, so it reads as one ring rather than two; inside a scroll view
+   it is inside the field's box like every ring there. */
 .spar-textfield:focus-visible {
   border-color: var(--spar-color-focus-ring);
-  outline-offset: calc(-1 * var(--spar-border-width));
+  outline-offset: min(var(--spar-focus-ring-outset), calc(-1 * var(--spar-border-width)));
 }
 
 /* Search field: a text field with a magnifier at its start and a clear button at its end. The
@@ -1542,7 +1591,8 @@
 
 .spar-search-clear:focus-visible {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
-  outline-offset: var(--spar-focus-ring-offset);
+  outline-offset: var(--spar-focus-ring-outset);
+  box-shadow: var(--spar-focus-ring-band);
 }
 
 .spar-search-input:placeholder-shown + .spar-search-clear,
@@ -1878,7 +1928,8 @@ spar-charts-chart {
 
 .spar-chart-plot:focus-visible {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
-  outline-offset: var(--spar-focus-ring-offset);
+  outline-offset: var(--spar-focus-ring-outset);
+  box-shadow: var(--spar-focus-ring-band);
 }
 
 .spar-chart-plot > svg {
@@ -2082,7 +2133,8 @@ spar-charts-chart.spar-chart-proportion {
 
 .spar-chart-data:focus-visible {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
-  outline-offset: var(--spar-focus-ring-offset);
+  outline-offset: var(--spar-focus-ring-outset);
+  box-shadow: var(--spar-focus-ring-band);
 }
 
 .spar-chart-table {
@@ -2707,7 +2759,8 @@ spar-devtools-inspector {
 
 [data-spar-drag]:focus-visible {
   outline: var(--spar-focus-ring-width) solid var(--spar-color-focus-ring);
-  outline-offset: var(--spar-focus-ring-offset);
+  outline-offset: var(--spar-focus-ring-outset);
+  box-shadow: var(--spar-focus-ring-band);
 }
 
 /* While the pointer drags, no text is selected and the cursor holds. */
@@ -2847,6 +2900,11 @@ spar-devtools-inspector {
    control's own hover fill. Keyboard focus keeps the focus ring alone. */
 .spar-hover-lift {
   box-shadow: var(--spar-shadow-1);
+}
+
+/* A focused control that lifts keeps its shadow behind the focus ring's band. */
+.spar-hover-lift:focus-visible {
+  box-shadow: var(--spar-focus-ring-band), var(--spar-shadow-1);
 }
 
 @media (hover: hover) and (pointer: fine) {

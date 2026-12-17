@@ -119,17 +119,11 @@ Its content is laid out like the root: a column with the default spacing, at the
 - Along a scroll axis the content is unbounded (see "Unbounded axes"): a `Spacer` or `.frame(maxHeight: .infinity)` in a vertical scroll view is as large as its minimum, not the view's size, and no view inside is flexible along that axis until a frame bounds it again.
 - A scroll view on an unbounded axis, inside another scroll view's content, is as large as its content along it, so nothing scrolls on that axis.
 - The region takes keyboard focus (`tabindex="0"`), because WebKit and Gecko do not focus a scroller on their own, and the arrow, page and space keys then scroll it.
-- The box clips, which would cut the focus ring of a control that sits at its edge.
-  It has padding of the ring's extent (`--spar-focus-ring-width` plus `--spar-focus-ring-offset`, 4 px) and an equal negative margin, so its place in the layout is unchanged and the ring stays inside.
-  The cost is that content scrolled past an edge shows in that 4 px band, and a border or background on the view itself is drawn 4 px outside its layout box: put them on a container around it.
-  The box also has `scroll-padding` of the same extent, and `scrollTo` honors it, so a row scrolled to the top (or bottom) sits where the first (or last) row sits unscrolled instead of flush with the padding edge.
-  A scroll view that is the root's own child, directly or through a context menu or popover anchor, has none of this: at the window's edge a ring has nowhere to go, and the negative margin would widen the page by the ring's extent.
-  Its place in the layout is the same.
-  Deeper in the layout, a scroll view whose place reaches the root's bottom or inline end (a pane that fills the window under a toolbar, say) has no ring room on that side, for the same reason.
-  The renderer measures each scroll view as frames arrive, as the window is resized and as fonts load, and names the ends it reaches in `data-spar-page-end` (`block`, `inline`, or both); Swift never sets it.
-  Only the ends count, since nothing past the top or the start of the page scrolls it, and a scroll view in a sheet or a popover is never marked.
-  The cost is that a control flush with that side, such as the last row of a pane scrolled to the end, shows its ring on its other sides only: the window's edge cuts it there, as it always did.
-  `Renderer/browser/scroll.spec.ts` checks with the `scroll-panes` fixture that such a layout leaves the page as large as the window, that the wheel scrolls the pane and not the page, and that the ring room stays on the other sides.
+- The box clips exactly at its place in the layout, on every side, as SwiftUI's does: it has no padding or margin, so scrolled content never shows over a `Divider` or a bar beside it.
+  A control's focus ring would be cut at that edge, so every ring inside a scroll view is drawn inside the control's own box instead of outside it, except a link's, which keeps the outer ring and is cut only where the link is flush with the edge (`docs/theme.md`, "Focus").
+  The scroll view's own ring, when it has the keyboard focus, is inside its box too.
+  `scrollTo` with the top (or bottom) anchor puts a row flush with that edge.
+  `Renderer/browser/scroll.spec.ts` checks that each scroll view's clip is its layout frame, that scrolled content draws nothing over the dividers around one, that a focused control at each edge shows its whole ring, and, with the `scroll-root` and `scroll-panes` fixtures, that a scroll view at the root or reaching the window's edge makes the page neither wider nor taller than the window.
 - `ScrollViewReader` adds no element and does not affect layout.
   `ScrollViewProxy.scrollTo` moves only the nearest scrolling ancestor of its target, never the page (`docs/protocol.md`, "call").
 - A scroll offset is kept while the content changes, because the element stays.

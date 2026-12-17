@@ -2417,83 +2417,6 @@ function emptyWidth(container, view, candidates, focused) {
   return width > TOLERANCE ? width : null;
 }
 
-// src/scroll-edges.ts
-var TOLERANCE2 = 1 / 32;
-var ATTRIBUTE = "data-spar-page-end";
-var SCROLL = ".spar-scroll";
-function pageEnds(place, root, rightToLeft) {
-  const ends = [];
-  if (place.bottom >= root.bottom - TOLERANCE2) {
-    ends.push("block");
-  }
-  if (rightToLeft ? place.left <= root.left + TOLERANCE2 : place.right >= root.right - TOLERANCE2) {
-    ends.push("inline");
-  }
-  return ends;
-}
-function pixels(value) {
-  const parsed = Number.parseFloat(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-var ScrollEdges = class {
-  root;
-  mutations;
-  listener = () => this.settle();
-  closed = false;
-  constructor(root) {
-    this.root = root;
-    const view = root.ownerDocument.defaultView;
-    this.mutations = view?.MutationObserver === void 0 ? null : new view.MutationObserver(() => this.settle());
-    this.mutations?.observe(root, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ["class", "style", "hidden", "dir"]
-    });
-    view?.addEventListener?.("resize", this.listener);
-    root.ownerDocument.fonts?.addEventListener?.("loadingdone", this.listener);
-  }
-  /** Stops watching, as the session closes. */
-  close() {
-    this.closed = true;
-    this.mutations?.disconnect();
-    this.root.ownerDocument.defaultView?.removeEventListener?.("resize", this.listener);
-    this.root.ownerDocument.fonts?.removeEventListener?.("loadingdone", this.listener);
-  }
-  /** Measures every scroll view in the root and marks the ends of the root each reaches. */
-  settle() {
-    if (this.closed) {
-      return;
-    }
-    const view = this.root.ownerDocument.defaultView;
-    const scrolls = Array.from(this.root.querySelectorAll(SCROLL));
-    if (view === null || scrolls.length === 0 || this.root.getClientRects().length === 0) {
-      return;
-    }
-    const root = this.root.getBoundingClientRect();
-    for (const scroll of scrolls) {
-      if (scroll.closest("dialog, [popover]") !== null || scroll.getClientRects().length === 0) {
-        continue;
-      }
-      const box = scroll.getBoundingClientRect();
-      const style = view.getComputedStyle(scroll);
-      const place = {
-        top: box.top - pixels(style.marginTop),
-        right: box.right + pixels(style.marginRight),
-        bottom: box.bottom + pixels(style.marginBottom),
-        left: box.left - pixels(style.marginLeft)
-      };
-      const ends = pageEnds(place, root, style.direction === "rtl").join(" ");
-      if (ends === "") {
-        scroll.removeAttribute(ATTRIBUTE);
-      } else if (scroll.getAttribute(ATTRIBUTE) !== ends) {
-        scroll.setAttribute(ATTRIBUTE, ends);
-      }
-    }
-  }
-};
-
 // src/placement.ts
 function pointRect(x, y) {
   return { left: x, top: y, right: x, bottom: y };
@@ -4847,7 +4770,7 @@ var Tooltips = class {
 
 // src/scroll.ts
 var SCROLL_ALIGNMENTS = /* @__PURE__ */ new Set(["start", "center", "end", "nearest"]);
-function pixels2(value) {
+function pixels(value) {
   const parsed = Number.parseFloat(value ?? "");
   return Number.isFinite(parsed) ? parsed : 0;
 }
@@ -4900,10 +4823,10 @@ function scrollWithinNearest(element, alignment) {
   const style = element.ownerDocument?.defaultView?.getComputedStyle(scroller);
   const box = element.getBoundingClientRect();
   const frame = scroller.getBoundingClientRect();
-  const top = frame.top + scroller.clientTop + pixels2(style?.scrollPaddingTop);
-  const bottom = frame.top + scroller.clientTop + scroller.clientHeight - pixels2(style?.scrollPaddingBottom);
-  const left = frame.left + scroller.clientLeft + pixels2(style?.scrollPaddingLeft);
-  const right = frame.left + scroller.clientLeft + scroller.clientWidth - pixels2(style?.scrollPaddingRight);
+  const top = frame.top + scroller.clientTop + pixels(style?.scrollPaddingTop);
+  const bottom = frame.top + scroller.clientTop + scroller.clientHeight - pixels(style?.scrollPaddingBottom);
+  const left = frame.left + scroller.clientLeft + pixels(style?.scrollPaddingLeft);
+  const right = frame.left + scroller.clientLeft + scroller.clientWidth - pixels(style?.scrollPaddingRight);
   scroller.scrollTop += scrollDelta(box.top, box.bottom, top, bottom, alignment);
   scroller.scrollLeft += scrollDelta(box.left, box.right, left, right, "nearest");
 }
@@ -7085,8 +7008,6 @@ var Session = class {
   clippedText;
   /** Shows the first child of each ViewThatFits that fits the space it is offered. */
   fits;
-  /** Takes the ring room away from a scroll view's sides at the page's end. */
-  scrollEdges;
   taps;
   textLinks;
   /** The elements Swift listens on for clicks, which a tap around them leaves alone. */
@@ -7131,7 +7052,6 @@ var Session = class {
     this.lists = new Lists(root);
     this.clippedText = new ClippedText(this.document);
     this.fits = new ViewsThatFit(root);
-    this.scrollEdges = new ScrollEdges(root);
     this.taps = new Taps(root, (element) => this.clickHeard.has(element));
     this.textLinks = new TextLinks(root);
     this.clickListener = (event) => {
@@ -7188,7 +7108,6 @@ var Session = class {
     this.lists.close();
     this.clippedText.close();
     this.fits.close();
-    this.scrollEdges.close();
     this.taps.close();
     this.textLinks.close();
     this.resizeObserver?.disconnect();

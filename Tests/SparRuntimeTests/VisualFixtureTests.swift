@@ -934,6 +934,65 @@ private struct ScrollPanesFixture: View {
     }
 }
 
+/// A scroll view walled in by dividers on all four sides, with a button outside it and controls
+/// inside it: a full-width button first and last, so one is flush with each edge, and between them
+/// a field, a toggle, segments, a menu picker, a slider, a stepper, a link and lines of text.
+private struct ScrollDividersFixture: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Button("Outside") {}
+                .padding(8)
+            Divider()
+            HStack(spacing: 0) {
+                Text("Start").frame(width: 64)
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button {
+                        } label: {
+                            Text("First").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        TextField("Name", text: .constant(""))
+                        Toggle("Notifications", isOn: .constant(false))
+                        Picker(
+                            "Plan", selection: .constant(FixturePlan.team),
+                            options: FixturePlan.allCases
+                        ) {
+                            PickerOption($0.title)
+                        }
+                        .pickerStyle(.segmented)
+                        Picker(
+                            "Tier", selection: .constant(FixturePlan.team),
+                            options: FixturePlan.allCases
+                        ) {
+                            PickerOption($0.title)
+                        }
+                        .pickerStyle(.menu)
+                        Slider("Volume", value: .constant(40), in: 0...100)
+                        Stepper("Quantity", value: .constant(3), in: 0...10)
+                        Link("Help", destination: URL(string: "https://docs.example/help")!)
+                        ForEach(1...12, id: \.self) { line in
+                            Text("Line \(line). The quick brown fox jumps over the lazy dog.")
+                        }
+                        Button {
+                        } label: {
+                            Text("Last").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .frame(width: 280)
+                Divider()
+                Text("End").frame(width: 64)
+            }
+            .frame(height: 240)
+            Divider()
+            Text("Below").padding(8)
+        }
+    }
+}
+
 /// A scroll view in a column that is as large as its content, where nothing scrolls.
 private struct ScrollUnboundedFixture: View {
     var body: some View {
@@ -1572,6 +1631,7 @@ private struct SplitPlainFixture: View {
         case "scroll", "scroll-grown": ScrollFixture()
         case "scroll-root": ScrollRootFixture()
         case "scroll-panes": ScrollPanesFixture()
+        case "scroll-dividers": ScrollDividersFixture()
         case "scroll-unbounded": ScrollUnboundedFixture()
         case "scroll-unbounded-row": ScrollUnboundedRowFixture()
         case "scroll-unbounded-column": ScrollUnboundedColumnFixture()
@@ -1592,8 +1652,8 @@ private struct SplitPlainFixture: View {
     @Test(arguments: [
         "gallery", "sheet", "alert", "modifiers", "toggles", "inputs", "sliders", "texteditors",
         "securefields", "searchfields", "labels", "text", "rows", "fixedsize", "scroll",
-        "scroll-grown", "scroll-navigation", "scroll-root", "scroll-panes", "scroll-unbounded",
-        "scroll-unbounded-row", "scroll-unbounded-column", "sections",
+        "scroll-grown", "scroll-navigation", "scroll-root", "scroll-panes", "scroll-dividers",
+        "scroll-unbounded", "scroll-unbounded-row", "scroll-unbounded-column", "sections",
         "layers", "grid", "fits", "fits-longer-city", "scroll-to", "scroll-to-call", "images",
         "pickers", "buttons", "button-label-fill", "taps", "text-runs",
         "radios", "contextmenu", "lists",

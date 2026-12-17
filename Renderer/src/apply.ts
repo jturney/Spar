@@ -9,7 +9,6 @@ import { eventMessage, type InputState } from "./events.ts";
 import { type Op, ProtocolError, type Value } from "./protocol.ts";
 import { ClippedText } from "./clipped-text.ts";
 import { ViewsThatFit } from "./fits.ts";
-import { ScrollEdges } from "./scroll-edges.ts";
 import { Menus } from "./menus.ts";
 import { HeldReports } from "./held-reports.ts";
 import { SearchFields } from "./searchfields.ts";
@@ -237,8 +236,6 @@ export class Session {
   private readonly clippedText: ClippedText;
   /** Shows the first child of each ViewThatFits that fits the space it is offered. */
   private readonly fits: ViewsThatFit;
-  /** Takes the ring room away from a scroll view's sides at the page's end. */
-  private readonly scrollEdges: ScrollEdges;
   private readonly taps: Taps;
   private readonly textLinks: TextLinks;
   /** The elements Swift listens on for clicks, which a tap around them leaves alone. */
@@ -294,8 +291,6 @@ export class Session {
     this.lists = new Lists(root);
     this.clippedText = new ClippedText(this.document);
     this.fits = new ViewsThatFit(root);
-    // After the views that fit, whose choice moves what this measures.
-    this.scrollEdges = new ScrollEdges(root);
     this.taps = new Taps(root, (element) => this.clickHeard.has(element));
     this.textLinks = new TextLinks(root);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
@@ -358,7 +353,6 @@ export class Session {
     this.lists.close();
     this.clippedText.close();
     this.fits.close();
-    this.scrollEdges.close();
     this.taps.close();
     this.textLinks.close();
     this.resizeObserver?.disconnect();

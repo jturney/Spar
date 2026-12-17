@@ -340,7 +340,7 @@ extension LayoutCase {
         LayoutCase(
             name: "scroll-view-takes-the-leftover-and-scrolls",
             description:
-                "A ScrollView in a bounded column is the one child that gives up height when the column's children don't fit: its basis is its content and it keeps what its fixed siblings leave. Its box is padded by the focus ring's extent (4 px) and pulled back by the same margin, so its place in the column is unchanged; its content keeps its full height and overflows it.",
+                "A ScrollView in a bounded column is the one child that gives up height when the column's children don't fit: its basis is its content and it keeps what its fixed siblings leave. Its box is exactly that place, with no padding, and its content keeps its full height and overflows it.",
             view: {
                 VStack(alignment: .leading, spacing: 8) {
                     box(100, 40)
@@ -355,7 +355,7 @@ extension LayoutCase {
                 Rect("spar-frame", 0, 0, 100, 200),
                 Rect("spar-vstack", 0, 0, 100, 200),
                 Rect("spar-frame", 0, 0, 100, 40),
-                Rect("spar-scroll", -4, 44, 68, 132),
+                Rect("spar-scroll", 0, 48, 60, 124),
                 Rect("spar-scroll-content", 0, 48, 60, 166),
                 Rect("spar-frame", 0, 48, 60, 50),
                 Rect("spar-frame", 0, 106, 60, 50),

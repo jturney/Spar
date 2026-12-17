@@ -270,43 +270,12 @@
 }
 
 /* A scroll view: a box that scrolls along its axes, around a content element that lays out like
-   the root. Across a scroll axis content is cut to the box rather than scrolled. */
+   the root. Across a scroll axis content is cut to the box rather than scrolled. The box has no
+   padding, so it clips exactly at its place in the layout; a control's focus ring inside it is
+   drawn inside the control (components.css), where the clip never cuts it. */
 .spar-scroll {
   box-sizing: border-box;
-  /* The box clips, and would cut the focus ring of a control flush with its edge; padding of the
-     ring's extent keeps the ring inside, and the equal negative margin leaves the layout alone. */
-  --spar-scroll-ring: calc(var(--spar-focus-ring-width) + var(--spar-focus-ring-offset));
-  padding: var(--spar-scroll-ring);
-  margin: calc(-1 * var(--spar-scroll-ring));
-  /* Scrolling to a row, by the browser or by scrollTo, stops at the row's place in the layout
-     rather than at the padding edge, so a row at the start sits where the first row does. */
-  scroll-padding: var(--spar-scroll-ring);
   overflow: hidden;
-}
-
-/* At the window's edge a ring has nowhere to go, and nothing contains the negative margin, so it
-   would widen the page. The root's own scroll view, directly or through an anchor that takes no
-   box, has no ring room; its place in the layout is the same, as padding and margin cancelled. */
-.spar-root > .spar-scroll,
-.spar-root > :is(.spar-contextmenu-anchor, .spar-popover-anchor) > .spar-scroll {
-  padding: 0;
-  margin: 0;
-  scroll-padding: 0;
-}
-
-/* Deeper in the layout, a scroll view whose place reaches the root's end (a pane that fills the
-   window) would make the page larger the same way. The renderer measures each one and names the
-   ends it reaches; it has no ring room on those sides, and its place is again the same. */
-.spar-scroll[data-spar-page-end~="block"] {
-  padding-block-end: 0;
-  margin-block-end: 0;
-  scroll-padding-block-end: 0;
-}
-
-.spar-scroll[data-spar-page-end~="inline"] {
-  padding-inline-end: 0;
-  margin-inline-end: 0;
-  scroll-padding-inline-end: 0;
 }
 
 .spar-scroll-y {

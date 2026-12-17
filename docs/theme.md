@@ -154,6 +154,12 @@ Lucide is under the ISC license (a few icons derived from Feather are MIT); both
   The six backgrounds are soft tints for pills, with dark text in the light scheme and muted dark tints with light text in the dark scheme.
   Because the accent follows a tint, `.background(.accent)` inside `.tint(.destructive)` is the destructive color.
 - **Focus:** keyboard focus shows a 2 px ring in the focus color on every control: offset from buttons and the switch, and over the border of a field.
+  Inside a scroll view, which clips at its frame, every ring is drawn at its control's own edge instead (`outline-offset` of minus `--spar-focus-ring-width`), so a control at the edge keeps its whole ring.
+  Just inside the ring is a band of `--spar-color-bg` (an inset shadow as wide as the ring's width plus its offset), so it reads ring, gap, fill, as the outer ring does, and stays visible on a fill of the ring's own color, such as a default button's.
+  A control keeps its own shadow behind the band while focused.
+  The scroll view sets `--spar-focus-ring-outset` and `--spar-focus-ring-band`, which each ring rule reads, so a new control's ring gets the inset form by reading them too; a sheet, an alert or a popover opened from inside one sets them back and has the usual ring.
+  The scroll view's own ring, when it has the keyboard focus, is inside its box with no band.
+  A `Link` and a link run in text keep the outer ring inside a scroll view too, with no band: a link's box is only as tall as its text, so a ring inside it would cross the letters, and the scroll view cuts the ring only where a link is flush with its edge.
 - **Hover:** every `:hover` rule, in the controls' rules and in `.hoverEffect(_:)`'s, is inside `@media (hover: hover) and (pointer: fine)`, so a tap on a touch screen leaves nothing looking hovered.
   A rule that also answered keyboard focus is split: the focus half stays outside the media query, so the keyboard looks the same everywhere.
   `Renderer/test/theme.test.ts` fails on a `:hover` rule outside the media query.
