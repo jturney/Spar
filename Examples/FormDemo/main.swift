@@ -77,6 +77,7 @@ struct FormDemo: View {
             ReplySection()
             LookupSection()
             DocumentSection()
+            ChaptersSection()
         }
         .animation(.default, value: subscribed)
         .padding()
@@ -252,6 +253,29 @@ struct FilesSection: View {
             saved = "Saved \(destination.name)"
         } catch {
             saved = "Not saved: \(error)"
+        }
+    }
+}
+
+/// Follows the chapter at the top of a scroll view, and scrolls to the one the app names.
+struct ChaptersSection: View {
+    @State private var chapter: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Chapters").font(.headline)
+            Text(chapter.map { "At chapter \($0)" } ?? "At the start")
+            HStack {
+                Button("Go to chapter 4") { chapter = 4 }
+                Button("Go to chapter 1") { chapter = 1 }
+            }
+            ScrollView {
+                ForEach(1...6, id: \.self) { number in
+                    Text("Chapter \(number)").frame(height: 120)
+                }
+            }
+            .scrollPosition(id: $chapter)
+            .frame(height: 160)
         }
     }
 }

@@ -126,6 +126,10 @@ Its content is laid out like the root: a column with the default spacing, at the
   `Renderer/browser/scroll.spec.ts` checks that each scroll view's clip is its layout frame, that scrolled content draws nothing over the dividers around one, that a focused control at each edge shows its whole ring, and, with the `scroll-root` and `scroll-panes` fixtures, that a scroll view at the root or reaching the window's edge makes the page neither wider nor taller than the window.
 - `ScrollViewReader` adds no element and does not affect layout.
   `ScrollViewProxy.scrollTo` moves only the nearest scrolling ancestor of its target, never the page (`docs/protocol.md`, "call").
+- `.scrollPosition(id:anchor:)` on a `ScrollView` keeps a binding at the id of the view at the scroll view's anchor, and scrolls to a view when the app sets it (`docs/protocol.md`, "Scroll position").
+  Every view inside the scroll view with an `.id`, or a `ForEach` id, of the binding's type is a target, outside any scroll view of its own, and no `scrollTargetLayout()` is needed.
+  The anchor is the top, or the leading edge of a horizontal scroll view, unless a `UnitPoint` says otherwise; the target chosen is the one whose frame contains the line there, else the last before it, else `nil`.
+  The page works it out and reports a change at most once per frame, and once after the scroll view first shows; `Renderer/test/scrollposition.test.ts` checks the rule, `Tests/SparRuntimeTests/ScrollPositionTests.swift` the runtime, and `Renderer/browser/examples.spec.ts` and `Renderer/browser/server-scroll.spec.ts` the page in a browser and on a server.
 - A scroll offset is kept while the content changes, because the element stays.
   It is also kept while a navigation stack hides the screen the view is on (`display: none`): Chromium and WebKit restore the offset when the screen is shown again, which `Renderer/browser/scroll.spec.ts` checks.
 

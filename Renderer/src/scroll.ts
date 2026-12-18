@@ -13,6 +13,8 @@ export interface ScrollBox {
     readonly body?: unknown;
   } | null;
   getBoundingClientRect(): { top: number; bottom: number; left: number; right: number };
+  /** Optional: a scroller of a `scrollPosition` is told by its attribute and axis classes. */
+  getAttribute?(name: string): string | null;
   scrollTop: number;
   scrollLeft: number;
   readonly clientTop: number;
@@ -108,13 +110,39 @@ export function scrollWithinNearest(element: ScrollBox, alignment: ScrollAlignme
   if (scroller === null) {
     return;
   }
-  const style = element.ownerDocument?.defaultView?.getComputedStyle(scroller as never);
   const box = element.getBoundingClientRect();
+  const port = scrollPort(scroller, element.ownerDocument?.defaultView);
+  if (scrollsAlongInline(scroller)) {
+    // A horizontal scroll view with a position is placed along its one axis.
+    scroller.scrollLeft += scrollDelta(box.left, box.right, port.left, port.right, alignment);
+    return;
+  }
+  scroller.scrollTop += scrollDelta(box.top, box.bottom, port.top, port.bottom, alignment);
+  scroller.scrollLeft += scrollDelta(box.left, box.right, port.left, port.right, "nearest");
+}
+
+/** Whether a scroller has a `scrollPosition` and scrolls horizontally only. */
+function scrollsAlongInline(scroller: ScrollBox): boolean {
+  if (typeof scroller.getAttribute !== "function" || scroller.getAttribute("data-spar-scroll-position") === null) {
+    return false;
+  }
+  const classes = (scroller.getAttribute("class") ?? "").split(/\s+/);
+  return classes.includes("spar-scroll-x") && !classes.includes("spar-scroll-y");
+}
+
+/**
+ * The place a scroller shows its content, in the page's coordinates: its padding box less its
+ * `scroll-padding`, which is where an alignment puts what it scrolls to.
+ */
+export function scrollPort(
+  scroller: ScrollBox, view: ScrollWindow | null | undefined,
+): { top: number; bottom: number; left: number; right: number } {
+  const style = view?.getComputedStyle(scroller as never);
   const frame = scroller.getBoundingClientRect();
-  const top = frame.top + scroller.clientTop + pixels(style?.scrollPaddingTop);
-  const bottom = frame.top + scroller.clientTop + scroller.clientHeight - pixels(style?.scrollPaddingBottom);
-  const left = frame.left + scroller.clientLeft + pixels(style?.scrollPaddingLeft);
-  const right = frame.left + scroller.clientLeft + scroller.clientWidth - pixels(style?.scrollPaddingRight);
-  scroller.scrollTop += scrollDelta(box.top, box.bottom, top, bottom, alignment);
-  scroller.scrollLeft += scrollDelta(box.left, box.right, left, right, "nearest");
+  return {
+    top: frame.top + scroller.clientTop + pixels(style?.scrollPaddingTop),
+    bottom: frame.top + scroller.clientTop + scroller.clientHeight - pixels(style?.scrollPaddingBottom),
+    left: frame.left + scroller.clientLeft + pixels(style?.scrollPaddingLeft),
+    right: frame.left + scroller.clientLeft + scroller.clientWidth - pixels(style?.scrollPaddingRight),
+  };
 }

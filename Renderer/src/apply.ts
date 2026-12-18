@@ -29,6 +29,7 @@ import { LayoutOverlay } from "./overlay.ts";
 import { type PluginRegistry, pluginTag } from "./registry.ts";
 import { SCROLL_ALIGNMENTS, type ScrollAlignment, type ScrollBox, scrollWithinNearest } from "./scroll.ts";
 import { PDF_ATTRIBUTE, PDFViewers } from "./pdf.ts";
+import { ScrollPositions } from "./scrollposition.ts";
 import { Taps } from "./taps.ts";
 import { TextLinks } from "./textlinks.ts";
 
@@ -240,6 +241,7 @@ export class Session {
   /** Shows the first child of each ViewThatFits that fits the space it is offered. */
   private readonly fits: ViewsThatFit;
   private readonly taps: Taps;
+  private readonly scrollPositions: ScrollPositions;
   private readonly textLinks: TextLinks;
   private readonly pdfs: PDFViewers;
   /** The elements Swift listens on for clicks, which a tap around them leaves alone. */
@@ -296,6 +298,7 @@ export class Session {
     this.clippedText = new ClippedText(this.document);
     this.fits = new ViewsThatFit(root);
     this.taps = new Taps(root, (element) => this.clickHeard.has(element));
+    this.scrollPositions = new ScrollPositions(root);
     this.textLinks = new TextLinks(root);
     this.pdfs = new PDFViewers(root);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
@@ -359,6 +362,7 @@ export class Session {
     this.clippedText.close();
     this.fits.close();
     this.taps.close();
+    this.scrollPositions.close();
     this.textLinks.close();
     this.pdfs.close();
     this.resizeObserver?.disconnect();

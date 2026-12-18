@@ -479,6 +479,27 @@ struct FixtureSearch: View {
     }
 }
 
+/// A scroll view of chapters whose position the app follows and sets
+/// (Renderer/browser/server-scroll.spec.ts).
+struct FixtureScroll: View {
+    @State private var chapter: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(chapter.map { "At chapter \($0)" } ?? "At the start")
+            Button("Go to chapter 4") { chapter = 4 }
+            ScrollView {
+                ForEach(1...6, id: \.self) { number in
+                    Text("Chapter \(number)").frame(height: 120)
+                }
+            }
+            .scrollPosition(id: $chapter)
+            .frame(height: 160)
+        }
+        .padding()
+    }
+}
+
 /// A PDF with three empty pages, as small as a viewer will open, which `--pdf` also writes to a
 /// file, so the page can show one Swift reads from the server's own disk.
 enum FixturePDFDocument {
@@ -587,6 +608,8 @@ struct FixtureApp: App {
                 FixtureSearch()
             } else if CommandLine.arguments.contains("--submit") {
                 FixtureSubmit()
+            } else if CommandLine.arguments.contains("--scroll") {
+                FixtureScroll()
             } else {
                 FixtureView()
             }

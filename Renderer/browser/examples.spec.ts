@@ -1280,3 +1280,61 @@ test("FormDemo: a shortcut pressed right after the typing that enables its butto
   await expect(kept).toHaveText("Kept: quick");
   expect(problems).toEqual([]);
 });
+
+test("FormDemo: the chapter at the top of a scroll view follows the scroll, once for each change, and setting it scrolls", async ({
+  page,
+}) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const scroller = page.locator(".spar-scroll[data-spar-scroll-position]");
+  await scroller.scrollIntoViewIfNeeded();
+  // After mounting, the page reports where it is.
+  await expect(page.getByText("At chapter 1", { exact: true })).toBeVisible();
+  // Counts what the page reports from now on.
+  await scroller.evaluate((element) => {
+    const reports: string[] = [];
+    element.addEventListener("spar-scrollposition", (event) => reports.push(String((event as CustomEvent).detail)));
+    Object.assign(window, { scrollReports: reports });
+  });
+  const reports = () => page.evaluate(() => (window as unknown as { scrollReports: string[] }).scrollReports.length);
+  const frames = () => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+
+  // Scrolling within the first chapter changes nothing, and tells Swift nothing.
+  for (const top of [20, 60, 90]) {
+    await scroller.evaluate((element, top) => (element.scrollTop = top), top);
+    await frames();
+  }
+  expect(await reports()).toBe(0);
+  await expect(page.getByText("At chapter 1", { exact: true })).toBeVisible();
+
+  // Into the second chapter, and the third: each is reported once, however many scroll events it took.
+  await scroller.evaluate((element) => {
+    for (const top of [100, 110, 130, 150]) {
+      element.scrollTop = top;
+    }
+  });
+  await expect(page.getByText("At chapter 2", { exact: true })).toBeVisible();
+  expect(await reports()).toBe(1);
+  await scroller.evaluate((element) => (element.scrollTop = 300));
+  await expect(page.getByText("At chapter 3", { exact: true })).toBeVisible();
+  expect(await reports()).toBe(2);
+
+  // What the page reported does not scroll back.
+  await frames();
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(300);
+
+  // Setting it scrolls the chapter to the top.
+  await page.getByRole("button", { name: "Go to chapter 4" }).click();
+  await expect(page.getByText("At chapter 4", { exact: true })).toBeVisible();
+  await expect
+    .poll(() =>
+      scroller.evaluate((element) => {
+        const chapter = [...element.querySelectorAll("[data-spar-scroll-target]")].find((each) => each.textContent === "Chapter 4");
+        return Math.round((chapter?.getBoundingClientRect().top ?? 1e9) - element.getBoundingClientRect().top);
+      }),
+    )
+    .toBeLessThanOrEqual(1);
+  await page.getByRole("button", { name: "Go to chapter 1" }).click();
+  await expect(page.getByText("At chapter 1", { exact: true })).toBeVisible();
+  await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
+  expect(problems).toEqual([]);
+});

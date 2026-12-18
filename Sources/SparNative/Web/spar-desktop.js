@@ -2825,15 +2825,31 @@ function scrollWithinNearest(element, alignment) {
   if (scroller === null) {
     return;
   }
-  const style = element.ownerDocument?.defaultView?.getComputedStyle(scroller);
   const box = element.getBoundingClientRect();
+  const port = scrollPort(scroller, element.ownerDocument?.defaultView);
+  if (scrollsAlongInline(scroller)) {
+    scroller.scrollLeft += scrollDelta(box.left, box.right, port.left, port.right, alignment);
+    return;
+  }
+  scroller.scrollTop += scrollDelta(box.top, box.bottom, port.top, port.bottom, alignment);
+  scroller.scrollLeft += scrollDelta(box.left, box.right, port.left, port.right, "nearest");
+}
+function scrollsAlongInline(scroller) {
+  if (typeof scroller.getAttribute !== "function" || scroller.getAttribute("data-spar-scroll-position") === null) {
+    return false;
+  }
+  const classes = (scroller.getAttribute("class") ?? "").split(/\s+/);
+  return classes.includes("spar-scroll-x") && !classes.includes("spar-scroll-y");
+}
+function scrollPort(scroller, view) {
+  const style = view?.getComputedStyle(scroller);
   const frame = scroller.getBoundingClientRect();
-  const top = frame.top + scroller.clientTop + pixels(style?.scrollPaddingTop);
-  const bottom = frame.top + scroller.clientTop + scroller.clientHeight - pixels(style?.scrollPaddingBottom);
-  const left = frame.left + scroller.clientLeft + pixels(style?.scrollPaddingLeft);
-  const right = frame.left + scroller.clientLeft + scroller.clientWidth - pixels(style?.scrollPaddingRight);
-  scroller.scrollTop += scrollDelta(box.top, box.bottom, top, bottom, alignment);
-  scroller.scrollLeft += scrollDelta(box.left, box.right, left, right, "nearest");
+  return {
+    top: frame.top + scroller.clientTop + pixels(style?.scrollPaddingTop),
+    bottom: frame.top + scroller.clientTop + scroller.clientHeight - pixels(style?.scrollPaddingBottom),
+    left: frame.left + scroller.clientLeft + pixels(style?.scrollPaddingLeft),
+    right: frame.left + scroller.clientLeft + scroller.clientWidth - pixels(style?.scrollPaddingRight)
+  };
 }
 
 // src/drag.ts
@@ -4865,6 +4881,201 @@ var PDFViewers = class {
   }
 };
 
+// src/scrollposition.ts
+var SCROLLER = ".spar-scroll[data-spar-scroll-position]";
+var TARGET2 = "[data-spar-scroll-target]";
+var POSITION = "data-spar-scroll-position";
+var KEY = "data-spar-scroll-target";
+var TOLERANCE2 = 0.5;
+function anchorLine(start, end, fraction) {
+  const clamped = Number.isFinite(fraction) ? Math.min(Math.max(fraction, 0), 1) : 0;
+  const line = start + clamped * (end - start);
+  return end - start > 1 ? Math.min(line, end - 1) : line;
+}
+function targetAtAnchor(targets, line) {
+  const probe = line + TOLERANCE2;
+  let before = "";
+  let at = "";
+  for (const target of targets) {
+    if (target.start <= probe && probe < target.end) {
+      at = target.key;
+    } else if (target.end <= probe) {
+      before = target.key;
+    }
+  }
+  return at !== "" ? at : before;
+}
+function parseAnchor(value) {
+  const parts = (value ?? "").trim().split(/\s+/).map(Number.parseFloat);
+  const read = (part) => part !== void 0 && Number.isFinite(part) ? Math.min(Math.max(part, 0), 1) : 0;
+  return [read(parts[0]), read(parts[1])];
+}
+function isElement12(target) {
+  return typeof target === "object" && target !== null && target.nodeType === 1;
+}
+var ScrollPositions = class {
+  root;
+  listener;
+  mutations;
+  resizes;
+  /** The key each scroll view last reported. */
+  reported = /* @__PURE__ */ new WeakMap();
+  /** The scroll views whose size is watched. */
+  watched = /* @__PURE__ */ new WeakSet();
+  /** The scroll views that wait for a frame to be checked. */
+  pending = /* @__PURE__ */ new Set();
+  closed = false;
+  constructor(root2) {
+    this.root = root2;
+    this.listener = (event) => {
+      const target = event.target;
+      if (isElement12(target) && target.matches(SCROLLER)) {
+        this.schedule(target);
+      }
+    };
+    root2.addEventListener("scroll", this.listener, true);
+    const view = this.view(root2);
+    if (view?.MutationObserver !== void 0) {
+      this.mutations = new view.MutationObserver((records) => this.mutated(records));
+      this.mutations.observe(root2, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: [POSITION, KEY, "class"]
+      });
+    }
+    this.scan(root2);
+  }
+  /** Stops watching, as the session closes. */
+  close() {
+    this.closed = true;
+    this.root.removeEventListener("scroll", this.listener, true);
+    this.mutations?.disconnect();
+    this.mutations = void 0;
+    this.resizes?.disconnect();
+    this.resizes = void 0;
+    this.pending.clear();
+  }
+  view(element) {
+    return element.ownerDocument.defaultView ?? null;
+  }
+  /** Finds the scroll views at or below `element`, and checks each. */
+  scan(element) {
+    if (element.matches?.(SCROLLER)) {
+      this.watch(element);
+    }
+    for (const scroller of Array.from(element.querySelectorAll?.(SCROLLER) ?? [])) {
+      this.watch(scroller);
+    }
+  }
+  /** Begins to watch a scroll view's size, and checks it, which reports it the first time. */
+  watch(scroller) {
+    if (!this.watched.has(scroller)) {
+      this.watched.add(scroller);
+      const view = this.view(scroller);
+      if (view?.ResizeObserver !== void 0) {
+        this.resizes ??= new view.ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const owner = entry.target.closest(SCROLLER);
+            if (owner !== null) {
+              this.schedule(owner);
+            }
+          }
+        });
+        this.resizes.observe(scroller);
+        const content = scroller.firstElementChild;
+        if (content !== null) {
+          this.resizes.observe(content);
+        }
+      }
+    }
+    this.schedule(scroller);
+  }
+  mutated(records) {
+    if (this.closed) {
+      return;
+    }
+    for (const record2 of records) {
+      const target = record2.target;
+      if (!isElement12(target)) {
+        const owner2 = target.parentElement?.closest(SCROLLER);
+        if (owner2) {
+          this.schedule(owner2);
+        }
+        continue;
+      }
+      if (record2.type === "attributes" && record2.attributeName === "class" && !target.matches(`${SCROLLER}, ${TARGET2}`)) {
+        continue;
+      }
+      for (const added of Array.from(record2.addedNodes)) {
+        if (isElement12(added)) {
+          this.scan(added);
+        }
+      }
+      const owner = target.closest(SCROLLER);
+      if (owner !== null) {
+        this.schedule(owner);
+      }
+    }
+  }
+  /** Checks a scroll view in the next animation frame, once however many times it is asked. */
+  schedule(scroller) {
+    if (this.closed || this.pending.has(scroller)) {
+      return;
+    }
+    this.pending.add(scroller);
+    const view = this.view(scroller);
+    const run = () => {
+      this.pending.delete(scroller);
+      if (!this.closed) {
+        this.check(scroller);
+      }
+    };
+    if (view === null) {
+      queueMicrotask(run);
+    } else {
+      view.requestAnimationFrame(run);
+    }
+  }
+  /** Reports the target at the scroll view's anchor when it is not the one last reported. */
+  check(scroller) {
+    if (!scroller.isConnected || !scroller.matches(SCROLLER)) {
+      return;
+    }
+    const key = this.targetAt(scroller);
+    if (this.reported.get(scroller) === key) {
+      return;
+    }
+    this.reported.set(scroller, key);
+    const Custom = scroller.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
+    scroller.dispatchEvent(new Custom("spar-scrollposition", { detail: key }));
+  }
+  /** The key of the target at the anchor now, or `""`. */
+  targetAt(scroller) {
+    const [across, down] = parseAnchor(scroller.getAttribute(POSITION));
+    const classes = (scroller.getAttribute("class") ?? "").split(/\s+/);
+    const alongInline = classes.includes("spar-scroll-x") && !classes.includes("spar-scroll-y");
+    const port = scrollPort(scroller, this.view(scroller));
+    const line = alongInline ? anchorLine(port.left, port.right, across) : anchorLine(port.top, port.bottom, down);
+    const extents = [];
+    for (const target of Array.from(scroller.querySelectorAll(TARGET2))) {
+      if (target.parentElement?.closest(".spar-scroll") !== scroller) {
+        continue;
+      }
+      if (target.getClientRects().length === 0) {
+        continue;
+      }
+      const box = target.getBoundingClientRect();
+      extents.push({
+        key: target.getAttribute(KEY) ?? "",
+        start: alongInline ? box.left : box.top,
+        end: alongInline ? box.right : box.bottom
+      });
+    }
+    return targetAtAnchor(extents, line);
+  }
+};
+
 // src/taps.ts
 var TAP = "data-spar-tap";
 var CONTROLS2 = /* @__PURE__ */ new Set(["button", "a", "input", "select", "textarea", "summary", "dialog", "option"]);
@@ -4926,7 +5137,7 @@ function tapTarget(target, root2, count, heard) {
   }
   return null;
 }
-function isElement12(target) {
+function isElement13(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 var Taps = class {
@@ -4945,7 +5156,7 @@ var Taps = class {
     this.root.removeEventListener("click", this.listener);
   }
   click(event) {
-    if (event.button !== 0 || !isElement12(event.target)) {
+    if (event.button !== 0 || !isElement13(event.target)) {
       return;
     }
     const tapped = tapTarget(
@@ -4965,7 +5176,7 @@ var Taps = class {
 
 // src/textlinks.ts
 var MARKED = "[data-spar-link]";
-function isElement13(target) {
+function isElement14(target) {
   return typeof target === "object" && target !== null && target.nodeType === 1;
 }
 var TextLinks = class {
@@ -5003,7 +5214,7 @@ var TextLinks = class {
   }
   /** The marked link a target is in, inside the root. */
   marked(target) {
-    if (!isElement13(target)) {
+    if (!isElement14(target)) {
       return null;
     }
     const link = target.closest(MARKED);
@@ -5143,6 +5354,7 @@ var Session = class {
   /** Shows the first child of each ViewThatFits that fits the space it is offered. */
   fits;
   taps;
+  scrollPositions;
   textLinks;
   pdfs;
   /** The elements Swift listens on for clicks, which a tap around them leaves alone. */
@@ -5188,6 +5400,7 @@ var Session = class {
     this.clippedText = new ClippedText(this.document);
     this.fits = new ViewsThatFit(root2);
     this.taps = new Taps(root2, (element) => this.clickHeard.has(element));
+    this.scrollPositions = new ScrollPositions(root2);
     this.textLinks = new TextLinks(root2);
     this.pdfs = new PDFViewers(root2);
     this.clickListener = (event) => {
@@ -5245,6 +5458,7 @@ var Session = class {
     this.clippedText.close();
     this.fits.close();
     this.taps.close();
+    this.scrollPositions.close();
     this.textLinks.close();
     this.pdfs.close();
     this.resizeObserver?.disconnect();

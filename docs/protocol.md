@@ -110,6 +110,7 @@ Some kinds carry more fields:
 | `spar-dragend` | `value`: `dropped` or `cancelled` (v5), or `refused` (v8). |
 | `pointerenter`, `pointerleave` | none; sent for a mouse or pen only, and not while a drag runs (v5; see "Hover"). |
 | `spar-tap` | `value`: the click count of the tap, which is one of the counts in the element's `data-spar-tap` (v9; see "Taps"). |
+| `spar-scrollposition` | `value`: the key of the target at the scroll view's anchor, or empty for none (v9; see "Scroll position"). |
 | `spar-submit` | On a single-line text field (v9; see "Text fields"): none. On a search field: `value`, its text (see "Search fields"). |
 | `sparopen` | On the root only: `value` is the JSON text `{"id":<n>,"opened":<bool>}`, the page's answer to an `openURL` call (v5; see "Opening a URL"). |
 | any other | `value` when the event is a `CustomEvent` whose `detail` is a string, such as an extension slot's events and a plugin element's own; otherwise none |
@@ -465,6 +466,28 @@ Swift marks the modified view's element with `data-spar-tap`, the click counts i
 
 A renderer that lacks it dispatches no `spar-tap`, so `.onTapGesture` does nothing.
 
+**Scroll position (v9).** The page watches a scroll view's targets and tells Swift which one is at its anchor, with no round trip per scroll event, so `.scrollPosition(id:anchor:)` can follow the reader's place however fast it scrolls.
+Swift marks the scroll view's element, the `div.spar-scroll`, with `data-spar-scroll-position`, the anchor as two fractions of its size separated by a space, across then down (`"0 0"` for the default, the top leading corner; Swift clamps each to 0 to 1), and listens on it for `spar-scrollposition`.
+It marks each target with `data-spar-scroll-target`, whose value is a key Swift made for the view's id.
+A target is a view inside the scroll view with an `.id` or a `ForEach` id of the binding's type, outside any scroll view of its own; a view with an id of another type is not marked.
+
+- The anchor line crosses the scroll view at the anchor, along the one axis it scrolls: down for a vertical or two-way scroll view, across for a horizontal one (the `spar-scroll-x` class without `spar-scroll-y`).
+  It lies inside the view's `scroll-padding`, which is where `scrollIntoView` puts a view it scrolls to the start, and a pixel inside the far edge, so a view scrolled to the end is at it.
+- The target at the anchor is the one whose frame contains the line (`start <= line < end`, with half a pixel of give for rounding), the last in document order, so the innermost, when frames nest.
+  When none does, it is the last target that ends before the line; when none is before it, there is none.
+  A target with no layout, as when hidden, is not one.
+- The page dispatches `spar-scrollposition`, whose string `detail` is the target's key, or empty for none, on the scroll view.
+  It does so once after the scroll view first appears, and afterwards only when the target at the anchor is not the one last reported.
+  A check runs at most once per animation frame, however many scroll events came, so it reports where the scroll came to rest in that frame and not the places in between.
+- A check is also run when a target or the scroll view's content is added, removed or changed, and when the scroll view or its content is resized.
+  It is a scroll listener and not an intersection observer, because the rule needs the last target before the line when none is under it, which an observer, reporting only what intersects, cannot give.
+- Swift sets its binding from `value`, and a value the page reported never scrolls back.
+  A key that names no view is ignored.
+  Setting the binding from Swift calls `scrollIntoView` on the target's element, the same call as `ScrollViewProxy.scrollTo`, with the alignment closest to the anchor along the scroll axis: `start` below a quarter, `end` above three quarters, else `center`.
+  On a scroll view with `data-spar-scroll-position` that scrolls across only, `scrollIntoView` applies the alignment across, where for any other scroll view it only brings the target into view across.
+
+A renderer that lacks it reports nothing, so the binding keeps the value Swift gave it and a target is never chosen.
+
 **Links in text (v9).** A link in a `Text` that the app opens itself is an `a` element marked `data-spar-link` (empty), on which Swift listens for `click`.
 
 - The renderer calls `preventDefault` on every `click` and `auxclick` inside a marked link, in the capture phase on its root, so the browser never follows it, in a new tab or at all; the `click` still reaches Swift's listener.
@@ -807,7 +830,8 @@ Frames are written as v8; a renderer that speaks only v7 refuses them by their v
 It adds links in text that the app opens itself (see "Links in text"): the `data-spar-link` attribute, and the renderer keeping the browser from following such a link.
 It adds submitting a text field (see "Text fields"): `spar-submit` on a single-line `input` that is not a search field.
 It adds PDF viewers (see "PDF viewers"): the `data-spar-pdf` attribute, the `loadPDF` call that brings a document's bytes to it, and the frame the renderer makes.
-A renderer that lacks them dispatches no `spar-tap`, so `.onTapGesture` does nothing, follows a link the app means to open, never sends `spar-submit` for a text field, so `.onSubmit` does nothing, and draws no document for a `PDFViewer`; a v9 renderer says it has them by speaking v9.
+It adds scroll position (see "Scroll position"): the `data-spar-scroll-position` and `data-spar-scroll-target` attributes and the `spar-scrollposition` event.
+A renderer that lacks them dispatches no `spar-tap`, so `.onTapGesture` does nothing, follows a link the app means to open, never sends `spar-submit` for a text field, so `.onSubmit` does nothing, draws no document for a `PDFViewer`, and never reports a scroll position; a v9 renderer says it has them by speaking v9.
 It only adds to v8, so a v9 renderer reads v2 to v8 frames too, and says `"protocol":[2,9]` in its `hello`: an extension built for an earlier version still runs in a v9 app, and a v9 runtime accepts any `hello` whose range includes 9.
 Frames are written as v9 and the ops and values are unchanged; a renderer that speaks only v8 refuses them by their version byte.
 v9 stays open for further additions until it is frozen.

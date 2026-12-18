@@ -22,6 +22,7 @@ const routesPort = 8775;
 const submitPort = 8776;
 const searchPort = 8777;
 const pdfPort = 8778;
+const scrollPort = 8779;
 const bin = process.env["SPAR_SERVER_BIN"] ?? "../.build/debug";
 const extensions = process.env["SPAR_SERVER_EXTENSIONS"] ?? "../.build/server-extensions";
 process.env["SPAR_FIXTURE_SERVER"] = `http://127.0.0.1:${fixturePort}`;
@@ -32,6 +33,7 @@ process.env["SPAR_BINS_SERVER"] = `http://127.0.0.1:${binsPort}`;
 process.env["SPAR_SUBMIT_SERVER"] = `http://127.0.0.1:${submitPort}`;
 process.env["SPAR_SEARCH_SERVER"] = `http://127.0.0.1:${searchPort}`;
 process.env["SPAR_PDF_SERVER"] = `http://127.0.0.1:${pdfPort}`;
+process.env["SPAR_SCROLL_SERVER"] = `http://127.0.0.1:${scrollPort}`;
 process.env["SPAR_SIGNIN_SERVER"] = `http://127.0.0.1:${signInPort}`;
 process.env["SPAR_EXAMPLE_SERVERS"] = JSON.stringify({
   Workspace: `http://127.0.0.1:${port}`,
@@ -55,6 +57,7 @@ export default defineConfig({
     "server-submit.spec.ts",
     "server-search.spec.ts",
     "server-pdf.spec.ts",
+    "server-scroll.spec.ts",
   ],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
@@ -159,6 +162,14 @@ export default defineConfig({
       // A PDF viewer showing a file on the server's disk (browser/server-pdf.spec.ts).
       command: `${bin}/ServerFixture --port ${pdfPort} --open --pdf`,
       url: `http://127.0.0.1:${pdfPort}/`,
+      reuseExistingServer: !process.env["CI"],
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      // A scroll view whose position the app follows and sets (browser/server-scroll.spec.ts).
+      command: `${bin}/ServerFixture --port ${scrollPort} --open --scroll`,
+      url: `http://127.0.0.1:${scrollPort}/`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",
       stderr: "pipe",

@@ -125,6 +125,24 @@ final class ViewGraph: DependencyReader {
         /// The axes along which the subtree is offered no bound, inside a scroll view's content,
         /// so a view there is not flexible along them.
         var unbounded: Fill = []
+        /// The `scrollPosition(id:anchor:)` of the scroll view the subtree is inside, whose
+        /// targets it holds.
+        var scrollPosition: ScrollPositionScope?
+        /// A `scrollPosition(id:anchor:)` waiting for the scroll view it modifies, which makes it
+        /// the `scrollPosition` of the content.
+        var pendingScrollPosition: ScrollPositionScope?
+
+        /// The context for a view with this id, which is a target of the scroll view's
+        /// `scrollPosition(id:anchor:)` when the id is of its type. Where two ids reach one
+        /// element, the one further out marks it.
+        @MainActor func markingScrollTarget(_ identity: AnyHashable) -> Context {
+            guard let scope = scrollPosition, let key = scope.key(for: identity),
+                attributes[scrollTargetAttribute] == nil
+            else { return self }
+            var marked = self
+            marked.attributes[scrollTargetAttribute] = .string(key)
+            return marked
+        }
 
         /// Passes a built-in modifier's effect down. Where two modifiers set the same style or
         /// attribute, the one further out wins; for a tint, the one closer to the content.
@@ -187,6 +205,8 @@ final class ViewGraph: DependencyReader {
         /// For a built-in modifier that sets attributes: whether its content renders more than
         /// one element, so the attributes are left off.
         var attributesRejected = false
+        /// For a `scrollPosition(id:anchor:)` modifier: what the page and the binding agree on.
+        var scrollScope: ScrollPositionScope?
     }
 
     /// How the runtime classifies one view value.
@@ -209,6 +229,9 @@ final class ViewGraph: DependencyReader {
         case modifierContent
         case identified(content: any View, identity: AnyHashable)
         case scrollReader(content: any View)
+        /// A `scrollPosition(id:anchor:)`, with the id its binding holds, read while tracking.
+        case scrollPosition(
+            content: any View, modifier: any ScrollPositionProtocol, current: AnyHashable?)
         case animationModifier(content: any View, animation: Animation?, value: Any)
         case transitionModifier(content: any View, transition: String)
         case empty
@@ -311,6 +334,9 @@ final class ViewGraph: DependencyReader {
     /// `scrollTo` requests from a `ScrollViewProxy`, resolved when the frame is flushed so a
     /// target mounted in the same pass exists.
     private var pendingScrolls: [(reader: NodeRef, id: AnyHashable, anchor: ScrollAnchor)] = []
+    /// The ids that setting a `scrollPosition(id:anchor:)` binding asked to scroll to, by the
+    /// modifier's node, resolved with the `scrollTo` requests.
+    private var pendingPositionScrolls: [(modifier: NodeRef, id: AnyHashable)] = []
     /// The ids `scrollTo` already reported as not found.
     private var warnedScrollIDs: Set<AnyHashable> = []
     /// The plugins the app registered, whose elements the graph may render.
@@ -808,6 +834,13 @@ final class ViewGraph: DependencyReader {
             if let identity = modifier as? IdentityModifier {
                 return .identified(content: content, identity: identity.identity)
             }
+            if let position = modifier as? any ScrollPositionProtocol {
+                guard isActive else {
+                    return .builtinModifier(content: content, effect: ModifierEffect())
+                }
+                return .scrollPosition(
+                    content: content, modifier: position, current: position.current)
+            }
             if let animated = modifier as? any AnimationModifierProtocol {
                 return .animationModifier(
                     content: content, animation: isActive ? animated.animation : nil,
@@ -932,7 +965,10 @@ final class ViewGraph: DependencyReader {
             }
         case .forEach(let items):
             set(index, kind: .forEach(ids: items.map(\.id)))
-            let children = items.map { mount($0.view, parent: index, in: context, before: before) }
+            let children = items.map {
+                mount(
+                    $0.view, parent: index, in: context.markingScrollTarget($0.id), before: before)
+            }
             nodes[index.raw]?.children = children
         case .builtinModifier(
             let content, let effect, let disables, let focus, let shortcut, let submit):
@@ -964,8 +1000,19 @@ final class ViewGraph: DependencyReader {
             nodes[index.raw]?.children = [child]
         case .identified(let content, let identity):
             set(index, kind: .identified(identity))
-            let child = mount(content, parent: index, in: context, before: before)
+            let child = mount(
+                content, parent: index, in: context.markingScrollTarget(identity), before: before)
             nodes[index.raw]?.children = [child]
+        case .scrollPosition(let content, let modifier, let current):
+            set(index, kind: .modifier)
+            let scope = ScrollPositionScope(modifier)
+            nodes[index.raw]?.scrollScope = scope
+            var inner = context
+            inner.add(scope.effect())
+            inner.pendingScrollPosition = scope
+            let child = mount(content, parent: index, in: inner, before: before)
+            nodes[index.raw]?.children = [child]
+            syncScrollPosition(scope, current: current, at: index)
         case .scrollReader(let content):
             set(index, kind: .scrollReader)
             let child = mount(content, parent: index, in: context, before: before)
@@ -1338,7 +1385,10 @@ final class ViewGraph: DependencyReader {
             node.context.isDisabled == context.isDisabled,
             node.context.controlStyles == context.controlStyles, context.focus == nil,
             node.context.shortcut == context.shortcut,
-            node.context.unbounded == context.unbounded, valuesEqual(node.view, view)
+            node.context.unbounded == context.unbounded,
+            node.context.scrollPosition === context.scrollPosition,
+            node.context.pendingScrollPosition === context.pendingScrollPosition,
+            valuesEqual(node.view, view)
         {
             return
         }
@@ -1441,12 +1491,22 @@ final class ViewGraph: DependencyReader {
                 return
             }
             set(index, kind: .identified(identity))
+            let marked = context.markingScrollTarget(identity)
             if old == identity {
-                update(child, with: content, in: context)
+                update(child, with: content, in: marked)
             } else {
                 // A new identity is a new view: its state and elements start over.
-                replace(child, with: content, in: context)
+                replace(child, with: content, in: marked)
             }
+        case .scrollPosition(let content, let modifier, let current):
+            let scope = node.scrollScope ?? ScrollPositionScope(modifier)
+            scope.modifier = modifier
+            nodes[index.raw]?.scrollScope = scope
+            var inner = context
+            inner.add(scope.effect())
+            inner.pendingScrollPosition = scope
+            updateSingleChild(of: index, with: content, in: inner)
+            syncScrollPosition(scope, current: current, at: index)
         case .scrollReader(let content):
             updateSingleChild(of: index, with: content, in: context)
         case .animationModifier(let content, let animation, let value):
@@ -1646,7 +1706,7 @@ final class ViewGraph: DependencyReader {
             items.map { ($0.id, $0.view) }, uniquingKeysWith: { first, _ in first })
         for (id, child) in zip(keptIDs, keptChildren) {
             if let view = newViews[id] {
-                update(child, with: view, in: context)
+                update(child, with: view, in: context.markingScrollTarget(id))
             }
         }
 
@@ -1673,8 +1733,11 @@ final class ViewGraph: DependencyReader {
                     ref(to: index).flatMap { parent in
                         revive(
                             item.view, slot: Slot(parent: parent, key: item.id), parent: index,
-                            in: context, before: before)
-                    } ?? mount(item.view, parent: index, in: context, before: before)
+                            in: context.markingScrollTarget(item.id), before: before)
+                    }
+                    ?? mount(
+                        item.view, parent: index, in: context.markingScrollTarget(item.id),
+                        before: before)
             }
             if let first = firstHost(of: child) {
                 before = first
@@ -1699,6 +1762,13 @@ final class ViewGraph: DependencyReader {
         inner.attributes = rendering.attributeTarget == .content ? context.attributes : [:]
         inner.actions = rendering.attributeTarget == .content ? context.actions : [:]
         inner.transition = nil
+        // A scroll view holds the targets of the `scrollPosition` that modifies it, and none of
+        // the one around it; a pending one is used up by the first element.
+        if rendering.description.classes.contains("spar-scroll") {
+            inner.scrollPosition = context.pendingScrollPosition
+        }
+        inner.pendingScrollPosition =
+            rendering.attributeTarget == .content ? context.pendingScrollPosition : nil
         inner.unbounded = context.unbounded.union(rendering.unboundsContent)
             .subtracting(rendering.boundsContent)
         if rendering.takesFocus {
@@ -1771,6 +1841,7 @@ final class ViewGraph: DependencyReader {
             builder.call(call.host, method: call.method)
         }
         focusCalls = []
+        flushScrollPositions()
         flushScrolls()
     }
 
@@ -1811,10 +1882,80 @@ final class ViewGraph: DependencyReader {
         }
     }
 
+    /// Notes the id a `scrollPosition(id:anchor:)` binding holds, and asks to scroll to it unless
+    /// it is the one the page reported or the last one scrolled to.
+    private func syncScrollPosition(
+        _ scope: ScrollPositionScope, current: AnyHashable?, at index: NodeIndex
+    ) {
+        if scope.hasSynced, scope.synced == current { return }
+        scope.hasSynced = true
+        scope.synced = current
+        if let current, let ref = ref(to: index) {
+            pendingPositionScrolls.removeAll { $0.modifier == ref }
+            pendingPositionScrolls.append((ref, current))
+        }
+    }
+
+    /// Sends the scrolls that setting a `scrollPosition(id:anchor:)` binding asked for, to the
+    /// target in the modifier's own scroll view, after the frame's inserts so a target mounted in
+    /// it is on the page.
+    private func flushScrollPositions() {
+        guard !hasPendingUpdates else { return }
+        let requests = pendingPositionScrolls
+        pendingPositionScrolls = []
+        for request in requests {
+            guard let modifier = resolve(request.modifier),
+                let scope = nodes[modifier.raw]?.scrollScope
+            else { continue }
+            guard let target = scrollTarget(request.id, under: modifier, inNestedScroll: false)
+            else {
+                if warnedScrollIDs.insert(request.id).inserted {
+                    warn("scrollPosition found no view with id \(request.id) in its ScrollView")
+                }
+                continue
+            }
+            guard let host = firstHost(of: target) else {
+                warn("scrollPosition: the view with id \(request.id) has no element to scroll to")
+                continue
+            }
+            let point = scope.modifier.anchorPoint
+            let alongY = scrollAxes(below: modifier).map { $0.contains(.vertical) } ?? true
+            builder.call(
+                host, method: "scrollIntoView",
+                args: [.string(ScrollPositionScope.alignment(for: alongY ? point.y : point.x))])
+        }
+    }
+
+    /// The axes of the first scroll view at or below `index`.
+    private func scrollAxes(below index: NodeIndex) -> Axis.Set? {
+        guard let node = nodes[index.raw] else { return nil }
+        if let scroll = node.view as? any ScrollViewProtocol {
+            return scroll.scrollAxes
+        }
+        for child in node.children {
+            if let axes = scrollAxes(below: child) { return axes }
+        }
+        return nil
+    }
+
     /// The first node below `index`, in document order, that a `scrollTo` id names: a `ForEach`
     /// child with that id or a view given it with `.id(_:)`.
-    private func scrollTarget(_ id: AnyHashable, under index: NodeIndex) -> NodeIndex? {
+    ///
+    /// With `inNestedScroll` set, as for a `scrollPosition(id:anchor:)`, the search stays out of
+    /// the scroll views below the first, whose views are targets of their own; the flag says
+    /// whether the search is inside a scroll view yet. Left `nil`, it searches everything.
+    private func scrollTarget(
+        _ id: AnyHashable, under index: NodeIndex, inNestedScroll: Bool? = nil
+    ) -> NodeIndex? {
         guard let node = nodes[index.raw] else { return nil }
+        var inScroll = inNestedScroll
+        if inScroll != nil, case .element(let element) = node.kind,
+            element.description.classes.contains("spar-scroll")
+        {
+            // The first scroll view is the modifier's own; any other holds its own targets.
+            if inScroll == true { return nil }
+            inScroll = true
+        }
         switch node.kind {
         case .identified(let identity) where identity == id:
             return index
@@ -1826,7 +1967,7 @@ final class ViewGraph: DependencyReader {
             break
         }
         for child in node.children {
-            if let found = scrollTarget(id, under: child) {
+            if let found = scrollTarget(id, under: child, inNestedScroll: inScroll) {
                 return found
             }
         }
