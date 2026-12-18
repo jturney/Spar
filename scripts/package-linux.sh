@@ -32,6 +32,7 @@ repository=$PWD
 
 # The GNOME runtime and the Freedesktop SDK branch its Swift extension follows.
 gnome=51
+# shellcheck disable=SC2034 # CI reads it for its cache key.
 freedesktop=26.08
 
 fail() {
@@ -98,8 +99,27 @@ if $stage; then
     echo "package: building with Swift $swift"
 
     options=(-c release --static-swift-stdlib)
+    # SwiftPM in the SDK sometimes crashes while it plans a build, before it compiles anything. A
+    # build that crashed is tried again, up to three times in all; one that failed with an error
+    # fails at once.
     build() {
-        swift build "${options[@]}" --product "$1" || fail "swift build --product $1 failed"
+        local output status attempt
+        output=$(mktemp)
+        for attempt in 1 2 3; do
+            status=0
+            swift build "${options[@]}" --product "$1" 2>&1 | tee "$output" || status=$?
+            if [[ $status -eq 0 ]]; then
+                rm -f "$output"
+                return
+            fi
+            if [[ $status -le 128 ]] && ! grep -q '^\*\*\* Signal [0-9]' "$output"; then
+                rm -f "$output"
+                fail "swift build --product $1 failed"
+            fi
+            echo "package: swift build --product $1 crashed (try $attempt of 3)" >&2
+        done
+        rm -f "$output"
+        fail "swift build --product $1 crashed three times"
     }
     echo "package: building $product in release"
     build "$product"
