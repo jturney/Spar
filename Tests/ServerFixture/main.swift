@@ -13,6 +13,7 @@
 //       [--static-folder <folder>] [--static-at <prefix>] [--static-policy <policy>]
 //       [--bad-route <path>]... [--bad-route-prefix <path>]... [--sign-in]
 //       [--lock-file <file>] [--lock-path <path>] [--split] [--menu-bar] [--bins] [--submit] [--stack]
+//       [--search]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
@@ -449,6 +450,35 @@ struct FixtureSubmit: View {
     }
 }
 
+/// A search field with a debounce, a submit closure and a results list that follows the text
+/// (Renderer/browser/server-search.spec.ts), once alone and once in a container with its own
+/// `onSubmit(of: .search)`.
+struct FixtureSearch: View {
+    @State private var query = ""
+    @State private var other = ""
+    @State private var opened: [String] = []
+    @State private var both: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SearchField("Find", text: $query, debounce: .milliseconds(250)) { text in
+                opened.append(text)
+            }
+            ForEach(["alpha", "alpine", "beta", "gamma"].filter { $0.contains(query) }, id: \.self)
+            {
+                Text("Result \($0)")
+            }
+            Text("Opened: \(opened.isEmpty ? "nothing" : opened.joined(separator: ", "))")
+            VStack {
+                SearchField("Other", text: $other) { text in both.append("own:\(text)") }
+            }
+            .onSubmit(of: .search) { both.append("container") }
+            Text("Both: \(both.isEmpty ? "nothing" : both.joined(separator: ", "))")
+        }
+        .padding()
+    }
+}
+
 struct FixtureApp: App {
     #if DEBUG
         static let assetsSource: String? = #filePath
@@ -462,6 +492,8 @@ struct FixtureApp: App {
                 FixtureRoutes()
             } else if CommandLine.arguments.contains("--bins") {
                 FixtureBins()
+            } else if CommandLine.arguments.contains("--search") {
+                FixtureSearch()
             } else if CommandLine.arguments.contains("--submit") {
                 FixtureSubmit()
             } else {

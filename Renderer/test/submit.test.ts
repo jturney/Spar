@@ -85,3 +85,19 @@ describe("submitting a text field", () => {
     assert.deepEqual(context.messages, []);
   });
 });
+
+describe("submitting a search field", () => {
+  test("a submit listened for before the field's class is set is still forwarded once, with the text", () => {
+    const context = setup();
+    const renderer = new Renderer({ root: context.root as unknown as Element, send: context.send });
+    const b = new FrameBuilder();
+    // The listener comes before the class, as a mount writes them.
+    b.create(2, "input").prop(2, "type", b.str("search")).listen(2, "spar-submit", 9).prop(2, "class", b.str("spar-textfield spar-search-input")).insert(1, 2);
+    assert.deepEqual(renderer.receive(b.frame()), []);
+    const input = context.root.childNodes[0] as FakeElement;
+    input.value = "cat";
+    context.messages.length = 0;
+    context.root.dispatchEvent(new FakeEvent("keydown", { target: input, key: "Enter" }));
+    assert.deepEqual(context.messages, [{ t: "event", h: 9, kind: "spar-submit", value: "cat" }]);
+  });
+});

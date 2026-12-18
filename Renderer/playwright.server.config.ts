@@ -20,6 +20,7 @@ const splitBarPort = 8773;
 const binsPort = 8774;
 const routesPort = 8775;
 const submitPort = 8776;
+const searchPort = 8777;
 const bin = process.env["SPAR_SERVER_BIN"] ?? "../.build/debug";
 const extensions = process.env["SPAR_SERVER_EXTENSIONS"] ?? "../.build/server-extensions";
 process.env["SPAR_FIXTURE_SERVER"] = `http://127.0.0.1:${fixturePort}`;
@@ -28,6 +29,7 @@ process.env["SPAR_SPLIT_BAR_SERVER"] = `http://127.0.0.1:${splitBarPort}`;
 process.env["SPAR_ROUTES_SERVER"] = `http://127.0.0.1:${routesPort}`;
 process.env["SPAR_BINS_SERVER"] = `http://127.0.0.1:${binsPort}`;
 process.env["SPAR_SUBMIT_SERVER"] = `http://127.0.0.1:${submitPort}`;
+process.env["SPAR_SEARCH_SERVER"] = `http://127.0.0.1:${searchPort}`;
 process.env["SPAR_SIGNIN_SERVER"] = `http://127.0.0.1:${signInPort}`;
 process.env["SPAR_EXAMPLE_SERVERS"] = JSON.stringify({
   Workspace: `http://127.0.0.1:${port}`,
@@ -49,6 +51,7 @@ export default defineConfig({
     "server-drag.spec.ts",
     "server-fragment.spec.ts",
     "server-submit.spec.ts",
+    "server-search.spec.ts",
   ],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
@@ -137,6 +140,14 @@ export default defineConfig({
       // Text fields that submit with Return (browser/server-submit.spec.ts).
       command: `${bin}/ServerFixture --port ${submitPort} --open --submit`,
       url: `http://127.0.0.1:${submitPort}/`,
+      reuseExistingServer: !process.env["CI"],
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      // A search field with results below it, whose own closure and container's action run on Return (browser/server-search.spec.ts).
+      command: `${bin}/ServerFixture --port ${searchPort} --open --search`,
+      url: `http://127.0.0.1:${searchPort}/`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",
       stderr: "pipe",

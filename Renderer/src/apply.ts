@@ -660,15 +660,18 @@ export class Session {
           node.listeners.set(kind, { handler, listener, target: node.dom });
           return;
         }
-        if (kind === "spar-submit" && element.localName === "input" && !this.searchFields.isSearch(element)) {
+        if (kind === "spar-submit" && element.localName === "input") {
           // Return in a single-line text field. A key that belongs to an input method's
           // composition is not a submit: Chromium and Firefox set `isComposing`, and Safari ends
           // the composition first and marks the key with `keyCode` 229. Any text typed has been
           // reported already, in order, since each edit is sent as it is made.
+          // A search field is told apart when the key is pressed, not here: its type and class may
+          // come after this op, and its module dispatches `spar-submit` itself, with the held text
+          // sent first, which the second listener forwards.
           const listener = (event: Event) => {
             const keyboard = event as KeyboardEvent;
             if (
-              keyboard.key !== "Enter" || keyboard.isComposing || keyboard.keyCode === 229 ||
+              this.searchFields.isSearch(element) || keyboard.key !== "Enter" || keyboard.isComposing || keyboard.keyCode === 229 ||
               keyboard.defaultPrevented || keyboard.shiftKey || keyboard.ctrlKey || keyboard.altKey || keyboard.metaKey
             ) {
               return;
@@ -676,9 +679,20 @@ export class Session {
             keyboard.preventDefault();
             this.send(eventMessage(handler, kind, new Event(kind), element, node));
           };
+          const submitted = (event: Event) => {
+            if (this.searchFields.isSearch(element)) {
+              this.send(eventMessage(handler, kind, event, element, node));
+            }
+          };
           element.addEventListener("keydown", listener);
-          // The listener is on `keydown`, so unlistening for `spar-submit` must remove that one.
-          const target = { removeEventListener: () => element.removeEventListener("keydown", listener) };
+          element.addEventListener("spar-submit", submitted);
+          // The listeners are on `keydown` and `spar-submit`, so unlistening removes both.
+          const target = {
+            removeEventListener: () => {
+              element.removeEventListener("keydown", listener);
+              element.removeEventListener("spar-submit", submitted);
+            },
+          };
           node.listeners.set(kind, { handler, listener, target });
           return;
         }

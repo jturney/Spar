@@ -173,4 +173,57 @@ import Testing
         try host.click(host.find(text: "Flip"))
         #expect(try field(host).listeners["spar-submit"] == nil)
     }
+
+    private struct Searching: View {
+        @State private var query = ""
+        @State private var opened: [String] = []
+        let outer: Bool
+
+        var body: some View {
+            let list = VStack {
+                SearchField("Find", text: $query, debounce: .milliseconds(250)) { text in
+                    opened.append("own:\(text)")
+                }
+                ForEach(["alpha", "beta", "gamma"].filter { $0.contains(query) }, id: \.self) {
+                    Text("result \($0)")
+                }
+                Text("opened \(opened.joined(separator: ","))")
+            }
+            if outer {
+                list.onSubmit(of: .search) { opened.append("outer") }
+            } else {
+                list
+            }
+        }
+    }
+
+    @Test func aSearchFieldsOwnClosureRunsAfterTypingChangedTheResults() throws {
+        let host = HeadlessHost()
+        try host.mount(Searching(outer: false))
+        let input = try field(host)
+        try host.deliverTogether {
+            try host.type("al", into: input)
+            try submit(host, input, "al")
+        }
+        #expect(host.find(text: "opened own:al") != nil)
+    }
+
+    @Test func aSearchFieldsOwnClosureRunsAfterAnEarlierPass() throws {
+        let host = HeadlessHost()
+        try host.mount(Searching(outer: false))
+        try host.type("al", into: field(host))
+        try submit(host, try field(host), "al")
+        #expect(host.find(text: "opened own:al") != nil)
+    }
+
+    @Test func theOwnClosureAndAContainersActionBothRun() throws {
+        let host = HeadlessHost()
+        try host.mount(Searching(outer: true))
+        let input = try field(host)
+        try host.deliverTogether {
+            try host.type("al", into: input)
+            try submit(host, input, "al")
+        }
+        #expect(host.find(text: "opened own:al,outer") != nil)
+    }
 }

@@ -1163,6 +1163,21 @@ test("FormDemo: Return in a text field runs onSubmit with the text typed, and a 
   expect(problems).toEqual([]);
 });
 
+test("FormDemo: Return in a search field with results runs its closure, and its container's action", async ({ page }) => {
+  const problems = await open(page, "FormDemo", "Profile");
+  const find = page.getByRole("searchbox", { name: "Find", exact: true });
+  await find.pressSequentially("al");
+  await expect(page.getByText("Result alpha")).toBeVisible();
+  await expect(page.getByText("Result beta")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/^Opened: /)).toHaveText("Opened: al");
+  const other = page.getByRole("searchbox", { name: "Other", exact: true });
+  await other.pressSequentially("zz");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/^Both: /)).toHaveText("Both: own:zz, container");
+  expect(problems).toEqual([]);
+});
+
 test("FormDemo: Return in a secure field runs onSubmit without sending the text", async ({ page }) => {
   const problems = await open(page, "FormDemo", "Profile");
   const phrase = page.getByLabel("Pass phrase", { exact: true });

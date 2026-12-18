@@ -5395,17 +5395,28 @@ var Session = class {
           node.listeners.set(kind, { handler, listener: listener2, target: node.dom });
           return;
         }
-        if (kind === "spar-submit" && element.localName === "input" && !this.searchFields.isSearch(element)) {
+        if (kind === "spar-submit" && element.localName === "input") {
           const listener2 = (event) => {
             const keyboard = event;
-            if (keyboard.key !== "Enter" || keyboard.isComposing || keyboard.keyCode === 229 || keyboard.defaultPrevented || keyboard.shiftKey || keyboard.ctrlKey || keyboard.altKey || keyboard.metaKey) {
+            if (this.searchFields.isSearch(element) || keyboard.key !== "Enter" || keyboard.isComposing || keyboard.keyCode === 229 || keyboard.defaultPrevented || keyboard.shiftKey || keyboard.ctrlKey || keyboard.altKey || keyboard.metaKey) {
               return;
             }
             keyboard.preventDefault();
             this.send(eventMessage(handler, kind, new Event(kind), element, node));
           };
+          const submitted = (event) => {
+            if (this.searchFields.isSearch(element)) {
+              this.send(eventMessage(handler, kind, event, element, node));
+            }
+          };
           element.addEventListener("keydown", listener2);
-          const target = { removeEventListener: () => element.removeEventListener("keydown", listener2) };
+          element.addEventListener("spar-submit", submitted);
+          const target = {
+            removeEventListener: () => {
+              element.removeEventListener("keydown", listener2);
+              element.removeEventListener("spar-submit", submitted);
+            }
+          };
           node.listeners.set(kind, { handler, listener: listener2, target });
           return;
         }

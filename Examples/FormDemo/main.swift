@@ -69,6 +69,7 @@ struct FormDemo: View {
             PlanForm()
             FilesSection()
             ReplySection()
+            LookupSection()
         }
         .animation(.default, value: subscribed)
         .padding()
@@ -148,6 +149,34 @@ struct ReplySection: View {
         }
         .onSubmit {
             sent.append("\(reply)/\(phrase.count)")
+        }
+    }
+}
+
+/// A search field with a debounce whose own closure runs on Return, with results below that
+/// follow the text, and one inside a container with an action for search fields too.
+struct LookupSection: View {
+    @State private var query = ""
+    @State private var other = ""
+    @State private var opened: [String] = []
+    @State private var both: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Lookup").font(.headline)
+            SearchField("Find", text: $query, debounce: .milliseconds(250)) { text in
+                opened.append(text)
+            }
+            ForEach(["alpha", "alpine", "beta", "gamma"].filter { $0.contains(query) }, id: \.self)
+            {
+                Text("Result \($0)")
+            }
+            Text("Opened: \(opened.isEmpty ? "nothing" : opened.joined(separator: ", "))")
+            VStack {
+                SearchField("Other", text: $other) { text in both.append("own:\(text)") }
+            }
+            .onSubmit(of: .search) { both.append("container") }
+            Text("Both: \(both.isEmpty ? "nothing" : both.joined(separator: ", "))")
         }
     }
 }
