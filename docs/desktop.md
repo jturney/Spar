@@ -527,6 +527,13 @@ An image response carries a policy of its own, `default-src 'none'; style-src 'u
 `DesktopHost`, `PageServer` and the other hosts take an `appAssets` folder for tests; by default it is discovered.
 The Windows and Linux hosts share `PageServer`, so they serve the same path; their tests, and the packaging checks, run in CI only.
 
+## PDF viewers
+
+A `PDFViewer` (`docs/pdf.md`) works in the desktop hosts' web views as it does in a browser: Swift reads the file, sends the bytes to the page in chunks over the same connection as the frames, and the page shows a `blob:` URL of them in a frame.
+The page's policy gains one directive for it, `frame-src blob:`, in the meta tag of `index.html` and in `PageServer.contentSecurityPolicy`, which every response from `app://` carries; every other directive is as it was, and a frame can show only a blob the page made from the bytes Swift sent.
+On macOS the frame shows WebKit's PDF view inside the existing web view, not a native PDFKit view.
+Whether WebKitGTK and WebView2 draw a PDF in a frame is untested here: the hosts' tests check the policy and the frame's address, not the drawing.
+
 ## Transport
 
 - **Messages to Swift** are the JSON messages in `docs/protocol.md`, sent with `webkit.messageHandlers.spar.postMessage`.
@@ -561,6 +568,7 @@ Jet chose the held fetch: one binary path that is fast where frames are large.
 
 ## Tests
 
+`AppAssetsTests` checks that the page's policy is exactly the one `PDFViewer` needs (`frame-src blob:` added to the earlier directives).
 `Tests/SparHostAppKitTests` drives real, offscreen web views and windows under `swift test` on macOS:
 
 - menus: commands appear among the standard menus, follow their model, run their actions, and follow the key window's focused values, including a value going away with its view;

@@ -116,6 +116,13 @@ public struct HeadlessTree: Sendable {
     /// Each `call scrollIntoView`, oldest first: the element and the alignment it was given
     /// (`nil` when none was).
     public private(set) var scrollRequests: [(node: NodeID, alignment: String?)] = []
+    /// The document each PDF viewer holds, whole, as the page would show it: the bytes the
+    /// `loadPDF` calls to it brought, once the last chunk arrived.
+    public private(set) var pdfDocuments: [NodeID: [UInt8]] = [:]
+    /// How many `loadPDF` calls the page has had in all, a chunk each.
+    public private(set) var pdfChunkCount = 0
+    /// The documents still arriving: the bytes so far and the length they will be.
+    private var pdfArriving: [NodeID: (bytes: [UInt8], total: Int)] = [:]
     /// The open modal dialogs, oldest first, each with the element that had the focus before it
     /// opened, which gets it back when the dialog closes.
     public private(set) var openDialogs: [(dialog: NodeID, returnFocus: NodeID?)] = []
@@ -280,6 +287,39 @@ public struct HeadlessTree: Sendable {
                 } else {
                     hidePopover(node)
                 }
+            } else if name == "loadPDF" {
+                // As the renderer checks: the node is a PDF viewer, the arguments are an offset,
+                // the document's length and the bytes, and the chunk lies within the document.
+                guard nodes[node]?.attributes["data-spar-pdf"] != nil else {
+                    throw .wrongNodeType(node, op: index)
+                }
+                guard args.count == 3, case .int(let offset) = args[0],
+                    case .int(let total) = args[1], case .bytes(let chunk) = args[2]
+                else { throw .invalidCallArguments(node, op: index) }
+                if total == 0, offset == 0, chunk.isEmpty {
+                    // No bytes, at the start of a document of no length, takes the document away.
+                    pdfDocuments[node] = nil
+                    pdfArriving[node] = nil
+                    return
+                }
+                guard offset >= 0, !chunk.isEmpty, offset + Int64(chunk.count) <= total else {
+                    throw .invalidCallArguments(node, op: index)
+                }
+                pdfChunkCount += 1
+                var arriving = pdfArriving[node] ?? ([], Int(total))
+                if offset == 0 {
+                    arriving = ([], Int(total))
+                } else if Int(offset) != arriving.bytes.count {
+                    pdfArriving[node] = nil
+                    return
+                }
+                arriving.bytes += chunk
+                if arriving.bytes.count >= arriving.total {
+                    pdfDocuments[node] = arriving.bytes
+                    pdfArriving[node] = nil
+                } else {
+                    pdfArriving[node] = arriving
+                }
             } else if name == "focus" {
                 focused = node
             } else if name == "blur", focused == node {
@@ -437,6 +477,8 @@ public struct HeadlessTree: Sendable {
         guard let node = nodes.removeValue(forKey: id) else { return }
         leaving.removeAll { $0 == id }
         dropRefusals[id] = nil
+        pdfDocuments[id] = nil
+        pdfArriving[id] = nil
         if focused == id {
             focused = nil
         }

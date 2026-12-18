@@ -13,7 +13,7 @@
 //       [--static-folder <folder>] [--static-at <prefix>] [--static-policy <policy>]
 //       [--bad-route <path>]... [--bad-route-prefix <path>]... [--sign-in]
 //       [--lock-file <file>] [--lock-path <path>] [--split] [--menu-bar] [--bins] [--submit] [--stack]
-//       [--search]
+//       [--search] [--pdf]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
@@ -479,6 +479,95 @@ struct FixtureSearch: View {
     }
 }
 
+/// A PDF with three empty pages, as small as a viewer will open, which `--pdf` also writes to a
+/// file, so the page can show one Swift reads from the server's own disk.
+enum FixturePDFDocument {
+    static let bytes: Data = {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>",
+        ]
+        var text = "%PDF-1.4\n"
+        var offsets: [Int] = []
+        for (number, body) in objects.enumerated() {
+            offsets.append(text.utf8.count)
+            text += "\(number + 1) 0 obj\n\(body)\nendobj\n"
+        }
+        let table = text.utf8.count
+        text += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+        for offset in offsets {
+            let digits = String(offset)
+            text += String(repeating: "0", count: 10 - digits.count) + digits + " 00000 n \n"
+        }
+        text +=
+            "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(table)\n%%EOF\n"
+        return Data(text.utf8)
+    }()
+
+    /// Where `--pdf` keeps the document, and a file that isn't there and one that isn't a PDF.
+    static let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "spar-fixture-pdf")
+    static let file = folder.appendingPathComponent("document.pdf")
+    static let missing = folder.appendingPathComponent("missing.pdf")
+    static let notPDF = folder.appendingPathComponent("notes.pdf")
+
+    static func write() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try bytes.write(to: file, options: .atomic)
+        try Data("Notes, not a document.\n".utf8).write(to: notPDF, options: .atomic)
+    }
+}
+
+/// A PDF viewer (Renderer/browser/server-pdf.spec.ts) that shows a file on the server's disk, moves
+/// to a page, and shows what can't be shown, with what the app was told.
+struct FixturePDF: View {
+    private enum Choice { case file, bytes, missing, notPDF }
+
+    @State private var choice = Choice.file
+    @State private var page = 1
+    @State private var told: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Documents").font(.title)
+            HStack {
+                Button("Next page") { page = page % 3 + 1 }
+                Button("File") { choice = .file }
+                Button("Bytes") { choice = .bytes }
+                Button("Missing file") { choice = .missing }
+                Button("Not a PDF") { choice = .notPDF }
+            }
+            Text("Page \(page)")
+            Text("Told: \(told.isEmpty ? "nothing" : told.joined(separator: ", "))")
+            viewer.frame(height: 300)
+        }
+        .padding()
+    }
+
+    @ViewBuilder private var viewer: some View {
+        switch choice {
+        case .file:
+            PDFViewer(url: FixturePDFDocument.file, page: page, onFailure: tell)
+        case .bytes:
+            PDFViewer(data: FixturePDFDocument.bytes, page: page, onFailure: tell)
+        case .missing:
+            PDFViewer(url: FixturePDFDocument.missing, page: page, onFailure: tell)
+        case .notPDF:
+            PDFViewer(url: FixturePDFDocument.notPDF, page: page, onFailure: tell)
+        }
+    }
+
+    private func tell(_ error: PDFViewerError) {
+        switch error {
+        case .unreadable: told.append("unreadable")
+        case .notAPDF: told.append("notAPDF")
+        }
+    }
+}
+
 struct FixtureApp: App {
     #if DEBUG
         static let assetsSource: String? = #filePath
@@ -486,7 +575,9 @@ struct FixtureApp: App {
 
     var body: some Scene {
         WindowGroup("Fixture") {
-            if CommandLine.arguments.contains("--split") {
+            if CommandLine.arguments.contains("--pdf") {
+                FixturePDF()
+            } else if CommandLine.arguments.contains("--split") {
                 FixtureSplit()
             } else if CommandLine.arguments.contains("--stack") {
                 FixtureRoutes()
@@ -516,6 +607,15 @@ func value(_ name: String) -> String? {
 }
 
 func number(_ name: String) -> Int? { value(name).flatMap { Int($0) } }
+
+if arguments.contains("--pdf") {
+    do {
+        try FixturePDFDocument.write()
+    } catch {
+        FileHandle.standardError.write(
+            Data("ServerFixture: can't write the PDF the page shows: \(error)\n".utf8))
+    }
+}
 
 var limits = SparServer.Limits()
 limits.messagesPerSecond = number("--rate") ?? limits.messagesPerSecond

@@ -181,6 +181,9 @@ private func baseRendering(
     if let image = view as? Image {
         return imageRendering(image, extraClasses: extraClasses)
     }
+    if let viewer = view as? PDFViewer {
+        return pdfRendering(viewer, extraClasses: extraClasses)
+    }
     if let part = view as? any LabelPartProtocol {
         let classes =
             [part.isIcon ? "spar-label-icon" : "spar-label-title"]
@@ -1161,6 +1164,30 @@ private func patchValue(_ value: PluginValue) -> PatchBatchBuilder.Value {
         description: ElementDescription(
             kind: "img", classes: classes + extraClasses, attributes: attributes, styles: styles),
         layout: .fixed(fill), warnings: warnings)
+}
+
+/// A PDF viewer: an element the page draws a frame in, marked with `data-spar-pdf`, whose value
+/// is the page to open at, or empty. The bytes follow as `loadPDF` calls ("PDF viewers" in
+/// `docs/protocol.md`). It takes all the space it is offered.
+@MainActor private func pdfRendering(_ viewer: PDFViewer, extraClasses: [String])
+    -> ElementRendering
+{
+    var warnings: [String] = []
+    var page = ""
+    if let number = viewer.page {
+        if number >= 1 {
+            page = String(number)
+        } else {
+            warnings.append(
+                "a PDFViewer page of \(number) is not a page number; opening at the first")
+        }
+    }
+    var description = ElementDescription(
+        kind: "div", classes: ["spar-pdf"] + extraClasses,
+        attributes: ["data-spar-pdf": .string(page)])
+    description.pdf = PDFContent(viewer.source, onFailure: viewer.onFailure)
+    return ElementRendering(
+        description: description, layout: .fixed([.horizontal, .vertical]), warnings: warnings)
 }
 
 /// A tap: the element names the counts it listens for in `data-spar-tap`, and the page sends

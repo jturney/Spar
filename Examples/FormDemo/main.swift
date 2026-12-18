@@ -5,6 +5,12 @@
 import SparForms
 import SparUI
 
+#if canImport(FoundationEssentials)
+    import FoundationEssentials
+#else
+    import Foundation
+#endif
+
 struct Item: Identifiable {
     let id: Int
     let label: String
@@ -70,6 +76,7 @@ struct FormDemo: View {
             FilesSection()
             ReplySection()
             LookupSection()
+            DocumentSection()
         }
         .animation(.default, value: subscribed)
         .padding()
@@ -247,6 +254,58 @@ struct FilesSection: View {
             saved = "Not saved: \(error)"
         }
     }
+}
+
+/// Shows a PDF made in memory with the platform's viewer, which opens at the page the app names.
+struct DocumentSection: View {
+    @State private var isShown = false
+    @State private var page = 1
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Document").font(.headline)
+            HStack {
+                Button(isShown ? "Hide the document" : "Show the document") { isShown.toggle() }
+                if isShown {
+                    Button("Next page") { page = page % 2 + 1 }
+                }
+            }
+            if isShown {
+                Text("Page \(page)")
+                PDFViewer(data: Self.document, page: page) { failure = "\($0)" }
+                    .frame(height: 240)
+            }
+            if let failure {
+                Text("Can't show it: \(failure)")
+            }
+        }
+    }
+
+    /// A PDF with two empty pages, as small as a viewer will open.
+    static let document: Data = {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>",
+        ]
+        var text = "%PDF-1.4\n"
+        var offsets: [Int] = []
+        for (number, body) in objects.enumerated() {
+            offsets.append(text.utf8.count)
+            text += "\(number + 1) 0 obj\n\(body)\nendobj\n"
+        }
+        let table = text.utf8.count
+        text += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+        for offset in offsets {
+            let digits = String(offset)
+            text += String(repeating: "0", count: 10 - digits.count) + digits + " 00000 n \n"
+        }
+        text +=
+            "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(table)\n%%EOF\n"
+        return Data(Array(text.utf8))
+    }()
 }
 
 /// Edits a draft of the name; Escape can't close it while the draft has unsaved changes.

@@ -399,6 +399,7 @@ public final class Runtime {
             sink(frame)
         }
         graph.runLifecycleWork()
+        graph.flushPDFFailures()
     }
 }
 

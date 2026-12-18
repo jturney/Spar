@@ -305,6 +305,9 @@ final class ViewGraph: DependencyReader {
     /// `focus` and `blur` calls, sent at the end of the frame, once every element they name is
     /// in the page.
     private var focusCalls: [(host: NodeID, method: String)] = []
+    /// The failures of PDF viewers' documents to tell their apps about, after the pass.
+    private var pdfFailures:
+        [(onFailure: @MainActor (PDFViewerError) -> Void, error: PDFViewerError)] = []
     /// `scrollTo` requests from a `ScrollViewProxy`, resolved when the frame is flushed so a
     /// target mounted in the same pass exists.
     private var pendingScrolls: [(reader: NodeRef, id: AnyHashable, anchor: ScrollAnchor)] = []
@@ -1098,6 +1101,9 @@ final class ViewGraph: DependencyReader {
         if rendering.description.wantsFocus {
             focusCalls.append((host, "focus"))
         }
+        if let pdf = rendering.description.pdf {
+            sendPDF(pdf, to: host, reportsFailure: true)
+        }
     }
 
     /// Warns, once for each field, when the app puts text into a secure field's binding, which
@@ -1183,6 +1189,9 @@ final class ViewGraph: DependencyReader {
         if let value = description.inputValue {
             builder.setInputValue(host, value: value, seq: element.inputSeq)
         }
+        if let pdf = description.pdf {
+            sendPDF(pdf, to: host, reportsFailure: false)
+        }
         for event in element.handlers.keys.sorted() {
             if let handler = element.handlers[event] {
                 builder.listen(host, event: event, handler: handler)
@@ -1205,6 +1214,48 @@ final class ViewGraph: DependencyReader {
         }
         if description.wantsFocus {
             focusCalls.append((host, "focus"))
+        }
+        if let pdf = description.pdf {
+            sendPDF(pdf, to: host, reportsFailure: true)
+        }
+    }
+
+    /// Sends a PDF viewer's document to its element in chunks, or, when there is none to send,
+    /// tells the app why once the pass is over.
+    private func sendPDF(
+        _ pdf: PDFContent, to host: NodeID, reportsFailure: Bool, clearsOnFailure: Bool = false
+    ) {
+        switch pdf.load() {
+        case .success(let data):
+            var offset = 0
+            while offset < data.count {
+                let end = min(offset + PDFContent.chunkSize, data.count)
+                builder.call(
+                    host, method: "loadPDF",
+                    args: [
+                        .int(Int64(offset)), .int(Int64(data.count)),
+                        .bytes([UInt8](data[data.startIndex + offset..<data.startIndex + end])),
+                    ])
+                offset = end
+            }
+        case .failure(let error):
+            if clearsOnFailure {
+                // What the viewer showed before isn't what the app means to show now.
+                builder.call(
+                    host, method: "loadPDF", args: [.int(0), .int(0), .bytes([])])
+            }
+            if reportsFailure, let onFailure = pdf.onFailure {
+                pdfFailures.append((onFailure, error))
+            }
+        }
+    }
+
+    /// Tells the apps whose PDF viewers have nothing to show, once the pass has finished.
+    func flushPDFFailures() {
+        let failures = pdfFailures
+        pdfFailures = []
+        for failure in failures {
+            failure.onFailure(failure.error)
         }
     }
 
@@ -1549,6 +1600,9 @@ final class ViewGraph: DependencyReader {
         }
         if let value = new.inputValue, value != old.inputValue {
             builder.setInputValue(host, value: value, seq: element.inputSeq)
+        }
+        if old.pdf != new.pdf, let pdf = new.pdf {
+            sendPDF(pdf, to: host, reportsFailure: true, clearsOnFailure: true)
         }
         // Focus moves only when Swift's wish changes, and never to echo what the user did.
         if new.wantsFocus, !old.wantsFocus, !element.isFocused {

@@ -75,6 +75,74 @@ test("Counter: the graph inspector opens with its shortcut and counts each view'
   expect(problems).toEqual([]);
 });
 
+test("FormDemo: a PDF viewer shows the bytes Swift sent in a frame, moves to a page without sending them again, and lets them go", async ({
+  page,
+  browserName,
+}) => {
+  // Records the URLs the page makes and revokes, to say what it did, whichever engine it's in.
+  await page.addInitScript(() => {
+    const made: string[] = [];
+    const revoked: string[] = [];
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (blob) => {
+      const url = create(blob);
+      made.push(url);
+      return url;
+    };
+    URL.revokeObjectURL = (url) => {
+      revoked.push(url);
+      revoke(url);
+    };
+    Object.assign(window, { madeURLs: made, revokedURLs: revoked });
+  });
+  const problems = await open(page, "FormDemo", "Profile");
+  const viewer = page.locator(".spar-pdf");
+  await expect(viewer).toHaveCount(0);
+  await page.getByRole("button", { name: "Show the document" }).click();
+  const frame = viewer.locator("iframe");
+  await expect(frame).toHaveCount(1);
+  await expect(frame).toHaveAttribute("src", /^blob:https:\/\/spar\.test\/[0-9a-f-]+#page=1$/);
+  const url = ((await frame.getAttribute("src")) ?? "").replace(/#.*$/, "");
+
+  // The page can read what it made the URL from: the document Swift sent, typed as a PDF.
+  const read = (address: string) =>
+    page.evaluate(async (blobURL) => {
+      const blob = await (await fetch(blobURL)).blob();
+      return { type: blob.type, size: blob.size, text: await blob.text() };
+    }, address);
+  const document = await read(url);
+  expect(document.type).toBe("application/pdf");
+  expect(document.text.startsWith("%PDF-1.4\n")).toBe(true);
+  expect(document.text.endsWith("%%EOF\n")).toBe(true);
+  expect(document.text).toContain("/Count 2");
+
+  // The frame fills the element, which fills the space it was offered.
+  const box = await viewer.boundingBox();
+  const inner = await frame.boundingBox();
+  expect(box?.height).toBe(240);
+  expect(inner).toEqual(box);
+
+  // A page change moves the frame to another page of the same blob.
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page.getByText("Page 2", { exact: true })).toBeVisible();
+  await expect(viewer.locator("iframe")).toHaveAttribute("src", `${url}#page=2`);
+  await expect(viewer.locator("iframe")).toHaveCount(1);
+  expect((await read(url)).size).toBe(document.size);
+  expect(await page.evaluate(() => (window as unknown as { madeURLs: string[] }).madeURLs)).toEqual([url]);
+
+  // Hiding the viewer removes the element, and the page lets the URL go.
+  await page.getByRole("button", { name: "Hide the document" }).click();
+  await expect(viewer).toHaveCount(0);
+  expect(problems).toEqual([]);
+  expect(await page.evaluate(() => (window as unknown as { revokedURLs: string[] }).revokedURLs)).toEqual([url]);
+  if (browserName === "chromium") {
+    // WebKit keeps answering for a URL a frame has shown after it is revoked, so only Chromium is
+    // asked; its own failed fetch is logged, so it comes after the check of the problems above.
+    await expect(page.evaluate(async (blobURL) => fetch(blobURL).then(() => "read", () => "revoked"), url)).resolves.toBe("revoked");
+  }
+});
+
 test("FormDemo: the toggle shows and hides its content", async ({ page }) => {
   const problems = await open(page, "FormDemo", "Profile");
   const toggle = page.getByRole("switch", { name: "Subscribe to updates" });

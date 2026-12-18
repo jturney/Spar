@@ -66,7 +66,7 @@ It opens `ws://` or `wss://` to `/session` on the server that served it, whichev
 Each binary message from the server is one patch frame, and each message the renderer sends is one text message.
 The patch protocol is the same as in the other backends (`docs/protocol.md`).
 
-The page and its assets are served with a content security policy that allows scripts, styles, fonts, images and connections only from the server itself and its WebSocket, and nothing in frames.
+The page and its assets are served with a content security policy that allows scripts, styles, fonts, images and connections only from the server itself and its WebSocket, and frames only of the server itself and of the `blob:` URLs the page makes (`frame-src 'self' blob:`).
 The desktop hosts' page and script aren't served.
 
 ### Images
@@ -75,8 +75,14 @@ The app's `Assets` folder (`docs/rendering.md`, "App assets"), kept in the serve
 The supervisor reads each served image at startup into the same table as the page's files, by `/assets/<name>`, so a request is answered from that table or not at all: a path with `..`, an encoded `/` or `\`, a subfolder, a trailing slash or a name that is not in the table is 404.
 Only plain file names with an image extension whose file, with links followed, stays inside the folder go into the table.
 Each session process reads the images' sizes from the same folder, so `Image("name")` sends `width` and `height` as it does on the desktop.
-The page's content security policy is unchanged (`img-src 'self' data:`, so remote images stay blocked); an image is served with a sandboxing policy of its own.
+The page's content security policy is unchanged by images (`img-src 'self' data:`, so remote images stay blocked); an image is served with a sandboxing policy of its own.
 A server's images are fixed for the life of the process; add or change one and restart.
+
+### PDF viewers
+
+A `PDFViewer` (`docs/pdf.md`) reads its file on the server's machine, in the session, and sends the bytes to the page in chunks; the page never asks the server for the file, and a path the app names is never one the page can read.
+The page shows the document in a frame from a `blob:` URL it makes of the bytes, which the page's policy allows with `frame-src 'self' blob:`; every other directive is as it was.
+The document travels in the frame of the render that mounts or changes the viewer, so it counts against the replay window (8 MiB) like an image's bytes do: a page that reconnects after a larger document has gone by starts a new session, as for any frame larger than the window.
 
 ## Routes
 
@@ -432,7 +438,7 @@ sequenceDiagram
   Any other path is refused with a warning on standard error, and nothing happens, in the session and again in the supervisor and the page.
   It does nothing outside a server session, with a warning in debug builds, and nothing in a session that is already suspended.
 - **The lock page** is the app's, served by a route or the static folder: the app's views can't run a WebAuthn ceremony, so the unlock is a page with its own script.
-  The page is shown in a frame of the same origin, so the server's page policy allows `frame-src 'self'`, and the lock page must allow being framed by its own origin: a policy with `frame-ancestors 'self'`, which `ServerRoute.folder(_:at:index:policy:)` and a route's own `Content-Security-Policy` header can set, replacing the default `frame-ancestors 'none'`.
+  The page is shown in a frame of the same origin, so the server's page policy allows `frame-src 'self'` (and `blob:`, for a PDF viewer; see "PDF viewers"), and the lock page must allow being framed by its own origin: a policy with `frame-ancestors 'self'`, which `ServerRoute.folder(_:at:index:policy:)` and a route's own `Content-Security-Policy` header can set, replacing the default `frame-ancestors 'none'`.
   A same-origin frame needs no permissions policy for WebAuthn.
 - **What the page does.**
   It removes every node of the app from the document and forgets its node table, so nothing of the app's content stays in the page, adds a frame that fills the window at the path, takes the frame's title as its own, and closes its WebSocket with code 4000, keeping the token, its window and the count of the messages it received in memory.
@@ -944,6 +950,7 @@ Each also checks the session's menus and windows: the macOS and Linux tests agai
 `browser/server-timezone.spec.ts` sets the page's zone with `timezoneId` and checks that the fixture's view and `ServerSession.timeZone` show it, and, in Chromium, that a zone changed under the open page is noticed on `focus` and on `visibilitychange`.
 `server-test/security.test.ts` sends the zone in `hello` and in a `timeZone` message, as well as malformed, oversized and mistyped ones, which leave the session alive and at UTC.
 `browser/server-assets.spec.ts` checks, in Chromium and WebKit, that an `Image("fixture-mark.png")` loads from `/assets/` at its header's size, and (Chromium) that a remote image is blocked by the policy.
+`browser/server-pdf.spec.ts` runs the fixture server's `--pdf` page in Chromium and WebKit: a PDF file on the server's disk is read by the session and shown in a frame whose blob is typed `application/pdf` and holds the file's bytes, a page change moves the frame without a new blob, other bytes revoke the old URL, and a missing file and a file that isn't a PDF empty the viewer and tell the app once each; it also checks, in Chromium, that the policy refuses nothing the viewer does.
 `RoutesTests` covers the route table (path shapes, overlap, the server's own paths, matching), cookies, response headers, the origin rule and the static folder's listing, links, limits and tags, with no sockets.
 `server-test/security.test.ts` runs the routes against the fixture server (`--routes`, `--route-body-limit`, `--route-timeout`, `--route-requests`, `--static-folder`, `--bad-route`) over raw sockets, with the path as written: cookies in and out, the 413 for `Content-Length` and chunked bodies, the origin check, the paths no route matches, the startup failures, traversal and links in the static folder, a file swapped for a link after startup, a 24 MiB file streamed whole, `304`, the desktop secret, a handler that throws with a marker in the request that must not reach the log, the deadline and the cap, the hook not running for a route, and a session working beside routes.
 `PageAssetsTests` covers the table, and `server-test/security.test.ts` asks the fixture server for the images and for paths that climb out of `/assets/`, with the path exactly as written.
