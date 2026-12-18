@@ -105,6 +105,9 @@ public final class HeadlessHost {
     /// Whether the page shows the layout overlay.
     package var layoutOverlay: LayoutOverlay? { runtime?.layoutOverlay }
 
+    /// How many steps ordering layout work has taken so far.
+    package var layoutOrderSteps: Int { runtime?.layoutOrderSteps ?? 0 }
+
     /// The navigation history of the page.
     public var navigationHistory: NavigationHistory? { runtime?.navigationHistory }
 

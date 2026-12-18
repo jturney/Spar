@@ -198,6 +198,9 @@ public final class Runtime {
 
     /// Whether the page shows the layout overlay.
     package let layoutOverlay: LayoutOverlay
+
+    /// How many steps the graph took ordering layout work; see `ViewGraph.layoutOrderSteps`.
+    package var layoutOrderSteps: Int { graph.layoutOrderSteps }
     private var publishedOverlay = false
 
     /// Writes the overlay's state to the root's `data-spar-overlay` when it has changed.

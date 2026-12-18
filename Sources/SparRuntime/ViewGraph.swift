@@ -1981,30 +1981,103 @@ final class ViewGraph: DependencyReader {
     /// changed, deepest first, going up to each parent only while the result changes.
     func resolveLayout() {
         // Deepest first, and among equals the lowest node, so the ops do not depend on set order.
-        while let host = layoutDirty.max(by: {
-            let (first, second) = (layoutDepth($0), layoutDepth($1))
-            return first != second ? first < second : $0.rawValue > $1.rawValue
-        }) {
-            layoutDirty.remove(host)
-            guard let index = hostIndex[host], case .element(var element) = nodes[index.raw]?.kind
-            else { continue }
-            let updated = fill(of: index, rule: element.layout)
-            if case .grid(let layout) = element.layout {
-                updateGrid(index, layout: layout, element: &element)
+        // The heap holds an entry per push; the set stays the authority on what is dirty, so an
+        // entry for a host that is no longer in it, or that was handled already, is skipped.
+        while !layoutDirty.isEmpty {
+            var heap = LayoutHeap()
+            for host in layoutDirty {
+                pushLayout(host, onto: &heap)
             }
-            let changed = updated != element.fill
-            element.fill = updated
-            set(index, kind: .element(element))
-            if changed {
-                builder.setClass(host, classes: element.wireClasses)
+            while let entry = heap.pop(counting: &layoutOrderSteps) {
+                let host = entry.host
+                guard layoutDirty.remove(host) != nil else { continue }
+                guard let index = hostIndex[host],
+                    case .element(var element) = nodes[index.raw]?.kind
+                else { continue }
+                // A host that moved since it was queued is queued again at its new depth.
+                if let depth = nodes[index.raw]?.depth, depth != entry.depth {
+                    layoutDirty.insert(host)
+                    heap.push(
+                        LayoutHeap.Entry(host: host, depth: depth), counting: &layoutOrderSteps)
+                    continue
+                }
+                let updated = fill(of: index, rule: element.layout)
+                if case .grid(let layout) = element.layout {
+                    updateGrid(index, layout: layout, element: &element)
+                }
+                let changed = updated != element.fill
+                element.fill = updated
+                set(index, kind: .element(element))
+                if changed {
+                    builder.setClass(host, classes: element.wireClasses)
+                }
+                // A row owns no box and its flexibility is not its grid's: the grid works out its
+                // tracks from the cells, so it is looked at whenever a row's cells change.
+                if changed || element.layout == .gridRow,
+                    let parent = nodes[index.raw]?.context.hostParent
+                {
+                    if layoutDirty.insert(parent).inserted {
+                        pushLayout(parent, onto: &heap)
+                    }
+                }
             }
-            // A row owns no box and its flexibility is not its grid's: the grid works out its
-            // tracks from the cells, so it is looked at whenever a row's cells change.
-            if changed || element.layout == .gridRow,
-                let parent = nodes[index.raw]?.context.hostParent
-            {
-                layoutDirty.insert(parent)
+        }
+    }
+
+    /// Queues a dirty host, reading its depth once. A host with no node has nothing to resolve.
+    private func pushLayout(_ host: NodeID, onto heap: inout LayoutHeap) {
+        layoutOrderSteps += 1
+        let depth = hostIndex[host].flatMap { nodes[$0.raw]?.depth } ?? -1
+        heap.push(LayoutHeap.Entry(host: host, depth: depth), counting: &layoutOrderSteps)
+    }
+
+    /// How many depth reads and heap comparisons `resolveLayout` has made, to show that its
+    /// cost grows with the dirty hosts times their logarithm and not with their square.
+    package private(set) var layoutOrderSteps = 0
+
+    /// The dirty hosts in the order they are resolved: deepest first, then the lowest node.
+    private struct LayoutHeap {
+        struct Entry {
+            var host: NodeID
+            var depth: Int
+        }
+
+        private var items: [Entry] = []
+
+        private static func before(_ lhs: Entry, _ rhs: Entry) -> Bool {
+            lhs.depth != rhs.depth ? lhs.depth > rhs.depth : lhs.host.rawValue < rhs.host.rawValue
+        }
+
+        mutating func push(_ entry: Entry, counting steps: inout Int) {
+            items.append(entry)
+            var child = items.count - 1
+            while child > 0 {
+                let parent = (child - 1) / 2
+                steps += 1
+                guard Self.before(items[child], items[parent]) else { break }
+                items.swapAt(child, parent)
+                child = parent
             }
+        }
+
+        mutating func pop(counting steps: inout Int) -> Entry? {
+            guard let top = items.first else { return nil }
+            let last = items.removeLast()
+            if !items.isEmpty {
+                items[0] = last
+                var parent = 0
+                while true {
+                    var best = parent
+                    for child in (2 * parent + 1)...(2 * parent + 2) where child < items.count {
+                        steps += 1
+                        if Self.before(items[child], items[best]) { best = child }
+                    }
+                    if best == parent { break }
+                    items.swapAt(parent, best)
+                    parent = best
+                }
+            }
+            return top
         }
     }
 
@@ -2110,10 +2183,6 @@ final class ViewGraph: DependencyReader {
             set(cell.node, kind: .element(cellElement))
             builder.setClass(cellElement.host, classes: cellElement.wireClasses)
         }
-    }
-
-    private func layoutDepth(_ host: NodeID) -> Int {
-        hostIndex[host].flatMap { nodes[$0.raw]?.depth } ?? -1
     }
 
     /// The axes along which an element is flexible, from its rule and its child elements, less
