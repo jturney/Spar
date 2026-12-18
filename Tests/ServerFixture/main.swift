@@ -12,7 +12,7 @@
 //       [--routes] [--route-body-limit <bytes>] [--route-timeout <s>] [--route-requests <n>]
 //       [--static-folder <folder>] [--static-at <prefix>] [--static-policy <policy>]
 //       [--bad-route <path>]... [--bad-route-prefix <path>]... [--sign-in]
-//       [--lock-file <file>] [--lock-path <path>] [--split] [--menu-bar] [--bins] [--submit]
+//       [--lock-file <file>] [--lock-path <path>] [--split] [--menu-bar] [--bins] [--submit] [--stack]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
@@ -53,6 +53,9 @@
 //
 // `--submit` shows text fields that submit with Return (Renderer/browser/server-submit.spec.ts):
 // what a submit sends is listed under the fields, so the test sees what Swift heard and when.
+//
+// `--stack` shows a stack of screens held in a path, which the address bar's fragment can change
+// (Renderer/browser/server-fragment.spec.ts).
 
 import Foundation
 import SparApp
@@ -455,7 +458,7 @@ struct FixtureApp: App {
         WindowGroup("Fixture") {
             if CommandLine.arguments.contains("--split") {
                 FixtureSplit()
-            } else if CommandLine.arguments.contains("--routes") {
+            } else if CommandLine.arguments.contains("--stack") {
                 FixtureRoutes()
             } else if CommandLine.arguments.contains("--bins") {
                 FixtureBins()

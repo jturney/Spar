@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 /**
  * The address bar's fragment on a server, end to end: a page showing a stack of routes keeps its
  * path in the URL's fragment, and a change of the fragment alone (the browser doesn't reload)
- * opens the screen it names. Run against the fixture server's routes (`--routes`).
+ * opens the screen it names. Run against the fixture server's stack of screens (`--stack`).
  */
 
 const server = process.env["SPAR_ROUTES_SERVER"] ?? "http://127.0.0.1:8775";

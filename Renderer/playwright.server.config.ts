@@ -127,7 +127,7 @@ export default defineConfig({
     },
     {
       // A stack of routes in a path, which the address bar's fragment can change (browser/server-fragment.spec.ts).
-      command: `${bin}/ServerFixture --port ${routesPort} --open --routes`,
+      command: `${bin}/ServerFixture --port ${routesPort} --open --stack`,
       url: `http://127.0.0.1:${routesPort}/`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",
