@@ -28,6 +28,7 @@ import { Motion } from "./motion.ts";
 import { LayoutOverlay } from "./overlay.ts";
 import { type PluginRegistry, pluginTag } from "./registry.ts";
 import { SCROLL_ALIGNMENTS, type ScrollAlignment, type ScrollBox, scrollWithinNearest } from "./scroll.ts";
+import { PDF_ATTRIBUTE, PDFViewers } from "./pdf.ts";
 import { Taps } from "./taps.ts";
 import { TextLinks } from "./textlinks.ts";
 
@@ -61,6 +62,8 @@ const ROOT_METHODS = new Set(["pushHistory", "replaceHistory"]);
 const FILE_METHODS = new Set(Object.keys(FILE_CALLS));
 /** The method that opens a URL, which only an app's root takes too (`openurl.ts`). */
 const OPEN_URL_METHOD = "openURL";
+/** The method that gives a PDF viewer a chunk of its document (`pdf.ts`). */
+const PDF_METHOD = "loadPDF";
 /** The method only an extension instance's root takes: it sends an event to the app. */
 const EMIT_METHOD = "emitEvent";
 const TEXT_INPUT_KINDS = new Set(["input", "textarea"]);
@@ -238,6 +241,7 @@ export class Session {
   private readonly fits: ViewsThatFit;
   private readonly taps: Taps;
   private readonly textLinks: TextLinks;
+  private readonly pdfs: PDFViewers;
   /** The elements Swift listens on for clicks, which a tap around them leaves alone. */
   private readonly clickHeard = new WeakSet<Element>();
   /** The files the app opens and saves through the page, made when it first asks. */
@@ -293,6 +297,7 @@ export class Session {
     this.fits = new ViewsThatFit(root);
     this.taps = new Taps(root, (element) => this.clickHeard.has(element));
     this.textLinks = new TextLinks(root);
+    this.pdfs = new PDFViewers(root);
     // WebKit doesn't focus a button that is clicked, so a dialog it opens would have nowhere to
     // return the focus; the clicked element stands in.
     this.clickListener = (event) => {
@@ -355,6 +360,7 @@ export class Session {
     this.fits.close();
     this.taps.close();
     this.textLinks.close();
+    this.pdfs.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();
@@ -775,6 +781,10 @@ export class Session {
           this.files.call(this.string(op.method), args);
           return;
         }
+        if (this.string(op.method) === PDF_METHOD) {
+          this.pdfs.load(element, args[0] as number, args[1] as number, args[2] as Uint8Array);
+          return;
+        }
         if (this.string(op.method) === OPEN_URL_METHOD) {
           this.urls ??= new PageURLs(element, this.urlOptions);
           this.urls.call(args[0] as number, args[1] as string);
@@ -933,6 +943,9 @@ export class Session {
     if (SLIDER_PROPS.has(key)) {
       this.sliders.sync(element);
     }
+    if (key === PDF_ATTRIBUTE) {
+      this.pdfs.page(element);
+    }
     // The rest is for an app's root, which owns the page.
     if (element !== this.nodes.get(ROOT_NODE)?.dom || this.isEmbedded) {
       return;
@@ -976,6 +989,7 @@ export class Session {
     this.nodes.delete(id);
     if (node.kind !== TEXT_KIND) {
       this.motion.forget(node.dom as Element);
+      this.pdfs.forget(node.dom as Element);
     }
     if (this.slotNodes.has(node.dom as Element)) {
       this.changedSlots.add(node.dom as Element);
@@ -1016,6 +1030,8 @@ class Stage {
   private readonly removed = new Set<number>();
   /** Whether each node the frame has set `popover` on has it afterwards. */
   private readonly popoverSet = new Map<number, boolean>();
+  /** Which nodes have the PDF viewer attribute, as the frame leaves them. */
+  private readonly pdfSet = new Map<number, boolean>();
 
   constructor(session: Session) {
     this.session = session;
@@ -1060,6 +1076,10 @@ class Stage {
         if (this.string(op.key, offset) === "popover") {
           const value = this.value(op.value, offset);
           this.popoverSet.set(op.node, value !== null && value !== false);
+        }
+        if (this.string(op.key, offset) === PDF_ATTRIBUTE) {
+          const value = this.value(op.value, offset);
+          this.pdfSet.set(op.node, value !== null && value !== false);
         }
         return;
       case "setStyle": {
@@ -1134,6 +1154,21 @@ class Stage {
             throw new ProtocolError("invalidValue", offset, `${method} takes ${types.join(", ")}`);
           }
           op.args.forEach((arg) => this.value(arg, offset));
+          return;
+        }
+        if (method === PDF_METHOD) {
+          if (!this.hasPDF(op.node)) {
+            throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}, which has no ${PDF_ATTRIBUTE} attribute`);
+          }
+          const [at, total, bytes] = op.args;
+          if (op.args.length !== 3 || at?.type !== "int" || total?.type !== "int" || bytes?.type !== "bytes") {
+            throw new ProtocolError("invalidValue", offset, `${method} takes an offset, a total and bytes`);
+          }
+          // No bytes, at the start of a document of no length, takes the document away.
+          const clears = total.value === 0 && at.value === 0 && bytes.bytes.length === 0;
+          if (!clears && (at.value < 0 || bytes.bytes.length === 0 || at.value + bytes.bytes.length > total.value)) {
+            throw new ProtocolError("invalidValue", offset, `${method} takes a chunk that lies within the document`);
+          }
           return;
         }
         if (method === OPEN_URL_METHOD) {
@@ -1275,6 +1310,16 @@ class Stage {
     }
     const dom = this.session.nodes.get(id)?.dom as Element | undefined;
     return dom?.getAttribute("popover") != null;
+  }
+
+  /** Whether a node has the PDF viewer attribute as the frame leaves it. */
+  private hasPDF(id: number): boolean {
+    const staged = this.pdfSet.get(id);
+    if (staged !== undefined) {
+      return staged;
+    }
+    const dom = this.session.nodes.get(id)?.dom as Element | undefined;
+    return dom?.getAttribute(PDF_ATTRIBUTE) != null;
   }
 
   private element(id: number, offset: number): NodeShape {

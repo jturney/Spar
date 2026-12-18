@@ -281,7 +281,37 @@ export class FakeCustomElements {
 }
 
 /** The part of `window` the renderer uses: history, the location's fragment, and popstate. */
+/** A `Blob`: the parts and the type it was made with. */
+export class FakeBlob {
+  readonly parts: Uint8Array[];
+  readonly type: string;
+  constructor(parts: Uint8Array[], options: { type: string }) {
+    this.parts = parts;
+    this.type = options.type;
+  }
+  /** The parts, joined. */
+  get bytes(): Uint8Array {
+    return Uint8Array.from(this.parts.flatMap((part) => [...part]));
+  }
+}
+
+/** The window's `URL` object URLs: what was made, in order, and what was revoked. */
+export class FakeObjectURLs {
+  readonly made = new Map<string, FakeBlob>();
+  readonly revoked: string[] = [];
+  createObjectURL(blob: FakeBlob): string {
+    const url = `blob:https://spar.test/${this.made.size + 1}`;
+    this.made.set(url, blob);
+    return url;
+  }
+  revokeObjectURL(url: string): void {
+    this.revoked.push(url);
+  }
+}
+
 export class FakeWindow {
+  readonly Blob = FakeBlob;
+  readonly URL = new FakeObjectURLs();
   readonly ResizeObserver = FakeResizeObserver;
   readonly customElements = new FakeCustomElements();
   /** The members every element has, as far as plugin calls are checked against them. */

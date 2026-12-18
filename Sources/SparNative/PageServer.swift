@@ -88,7 +88,7 @@
         /// The policy every response from `app://` carries; the page repeats it in a meta tag.
         package static let contentSecurityPolicy =
             "default-src 'none'; script-src app:; style-src app:; font-src app:; "
-            + "connect-src app:; img-src app: data:"
+            + "connect-src app:; img-src app: data:; frame-src blob:"
 
         /// Scripts run in every load of the page, by name, so one can be replaced alone.
         private var pageScripts: [String: String] = [:]

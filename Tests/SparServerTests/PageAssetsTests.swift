@@ -102,6 +102,14 @@
             #expect(none.asset(at: "/") != nil)
         }
 
+        @Test func thePolicyChangesNothingButTheFramesAPDFViewerNeeds() {
+            #expect(
+                PageAssets.contentSecurityPolicy(host: nil)
+                    == "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+                    + "img-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; "
+                    + "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        }
+
         @Test func thePolicyAllowsOnlyTheServerItselfAndItsWebSocket() {
             let policy = PageAssets.contentSecurityPolicy(host: "app.example:8443")
             #expect(
@@ -109,8 +117,9 @@
                     "connect-src 'self' ws://app.example:8443 wss://app.example:8443;"))
             #expect(policy.contains("default-src 'none'"))
             #expect(policy.contains("frame-ancestors 'none'"))
-            // A suspended page frames the app's lock page, which is the server's own.
-            #expect(policy.contains("frame-src 'self';"))
+            // A suspended page frames the app's lock page, which is the server's own, and a PDF
+            // viewer frames the document the page made from the bytes it was sent.
+            #expect(policy.contains("frame-src 'self' blob:;"))
             // A Host header that isn't a plain host name can't add to the policy.
             let hostile = PageAssets.contentSecurityPolicy(host: "evil.example; script-src *")
             #expect(hostile.contains("connect-src 'self';"))

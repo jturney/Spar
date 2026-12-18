@@ -406,6 +406,10 @@
             // The page's own policy is unchanged; an image carries its own, sandboxed.
             #expect(PageServer.contentSecurityPolicy.contains("img-src app: data:"))
             #expect(!PageServer.contentSecurityPolicy.contains("http"))
+            #expect(
+                PageServer.contentSecurityPolicy
+                    == "default-src 'none'; script-src app:; style-src app:; font-src app:; "
+                    + "connect-src app:; img-src app: data:; frame-src blob:")
             #expect(logo.headers["Content-Security-Policy"]?.contains("sandbox") == true)
             for path in [
                 "assets/escape.png", "assets/missing.png", "assets/..%2fsecret.png",

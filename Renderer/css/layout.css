@@ -373,6 +373,32 @@
   min-width: 0;
 }
 
+/* A PDF viewer takes the space it is offered; the frame the page makes inside it fills it, and
+   draws and scrolls the pages itself. */
+.spar-pdf {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  width: auto;
+  height: auto;
+  overflow: hidden;
+  background-color: var(--spar-color-surface);
+}
+
+:is(.spar-root, .spar-vstack, .spar-padding, .spar-fixed-size, .spar-layers, .spar-frame, .spar-split-sidebar, .spar-split-detail, .spar-measured, .spar-fits, .spar-scroll-content, .spar-hstack) > .spar-pdf {
+  flex-shrink: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.spar-pdf-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
 .spar-image-fit {
   object-fit: contain;
 }

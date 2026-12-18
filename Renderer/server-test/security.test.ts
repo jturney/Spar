@@ -1121,6 +1121,8 @@ describe("the app's images on a server", () => {
     const page = await rawGet(port, "/");
     assert.match(page.policy, /img-src 'self' data:;/);
     assert.doesNotMatch(page.policy, /https?:/);
+    // The frames it allows are its own and the blob: URLs a PDF viewer makes from the bytes it was sent.
+    assert.match(page.policy, /frame-src 'self' blob:;/);
   });
 
   test("nothing but the folder's images can be asked for under /assets/", async () => {

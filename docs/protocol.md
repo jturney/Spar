@@ -51,7 +51,7 @@ payload     sequence of ops, applied in order
 | `0x09` | remove | node | Remove and forget a node and its subtree |
 | `0x0A` | listen | node, event (sid), handler | Forward this DOM event to Swift with this handler id |
 | `0x0B` | unlisten | node, event (sid) | Stop forwarding |
-| `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select`; on a `dialog`, `showModal` and `close`; on an element with a `popover` attribute, `showPopover` and `hidePopover`; on the root, `pushHistory`, `replaceHistory`, the file calls and `openURL` |
+| `0x0C` | call | node, method (sid), arg count, values | Imperative call: `focus`, `blur`, `scrollIntoView`, `select`; on a `dialog`, `showModal` and `close`; on an element with a `popover` attribute, `showPopover` and `hidePopover`; on the root, `pushHistory`, `replaceHistory`, the file calls and `openURL`; on a PDF viewer, `loadPDF` |
 | `0x0D` | setInputValue | node, value (sid), seq | Set a text input's value only if `seq` is newer than the last user edit the renderer reported |
 | `0x0E` | animate | scope, duration, bounce | Animate the ops that follow, within `scope`'s subtree, with a spring; scope 0 ends animation |
 | `0x0F` | leave | node | Start an element leaving: it plays its exit and stays until Swift removes it |
@@ -188,6 +188,7 @@ The root can't be inserted or removed.
 `svg` and kinds written `svg:<name>`, where the name matches `[a-zA-Z][a-zA-Z0-9-]*` (`svg:path`, `svg:linearGradient`), are created in the SVG namespace.
 A kind containing `/` is a plugin kind, `namespace/name`, each part matching `[a-z][a-z0-9-]*` (`forbiddenKind` otherwise); its namespace must be one the page can load (`unknownPlugin` otherwise).
 The kinds `script`, `iframe`, `object`, `embed`, `base`, `link`, `meta` and `style`, with or without `svg:`, are forbidden.
+The frame a PDF viewer shows its document in is made by the renderer, not by an op, so `iframe` stays forbidden ("PDF viewers").
 
 **`setProp`.** A key is an attribute name unless it starts with `.`, in which case the rest is a DOM property name (`.checked`, `.indeterminate`).
 For an attribute: `true` sets it to the empty string, `false` and `null` remove it, numbers and strings set it as text.
@@ -220,7 +221,7 @@ For those listeners only:
 - The renderer forwards only the combinations in that list, read when the key is pressed, and calls `preventDefault` for each one it forwards, so the browser's own action for it (such as Save for Command-S) doesn't run.
 - While focus is in a text field (`input`, `textarea`, or editable content), the renderer forwards nothing the field needs: no key without Command, Control or Option, and none of the editing combinations (Command or Control with A, C, V, X, Z or Y).
 
-**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; `showModal` or `close` on a `dialog`, and only there; `showPopover` or `hidePopover` on an element that has the `popover` attribute, and only there (`wrongNodeType` otherwise, as the attribute stands once the frame's earlier ops are applied); `pushHistory`, `replaceHistory` or `openURL` on an app's root, node 1, and only there (`openURL` is described under "Opening a URL"); or `emitEvent` on an extension instance's root, and only there.
+**`call`.** The method must be `focus`, `blur`, `scrollIntoView` or `select` on an element, `select` only on `input` and `textarea`; `showModal` or `close` on a `dialog`, and only there; `showPopover` or `hidePopover` on an element that has the `popover` attribute, and only there (`wrongNodeType` otherwise, as the attribute stands once the frame's earlier ops are applied); `pushHistory`, `replaceHistory` or `openURL` on an app's root, node 1, and only there (`openURL` is described under "Opening a URL"); or `emitEvent` on an extension instance's root, and only there; or `loadPDF` on an element with the `data-spar-pdf` attribute, and only there (`wrongNodeType` otherwise, as the attribute stands once the frame's earlier ops are applied), which takes an offset, a total and bytes (`invalidValue` otherwise; "PDF viewers").
 Arguments are passed as plain JS values.
 `scrollIntoView` takes no argument or one string, `start`, `center`, `end` or `nearest` (v4), which places the element along the block axis; the inline axis is always `nearest`.
 It scrolls only the nearest ancestor that scrolls (overflow `auto` or `scroll` with content beyond its size) and never the page or any scroller further out, so a scroll inside a sheet cannot move the page behind it.
@@ -421,6 +422,32 @@ The message is `{"t":"event","h":<handler>,"kind":"pointerenter"}`, with no extr
 - A pointer resting on an element that appears under it gets no `pointerenter` until it moves; that is the DOM's behavior.
 - Swift remembers which views are hovered; one removed while hovered is told `false` as it goes, since its `pointerleave` can never arrive.
 - The hover look of `.hoverEffect` is CSS and sends nothing ("Hover" in `docs/theme.md`).
+
+**PDF viewers (v9).** Swift shows a PDF with the platform's own viewer (`docs/pdf.md`).
+It marks an element, a `div`, with `data-spar-pdf`, whose value is the page to open at (a whole number from 1) or empty, and sends the document's bytes to it with `loadPDF` calls.
+The renderer draws a frame, an `iframe` it makes itself and puts inside the element, so `iframe` stays a forbidden kind in `create`.
+
+`loadPDF(offset, total, bytes)` takes two integers and bytes, on an element with the attribute.
+It is the only op PDF viewers add; a document is as many calls as chunks, 256 KiB each, in order.
+
+- `total` is the document's length in bytes, and `bytes` is the part of it from `offset`.
+  A chunk is non-empty and lies within the document: `offset` at least 0 and `offset` plus its length at most `total` (`invalidValue` otherwise).
+- A chunk at `offset` 0 starts a document, and drops one that was still arriving.
+  A chunk that doesn't begin where the last one ended drops what has arrived, and nothing is shown for it, which Swift never sends.
+- The call that brings the bytes to `total` completes the document.
+  The renderer makes a `Blob` of the chunks typed `application/pdf` and a `blob:` URL of it, and shows the URL in a frame in the element.
+  The frame's `src` is the URL, with `#page=N` when the attribute names a page N.
+  The page that arrived with the document is the one the attribute has when it completes.
+- A call with an `offset` of 0, a `total` of 0 and no bytes takes the element's document away: the frame goes and the URL is revoked, which is what Swift sends when what it means to show now can't be shown.
+  It does nothing for an element that has none.
+- A change of the attribute alone, with `setProp`, moves the frame to the page the new value names, or to none for an empty one, without sending the bytes again: the page makes a new frame for the same URL, since a viewer doesn't reliably follow a change of the fragment, and the old one goes in the same step.
+  A change before a document has arrived is the page it opens at.
+- The renderer revokes the URL when the bytes change, once the new document is whole and shown, and when the element goes, with `remove` of it or of a node that holds it, and when the session ends, so the document lives in the page only as long as it is shown.
+  The old frame stays until the new document is whole.
+- The page holds only what Swift sent, and the frame can reach nothing else.
+  A host's content security policy allows it with `frame-src blob:` (`docs/server.md`, `docs/desktop.md`).
+
+A renderer that lacks it draws no frame, and a `loadPDF` is `unknownMethod`; a v9 renderer says it has it by speaking v9.
 
 **Taps (v9).** The renderer decides what a click or a finger's tap taps, with no round trip, so `.onTapGesture` on a view holding controls leaves their clicks to them.
 Swift marks the modified view's element with `data-spar-tap`, the click counts it listens for separated by spaces (`"1"`, or `"2 1"` for a double and a single tap on one view), and listens on it for `spar-tap`.
@@ -625,7 +652,7 @@ It assigns the value only when it differs from the current one, so the cursor do
 | `duplicateNode` | `create` or `createText` uses an id used before, or 0 or 1 |
 | `unknownString` | A sid that hasn't been defined |
 | `stringOutOfOrder` | `defineString` with a sid that isn't the next one |
-| `wrongNodeType` | An op on the wrong kind of node: `setText` on an element, an element op (including `leave`, and `animate`'s scope) on a text node, inserting into a text node, `select` or `setInputValue` on something other than `input` or `textarea`, `showPopover` or `hidePopover` on an element with no `popover` attribute |
+| `wrongNodeType` | An op on the wrong kind of node: `loadPDF` on an element with no `data-spar-pdf` attribute, `setText` on an element, an element op (including `leave`, and `animate`'s scope) on a text node, inserting into a text node, `select` or `setInputValue` on something other than `input` or `textarea`, `showPopover` or `hidePopover` on an element with no `popover` attribute |
 | `invalidInsert` | Inserting, removing or leaving the root, a cycle, or a `before` that isn't another child of `parent` |
 | `forbiddenKind` | A forbidden kind, or one that matches no kind pattern |
 | `forbiddenProp` | A forbidden attribute or property, or a script URL |
@@ -779,7 +806,8 @@ Frames are written as v8; a renderer that speaks only v7 refuses them by their v
 **v9** adds taps (see "Taps"): the `data-spar-tap` attribute, the `spar-tap` event, and the renderer behavior that goes with them; and the fragment in a `popstate`'s `value` for an entry Swift didn't make (see "History").
 It adds links in text that the app opens itself (see "Links in text"): the `data-spar-link` attribute, and the renderer keeping the browser from following such a link.
 It adds submitting a text field (see "Text fields"): `spar-submit` on a single-line `input` that is not a search field.
-A renderer that lacks them dispatches no `spar-tap`, so `.onTapGesture` does nothing, follows a link the app means to open, and never sends `spar-submit` for a text field, so `.onSubmit` does nothing; a v9 renderer says it has them by speaking v9.
+It adds PDF viewers (see "PDF viewers"): the `data-spar-pdf` attribute, the `loadPDF` call that brings a document's bytes to it, and the frame the renderer makes.
+A renderer that lacks them dispatches no `spar-tap`, so `.onTapGesture` does nothing, follows a link the app means to open, never sends `spar-submit` for a text field, so `.onSubmit` does nothing, and draws no document for a `PDFViewer`; a v9 renderer says it has them by speaking v9.
 It only adds to v8, so a v9 renderer reads v2 to v8 frames too, and says `"protocol":[2,9]` in its `hello`: an extension built for an earlier version still runs in a v9 app, and a v9 runtime accepts any `hello` whose range includes 9.
 Frames are written as v9 and the ops and values are unchanged; a renderer that speaks only v8 refuses them by their version byte.
 v9 stays open for further additions until it is frozen.

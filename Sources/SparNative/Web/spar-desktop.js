@@ -4737,6 +4737,134 @@ function pluginTag(kind) {
   return `spar-${kind.replace("/", "-")}`;
 }
 
+// src/pdf.ts
+var PDF_TYPE = "application/pdf";
+var PDF_ATTRIBUTE = "data-spar-pdf";
+var PDF_FRAME_CLASS = "spar-pdf-frame";
+function pdfPage(value) {
+  if (value === null || !/^[0-9]+$/.test(value)) {
+    return null;
+  }
+  const page = Number(value);
+  return Number.isSafeInteger(page) && page >= 1 ? page : null;
+}
+function pdfFrameURL(url, page) {
+  return page === null ? url : `${url}#page=${page}`;
+}
+var PDFViewers = class {
+  document;
+  viewers = /* @__PURE__ */ new Map();
+  constructor(root2) {
+    this.document = root2.ownerDocument;
+  }
+  /**
+   * Takes a chunk of an element's document: `offset` 0 starts a document, replacing one that was
+   * arriving, and the chunk that brings `offset` plus its length to `total` completes it. A chunk
+   * that doesn't follow the last one drops what has arrived, since the sender never does that.
+   */
+  load(element, offset, total, bytes) {
+    if (total === 0) {
+      this.clear(element);
+      return;
+    }
+    let viewer = this.viewers.get(element);
+    if (viewer === void 0) {
+      viewer = { chunks: [], received: 0, total: 0, url: null, frame: null };
+      this.viewers.set(element, viewer);
+    }
+    if (offset === 0) {
+      viewer.chunks = [];
+      viewer.received = 0;
+    } else if (offset !== viewer.received) {
+      viewer.chunks = [];
+      viewer.received = 0;
+      return;
+    }
+    viewer.total = total;
+    viewer.chunks.push(bytes.slice());
+    viewer.received += bytes.length;
+    if (viewer.received < total) {
+      return;
+    }
+    const view = this.document.defaultView ?? {};
+    const Make = view.Blob ?? Blob;
+    const urls = view.URL ?? URL;
+    const url = urls.createObjectURL(new Make(viewer.chunks, { type: PDF_TYPE }));
+    viewer.chunks = [];
+    const old = viewer.url;
+    viewer.url = url;
+    this.show(element, viewer);
+    if (old !== null) {
+      urls.revokeObjectURL(old);
+    }
+  }
+  /** The element's page attribute changed: the frame goes to the page, with no new bytes. */
+  page(element) {
+    const viewer = this.viewers.get(element);
+    if (viewer === void 0 || viewer.url === null) {
+      return;
+    }
+    const wanted = pdfFrameURL(viewer.url, pdfPage(element.getAttribute(PDF_ATTRIBUTE)));
+    if (viewer.frame?.getAttribute("src") === wanted) {
+      return;
+    }
+    this.show(element, viewer);
+  }
+  /** Takes an element's document away, leaving it empty, as Swift does when the new one can't be shown. */
+  clear(element) {
+    const viewer = this.viewers.get(element);
+    if (viewer === void 0) {
+      return;
+    }
+    viewer.chunks = [];
+    viewer.received = 0;
+    viewer.frame?.remove();
+    viewer.frame = null;
+    this.revoke(viewer.url);
+    viewer.url = null;
+  }
+  /** Revokes an element's document, as the element goes. */
+  forget(element) {
+    const viewer = this.viewers.get(element);
+    if (viewer === void 0) {
+      return;
+    }
+    this.viewers.delete(element);
+    viewer.frame?.remove();
+    this.revoke(viewer.url);
+  }
+  /** Revokes every document, as the session ends. */
+  close() {
+    for (const element of [...this.viewers.keys()]) {
+      this.forget(element);
+    }
+  }
+  /**
+   * Puts a new frame in the element, showing the document at the page. A frame is made anew for
+   * every move, since a viewer doesn't reliably follow a change of the fragment alone, and the
+   * old one goes in the same step.
+   */
+  show(element, viewer) {
+    if (viewer.url === null) {
+      return;
+    }
+    const frame = this.document.createElement("iframe");
+    frame.setAttribute("class", PDF_FRAME_CLASS);
+    frame.setAttribute("title", "PDF document");
+    frame.setAttribute("src", pdfFrameURL(viewer.url, pdfPage(element.getAttribute(PDF_ATTRIBUTE))));
+    viewer.frame?.remove();
+    element.append(frame);
+    viewer.frame = frame;
+  }
+  revoke(url) {
+    if (url === null) {
+      return;
+    }
+    const view = this.document.defaultView ?? {};
+    (view.URL ?? URL).revokeObjectURL(url);
+  }
+};
+
 // src/taps.ts
 var TAP = "data-spar-tap";
 var CONTROLS2 = /* @__PURE__ */ new Set(["button", "a", "input", "select", "textarea", "summary", "dialog", "option"]);
@@ -4913,6 +5041,7 @@ var POPOVER_METHODS = /* @__PURE__ */ new Set(["showPopover", "hidePopover"]);
 var ROOT_METHODS = /* @__PURE__ */ new Set(["pushHistory", "replaceHistory"]);
 var FILE_METHODS = new Set(Object.keys(FILE_CALLS));
 var OPEN_URL_METHOD = "openURL";
+var PDF_METHOD = "loadPDF";
 var EMIT_METHOD = "emitEvent";
 var TEXT_INPUT_KINDS = /* @__PURE__ */ new Set(["input", "textarea"]);
 var TEXT_KIND = "#text";
@@ -5015,6 +5144,7 @@ var Session = class {
   fits;
   taps;
   textLinks;
+  pdfs;
   /** The elements Swift listens on for clicks, which a tap around them leaves alone. */
   clickHeard = /* @__PURE__ */ new WeakSet();
   /** The files the app opens and saves through the page, made when it first asks. */
@@ -5059,6 +5189,7 @@ var Session = class {
     this.fits = new ViewsThatFit(root2);
     this.taps = new Taps(root2, (element) => this.clickHeard.has(element));
     this.textLinks = new TextLinks(root2);
+    this.pdfs = new PDFViewers(root2);
     this.clickListener = (event) => {
       const target = event.target;
       this.lastClicked = target?.closest?.(FOCUSABLE3) ?? target;
@@ -5115,6 +5246,7 @@ var Session = class {
     this.fits.close();
     this.taps.close();
     this.textLinks.close();
+    this.pdfs.close();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.overlay?.remove();
@@ -5489,6 +5621,10 @@ var Session = class {
           this.files.call(this.string(op.method), args);
           return;
         }
+        if (this.string(op.method) === PDF_METHOD) {
+          this.pdfs.load(element, args[0], args[1], args[2]);
+          return;
+        }
         if (this.string(op.method) === OPEN_URL_METHOD) {
           this.urls ??= new PageURLs(element, this.urlOptions);
           this.urls.call(args[0], args[1]);
@@ -5641,6 +5777,9 @@ var Session = class {
     if (SLIDER_PROPS.has(key)) {
       this.sliders.sync(element);
     }
+    if (key === PDF_ATTRIBUTE) {
+      this.pdfs.page(element);
+    }
     if (element !== this.nodes.get(ROOT_NODE)?.dom || this.isEmbedded) {
       return;
     }
@@ -5679,6 +5818,7 @@ var Session = class {
     this.nodes.delete(id);
     if (node.kind !== TEXT_KIND) {
       this.motion.forget(node.dom);
+      this.pdfs.forget(node.dom);
     }
     if (this.slotNodes.has(node.dom)) {
       this.changedSlots.add(node.dom);
@@ -5711,6 +5851,8 @@ var Stage = class {
   removed = /* @__PURE__ */ new Set();
   /** Whether each node the frame has set `popover` on has it afterwards. */
   popoverSet = /* @__PURE__ */ new Map();
+  /** Which nodes have the PDF viewer attribute, as the frame leaves them. */
+  pdfSet = /* @__PURE__ */ new Map();
   constructor(session) {
     this.session = session;
   }
@@ -5753,6 +5895,10 @@ var Stage = class {
         if (this.string(op.key, offset) === "popover") {
           const value = this.value(op.value, offset);
           this.popoverSet.set(op.node, value !== null && value !== false);
+        }
+        if (this.string(op.key, offset) === PDF_ATTRIBUTE) {
+          const value = this.value(op.value, offset);
+          this.pdfSet.set(op.node, value !== null && value !== false);
         }
         return;
       case "setStyle": {
@@ -5825,6 +5971,20 @@ var Stage = class {
             throw new ProtocolError("invalidValue", offset, `${method} takes ${types.join(", ")}`);
           }
           op.args.forEach((arg) => this.value(arg, offset));
+          return;
+        }
+        if (method === PDF_METHOD) {
+          if (!this.hasPDF(op.node)) {
+            throw new ProtocolError("wrongNodeType", offset, `${method} on node ${op.node}, which has no ${PDF_ATTRIBUTE} attribute`);
+          }
+          const [at, total, bytes] = op.args;
+          if (op.args.length !== 3 || at?.type !== "int" || total?.type !== "int" || bytes?.type !== "bytes") {
+            throw new ProtocolError("invalidValue", offset, `${method} takes an offset, a total and bytes`);
+          }
+          const clears = total.value === 0 && at.value === 0 && bytes.bytes.length === 0;
+          if (!clears && (at.value < 0 || bytes.bytes.length === 0 || at.value + bytes.bytes.length > total.value)) {
+            throw new ProtocolError("invalidValue", offset, `${method} takes a chunk that lies within the document`);
+          }
           return;
         }
         if (method === OPEN_URL_METHOD) {
@@ -5953,6 +6113,15 @@ var Stage = class {
     }
     const dom = this.session.nodes.get(id)?.dom;
     return dom?.getAttribute("popover") != null;
+  }
+  /** Whether a node has the PDF viewer attribute as the frame leaves it. */
+  hasPDF(id) {
+    const staged = this.pdfSet.get(id);
+    if (staged !== void 0) {
+      return staged;
+    }
+    const dom = this.session.nodes.get(id)?.dom;
+    return dom?.getAttribute(PDF_ATTRIBUTE) != null;
   }
   element(id, offset) {
     const shape = this.node(id, offset);
