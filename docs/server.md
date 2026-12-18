@@ -82,7 +82,9 @@ A server's images are fixed for the life of the process; add or change one and r
 
 A `PDFViewer` (`docs/pdf.md`) reads its file on the server's machine, in the session, and sends the bytes to the page in chunks; the page never asks the server for the file, and a path the app names is never one the page can read.
 The page shows the document in a frame from a `blob:` URL it makes of the bytes, which the page's policy allows with `frame-src 'self' blob:`; every other directive is as it was.
-The document travels in the frame of the render that mounts or changes the viewer, so it counts against the replay window (8 MiB) like an image's bytes do: a page that reconnects after a larger document has gone by starts a new session, as for any frame larger than the window.
+The document travels in the frame of the render that mounts or changes the viewer, so the server keeps that frame in the window's replay log until newer frames push it past the log's 8 MiB, as it does an image's bytes.
+A page that already has the document resumes as usual, however large it is.
+Only a page that misses a document over 8 MiB, because the connection dropped before it arrived, and then misses later frames too, finds the log no longer holds what it missed, and starts a new session.
 
 ## Routes
 
