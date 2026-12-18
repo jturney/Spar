@@ -802,8 +802,15 @@ export class Session {
             element.blur();
             return;
           case "scrollIntoView":
-            scrollWithinNearest(
-              element as unknown as ScrollBox, (args[0] as ScrollAlignment | undefined) ?? "nearest");
+            {
+              const moved = scrollWithinNearest(
+                element as unknown as ScrollBox, (args[0] as ScrollAlignment | undefined) ?? "nearest");
+              // Swift asked for this place, so it is told where the scroll view came to rest even
+              // if that is where it last reported.
+              if (moved !== null) {
+                this.scrollPositions.requested(moved as unknown as Element);
+              }
+            }
             return;
           case "select":
             element.select();

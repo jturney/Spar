@@ -158,6 +158,20 @@ private struct Contents: View {
         #expect(host.tree.scrollRequests.count == 1)
     }
 
+    @Test func aValueTheSetTargetCannotReachGivesWayToWhatThePageReports() throws {
+        let host = try host()
+        // Section 3 is near the end, so the page stops short of putting it at the top and
+        // reports the target that is there; the binding takes that, and nothing scrolls again.
+        try host.click(host.find(text: "Go to 3"))
+        #expect(host.tree.scrollRequests.count == 1)
+        #expect(host.find(text: "At 3") != nil)
+        try report("Section 2", to: host)
+        #expect(host.find(text: "At 2") != nil)
+        #expect(host.find(text: "At 3") == nil)
+        #expect(host.tree.scrollRequests.count == 1)
+        #expect(host.warnings.isEmpty)
+    }
+
     @Test func clearingTheBindingScrollsNowhere() throws {
         let host = try host()
         try report("Section 3", to: host)

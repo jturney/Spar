@@ -12,6 +12,8 @@
  * - The target at the anchor is the one whose frame contains the line, the innermost when frames
  *   nest; failing that the last target before the line; failing that none, reported as an empty
  *   key.
+ * - After Swift scrolls the view to a target it asked for, the next check reports whatever is
+ *   at the anchor even if it is the target last reported, so Swift's value converges on the page's.
  * - It is reported as `spar-scrollposition`, whose detail is the key, on the scroll view, once
  *   after the scroll view is first seen and then only when it changes, at most once per animation
  *   frame.
@@ -202,6 +204,19 @@ export class ScrollPositions {
       if (owner !== null) {
         this.schedule(owner);
       }
+    }
+  }
+
+  /**
+   * Swift scrolled a scroll view to a place it asked for: forgets what was last reported, so the
+   * next check reports the target at the anchor whatever it is. A target that cannot reach the
+   * anchor leaves the page where the last report said, and Swift's binding holds the target it
+   * asked for until told otherwise. Does nothing for a scroll view with no position.
+   */
+  requested(scroller: Element): void {
+    if (typeof scroller.matches === "function" && scroller.matches(SCROLLER)) {
+      this.reported.delete(scroller);
+      this.schedule(scroller);
     }
   }
 

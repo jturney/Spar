@@ -103,22 +103,24 @@ export function scrollDelta(
  * `alignment` along the block axis and nearest along the inline axis. The place an alignment
  * names is inside the scroller's `scroll-padding`, as it is for the browser's own scrolling, so
  * a row scrolled to the start sits where the first row sits unscrolled. The page and the
- * scrollers further out stay where they are. Does nothing when no ancestor scrolls.
+ * scrollers further out stay where they are. Does nothing, and returns `null`, when no ancestor
+ * scrolls; otherwise returns the scroller it moved.
  */
-export function scrollWithinNearest(element: ScrollBox, alignment: ScrollAlignment): void {
+export function scrollWithinNearest(element: ScrollBox, alignment: ScrollAlignment): ScrollBox | null {
   const scroller = nearestScroller(element);
   if (scroller === null) {
-    return;
+    return null;
   }
   const box = element.getBoundingClientRect();
   const port = scrollPort(scroller, element.ownerDocument?.defaultView);
   if (scrollsAlongInline(scroller)) {
     // A horizontal scroll view with a position is placed along its one axis.
     scroller.scrollLeft += scrollDelta(box.left, box.right, port.left, port.right, alignment);
-    return;
+    return scroller;
   }
   scroller.scrollTop += scrollDelta(box.top, box.bottom, port.top, port.bottom, alignment);
   scroller.scrollLeft += scrollDelta(box.left, box.right, port.left, port.right, "nearest");
+  return scroller;
 }
 
 /** Whether a scroller has a `scrollPosition` and scrolls horizontally only. */

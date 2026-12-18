@@ -4818,16 +4818,17 @@ function scrollDelta(start2, end, viewStart, viewEnd, alignment) {
 function scrollWithinNearest(element, alignment) {
   const scroller = nearestScroller(element);
   if (scroller === null) {
-    return;
+    return null;
   }
   const box = element.getBoundingClientRect();
   const port = scrollPort(scroller, element.ownerDocument?.defaultView);
   if (scrollsAlongInline(scroller)) {
     scroller.scrollLeft += scrollDelta(box.left, box.right, port.left, port.right, alignment);
-    return;
+    return scroller;
   }
   scroller.scrollTop += scrollDelta(box.top, box.bottom, port.top, port.bottom, alignment);
   scroller.scrollLeft += scrollDelta(box.left, box.right, port.left, port.right, "nearest");
+  return scroller;
 }
 function scrollsAlongInline(scroller) {
   if (typeof scroller.getAttribute !== "function" || scroller.getAttribute("data-spar-scroll-position") === null) {
@@ -7013,6 +7014,18 @@ var ScrollPositions = class {
       }
     }
   }
+  /**
+   * Swift scrolled a scroll view to a place it asked for: forgets what was last reported, so the
+   * next check reports the target at the anchor whatever it is. A target that cannot reach the
+   * anchor leaves the page where the last report said, and Swift's binding holds the target it
+   * asked for until told otherwise. Does nothing for a scroll view with no position.
+   */
+  requested(scroller) {
+    if (typeof scroller.matches === "function" && scroller.matches(SCROLLER)) {
+      this.reported.delete(scroller);
+      this.schedule(scroller);
+    }
+  }
   /** Checks a scroll view in the next animation frame, once however many times it is asked. */
   schedule(scroller) {
     if (this.closed || this.pending.has(scroller)) {
@@ -7847,10 +7860,15 @@ var Session = class {
             element.blur();
             return;
           case "scrollIntoView":
-            scrollWithinNearest(
-              element,
-              args[0] ?? "nearest"
-            );
+            {
+              const moved = scrollWithinNearest(
+                element,
+                args[0] ?? "nearest"
+              );
+              if (moved !== null) {
+                this.scrollPositions.requested(moved);
+              }
+            }
             return;
           case "select":
             element.select();

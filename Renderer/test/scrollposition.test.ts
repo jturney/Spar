@@ -323,6 +323,33 @@ describe("ScrollPositions", () => {
     assert.deepEqual(reports(), ["a", "b", "a", ""]);
   });
 
+  test("after a scroll Swift asked for, the next frame reports the target at the anchor even if it is the last one reported", () => {
+    const { view, scroller, positions, scrollTo, reports } = harness();
+    view.runFrame();
+    scrollTo(120);
+    view.runFrame();
+    assert.deepEqual(reports(), ["a", "b"]);
+    // Swift asked for "c", which cannot reach the top: the scroll view stops where "b" is.
+    scrollTo(150);
+    positions.requested(scroller as unknown as Element);
+    assert.deepEqual(reports(), ["a", "b"]);
+    view.runFrame();
+    assert.deepEqual(reports(), ["a", "b", "b"]);
+    // And only that once.
+    view.runFrame();
+    scrollTo(160);
+    view.runFrame();
+    assert.deepEqual(reports(), ["a", "b", "b"]);
+  });
+
+  test("a scroll Swift asked for on an element with no position asks for no report", () => {
+    const { view, content, positions, reports } = harness();
+    view.runFrame();
+    positions.requested(content as unknown as Element);
+    assert.equal(view.frames.size, 0);
+    assert.deepEqual(reports(), ["a"]);
+  });
+
   test("a target that is not rendered is not one", () => {
     const { view, targets, reports } = harness();
     targets[0]!.rendered = false;
