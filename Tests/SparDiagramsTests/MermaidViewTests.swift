@@ -40,6 +40,7 @@ import Testing
         let host = HeadlessHost(plugins: [DiagramsPlugin.self])
         try host.mount(Changing())
         let element = try #require(host.find(kind: "diagrams/mermaid"))
+        #expect(element.attributes[".source"] == .string("graph TD; A-->B"))
         try host.click(host.find(text: "Change"))
         let changed = try #require(host.find(kind: "diagrams/mermaid"))
         #expect(changed.attributes[".source"] == .string("graph TD; A-->C"))
