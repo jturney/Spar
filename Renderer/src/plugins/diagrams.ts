@@ -14,6 +14,7 @@
  */
 import mermaid from "mermaid";
 import { DiagramModel, type Scheme } from "../diagrams/model.ts";
+import { fittedWidth } from "../diagrams/fit.ts";
 import { movedStyleName, renameStyleAttributes } from "../diagrams/svg.ts";
 import { SparElement } from "../plugin.ts";
 
@@ -24,10 +25,11 @@ const dark = matchMedia("(prefers-color-scheme: dark)");
 
 /**
  * Lays the diagram out in its shadow root: as wide as it draws, to the width the element has and
- * no more, centred, and as tall as that width makes it. Colours come from Mermaid's theme.
+ * centred when it is narrower than the element, and as tall as its width makes it. Colours come
+ * from Mermaid's theme.
  */
 const layout = new CSSStyleSheet();
-layout.replaceSync("svg { display: block; max-width: 100%; height: auto; margin-inline: auto; }");
+layout.replaceSync("svg { display: block; height: auto; margin-inline: auto; }");
 
 /** Reads a declaration list, as a `style` attribute holds it, with the browser's own parser. */
 function declarations(text: string): CSSStyleDeclaration | undefined {
@@ -69,30 +71,47 @@ function adopt(markup: string): { svg: SVGSVGElement; sheet: CSSStyleSheet } {
 }
 
 /**
- * Mermaid draws a diagram `width="100%"` with a `max-width` of 100% (its `useMaxWidth`), which
- * fills whatever column holds it. A diagram is to be as wide as it draws, up to the column, so
- * the width is the viewBox's, and `max-width: 100%` is what scales it down to a narrower column.
+ * Sets the width of a diagram's svg for a column. Mermaid draws it `width="100%"` with a `max-width`
+ * of 100%, which would fill any column; here it is its natural width (the viewBox's), scaled down
+ * to the column but never below `MINIMUM_SCALE` of it (`diagrams/fit.ts`). The element scrolls
+ * sideways when the diagram is wider than the column. The height follows the width.
  */
-function sizeToContent(svg: SVGSVGElement): void {
+function fit(svg: SVGSVGElement, column: number): void {
   const natural = svg.viewBox.baseVal.width;
   if (natural > 0) {
-    svg.style.setProperty("width", `${natural}px`);
-    svg.style.setProperty("max-width", "100%");
+    svg.style.setProperty("width", `${fittedWidth(natural, column)}px`);
+    svg.style.setProperty("max-width", "none");
   }
 }
 
 class MermaidDiagram extends SparElement {
   private readonly shadow = this.attachShadow({ mode: "open" });
+  private svg: SVGSVGElement | undefined;
+  private column = 0;
+  private readonly sizes = new ResizeObserver((entries) => {
+    const width = entries.at(-1)?.contentRect.width ?? 0;
+    if (width !== this.column) {
+      this.column = width;
+      if (this.svg !== undefined) {
+        fit(this.svg, width);
+      }
+    }
+  });
   private readonly model = new DiagramModel({
     scheme: () => (dark.matches ? "dark" : "light"),
     render: (source, scheme) => this.render(source, scheme),
     show: (markup) => {
       const { svg, sheet } = adopt(markup);
-      sizeToContent(svg);
+      this.column = this.clientWidth;
+      fit(svg, this.column);
+      this.svg = svg;
       this.shadow.adoptedStyleSheets = [layout, sheet];
       this.shadow.replaceChildren(svg);
     },
-    clear: () => this.shadow.replaceChildren(),
+    clear: () => {
+      this.svg = undefined;
+      this.shadow.replaceChildren();
+    },
     fail: (message) => {
       queueMicrotask(() => this.dispatchEvent(new CustomEvent("failure", { detail: message })));
     },
@@ -105,7 +124,15 @@ class MermaidDiagram extends SparElement {
     this.model.setSource(value);
   }
 
+  constructor() {
+    super();
+    // Until the first drawing, the element's own children, the source Swift put there as text,
+    // show through the slot; a drawing or a failure replaces the slot.
+    this.shadow.replaceChildren(document.createElement("slot"));
+  }
+
   connectedCallback(): void {
+    this.sizes.observe(this);
     this.adoptProperties("source");
     dark.addEventListener("change", this.onScheme);
     // The scheme may have changed while the element was out of the page.
@@ -113,6 +140,7 @@ class MermaidDiagram extends SparElement {
   }
 
   disconnectedCallback(): void {
+    this.sizes.disconnect();
     dark.removeEventListener("change", this.onScheme);
   }
 

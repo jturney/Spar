@@ -35,6 +35,11 @@ import Testing
         #expect(!text.classes.contains("spar-fill-v"))
     }
 
+    @Test func theTeXIsInTheElementAsTextForThePageToShowUntilItDraws() throws {
+        let (host, element) = try mounted(MathView(tex: #"\frac{a}{b}"#))
+        #expect(host.text(of: element) == #"\frac{a}{b}"#)
+    }
+
     @Test func changingTheTeXChangesTheProperty() throws {
         struct Changing: View {
             @State var tex = "a"

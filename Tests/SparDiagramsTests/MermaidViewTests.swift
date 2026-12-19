@@ -20,6 +20,13 @@ import Testing
         #expect(element.attributes[".source"] == .string("graph TD; A-->B"))
     }
 
+    @Test func theSourceIsInTheElementAsTextWithItsLineBreaksUntilItDraws() throws {
+        let source = "graph TD\n  A-->B"
+        let (host, element) = try mounted(MermaidView(source: source))
+        #expect(host.text(of: element) == source)
+        #expect(element.classes.contains("spar-fill-h"))
+    }
+
     @Test func changingTheSourceChangesTheProperty() throws {
         struct Changing: View {
             @State var source = "graph TD; A-->B"

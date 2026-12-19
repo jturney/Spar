@@ -19,6 +19,8 @@ MathView(tex: "E = mc^2", display: false)
 - Display math wider than the space offered scrolls sideways inside its own box (`max-width: 100%`, `overflow-x: auto`), and never widens the page.
 - The text colour and the font size are the surrounding text's, and the formula can be selected.
   Copying a whole formula puts its TeX on the clipboard, between `$` and `$` or, for display math, `$$` and `$$`, through KaTeX's `copy-tex` extension.
+- Until the page has loaded KaTeX and drawn the formula, the view shows its TeX in the secondary text colour and the monospaced font, so the space isn't blank.
+  Swift puts it in the element as a `Text`, so it shows before the module loads and can be selected; the drawing, or a failure, replaces it.
 - Swift has no TeX parser.
   When KaTeX can't read the TeX, the page shows nothing for it and `onFailure` is called with `MathViewError.parse`, whose text is KaTeX's own message and says where.
   It is called once for each TeX that fails, not each time the view is rendered again, and again after the TeX changes to something else that fails.

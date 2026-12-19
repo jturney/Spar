@@ -2093,10 +2093,14 @@ spar-math-tex {
   max-width: 100%;
   overflow-x: auto;
 }
+spar-math-tex[data-spar-ready] > .spar-text {
+  display: none;
+}
 spar-diagrams-mermaid {
   display: block;
   min-width: 0;
   max-width: 100%;
+  overflow-x: auto;
   contain: layout paint;
 }
 spar-charts-chart {

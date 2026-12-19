@@ -24,6 +24,11 @@ public enum MathViewError: Error, Equatable {
 /// font size are the surrounding text's, and the formula can be selected: copying a whole formula
 /// puts its TeX on the clipboard, between `$` for text style or `$$` for display.
 ///
+/// Until the page has loaded KaTeX and drawn the formula, the view shows its TeX in the secondary
+/// color and the monospaced font, so the space isn't blank; the drawing replaces it, and so does a
+/// failure, which leaves nothing. A change of the TeX keeps the old formula until the new one is
+/// drawn.
+///
 /// Swift has no TeX parser; the page reports a formula it can't read. `onFailure` is then called
 /// with KaTeX's message and the view shows nothing, so the app can show the source instead. It
 /// is called once for each TeX that fails, not on every render.
@@ -67,6 +72,8 @@ struct MathElement: PluginElement {
         element.properties["display"] = .bool(display)
         // Display math is centred in the width it is offered, so it takes all of it.
         element.fillsWidth = display
+        // Until the page draws the formula, its source shows, muted and in the monospaced font.
+        element.content = Text(tex).monospaced().foregroundStyle(.secondary)
         if let onFailure {
             element.actions["failure"] = { event in
                 onFailure(.parse(event.value ?? ""))

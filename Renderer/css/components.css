@@ -1895,13 +1895,22 @@ spar-math-tex {
   overflow-x: auto;
 }
 
-/* Diagrams plugin: a diagram is as wide as it draws, up to the width it has, where its svg scales
-   down to fit. Its drawing is in the element's shadow root; containment keeps whatever a
-   diagram's own styles do inside the element's box. */
+/* Until its first drawing, a formula shows its source, which Swift puts in the element as text.
+   Once the page has drawn it, or found it can't, that text goes. */
+spar-math-tex[data-spar-ready] > .spar-text {
+  display: none;
+}
+
+/* Diagrams plugin: a diagram takes the width it has and draws its svg at its natural width, scaled
+   down to fit but not below three quarters of it, so one wider than that scrolls sideways in its
+   own box instead of widening the page. Its drawing is in the element's shadow root; containment
+   keeps whatever a diagram's own styles do inside the element's box. Until the first drawing, the
+   source Swift put in the element as text shows through the root's slot. */
 spar-diagrams-mermaid {
   display: block;
   min-width: 0;
   max-width: 100%;
+  overflow-x: auto;
   contain: layout paint;
 }
 

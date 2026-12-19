@@ -130,3 +130,51 @@ test("source the page can't read shows nothing and the app is told once for each
   await drawn(page);
   expect(await told.textContent()).toBe(text);
 });
+
+test("until the modules load, the page shows each source as the app sent it, muted and monospaced, and the drawing replaces it", async ({ page }) => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\/plugins\/(math|diagrams)\.js$/, async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await emulatePlatform(page, "MacIntel");
+  await page.goto(`${server}/`);
+  await expect(page.getByText("Notation", { exact: true })).toBeVisible();
+  const formula = page.locator("spar-math-tex").first().locator(".spar-text");
+  const diagram = page.locator("spar-diagrams-mermaid .spar-text");
+  await expect(formula).toHaveText(String.raw`x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}`);
+  await expect(diagram).toBeVisible();
+  expect(await page.locator("spar-math-tex .katex").count()).toBe(0);
+
+  // Design tokens only: the secondary text color and the monospaced family; the diagram's line breaks are kept.
+  for (const text of [formula, diagram]) {
+    const look = await text.evaluate((element) => {
+      const root = getComputedStyle(document.documentElement);
+      const probe = document.createElement("span");
+      probe.style.color = root.getPropertyValue("--spar-color-text-secondary");
+      document.body.append(probe);
+      const secondary = getComputedStyle(probe).color;
+      probe.remove();
+      const style = getComputedStyle(element);
+      return { color: style.color, secondary, family: getComputedStyle(element.querySelector(".spar-run-mono") ?? element).fontFamily, mono: root.getPropertyValue("--spar-font-family-mono").trim() };
+    });
+    expect(look.color).toBe(look.secondary);
+    // Engines write the same list with and without quotes and line breaks.
+    const plain = (list: string) => list.replace(/["\s]+/g, "");
+    expect(plain(look.family)).toBe(plain(look.mono));
+  }
+  const lines = await diagram.evaluate((element) => ({ white: getComputedStyle(element).whiteSpace, height: element.getBoundingClientRect().height, line: parseFloat(getComputedStyle(element).lineHeight) }));
+  expect(lines.white).toBe("pre-wrap");
+  expect(lines.height).toBeGreaterThan(lines.line * 3.5);
+  const selected = await diagram.evaluate((element) => {
+    window.getSelection()?.selectAllChildren(element);
+    return window.getSelection()?.toString();
+  });
+  expect(selected).toBe("flowchart LR\n  A[Draft] --> B{Review}\n  B -->|yes| C[Done]\n  B -->|no| A");
+
+  release();
+  await drawn(page);
+  await expect(formula).toBeHidden();
+  await expect(diagram).toBeHidden();
+});

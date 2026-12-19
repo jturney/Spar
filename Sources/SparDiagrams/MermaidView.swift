@@ -14,9 +14,15 @@ public enum MermaidViewError: Error, Equatable {
 /// }
 /// ```
 ///
-/// The diagram is drawn at its natural size up to the width the view is offered, and scaled down
-/// to fit past that, so the whole diagram stays in view; the cost is small text in a very wide
-/// one. The text is selectable SVG text.
+/// The view takes the width it is offered. The diagram is drawn at its natural size up to that
+/// width, and scaled down to fit past that, but not below three quarters of its natural size: a
+/// wider diagram is drawn at that scale and scrolls sideways inside its own box, and never widens
+/// the page. The text is selectable SVG text.
+///
+/// Until the page has loaded Mermaid and drawn the diagram, the view shows its source in the
+/// secondary color and the monospaced font, so the space isn't blank; the drawing replaces it, and
+/// so does a failure, which leaves nothing. A change of the source keeps the old diagram until the
+/// new one is drawn.
 ///
 /// The colours follow the page's colour scheme: Mermaid's `default` theme in light mode and its
 /// `dark` theme in dark mode, with the design system's font, and the diagram is drawn again when
@@ -57,6 +63,11 @@ struct MermaidElement: PluginElement {
 
     func describe(into element: inout PluginElementDescription) {
         element.properties["source"] = .string(source)
+        // The diagram takes the width it is offered, to scale to and to scroll in.
+        element.fillsWidth = true
+        // Until the page draws the diagram, its source shows, muted and in the monospaced font,
+        // with its line breaks.
+        element.content = Text(source).monospaced().foregroundStyle(.secondary)
         if let onFailure {
             element.actions["failure"] = { event in
                 onFailure(.syntax(event.value ?? ""))

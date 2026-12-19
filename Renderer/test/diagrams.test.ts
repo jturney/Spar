@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { DiagramModel, type DiagramSurface, type Scheme, failureMessage } from "../src/diagrams/model.ts";
+import { fittedWidth, MINIMUM_SCALE } from "../src/diagrams/fit.ts";
 import { movedStyleName, renameStyleAttributes } from "../src/diagrams/svg.ts";
 
 /** A surface whose drawings finish when the test says. */
@@ -110,6 +111,25 @@ describe("a diagram's model", () => {
     assert.equal(failureMessage({ toString: () => "odd" }), "odd");
   });
 
+  test("the developer's advice at the end of Mermaid's unknown-type message is dropped, and nothing else is", async () => {
+    const { model, pending, failures } = surface();
+    const advice = "To use a plugin's diagram, register it with registerPlugins.";
+    model.setSource("a");
+    pending[0]?.fail(new Error(`No diagram type detected matching given configuration for text: grph TD\n${advice}`));
+    await flush();
+    model.setSource("b");
+    pending[1]?.fail(new Error("Error at line 2: expected a name\nTo use a plugin, say so."));
+    await flush();
+    model.setSource("c");
+    pending[2]?.fail(new Error(`${advice} is what it says first, then more`));
+    await flush();
+    assert.deepEqual(failures, [
+      "No diagram type detected matching given configuration for text: grph TD",
+      "Error at line 2: expected a name\nTo use a plugin, say so.",
+      `${advice} is what it says first, then more`,
+    ]);
+  });
+
   test("markup that can't be shown is a failure too, reported once", async () => {
     const log: string[] = [];
     const failures: string[] = [];
@@ -187,5 +207,28 @@ describe("moving style attributes out of Mermaid's markup", () => {
     for (const name of names) {
       assert.match(name, /^data-spar-style-[0-9a-z]+$/);
     }
+  });
+});
+
+describe("how wide a diagram is drawn", () => {
+  test("a diagram that fits keeps its natural width", () => {
+    assert.equal(fittedWidth(400, 589), 400);
+    assert.equal(fittedWidth(400, 400), 400);
+  });
+
+  test("one wider than the column is scaled to the column, down to three quarters", () => {
+    assert.equal(fittedWidth(600, 589), 589);
+    assert.equal(fittedWidth(800, 600), 600);
+    assert.equal(fittedWidth(800, 800 * MINIMUM_SCALE), 600);
+  });
+
+  test("one that would need less than three quarters is drawn at three quarters and scrolls", () => {
+    assert.equal(fittedWidth(1380, 589), 1380 * 0.75);
+    assert.equal(fittedWidth(1000, 100), 750);
+  });
+
+  test("a column that isn't known leaves the natural width", () => {
+    assert.equal(fittedWidth(500, 0), 500);
+    assert.equal(fittedWidth(0, 500), 0);
   });
 });

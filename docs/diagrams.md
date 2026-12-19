@@ -17,13 +17,21 @@ MermaidView(source: """
 ```
 
 - `source` is the diagram in Mermaid's text syntax.
-- A diagram is drawn at its natural size up to the width the view is offered, and scaled down to fit past that, keeping its proportions.
-  The whole diagram stays in view; the cost is small text in a very wide one.
+- The view takes the width it is offered.
+  A diagram is drawn at its natural size up to that width, and scaled down to fit past that, keeping its proportions.
+  It is never scaled below three quarters of its natural size, so its text stays readable: a diagram that would need less is drawn at three quarters and scrolls sideways inside its own box (`overflow-x: auto`), as wide display math does, and the page never widens.
+  The drawing follows the column as it resizes.
+  The three quarters is fixed in the renderer, not something an app sets.
+- Until the page has loaded Mermaid and drawn the diagram, the view shows its source in the secondary text colour and the monospaced font, with its line breaks, so the space isn't blank.
+  The drawing replaces it.
+  A source the page can't read leaves nothing, and a change of the source keeps the old drawing until the new one is ready.
+  Swift puts the source in the element as a `Text`, so it shows before the module loads, and it can be selected and copied.
 - The diagram's text is selectable SVG text.
 - The colours follow the page's colour scheme: Mermaid's `default` theme in light mode and its `dark` theme in dark mode, with the design system's font (`--spar-font-family` and `--spar-font-size-body`).
   The diagram is drawn again when the scheme changes.
 - Swift has no Mermaid parser.
   When Mermaid can't read the source, the page shows nothing for it and `onFailure` is called with `MermaidViewError.syntax`, whose text is Mermaid's own message, which may span several lines.
+  Mermaid's advice to a developer at the end of its unknown-type message ("To use a plugin's diagram, register it with registerPlugins.") is dropped from the message.
   Any other failure to draw the source, such as markup that isn't SVG, is reported the same way, with the error's message or else its text.
   It is called once for each source that fails, not each time the view is rendered again or the scheme changes.
 - Mermaid runs with `securityLevel: 'strict'`.
@@ -47,7 +55,7 @@ The policy stays as it is, and the renderer moves the styles to where the policy
 2. The markup is parsed as an SVG document.
 3. Each renamed attribute's declarations are read with the browser's own CSS parser and set through the CSSOM, with `style.setProperty`.
 4. The text of each `<style>` element is taken out of the document and becomes a constructed style sheet (`replaceSync`) adopted by the shadow root.
-5. The width is set to the diagram's natural width, with `max-width: 100%`.
+5. The width is set from the diagram's natural width and the column (above), and a `ResizeObserver` sets it again as the column changes.
 
 The element has `contain: layout paint`, so whatever a diagram's own styles do stays inside its box.
 
@@ -60,5 +68,5 @@ A flowchart loads 48 of the 209 files, about 440 KB of Mermaid's 2.6 MB, with th
 
 - `MermaidViewTests`: the element's properties and the failure callback.
 - `Renderer/test/diagrams.test.ts`: a source change and a scheme change draw again, a drawing overtaken by a newer one is dropped, a failure is reported once, and the style attributes are renamed and nothing else is.
-- `Renderer/browser/math-diagrams.spec.ts`: in Chromium and WebKit, under the server's exact policy, the module isn't requested before its element appears, a flowchart draws with its theme and no `securitypolicyviolation`, loads part of Mermaid, a wide diagram scales to its column and a narrow one keeps its size, a syntax error shows nothing and is reported once, and the dark theme is used after a scheme change.
+- `Renderer/browser/math-diagrams.spec.ts`: in Chromium and WebKit, under the server's exact policy, the module isn't requested before its element appears, a flowchart draws with its theme and no `securitypolicyviolation`, loads part of Mermaid, a narrow diagram keeps its size, a moderately wide one fits its column and a very wide one is drawn at three quarters and scrolls without widening the page, the placeholder shows until the module loads, a syntax error shows nothing and is reported once, and the dark theme is used after a scheme change.
 - `Renderer/browser/server-math.spec.ts`: the same against the fixture server's `--math` page, which also checks that the chunks are served from their nested paths with the right types.

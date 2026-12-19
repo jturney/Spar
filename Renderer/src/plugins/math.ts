@@ -32,13 +32,25 @@ class MathTeX extends SparElement {
   private readonly model = new MathModel({
     draw: (tex, display) => {
       katex.render(tex, this, { displayMode: display, throwOnError: true });
+      this.markReady();
     },
-    clear: () => this.replaceChildren(),
+    clear: () => {
+      this.replaceChildren();
+      this.markReady();
+    },
     fail: (message) => {
       // After the patch that set the TeX has been applied, so Swift hears it from the frame's own task.
       queueMicrotask(() => this.dispatchEvent(new CustomEvent("failure", { detail: message })));
     },
   });
+
+  /**
+   * Hides the source Swift put in the element as text, which shows until the first drawing (or
+   * failure), by an attribute the stylesheet reads: Swift may add that text after this draws.
+   */
+  private markReady(): void {
+    this.setAttribute("data-spar-ready", "");
+  }
 
   set tex(value: string) {
     this.model.setTex(value);

@@ -61,7 +61,7 @@ interface Opened {
   failures(): Promise<(string | undefined)[]>;
 }
 
-async function open(browserPage: Page, width = 800): Promise<Opened> {
+async function open(browserPage: Page, width = 800, gate?: Promise<void>): Promise<Opened> {
   const files = await plugins();
   const requested: string[] = [];
   await browserPage.setViewportSize({ width, height: 700 });
@@ -70,6 +70,9 @@ async function open(browserPage: Page, width = 800): Promise<Opened> {
     requested.push(path);
     const headers = { "content-security-policy": policy };
     const plugin = files.get(path.slice(1));
+    if (gate !== undefined && path.startsWith("/plugins/")) {
+      await gate;
+    }
     if (path === "/") {
       await route.fulfill({ contentType: "text/html", body: page, headers });
     } else if (path === "/page.js") {
@@ -115,19 +118,31 @@ function formula(builder: FrameBuilder, node: number, tex: string, display = tru
   } else {
     builder.create(node, "math/tex");
   }
-  return builder
+  return placeholder(builder, node, tex)
     .prop(node, ".tex", builder.str(tex))
     .prop(node, ".display", bool(display))
     .listen(node, "failure", handler)
     .insert(1, node);
 }
 
+/** A diagram as Swift sends it: it takes the width it is offered, and holds its source as muted text until it is drawn. */
 function diagram(builder: FrameBuilder, node: number, source: string, handler = node): FrameBuilder {
-  return builder
-    .create(node, "diagrams/mermaid")
+  builder.create(node, "diagrams/mermaid").push({ op: "setClass", node, classes: builder.sid("spar-fill-h") });
+  return placeholder(builder, node, source)
     .prop(node, ".source", builder.str(source))
     .listen(node, "failure", handler)
     .insert(1, node);
+}
+
+/** The text Swift puts in a formula or diagram until the page draws it: a Text child, which keeps line breaks. */
+function placeholder(builder: FrameBuilder, node: number, source: string): FrameBuilder {
+  const text = node + 1000;
+  return builder
+    .create(text, "span")
+    .push({ op: "setClass", node: text, classes: builder.sid("spar-text spar-text-pre") })
+    .text(text + 1000, source)
+    .insert(text, text + 1000)
+    .insert(node, text);
 }
 
 const FLOWCHART = "flowchart LR\n  A[Draft] --> B{Review}\n  B -->|yes| C[Done]\n  B -->|no| A";
@@ -301,48 +316,133 @@ test("a diagram is set in the design system's font, whether its element appears 
   expect(await opened.violations()).toEqual([]);
 });
 
-test("a diagram is as wide as it draws up to its column, and a wider one scales down to the column", async ({ page: browserPage }) => {
-  const opened = await open(browserPage, 900);
-  const wide = `flowchart LR\n${Array.from({ length: 8 }, (_, index) => `  N${index}[Step number ${index} of the process] --> N${index + 1}[Step number ${index + 1} of the process]`).join("\n")}`;
-  await opened.apply((builder) => diagram(builder, 2, wide).create(4, "div").insert(1, 4));
-  await opened.apply((builder) => diagram(builder, 3, "flowchart LR\n  A --> B"));
-  await browserPage.waitForFunction(() =>
-    document.querySelectorAll("spar-diagrams-mermaid").length === 2 &&
-    [...document.querySelectorAll("spar-diagrams-mermaid")].every((element) => element.shadowRoot?.querySelector("svg") != null),
-  );
-  const measure = (index: number) =>
-    browserPage.locator("spar-diagrams-mermaid").nth(index).evaluate((element) => {
-      const svg = element.shadowRoot?.querySelector("svg") as SVGSVGElement;
-      return {
-        column: element.parentElement?.clientWidth ?? 0,
-        svg: svg.getBoundingClientRect().width,
-        height: svg.getBoundingClientRect().height,
-        natural: svg.viewBox.baseVal.width,
-        page: document.documentElement.scrollWidth,
-        view: document.documentElement.clientWidth,
-      };
-    });
-  // In a column that holds the narrow diagram, it keeps its natural size; the wide one is scaled.
-  const small = await measure(1);
-  expect(small.natural).toBeLessThan(small.column);
-  expect(Math.abs(small.svg - small.natural)).toBeLessThan(1);
-  const wideHere = await measure(0);
-  expect(wideHere.natural).toBeGreaterThan(wideHere.column);
-  expect(Math.abs(wideHere.svg - wideHere.column)).toBeLessThan(1);
+/** A diagram's natural width, its column, and the width its svg is drawn at, with its box's scroll width. */
+const measureDiagram = (browserPage: Page, index = 0) =>
+  browserPage.locator("spar-diagrams-mermaid").nth(index).evaluate((element) => {
+    const svg = element.shadowRoot?.querySelector("svg") as SVGSVGElement;
+    const box = element.getBoundingClientRect();
+    return {
+      column: element.clientWidth,
+      box: box.width,
+      svg: svg.getBoundingClientRect().width,
+      height: svg.getBoundingClientRect().height,
+      natural: svg.viewBox.baseVal.width,
+      scrolls: element.scrollWidth > element.clientWidth + 1,
+      page: document.documentElement.scrollWidth,
+      view: document.documentElement.clientWidth,
+    };
+  });
 
-  // In a column narrower than both, both scale down to it and keep their proportions.
-  await browserPage.setViewportSize({ width: 220, height: 700 });
-  await expect.poll(async () => (await measure(1)).svg).toBeLessThanOrEqual(220);
-  for (const index of [0, 1]) {
-    const scaled = await measure(index);
-    expect(scaled.svg).toBeLessThanOrEqual(scaled.column);
-    expect(scaled.svg).toBeGreaterThan(scaled.column - 2);
-    expect(scaled.page).toBe(scaled.view);
-  }
-  const before = { ...small };
-  const after = await measure(1);
-  expect(Math.abs(after.height / after.svg - before.height / before.svg)).toBeLessThan(0.01);
+const drawnDiagrams = (browserPage: Page, count: number) =>
+  browserPage.waitForFunction(
+    (count) =>
+      document.querySelectorAll("spar-diagrams-mermaid").length === count &&
+      [...document.querySelectorAll("spar-diagrams-mermaid")].every((element) => element.shadowRoot?.querySelector("svg") != null),
+    count,
+  );
+
+test("a diagram keeps its natural size in a wide column, fits a column down to three quarters, and is drawn at three quarters and scrolls below that", async ({
+  page: browserPage,
+}) => {
+  const opened = await open(browserPage, 1400);
+  await opened.apply((builder) => diagram(builder, 2, FLOWCHART));
+  await drawnDiagrams(browserPage, 1);
+  const wide = await measureDiagram(browserPage);
+  const natural = wide.natural;
+  expect(natural).toBeGreaterThan(200);
+
+  // A column wider than the diagram: it keeps its natural size.
+  expect(wide.column).toBeGreaterThan(natural);
+  expect(Math.abs(wide.svg - natural)).toBeLessThan(1);
+  expect(wide.scrolls).toBe(false);
+
+  // Moderately narrower, but needing at least three quarters: the diagram fits the column exactly.
+  await browserPage.setViewportSize({ width: Math.round(natural * 0.85) + 16, height: 700 });
+  await expect.poll(async () => (await measureDiagram(browserPage)).column).toBeLessThan(natural);
+  await expect.poll(async () => { const m = await measureDiagram(browserPage); return Math.abs(m.svg - m.column); }).toBeLessThan(1);
+  const fitted = await measureDiagram(browserPage);
+  expect(fitted.column / natural).toBeGreaterThan(0.75);
+  expect(Math.abs(fitted.svg - fitted.column)).toBeLessThan(1);
+  expect(fitted.scrolls).toBe(false);
+  expect(Math.abs(fitted.height / fitted.svg - wide.height / wide.svg)).toBeLessThan(0.005);
+
+  // Much narrower: three quarters of its natural width, scrolling in its own box, the page unchanged.
+  await browserPage.setViewportSize({ width: Math.round(natural * 0.5) + 16, height: 700 });
+  await expect.poll(async () => Math.abs((await measureDiagram(browserPage)).svg - natural * 0.75)).toBeLessThan(1);
+  const scrolled = await measureDiagram(browserPage);
+  expect(Math.abs(scrolled.svg - natural * 0.75)).toBeLessThan(1);
+  expect(scrolled.scrolls).toBe(true);
+  expect(scrolled.box).toBeLessThanOrEqual(scrolled.view);
+  expect(scrolled.page).toBe(scrolled.view);
+  expect(Math.abs(scrolled.height / scrolled.svg - wide.height / wide.svg)).toBeLessThan(0.005);
+
+  // And back: the drawing follows the column as it resizes.
+  await browserPage.setViewportSize({ width: 1400, height: 700 });
+  await expect.poll(async () => Math.abs((await measureDiagram(browserPage)).svg - natural)).toBeLessThan(1);
+  expect((await measureDiagram(browserPage)).scrolls).toBe(false);
   expect(await opened.violations()).toEqual([]);
+});
+
+test("until it is drawn a formula or diagram shows its source, muted and monospaced with its line breaks, and the drawing replaces it", async ({
+  page: browserPage,
+}) => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const opened = await open(browserPage, 800, gate);
+  const source = "flowchart LR\n  A[Draft] --> B[Done]";
+  await opened.apply((builder) => formula(builder, 2, QUADRATIC));
+  await opened.apply((builder) => diagram(builder, 3, source));
+  const math = browserPage.locator("spar-math-tex");
+  const mermaid = browserPage.locator("spar-diagrams-mermaid");
+  await browserPage.waitForTimeout(200);
+  expect(opened.requested.filter((path) => path.startsWith("/plugins/")).length).toBeGreaterThan(0);
+
+  // The modules haven't arrived: the space shows the source.
+  await expect(math.locator(".spar-text")).toBeVisible();
+  await expect(math.locator(".spar-text")).toHaveText(QUADRATIC);
+  await expect(mermaid.locator(".spar-text")).toBeVisible();
+  const look = await mermaid.locator(".spar-text").evaluate((text) => {
+    const style = getComputedStyle(text);
+    return { whiteSpace: style.whiteSpace, height: text.getBoundingClientRect().height, lineHeight: parseFloat(style.lineHeight) };
+  });
+  // The line break is kept: two lines tall. (The color and family are Swift's, checked in server-math.spec.ts.)
+  expect(look.whiteSpace).toBe("pre-wrap");
+  expect(look.height).toBeGreaterThan(look.lineHeight * 1.5);
+  // Selecting the placeholder gives the source.
+  const selected = await browserPage.evaluate(() => {
+    const text = document.querySelector("spar-diagrams-mermaid .spar-text") as Node;
+    window.getSelection()?.selectAllChildren(text);
+    return window.getSelection()?.toString();
+  });
+  expect(selected).toBe(source);
+
+  release();
+  await expect(math.locator(".katex")).toHaveCount(1);
+  await drawnDiagrams(browserPage, 1);
+  // The drawing replaced the source: neither is left showing it.
+  await expect(math.locator(".spar-text")).toBeHidden();
+  await expect(mermaid.locator(".spar-text")).toBeHidden();
+  expect(await mermaid.evaluate((element) => element.shadowRoot?.querySelector("slot") ?? null)).toBeNull();
+
+  // A new source keeps the old drawing until the new one is ready: it never goes back to the source.
+  await opened.apply((builder) => builder.prop(3, ".source", builder.str("flowchart LR\n  A[Draft] --> B[Reviewed]")));
+  await expect(mermaid.locator(".spar-text")).toBeHidden();
+  await expect.poll(() => mermaid.evaluate((element) => element.shadowRoot?.textContent?.includes("Reviewed") ?? false)).toBe(true);
+  expect(await opened.violations()).toEqual([]);
+});
+
+test("a source the page can't read leaves nothing where its placeholder was", async ({ page: browserPage }) => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const opened = await open(browserPage, 800, gate);
+  await opened.apply((builder) => formula(builder, 2, String.raw`\frac{`));
+  await opened.apply((builder) => diagram(builder, 3, "grph TD; A-->B"));
+  await expect(browserPage.locator("spar-math-tex .spar-text")).toBeVisible();
+  release();
+  await expect.poll(opened.failures).toHaveLength(2);
+  await expect(browserPage.locator("spar-math-tex .spar-text")).toBeHidden();
+  await expect(browserPage.locator("spar-diagrams-mermaid .spar-text")).toBeHidden();
+  expect(await browserPage.locator("spar-diagrams-mermaid").evaluate((element) => element.shadowRoot?.childElementCount)).toBe(0);
 });
 
 test("a diagram that doesn't parse shows nothing and is reported once with Mermaid's message; a new source draws", async ({
@@ -371,6 +471,7 @@ test("an unknown diagram type and a syntax error in another type are each report
   await opened.apply((builder) => diagram(builder, 2, "grph TD; A-->B"));
   await expect.poll(opened.failures).toHaveLength(1);
   expect((await opened.failures())[0]).toContain("No diagram type detected");
+  expect((await opened.failures())[0]).not.toContain("registerPlugins");
   await opened.apply((builder) => diagram(builder, 3, "sequenceDiagram\n  A->>B\n  A-->>>>B: x"));
   await expect.poll(opened.failures).toHaveLength(2);
   expect((await opened.failures())[1]).toMatch(/line 2/);

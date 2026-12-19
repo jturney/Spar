@@ -22,6 +22,12 @@ export interface DiagramSurface {
   fail(message: string): void;
 }
 
+/**
+ * Mermaid ends the message for a type it doesn't know with advice for a developer, which is no use
+ * to the person reading, so that one sentence is dropped, and nothing else is.
+ */
+const DEVELOPER_ADVICE = /\s*To use a plugin's diagram, register it with registerPlugins\.?\s*$/;
+
 /** What a failure says: an error's message, or else the thing thrown as text. */
 export function failureMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
@@ -77,7 +83,7 @@ export class DiagramModel {
       this.surface.clear();
       if (this.failedSource !== source) {
         this.failedSource = source;
-        this.surface.fail(failureMessage(error));
+        this.surface.fail(failureMessage(error).replace(DEVELOPER_ADVICE, ""));
       }
     };
     return this.surface.render(source, scheme).then((markup) => {
