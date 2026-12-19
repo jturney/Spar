@@ -366,6 +366,20 @@ test("a diagram that doesn't parse shows nothing and is reported once with Merma
   expect(await browserPage.evaluate(() => document.querySelectorAll("body > [id^='dspar-mermaid'], body > svg[id^='spar-mermaid']").length)).toBe(0);
 });
 
+test("an unknown diagram type and a syntax error in another type are each reported with Mermaid's message", async ({ page: browserPage }) => {
+  const opened = await open(browserPage);
+  await opened.apply((builder) => diagram(builder, 2, "grph TD; A-->B"));
+  await expect.poll(opened.failures).toHaveLength(1);
+  expect((await opened.failures())[0]).toContain("No diagram type detected");
+  await opened.apply((builder) => diagram(builder, 3, "sequenceDiagram\n  A->>B\n  A-->>>>B: x"));
+  await expect.poll(opened.failures).toHaveLength(2);
+  expect((await opened.failures())[1]).toMatch(/line 2/);
+  for (const index of [0, 1]) {
+    expect(await browserPage.locator("spar-diagrams-mermaid").nth(index).evaluate((element) => element.shadowRoot?.childElementCount)).toBe(0);
+  }
+  expect(await opened.violations()).toEqual([]);
+});
+
 test("the diagram is drawn again, in the dark theme, when the colour scheme changes", async ({ page: browserPage }) => {
   await browserPage.emulateMedia({ colorScheme: "light" });
   const opened = await open(browserPage);

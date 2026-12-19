@@ -24,6 +24,7 @@ MermaidView(source: """
   The diagram is drawn again when the scheme changes.
 - Swift has no Mermaid parser.
   When Mermaid can't read the source, the page shows nothing for it and `onFailure` is called with `MermaidViewError.syntax`, whose text is Mermaid's own message, which may span several lines.
+  Any other failure to draw the source, such as markup that isn't SVG, is reported the same way, with the error's message or else its text.
   It is called once for each source that fails, not each time the view is rendered again or the scheme changes.
 - Mermaid runs with `securityLevel: 'strict'`.
 

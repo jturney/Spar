@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { DiagramError, DiagramModel, type DiagramSurface, type Scheme } from "../src/diagrams/model.ts";
+import { DiagramModel, type DiagramSurface, type Scheme, failureMessage } from "../src/diagrams/model.ts";
 import { movedStyleName, renameStyleAttributes } from "../src/diagrams/svg.ts";
 
 /** A surface whose drawings finish when the test says. */
@@ -79,35 +79,54 @@ describe("a diagram's model", () => {
   test("a source that fails shows nothing and is reported once, whatever draws it again", async () => {
     const { model, pending, log, failures, setScheme } = surface();
     model.setSource("bad");
-    pending[0]?.fail(new DiagramError("Parse error on line 1:\nbad"));
+    pending[0]?.fail(new Error("Parse error on line 1:\nbad"));
     await flush();
     setScheme("dark");
-    pending[1]?.fail(new DiagramError("Parse error on line 1:\nbad"));
+    pending[1]?.fail(new Error("Parse error on line 1:\nbad"));
     await flush();
     assert.deepEqual(log, ["clear", "clear"]);
     assert.deepEqual(failures, ["Parse error on line 1:\nbad"]);
     model.setSource("fixed");
     pending[2]?.finish("<ok>");
     model.setSource("bad");
-    pending[3]?.fail(new DiagramError("again"));
+    pending[3]?.fail(new Error("again"));
     await flush();
     assert.deepEqual(failures, ["Parse error on line 1:\nbad", "again"]);
   });
 
-  test("a failure that isn't the source's syntax is not reported to Swift", async () => {
-    const { model, pending, failures } = surface();
-    const logged: unknown[][] = [];
-    const original = console.error;
-    console.error = (...args: unknown[]) => logged.push(args);
-    try {
-      model.setSource("a");
-      pending[0]?.fail(new Error("the chunk didn't load"));
-      await flush();
-    } finally {
-      console.error = original;
-    }
-    assert.deepEqual(failures, []);
-    assert.equal(logged.length, 1);
+  test("any rejection is a failure to tell Swift about, once, with the error's message or else its text", async () => {
+    const { model, pending, failures, log } = surface();
+    model.setSource("a");
+    pending[0]?.fail(new Error("the chunk didn't load"));
+    await flush();
+    model.setSource("b");
+    pending[1]?.fail("a plain string");
+    await flush();
+    model.setSource("c");
+    pending[2]?.fail(new Error(""));
+    await flush();
+    assert.deepEqual(failures, ["the chunk didn't load", "a plain string", "Error"]);
+    assert.deepEqual(log, ["clear", "clear", "clear"]);
+    assert.equal(failureMessage({ toString: () => "odd" }), "odd");
+  });
+
+  test("markup that can't be shown is a failure too, reported once", async () => {
+    const log: string[] = [];
+    const failures: string[] = [];
+    const model = new DiagramModel({
+      scheme: () => "light",
+      render: () => Promise.resolve("<not svg>"),
+      show: () => {
+        throw new Error("Mermaid's markup is not an SVG document");
+      },
+      clear: () => log.push("clear"),
+      fail: (message) => failures.push(message),
+    });
+    await model.draw();
+    model.setSource("a");
+    await flush();
+    await model.draw();
+    assert.deepEqual(failures, ["Mermaid's markup is not an SVG document"]);
   });
 
   test("an empty source shows nothing", async () => {

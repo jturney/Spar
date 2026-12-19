@@ -4,7 +4,7 @@
  *
  * A diagram is drawn again when its source changes, and when the colour scheme does, since the
  * theme is part of the drawing. Drawing is asynchronous, so a drawing that is overtaken by a
- * newer one is dropped and never shown. A diagram that fails is reported once for that source,
+ * newer one is dropped and never shown. A diagram that can't be drawn, for any reason, is reported once for that source,
  * however many times it is drawn again, and again only after the source changes.
  */
 export type Scheme = "light" | "dark";
@@ -12,9 +12,9 @@ export type Scheme = "light" | "dark";
 export interface DiagramSurface {
   /** The scheme the page is in now. */
   scheme(): Scheme;
-  /** Draws the diagram's markup; rejects with a `DiagramError` when the source is wrong. */
+  /** Draws the diagram's markup; rejects when the source can't be drawn. */
   render(source: string, scheme: Scheme): Promise<string>;
-  /** Shows the markup, replacing what is shown. */
+  /** Shows the markup, replacing what is shown; throws when the markup can't be shown. */
   show(markup: string): void;
   /** Shows nothing. */
   clear(): void;
@@ -22,8 +22,11 @@ export interface DiagramSurface {
   fail(message: string): void;
 }
 
-/** Why a source can't be drawn: its syntax. Anything else that goes wrong is not one, and is thrown. */
-export class DiagramError extends Error {}
+/** What a failure says: an error's message, or else the thing thrown as text. */
+export function failureMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  return message !== "" ? message : String(error);
+}
 
 export class DiagramModel {
   private source = "";
@@ -70,26 +73,27 @@ export class DiagramModel {
       return Promise.resolve();
     }
     this.shownScheme = scheme;
-    return this.surface.render(source, scheme).then(
-      (markup) => {
-        if (generation === this.generation) {
-          this.failedSource = undefined;
-          this.surface.show(markup);
-        }
-      },
-      (error: unknown) => {
-        if (generation !== this.generation) {
-          return;
-        }
-        this.surface.clear();
-        if (!(error instanceof DiagramError)) {
-          throw error;
-        }
-        if (this.failedSource !== source) {
-          this.failedSource = source;
-          this.surface.fail(error.message);
-        }
-      },
-    );
+    const failed = (error: unknown): void => {
+      this.surface.clear();
+      if (this.failedSource !== source) {
+        this.failedSource = source;
+        this.surface.fail(failureMessage(error));
+      }
+    };
+    return this.surface.render(source, scheme).then((markup) => {
+      if (generation !== this.generation) {
+        return;
+      }
+      try {
+        this.surface.show(markup);
+        this.failedSource = undefined;
+      } catch (error) {
+        failed(error);
+      }
+    }, (error: unknown) => {
+      if (generation === this.generation) {
+        failed(error);
+      }
+    });
   }
 }

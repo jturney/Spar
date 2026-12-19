@@ -13,7 +13,7 @@
  * goes into a constructed style sheet; the policy stays as it is.
  */
 import mermaid from "mermaid";
-import { DiagramError, DiagramModel, type Scheme } from "../diagrams/model.ts";
+import { DiagramModel, type Scheme } from "../diagrams/model.ts";
 import { movedStyleName, renameStyleAttributes } from "../diagrams/svg.ts";
 import { SparElement } from "../plugin.ts";
 
@@ -131,11 +131,7 @@ class MermaidDiagram extends SparElement {
           fontSize: style.getPropertyValue("--spar-font-size-body").trim(),
         },
       });
-      try {
-        return (await mermaid.render(`spar-mermaid-${nextID++}`, source)).svg;
-      } catch (error) {
-        throw error instanceof Error && error.name === "MermaidError" ? new DiagramError(error.message) : error;
-      }
+      return (await mermaid.render(`spar-mermaid-${nextID++}`, source)).svg;
     };
     const result = MermaidDiagram.queue.then(draw, draw);
     MermaidDiagram.queue = result.catch(() => undefined);
