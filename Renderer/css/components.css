@@ -1893,6 +1893,7 @@ spar-math-tex {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
+  contain: inline-size;
 }
 
 /* Until its first drawing, a formula shows its source, which Swift puts in the element as text.
@@ -1911,7 +1912,7 @@ spar-diagrams-mermaid {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
-  contain: layout paint;
+  contain: inline-size layout paint;
 }
 
 /* Charts plugin: a chart fills the space it's given, as a size reader does, and draws its plot

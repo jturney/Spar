@@ -20,6 +20,7 @@ MermaidView(source: """
 - The view takes the width it is offered.
   A diagram is drawn at its natural size up to that width, and scaled down to fit past that, keeping its proportions.
   It is never scaled below three quarters of its natural size, so its text stays readable: a diagram that would need less is drawn at three quarters and scrolls sideways inside its own box (`overflow-x: auto`), as wide display math does, and the page never widens.
+  The host has `contain: inline-size`, so what is drawn in it adds nothing to the minimum width of a row or scroll view around it: its width comes from the column alone, and its own drawing can't feed back into the width it is drawn for.
   The drawing follows the column as it resizes.
   The three quarters is fixed in the renderer, not something an app sets.
 - Until the page has loaded Mermaid and drawn the diagram, the view shows its source in the secondary text colour and the monospaced font, with its line breaks, so the space isn't blank.

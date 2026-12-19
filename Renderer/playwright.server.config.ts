@@ -24,6 +24,7 @@ const searchPort = 8777;
 const pdfPort = 8778;
 const scrollPort = 8779;
 const mathPort = 8780;
+const mathLayoutPort = 8781;
 const bin = process.env["SPAR_SERVER_BIN"] ?? "../.build/debug";
 const extensions = process.env["SPAR_SERVER_EXTENSIONS"] ?? "../.build/server-extensions";
 process.env["SPAR_FIXTURE_SERVER"] = `http://127.0.0.1:${fixturePort}`;
@@ -36,6 +37,7 @@ process.env["SPAR_SEARCH_SERVER"] = `http://127.0.0.1:${searchPort}`;
 process.env["SPAR_PDF_SERVER"] = `http://127.0.0.1:${pdfPort}`;
 process.env["SPAR_SCROLL_SERVER"] = `http://127.0.0.1:${scrollPort}`;
 process.env["SPAR_MATH_SERVER"] = `http://127.0.0.1:${mathPort}`;
+process.env["SPAR_MATH_LAYOUT_SERVER"] = `http://127.0.0.1:${mathLayoutPort}`;
 process.env["SPAR_SIGNIN_SERVER"] = `http://127.0.0.1:${signInPort}`;
 process.env["SPAR_EXAMPLE_SERVERS"] = JSON.stringify({
   Workspace: `http://127.0.0.1:${port}`,
@@ -61,6 +63,7 @@ export default defineConfig({
     "server-pdf.spec.ts",
     "server-scroll.spec.ts",
     "server-math.spec.ts",
+    "server-math-layout.spec.ts",
   ],
   forbidOnly: Boolean(process.env["CI"]),
   reporter: process.env["CI"] ? "github" : "list",
@@ -181,6 +184,14 @@ export default defineConfig({
       // Formulas and diagrams under the server's content security policy (browser/server-math.spec.ts).
       command: `${bin}/ServerFixture --port ${mathPort} --open --math`,
       url: `http://127.0.0.1:${mathPort}/`,
+      reuseExistingServer: !process.env["CI"],
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      // A sidebar beside a scrolling column of wide diagrams and formulas (browser/server-math-layout.spec.ts).
+      command: `${bin}/ServerFixture --port ${mathLayoutPort} --open --math-layout`,
+      url: `http://127.0.0.1:${mathLayoutPort}/`,
       reuseExistingServer: !process.env["CI"],
       stdout: "pipe",
       stderr: "pipe",

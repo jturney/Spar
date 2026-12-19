@@ -13,7 +13,7 @@
 //       [--static-folder <folder>] [--static-at <prefix>] [--static-policy <policy>]
 //       [--bad-route <path>]... [--bad-route-prefix <path>]... [--sign-in]
 //       [--lock-file <file>] [--lock-path <path>] [--split] [--menu-bar] [--bins] [--submit] [--stack]
-//       [--search] [--pdf] [--math]
+//       [--search] [--pdf] [--math] [--math-layout]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
@@ -61,6 +61,9 @@
 // `--math` shows a formula, display math wider than the window and a flowchart, which a button
 // changes to TeX and Mermaid source that can't be read, with what the app was told listed under
 // them (Renderer/browser/server-math.spec.ts).
+//
+// `--math-layout` shows a sidebar beside a scrolling column of documents, each holding a diagram
+// and a formula much wider than the column, for the page's width (Renderer/browser/server-math-layout.spec.ts).
 
 import Foundation
 import SparApp
@@ -546,6 +549,46 @@ struct FixtureMath: View {
     }
 }
 
+/// A sidebar of documents beside a column that scrolls, whose content is padded: each document
+/// holds a diagram and a formula much wider than the column (Renderer/browser/server-math-layout.spec.ts).
+struct FixtureMathLayout: View {
+    private enum Document: String, CaseIterable {
+        case short = "Short document"
+        case other = "Other document"
+        case diagram = "Diagram only"
+        case formula = "Formula only"
+    }
+
+    @State private var document = Document.short
+
+    private static let wideDiagram =
+        "flowchart LR\n"
+        + (0..<7).map {
+            "  N\($0)[Step number \($0) of the process] --> N\($0 + 1)[Step number \($0 + 1) of the process]"
+        }.joined(separator: "\n")
+    private static let wideFormula = (0..<40).map { "a_{\($0)}" }.joined(separator: " + ")
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Document.allCases, id: \.self) { choice in
+                    Button(choice.rawValue) { document = choice }
+                }
+            }
+            .padding()
+            .frame(width: 240)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(document.rawValue).font(.title)
+                    if document != .formula { MermaidView(source: Self.wideDiagram) }
+                    if document != .diagram { MathView(tex: Self.wideFormula) }
+                }
+                .padding(24)
+            }
+        }
+    }
+}
+
 /// A PDF with three empty pages, as small as a viewer will open, which `--pdf` also writes to a
 /// file, so the page can show one Swift reads from the server's own disk.
 enum FixturePDFDocument {
@@ -644,7 +687,9 @@ struct FixtureApp: App {
 
     var body: some Scene {
         WindowGroup("Fixture") {
-            if CommandLine.arguments.contains("--math") {
+            if CommandLine.arguments.contains("--math-layout") {
+                FixtureMathLayout()
+            } else if CommandLine.arguments.contains("--math") {
                 FixtureMath()
             } else if CommandLine.arguments.contains("--pdf") {
                 FixturePDF()

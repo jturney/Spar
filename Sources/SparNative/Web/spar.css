@@ -2092,6 +2092,7 @@ spar-math-tex {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
+  contain: inline-size;
 }
 spar-math-tex[data-spar-ready] > .spar-text {
   display: none;
@@ -2101,7 +2102,7 @@ spar-diagrams-mermaid {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
-  contain: layout paint;
+  contain: inline-size layout paint;
 }
 spar-charts-chart {
   display: flex;

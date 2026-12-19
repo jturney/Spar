@@ -17,6 +17,7 @@ MathView(tex: "E = mc^2", display: false)
 - `display: true`, the default, sets the formula in display style and centres it in the width the view is offered, so the view takes all of that width.
   `display: false` sets it in text style, left-aligned and as wide as the formula, for math that stands alone but is short.
 - Display math wider than the space offered scrolls sideways inside its own box (`max-width: 100%`, `overflow-x: auto`), and never widens the page.
+  The host has `contain: inline-size`, so a wide formula adds nothing to the minimum width of a row or scroll view around it.
 - The text colour and the font size are the surrounding text's, and the formula can be selected.
   Copying a whole formula puts its TeX on the clipboard, between `$` and `$` or, for display math, `$$` and `$$`, through KaTeX's `copy-tex` extension.
 - Until the page has loaded KaTeX and drawn the formula, the view shows its TeX in the secondary text colour and the monospaced font, so the space isn't blank.
