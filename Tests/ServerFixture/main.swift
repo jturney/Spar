@@ -13,7 +13,7 @@
 //       [--static-folder <folder>] [--static-at <prefix>] [--static-policy <policy>]
 //       [--bad-route <path>]... [--bad-route-prefix <path>]... [--sign-in]
 //       [--lock-file <file>] [--lock-path <path>] [--split] [--menu-bar] [--bins] [--submit] [--stack]
-//       [--search] [--pdf]
+//       [--search] [--pdf] [--math]
 //
 // The user is the `fixture-user` cookie, refused without one, or if the file named by
 // `--signed-out` lists them; `--open` admits everyone as anonymous, as a server without a hook.
@@ -57,9 +57,15 @@
 //
 // `--stack` shows a stack of screens held in a path, which the address bar's fragment can change
 // (Renderer/browser/server-fragment.spec.ts).
+//
+// `--math` shows a formula, display math wider than the window and a flowchart, which a button
+// changes to TeX and Mermaid source that can't be read, with what the app was told listed under
+// them (Renderer/browser/server-math.spec.ts).
 
 import Foundation
 import SparApp
+import SparDiagrams
+import SparMath
 import SparServer
 
 /// What every window of a session shares: one per session, since each is a process.
@@ -500,6 +506,46 @@ struct FixtureScroll: View {
     }
 }
 
+/// A formula, display math wider than the window and a flowchart, with TeX and Mermaid source
+/// that can't be read to change them to, and what the app was told about them
+/// (Renderer/browser/server-math.spec.ts).
+struct FixtureMath: View {
+    private enum Source { case good, bad }
+
+    @State private var source = Source.good
+    @State private var told: [String] = []
+
+    private static let wide = (0..<40).map { "a_{\($0)}" }.joined(separator: " + ")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Notation").font(.title)
+            HStack {
+                Button("Break the source") { source = .bad }
+                Button("Fix the source") { source = .good }
+            }
+            Text("Told: \(told.isEmpty ? "nothing" : told.joined(separator: " | "))")
+            MathView(
+                tex: source == .good ? #"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}"# : #"\frac{"#
+            ) { error in
+                if case .parse(let message) = error { told.append("tex: \(message)") }
+            }
+            MathView(tex: Self.wide)
+            MathView(tex: "E = mc^2", display: false)
+            MermaidView(
+                source: source == .good
+                    ? "flowchart LR\n  A[Draft] --> B{Review}\n  B -->|yes| C[Done]\n  B -->|no| A"
+                    : "flowchart LR\n  A --> \n  B[[["
+            ) { error in
+                if case .syntax(let message) = error {
+                    told.append("mermaid: \(message.split(separator: "\n").first ?? "")")
+                }
+            }
+        }
+        .padding()
+    }
+}
+
 /// A PDF with three empty pages, as small as a viewer will open, which `--pdf` also writes to a
 /// file, so the page can show one Swift reads from the server's own disk.
 enum FixturePDFDocument {
@@ -590,13 +636,17 @@ struct FixturePDF: View {
 }
 
 struct FixtureApp: App {
+    static var plugins: [any FrameworkPlugin.Type] { [MathPlugin.self, DiagramsPlugin.self] }
+
     #if DEBUG
         static let assetsSource: String? = #filePath
     #endif
 
     var body: some Scene {
         WindowGroup("Fixture") {
-            if CommandLine.arguments.contains("--pdf") {
+            if CommandLine.arguments.contains("--math") {
+                FixtureMath()
+            } else if CommandLine.arguments.contains("--pdf") {
                 FixturePDF()
             } else if CommandLine.arguments.contains("--split") {
                 FixtureSplit()

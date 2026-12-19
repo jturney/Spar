@@ -86,7 +86,7 @@ test("a debug page offers the development tools' renderer", () => {
   expect(settings).toBeDefined();
   const parsed = JSON.parse(settings ?? "{}") as { module: string; plugins: Record<string, string> };
   expect(parsed.module).toBe("Greeter.wasm");
-  expect(Object.keys(parsed.plugins).sort()).toEqual(["charts", "datagrid", "devtools", "forms"]);
+  expect(Object.keys(parsed.plugins).sort()).toEqual(["charts", "datagrid", "devtools", "diagrams", "forms", "math"]);
 });
 
 test("a setting the app keeps with AppStorage is still there after a reload, in localStorage", async ({ page: browserPage }) => {
