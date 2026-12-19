@@ -41,16 +41,28 @@ struct WebPage {
         let pluginSources = spar.assets.appending(component: "plugins")
         let pluginDestination = directory.appending(component: "plugins")
         try files.createDirectory(at: pluginDestination, withIntermediateDirectories: true)
-        for name in try files.contentsOfDirectory(atPath: pluginSources.path).sorted()
-        where name.hasSuffix(".js") {
-            let namespace = String(name.dropLast(".js".count))
+        for name in try files.contentsOfDirectory(atPath: pluginSources.path).sorted() {
+            let source = pluginSources.appending(component: name)
+            var isFolder: ObjCBool = false
+            _ = files.fileExists(atPath: source.path, isDirectory: &isFolder)
+            if isFolder.boolValue {
+                // A plugin's chunks and fonts, which its script and stylesheet load by path.
+                if release && Self.developmentPlugins.contains(name) {
+                    continue
+                }
+                try files.copyItem(
+                    at: source, to: pluginDestination.appending(component: name))
+                continue
+            }
+            let namespace = String(name.split(separator: ".").first ?? "")
             if release && Self.developmentPlugins.contains(namespace) {
                 continue
             }
-            try files.copyItem(
-                at: pluginSources.appending(component: name),
-                to: pluginDestination.appending(component: name))
-            plugins[namespace] = "plugins/\(name)"
+            try files.copyItem(at: source, to: pluginDestination.appending(component: name))
+            // Only a plugin's script is a plugin; its stylesheet goes with it.
+            if name.hasSuffix(".js") {
+                plugins[namespace] = "plugins/\(name)"
+            }
         }
 
         var index: [String: [String: String]] = [:]

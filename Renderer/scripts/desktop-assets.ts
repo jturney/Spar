@@ -4,9 +4,10 @@
  * SwiftPM resources; a renderer test fails if the committed files differ from a fresh build.
  */
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { build, type Plugin } from "esbuild";
 
 export const renderer = fileURLToPath(new URL("..", import.meta.url));
 export const webDirectory = join(renderer, "..", "Sources", "SparNative", "Web");
@@ -31,22 +32,72 @@ export function pluginSources(): Map<string, string> {
   return sources;
 }
 
-/** Builds each plugin renderer as its own module, so a page imports it only when needed. */
+/**
+ * What a plugin's build gives besides its script. A plugin whose renderer wraps a library
+ * (KaTeX, Mermaid) is minified; every other plugin is left readable.
+ */
+const minifiedPlugins = new Set(["math", "diagrams"]);
+
+/**
+ * KaTeX's stylesheet names each font in three formats; every browser Spar runs in reads woff2,
+ * so the woff and ttf sources are dropped and only the woff2 files are shipped.
+ */
+function woff2Only(): Plugin {
+  return {
+    name: "woff2-only",
+    setup(build) {
+      build.onLoad({ filter: /katex\.min\.css$/ }, async (args) => {
+        const css = (await readFile(args.path, "utf8")).replace(
+          /,url\([^)]*\.(?:woff|ttf)\) format\("(?:woff|truetype)"\)/g,
+          "",
+        );
+        if (/\.(?:woff|ttf)\b/.test(css)) {
+          throw new Error("katex.min.css still names a woff or ttf font after dropping them");
+        }
+        return { contents: css, loader: "css", resolveDir: dirname(args.path) };
+      });
+    },
+  };
+}
+
+/**
+ * Builds each plugin renderer as its own module, so a page imports it only when needed.
+ *
+ * A plugin may ship more than its script, all of it under `plugins/` and loaded only when the
+ * plugin is:
+ *
+ * - A stylesheet the script imports is written beside it, as `plugins/<namespace>.css`, with the
+ *   fonts it names in `plugins/<namespace>/`. The script links the stylesheet itself, at
+ *   `new URL("<namespace>.css", import.meta.url)`.
+ * - A script that imports code with `import()` is split: each piece is a chunk in
+ *   `plugins/<namespace>/`, which the browser fetches when the script first needs it.
+ *
+ * Only the top-level `plugins/<namespace>.js` files are plugins; the folder of the same name
+ * holds what belongs to one.
+ */
 export async function buildPlugins(): Promise<Map<string, Uint8Array>> {
   const modules = new Map<string, Uint8Array>();
   for (const [namespace, source] of pluginSources()) {
+    const outdir = join(renderer, "plugins");
     const result = await build({
       absWorkingDir: renderer,
       entryPoints: [source],
       bundle: true,
+      splitting: true,
       write: false,
       format: "esm",
       target: "es2022",
       logLevel: "warning",
-      outfile: `plugins/${namespace}.js`,
+      minify: minifiedPlugins.has(namespace),
+      outdir,
+      entryNames: "[name]",
+      chunkNames: `${namespace}/[name]-[hash]`,
+      assetNames: `${namespace}/[name]`,
+      loader: { ".woff2": "file" },
+      plugins: [woff2Only()],
     });
     for (const output of result.outputFiles) {
-      modules.set(`plugins/${namespace}.js`, output.contents);
+      modules.set(`plugins/${relative(outdir, output.path)}`, output.contents);
     }
   }
   return modules;

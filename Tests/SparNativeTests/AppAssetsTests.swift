@@ -424,5 +424,54 @@
             empty.start(request)
             #expect(request.status == 404)
         }
+
+        @Test func aPluginsStylesheetFontsAndChunksAreServedFromItsFolderOnly() throws {
+            let tree = try Tree()
+            defer { tree.remove() }
+            let plugins = tree.root.appendingPathComponent("plugins")
+            let own = plugins.appendingPathComponent("ext")
+            let deeper = own.appendingPathComponent("deeper")
+            try FileManager.default.createDirectory(at: deeper, withIntermediateDirectories: true)
+            try tree.write("ext.js", "script", in: plugins)
+            try tree.write("ext.css", "sheet", in: plugins)
+            try tree.write("chunk-A1.js", "chunk", in: own)
+            try tree.write("Face-Regular.woff2", "font", in: own)
+            try tree.write("notes.txt", "notes", in: own)
+            try tree.write("buried.js", "deep", in: deeper)
+            try tree.write("secret.js", "secret", in: tree.root)
+            let server = PageServer(
+                focusedValues: nil, pluginDirectory: plugins, appAssets: nil
+            ) { EmptyView() }
+            func get(_ path: String) -> Request {
+                let request = Request("app://spar/\(path)")
+                server.start(request)
+                return request
+            }
+            let types = [
+                "plugins/ext.js": "text/javascript; charset=utf-8",
+                "plugins/ext.css": "text/css; charset=utf-8",
+                "plugins/ext/chunk-A1.js": "text/javascript; charset=utf-8",
+                "plugins/ext/Face-Regular.woff2": "font/woff2",
+            ]
+            for (path, type) in types {
+                let request = get(path)
+                #expect(request.status == 200, "\(path)")
+                #expect(request.headers["Content-Type"] == type, "\(path)")
+            }
+            for path in [
+                "plugins/ext/notes.txt", "plugins/ext/deeper/buried.js", "plugins/ext/missing.js",
+                "plugins/ext/", "plugins/ext", "plugins/%2e%2e/secret.js",
+                "plugins/ext/..%2fsecret.js", "plugins/ext%2fchunk-A1.js/x.js",
+                "plugins/.hidden.js",
+            ] {
+                #expect(get(path).status == 404, "\(path)")
+            }
+            // Only a plugin's script is a plugin: its stylesheet, fonts and chunks aren't listed.
+            let list = try JSONDecoder().decode(
+                [String: String].self, from: get("plugins.json").body)
+            #expect(list["ext"] == "app://spar/plugins/ext.js")
+            #expect(
+                list.values.allSatisfy { !$0.dropFirst("app://spar/plugins/".count).contains("/") })
+        }
     }
 #endif

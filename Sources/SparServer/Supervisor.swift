@@ -365,15 +365,16 @@
             try add("/", folder.appendingPathComponent("server.html"))
             let plugins = folder.appendingPathComponent("plugins")
             var modules: [String: String] = [:]
-            let pluginFiles =
-                (try? FileManager.default.contentsOfDirectory(atPath: plugins.path)) ?? []
-            for file in pluginFiles where file.hasSuffix(".js") && PageServer.isPlainName(file) {
+            for path in PageServer.pluginFiles(in: plugins) {
                 #if !DEBUG
                     // The graph inspector's renderer is for debug builds only.
-                    if file == "devtools.js" { continue }
+                    if path == "devtools.js" { continue }
                 #endif
-                try add("/plugins/\(file)", plugins.appendingPathComponent(file))
-                modules[String(file.dropLast(3))] = "/plugins/\(file)"
+                try add("/plugins/\(path)", plugins.appendingPathComponent(path))
+                // Only a plugin's script is a plugin; its stylesheet, chunks and fonts go with it.
+                if path.hasSuffix(".js") && !path.contains("/") {
+                    modules[String(path.dropLast(3))] = "/plugins/\(path)"
+                }
             }
             // Only plain image names whose files stay inside the folder, once links are followed,
             // are listed, so a request can't be for anything else: the table is the whole set.

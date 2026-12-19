@@ -506,18 +506,58 @@
             }
         }
 
-        /// A file in the resources' `Web` folder, or a plugin's renderer as `plugins/<name>.js`,
-        /// by a plain name only, so a request can't reach anything else.
+        /// A file in the resources' `Web` folder, or a file of a plugin's by its path under
+        /// `plugins/` (see ``pluginFile(_:)``), by plain names only, so a request can't reach
+        /// anything else.
         private func asset(named name: String) -> URL? {
             if name.hasPrefix("plugins/") {
-                let file = String(name.dropFirst("plugins/".count))
-                guard Self.isPlainName(file), file.hasSuffix(".js") else { return nil }
-                return pluginFolders().lazy.map { $0.appendingPathComponent(file) }
+                guard let path = Self.pluginFile(String(name.dropFirst("plugins/".count))) else {
+                    return nil
+                }
+                return pluginFolders().lazy.map { $0.appendingPathComponent(path) }
                     .first { FileManager.default.fileExists(atPath: $0.path) }
             }
             guard Self.isPlainName(name), let assets else { return nil }
             let file = assets.appendingPathComponent(name)
             return FileManager.default.fileExists(atPath: file.path) ? file : nil
+        }
+
+        /// The plugin files a page may ask for, as paths under `plugins/`: a plugin's script
+        /// or stylesheet (`math.js`, `math.css`), or a file in the folder of the plugin's name
+        /// (`diagrams/flowDiagram-ABC.js`, `math/KaTeX_Main-Regular.woff2`), which holds the
+        /// chunks the script loads on demand and the fonts the stylesheet names. Returns the path
+        /// when it is one of these, and `nil` for anything else.
+        package nonisolated static func pluginFile(_ path: String) -> String? {
+            let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(
+                String.init)
+            guard (1...2).contains(parts.count), parts.allSatisfy(isPlainName),
+                let file = parts.last,
+                [".js", ".css", ".woff2"].contains(where: file.hasSuffix)
+            else { return nil }
+            return path
+        }
+
+        /// Every plugin file under a folder, as paths relative to it, that ``pluginFile(_:)``
+        /// allows: the scripts and stylesheets in the folder and the files one folder down.
+        package nonisolated static func pluginFiles(in folder: URL) -> [String] {
+            let manager = FileManager.default
+            var found: [String] = []
+            for name in ((try? manager.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() {
+                guard isPlainName(name) else { continue }
+                var isFolder: ObjCBool = false
+                let url = folder.appendingPathComponent(name)
+                guard manager.fileExists(atPath: url.path, isDirectory: &isFolder) else { continue }
+                if isFolder.boolValue {
+                    for inner in ((try? manager.contentsOfDirectory(atPath: url.path)) ?? [])
+                        .sorted()
+                    {
+                        if let path = pluginFile("\(name)/\(inner)") { found.append(path) }
+                    }
+                } else if let path = pluginFile(name) {
+                    found.append(path)
+                }
+            }
+            return found
         }
 
         /// Whether a session id is letters, digits, `-` and `_`, as the page makes them.
@@ -544,9 +584,8 @@
         private func pluginList() -> Data {
             var modules: [String: String] = [:]
             for folder in pluginFolders().reversed() {
-                let files =
-                    (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-                for file in files where file.hasSuffix(".js") && Self.isPlainName(file) {
+                for file in Self.pluginFiles(in: folder)
+                where file.hasSuffix(".js") && !file.contains("/") {
                     modules[String(file.dropLast(3))] = "app://spar/plugins/\(file)"
                 }
             }
