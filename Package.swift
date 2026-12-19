@@ -96,7 +96,8 @@ import PackageDescription
             ]),
         // A small app whose server's authentication and limits the server tests set.
         .executableTarget(
-            name: "ServerFixture", dependencies: ["SparServer", "SparApp"],
+            name: "ServerFixture",
+            dependencies: ["SparServer", "SparApp", "SparMath", "SparDiagrams"],
             path: "Tests/ServerFixture", exclude: ["Assets"]),
         // Atlas with its Swift on a server, and its Stamps extension's helper there too.
         .executableTarget(
@@ -120,6 +121,8 @@ let package = Package(
         .library(name: "SparForms", targets: ["SparForms"]),
         .library(name: "SparDataGrid", targets: ["SparDataGrid"]),
         .library(name: "SparCharts", targets: ["SparCharts"]),
+        .library(name: "SparMath", targets: ["SparMath"]),
+        .library(name: "SparDiagrams", targets: ["SparDiagrams"]),
         .library(name: "SparDevTools", targets: ["SparDevTools"]),
         .library(name: "SparUpdates", targets: ["SparUpdates"]),
         .plugin(name: "SparWeb", targets: ["SparWeb"]),
@@ -241,6 +244,8 @@ let package = Package(
         .target(name: "SparForms", dependencies: ["SparCore", "SparRuntime"]),
         .target(name: "SparDataGrid", dependencies: ["SparCore", "SparRuntime"]),
         .target(name: "SparCharts", dependencies: ["SparCore", "SparRuntime", "SparProtocol"]),
+        .target(name: "SparMath", dependencies: ["SparCore", "SparRuntime"]),
+        .target(name: "SparDiagrams", dependencies: ["SparCore", "SparRuntime"]),
         .target(
             name: "SparWasm",
             dependencies: ["SparRuntime", "SparProtocol", "SparDevTools", "SparMenus"] + wasmBridge),
@@ -296,6 +301,14 @@ let package = Package(
         .testTarget(
             name: "SparChartsTests",
             dependencies: ["SparCharts", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol"]),
+        .testTarget(
+            name: "SparMathTests",
+            dependencies: ["SparMath", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol"]),
+        .testTarget(
+            name: "SparDiagramsTests",
+            dependencies: [
+                "SparDiagrams", "SparCore", "SparRuntime", "SparHeadless", "SparProtocol",
+            ]),
         .testTarget(
             name: "SparDataGridTests",
             dependencies: [

@@ -1884,6 +1884,27 @@ spar-datagrid-header[aria-sort="descending"]::after {
   padding-inline: calc(var(--spar-space-3) - var(--spar-space-1));
 }
 
+/* Math plugin: a formula is as wide as it draws, up to the width it has; display math wider than
+   that scrolls inside its own box instead of widening the page. KaTeX's own stylesheet, which
+   comes with the plugin's module, sets the formula's fonts and layout, and the text color is
+   the surrounding text's. */
+spar-math-tex {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Diagrams plugin: a diagram is as wide as it draws, up to the width it has, where its svg scales
+   down to fit. Its drawing is in the element's shadow root; containment keeps whatever a
+   diagram's own styles do inside the element's box. */
+spar-diagrams-mermaid {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  contain: layout paint;
+}
+
 /* Charts plugin: a chart fills the space it's given, as a size reader does, and draws its plot
    in what the legend and the "Show data" button leave. The palette is the six chart colors, and
    each series' line has its own dash as well, so series don't rely on color alone. */

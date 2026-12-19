@@ -2087,6 +2087,18 @@ spar-datagrid-header[aria-sort=descending]::after {
 :is(.spar-list-sidebar, .spar-split-sidebar .spar-list:not(.spar-list-plain)) :is(.spar-list-section-header, .spar-list-section-footer) {
   padding-inline: calc(var(--spar-space-3) - var(--spar-space-1));
 }
+spar-math-tex {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+spar-diagrams-mermaid {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  contain: layout paint;
+}
 spar-charts-chart {
   display: flex;
   flex-direction: column;

@@ -39,13 +39,46 @@
             let list = try JSONDecoder().decode(
                 [String: String].self, from: Data(try text("/plugins.json").utf8))
             #expect(list["charts"] == "/plugins/charts.js")
+            #expect(list["math"] == "/plugins/math.js")
+            #expect(list["diagrams"] == "/plugins/diagrams.js")
+            // Only a plugin's script is a plugin; its stylesheet, fonts and chunks aren't.
+            #expect(list.values.allSatisfy { !$0.dropFirst("/plugins/".count).contains("/") })
             for path in list.values {
                 #expect(assets.asset(at: path) != nil, "\(path) is listed but not served")
             }
         }
 
+        @Test func aPluginsStylesheetFontsAndChunksAreServedWithTheirTypes() throws {
+            #expect(assets.asset(at: "/plugins/math.css")?.type == "text/css; charset=utf-8")
+            let fonts = assets.paths.filter { $0.hasPrefix("/plugins/math/") }
+            #expect(!fonts.isEmpty)
+            for path in fonts {
+                #expect(path.hasSuffix(".woff2") && assets.asset(at: path)?.type == "font/woff2")
+            }
+            let chunks = assets.paths.filter { $0.hasPrefix("/plugins/diagrams/") }
+            #expect(chunks.count > 100)
+            for path in chunks {
+                #expect(
+                    path.hasSuffix(".js")
+                        && assets.asset(at: path)?.type == "text/javascript; charset=utf-8")
+            }
+            // The stylesheet names its fonts at the paths the server serves them at.
+            let sheet = try text("/plugins/math.css")
+            let named = sheet.components(separatedBy: #"url("./"#).dropFirst().compactMap {
+                $0.components(separatedBy: #"")"#).first
+            }
+            #expect(!named.isEmpty)
+            for file in named {
+                #expect(
+                    assets.asset(at: "/plugins/\(file)") != nil, "\(file) is named but not served")
+            }
+        }
+
         @Test func nothingOutsideTheAssetsCanBeReached() {
-            for path in ["/../Package.swift", "/plugins/../server.html", "/plugins", "/Web", ""] {
+            for path in [
+                "/../Package.swift", "/plugins/../server.html", "/plugins", "/Web", "",
+                "/plugins/diagrams", "/plugins/diagrams/", "/plugins/math/../server.html",
+            ] {
                 #expect(assets.asset(at: path) == nil, "\(path)")
             }
         }

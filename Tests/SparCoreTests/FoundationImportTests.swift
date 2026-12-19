@@ -20,7 +20,8 @@
         /// The modules a Wasm app always links.
         private static let modules = [
             "SparCore", "SparRuntime", "SparProtocol", "SparWasm", "SparApp", "SparMenus",
-            "SparDevTools", "SparForms", "SparCharts", "SparDataGrid", "SparUI",
+            "SparDevTools", "SparForms", "SparCharts", "SparDataGrid", "SparUI", "SparMath",
+            "SparDiagrams",
         ]
 
         private struct Conditional {
